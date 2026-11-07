@@ -1689,8 +1689,15 @@ void initialiseMaterialNote(NoteData& note, const SampleRegionSetting& row,
 juce::String ProjectModel::addAudioFile(const juce::File& file, double durationSeconds,
                                         double startSeconds,
                                         const juce::String& targetTrackId,
-                                        const VoicebankOtoEntry* oto, UtauMode otoMode)
+                                        const VoicebankOtoEntry* oto, UtauMode otoMode,
+                                        juce::String* error)
 {
+    if (error != nullptr) error->clear();
+    const auto fail = [error](const juce::String& message)
+    {
+        if (error != nullptr) *error = message;
+        return juce::String{};
+    };
     ClipData clip;
     clip.id = makeId("clip");
     clip.sourceFile = file;
@@ -1707,14 +1714,16 @@ juce::String ProjectModel::addAudioFile(const juce::File& file, double durationS
         [&](const auto& track) { return track.id == targetTrackId && track.accompaniment; });
     juce::String annotationError;
     const auto nativeAnnotated = SampleSettings::hasNativeAnnotation(file, &annotationError);
-    if (annotationError.isNotEmpty() && oto == nullptr) return {};
+    if (annotationError.isNotEmpty() && oto == nullptr) return fail(annotationError);
     if (oto != nullptr)
     {
-        if (oto->audioFile != file || accompaniment) return {};
+        if (oto->audioFile != file || accompaniment)
+            return fail("Voicebank timing entry does not match this audio or target track.");
         for (const auto& track : current.tracks)
-            if (track.id == targetTrackId && !trackShowsAllNativeRegions(track)) return {};
+            if (track.id == targetTrackId && !trackShowsAllNativeRegions(track))
+                return fail("Target track cannot display native voicebank regions.");
         auto prepared = SampleSettings::nativeAudioFromOto(*oto, otoMode, durationSeconds);
-        if (!prepared) return {};
+        if (!prepared) return fail("Voicebank timing could not be converted to native audio.");
         prepared->id = clip.id;
         prepared->startSeconds = clip.startSeconds;
         clip = std::move(*prepared);
@@ -1723,7 +1732,7 @@ juce::String ProjectModel::addAudioFile(const juce::File& file, double durationS
     else if (!accompaniment && nativeAnnotated)
     {
         const auto rows = SampleSettings::loadOrDerive(file, ProjectData{}, &annotationError);
-        if (annotationError.isNotEmpty()) return {};
+        if (annotationError.isNotEmpty()) return fail(annotationError);
         std::vector<RegionSpan> spans;
         spans.reserve(rows.size());
         for (const auto& row : rows)

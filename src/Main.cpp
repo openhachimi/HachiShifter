@@ -117,6 +117,7 @@
 #include "tests/Mld5ContinuousSourcePlanSmoke.h"
 #include "tests/Mld5ContinuousAudioSmoke.h"
 #include "tests/NativeOverlapCacheSmoke.h"
+#include "tests/McpAudioImportSmoke.h"
 #include "tests/Mld5RealRenderOrdersSmoke.h"
 #include "tests/Mld5OriginalAuthoringRender.h"
 #include "MelodyneJapaneseSliceBatch.h"
@@ -447,6 +448,8 @@ public:
         {MainComponent component;setApplicationReturnValue(component.diagnosticMld5RenderOrderUi(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-recovered")
         {setApplicationReturnValue(runMld5RecoveredSmoke(juce::File(arguments[1].unquoted()),arguments.size()>=3?juce::File(arguments[2].unquoted()):juce::File{})?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=2&&arguments[0]=="--smoke-mcp-audio-import")
+        {setApplicationReturnValue(runMcpAudioImportSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-focused-defaults")
         {setApplicationReturnValue(runFocusedDefaultsSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-transition-pair-import-options")

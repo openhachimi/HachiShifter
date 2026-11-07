@@ -1056,7 +1056,8 @@ public:
                                             double startSeconds = 0.0,
                                             const juce::String& targetTrackId = {},
                                             const VoicebankOtoEntry* oto = nullptr,
-                                            UtauMode otoMode = UtauMode::classic);
+                                            UtauMode otoMode = UtauMode::classic,
+                                            juce::String* error = nullptr);
     // Insert an authoritative ID selection, not aliases or row indices. The
     // earliest selected source edge lands at absoluteStart (subject to the
     // native collision-placement service). Exterior recording padding is not

@@ -1435,12 +1435,24 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         }
         else if (auto reader = createAudioReader(formats, file))
         {
-            project.clear();
-            const auto clipId = project.addAudioFile(file,
-                static_cast<double>(reader->lengthInSamples) / reader->sampleRate);
-            auto analysis = AnalysisService::analyse(file, analysisConfig(args), error);
-            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes));
-            return toolResult(summary(project.snapshot()));
+            ProjectModel imported;
+            juce::String importError, analysisError;
+            const auto clipId = imported.addAudioFile(file,
+                static_cast<double>(reader->lengthInSamples) / reader->sampleRate,
+                0.0, {}, nullptr, UtauMode::classic, &importError);
+            if (clipId.isEmpty())
+                error = importError.isNotEmpty() ? importError : "Audio could not be added to a project";
+            else
+            {
+                auto analysis = AnalysisService::analyse(file, analysisConfig(args), analysisError);
+                (void) imported.setClipAudioAnalysis(clipId, std::move(analysis.notes));
+                project.resetDocument(imported.snapshot());
+                auto warning = analysis.warning;
+                if (analysisError.isNotEmpty()) warning = warning.isEmpty()
+                    ? analysisError : warning + "; " + analysisError;
+                return toolResult(summary(project.snapshot())
+                    + (warning.isNotEmpty() ? "; analysis_warning=" + warning : juce::String()));
+            }
         }
         else error = "Unsupported or unreadable file";
     }
@@ -1449,17 +1461,33 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         const juce::File file(string(args, "path"));
         if (auto reader = createAudioReader(formats, file))
         {
+            juce::String importError, analysisError;
             const auto clipId = project.addAudioFile(file,
                 static_cast<double>(reader->lengthInSamples) / reader->sampleRate,
-                number(args, "start_seconds"), string(args, "track_id"));
-            auto analysis = AnalysisService::analyse(file, analysisConfig(args), error);
+                number(args, "start_seconds"), string(args, "track_id"),
+                nullptr, UtauMode::classic, &importError);
+            if (clipId.isEmpty())
+                return toolResult(importError.isNotEmpty() ? importError : "Audio could not be added to the project", true);
+            auto analysis = AnalysisService::analyse(file, analysisConfig(args), analysisError);
             const auto backend = AnalysisService::backendText(analysis.status);
             const auto noteCount = analysis.notes.size();
-            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes));
-            return toolResult("ok; backend=" + backend + "; notes="
+            const auto attached = project.setClipAudioAnalysis(clipId, std::move(analysis.notes));
+            const auto data = project.snapshot();
+            juce::String trackId;
+            for (const auto& track : data.tracks)
+                if (std::any_of(track.clips.begin(), track.clips.end(),
+                    [&](const auto& clip) { return clip.id == clipId; }))
+                { trackId = track.id; break; }
+            if (trackId.isEmpty())
+                return toolResult("Audio was analyzed but the imported clip is no longer present", true);
+            juce::StringArray warnings;
+            if (analysis.warning.isNotEmpty()) warnings.add(analysis.warning);
+            if (analysisError.isNotEmpty()) warnings.add("analysis failed: " + analysisError);
+            if (!attached && noteCount > 0) warnings.add("analysis completed but notes could not be attached");
+            return toolResult("ok; track_id=" + trackId + "; clip_id=" + clipId
+                + "; backend=" + backend + "; notes="
                 + juce::String(static_cast<juce::int64>(noteCount))
-                + (analysis.warning.isNotEmpty() ? "; warning=" + analysis.warning
-                                                  : juce::String()));
+                + (warnings.isEmpty() ? juce::String() : "; analysis_warning=" + warnings.joinIntoString(" | ")));
         }
         error = "Audio read failed";
     }
