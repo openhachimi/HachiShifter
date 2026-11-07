@@ -155,9 +155,13 @@ inline void uniqueTimes(std::vector<double>& times)
     result.startSeconds = result.clips.front()->startSeconds;
     result.endSeconds = result.startSeconds;
     double sourceBegin = result.requests.front().sourceOffsetSeconds, sourceEnd = sourceBegin;
+    std::size_t firstPotentialOverlap = 0;
     for (std::size_t i = 0; i < result.clips.size(); ++i)
     {
         const auto& c = *result.clips[i]; const auto& r = result.requests[i];
+        while (firstPotentialOverlap < i
+            && result.clips[firstPotentialOverlap]->startSeconds + result.clips[firstPotentialOverlap]->durationSeconds
+                < c.startSeconds - epsilon) ++firstPotentialOverlap;
         if (i)
         {
             const auto& previous = *result.clips[i-1];
@@ -171,7 +175,7 @@ inline void uniqueTimes(std::vector<double>& times)
             if (r.sourceOffsetSeconds <= result.requests[i-1].sourceOffsetSeconds + epsilon) return fail("Source offset does not advance to a new physical slice");
             if(c.startSeconds+c.durationSeconds<=result.endSeconds+epsilon)return fail("Contained or duplicated owner is a layer, not source continuation");
         }
-        for (std::size_t j = 0; j < i; ++j)
+        for (std::size_t j = firstPotentialOverlap; j < i; ++j)
         {
             const auto& p = *result.clips[j]; const auto& q = result.requests[j];
             const double from = c.startSeconds, to = std::min(c.startSeconds + c.durationSeconds, p.startSeconds + p.durationSeconds);
@@ -249,5 +253,255 @@ inline void uniqueTimes(std::vector<double>& times)
             (merged.*curves[lane]).push_back(control(result.requests[i],lane,t-result.clips[i]->startSeconds));
     }
     result.ready = true; return result;
+}
+
+// Validate one chronological addition without rebuilding the merged request.
+// Existing members have already passed this check; all members are still
+// checked for overlap because a long earlier clip may outlive the last one.
+template <typename ClipCollection, typename RequestCollection>
+[[nodiscard]] inline bool canAppendMld5ContinuousSource(
+    const ClipCollection& clips,
+    const RequestCollection& requests,
+    const ClipData& candidate,
+    const backend::Mld5FileRenderRequest& request,
+    const std::map<juce::String, juce::String>& ownerKeys,
+    juce::String& error,
+    double sourceSampleRate = 48000.)
+{
+    using namespace mld5_continuous_detail;
+    constexpr double epsilon = 1.e-9;
+    error.clear();
+    const auto fail = [&](const char* why) { error = why; return false; };
+    if (clips.empty() || clips.size() != requests.size()) return fail("Missing valid bucket prefix");
+    if (!std::isfinite(sourceSampleRate) || sourceSampleRate <= 0) return fail("Invalid source sample rate");
+    const double sampleTolerance = .5 / sourceSampleRate;
+    if (!std::isfinite(sampleTolerance)) return fail("Invalid source sample tolerance");
+    for (const auto* clip : clips)
+        if (!clip || !std::isfinite(clip->startSeconds) || !std::isfinite(clip->durationSeconds)
+            || !std::isfinite(clip->sourceOffsetSeconds) || !std::isfinite(clip->sourceDurationSeconds)
+            || !std::isfinite(clip->startSeconds + clip->durationSeconds)) return fail("Null clip or non-finite clip geometry");
+    if (!std::isfinite(candidate.startSeconds) || !std::isfinite(candidate.durationSeconds)
+        || !std::isfinite(candidate.sourceOffsetSeconds) || !std::isfinite(candidate.sourceDurationSeconds)
+        || !std::isfinite(candidate.startSeconds + candidate.durationSeconds)) return fail("Null clip or non-finite clip geometry");
+
+    const auto& firstClip = *clips.front();
+    const auto& firstRequest = requests.front();
+    const auto& previous = *clips.back();
+    const auto& previousRequest = requests.back();
+    if (candidate.durationSeconds <= 0 || !std::isfinite(request.targetDurationSeconds)
+        || !std::isfinite(request.sourceDurationSeconds) || !std::isfinite(request.sourceOffsetSeconds)
+        || !std::isfinite(request.sourceOffsetSeconds + request.sourceDurationSeconds)
+        || request.sourceOffsetSeconds < 0 || request.sourceDurationSeconds <= 0
+        || request.sourceFile == juce::File{} || request.sourceFile != candidate.sourceFile || !candidate.parts.empty()
+        || std::abs(request.targetDurationSeconds - candidate.durationSeconds) > epsilon
+        || std::abs(request.sourceOffsetSeconds - candidate.sourceOffsetSeconds) > epsilon
+        || std::abs(request.sourceDurationSeconds - (candidate.sourceDurationSeconds > epsilon
+            ? candidate.sourceDurationSeconds : candidate.durationSeconds)) > epsilon)
+        return fail("Clip/request source or duration mismatch");
+    if (request.pitchBackend != backend::PitchRenderBackend::mld5 || request.sourceAssembly
+        || !std::isfinite(request.framePeriodMs) || request.framePeriodMs <= 0
+        || !std::isfinite(request.sourceRate) || request.sourceRate < 0 || !optionsMatch(firstRequest, request))
+        return fail("Incompatible engine/options/frame periods");
+    if (candidate.sourceFile != firstClip.sourceFile) return fail("Different physical source file");
+
+    juce::String fingerprint, materialId;
+    for (const auto* clip : clips)
+    {
+        if (clip->materialSourceFingerprint.isNotEmpty())
+        {
+            if (fingerprint.isNotEmpty() && fingerprint != clip->materialSourceFingerprint)
+                return fail("Different source fingerprints");
+            fingerprint = clip->materialSourceFingerprint;
+        }
+        for (const auto& note : clip->notes) if (note.materialAudioId.isNotEmpty())
+        {
+            if (materialId.isNotEmpty() && materialId != note.materialAudioId)
+                return fail("Different annotation variants");
+            materialId = note.materialAudioId;
+        }
+    }
+    if (candidate.materialSourceFingerprint.isNotEmpty() && fingerprint.isNotEmpty()
+        && candidate.materialSourceFingerprint != fingerprint) return fail("Different source fingerprints");
+    for (const auto& note : candidate.notes) if (note.materialAudioId.isNotEmpty()
+        && materialId.isNotEmpty() && note.materialAudioId != materialId) return fail("Different annotation variants");
+
+    const auto validMap = [&](const auto& map, double targetDuration, double sourceDuration)
+    {
+        if (map.empty()) return true;
+        if (map.size() < 2 || std::abs(map.front().targetSeconds) > epsilon
+            || std::abs(map.back().targetSeconds - targetDuration) > epsilon) return false;
+        for (std::size_t k = 0; k < map.size(); ++k)
+        {
+            const auto& point = map[k];
+            if (!std::isfinite(point.targetSeconds) || !std::isfinite(point.sourceSeconds)
+                || point.targetSeconds < -epsilon || point.targetSeconds > targetDuration + epsilon
+                || point.sourceSeconds < -epsilon || point.sourceSeconds > sourceDuration + sampleTolerance
+                || (k && (point.targetSeconds <= map[k-1].targetSeconds
+                    || point.sourceSeconds <= map[k-1].sourceSeconds))) return false;
+        }
+        return true;
+    };
+    const double sourceDuration = candidate.sourceDurationSeconds > epsilon
+        ? candidate.sourceDurationSeconds : candidate.durationSeconds;
+    if (!validMap(candidate.sourceTimeMap, candidate.durationSeconds, sourceDuration)
+        || !validMap(request.timeMap, candidate.durationSeconds, request.sourceDurationSeconds))
+        return fail("Non-forward or invalid source clock");
+    const auto nativeMap = nativeSourceTimeMap(candidate);
+    for (const auto& point : nativeMap)
+        if (std::abs(sourceAt(request, point.targetSeconds) - candidate.sourceOffsetSeconds - point.sourceSeconds) > sampleTolerance)
+            return fail("Request/native source clock mismatch");
+    for (const auto& point : request.timeMap)
+        if (std::abs(sourceAt(request, point.targetSeconds) - candidate.sourceOffsetSeconds
+            - nativeSourceTimeAt(nativeMap, point.targetSeconds)) > sampleTolerance)
+            return fail("Request/native middle source clock mismatch");
+    for (const auto member : curves) for (const float value : request.*member)
+        if (!std::isfinite(value)) return fail("Non-finite authored control");
+    if (request.targetDurationSeconds / (request.framePeriodMs * .001) > 10000000.)
+        return fail("Excessive control grid");
+
+    double bucketEnd = clips.front()->startSeconds + clips.front()->durationSeconds;
+    for (const auto* clip : clips) bucketEnd = std::max(bucketEnd, clip->startSeconds + clip->durationSeconds);
+    const auto physicalOwner = [&](const ClipData& clip)
+    {
+        const auto found = ownerKeys.find(clip.id);
+        return found == ownerKeys.end() ? clip.id : found->second;
+    };
+    const auto owner = physicalOwner(candidate), previousOwner = physicalOwner(previous);
+    const bool sameOwner = owner.isNotEmpty() && owner == previousOwner;
+    const bool sameUsage = candidate.materialSourceUsageGroupId.isNotEmpty()
+        && candidate.materialSourceUsageGroupId == previous.materialSourceUsageGroupId;
+    if (!sameOwner && !sameUsage && !(previous.glideConnectedToNext && candidate.glideConnectedFromPrevious))
+        return fail("No physical-owner/source-use/bidirectional-glide identity");
+    if (candidate.startSeconds > bucketEnd + epsilon) return fail("Target gap");
+    if (request.sourceOffsetSeconds <= previousRequest.sourceOffsetSeconds + epsilon)
+        return fail("Source offset does not advance to a new physical slice");
+    if (candidate.startSeconds + candidate.durationSeconds <= bucketEnd + epsilon)
+        return fail("Contained or duplicated owner is a layer, not source continuation");
+
+    for (std::size_t j = 0; j < clips.size(); ++j)
+    {
+        const auto& priorClip = *clips[j];
+        const auto& priorRequest = requests[j];
+        const double from = candidate.startSeconds;
+        const double to = std::min(candidate.startSeconds + candidate.durationSeconds,
+            priorClip.startSeconds + priorClip.durationSeconds);
+        if (to < from - epsilon) continue;
+        std::vector<double> knots { from, std::max(from, to) };
+        const auto add = [&](double time) { if (time > from && time < to) knots.push_back(time); };
+        for (const auto& point : request.timeMap) add(candidate.startSeconds + point.targetSeconds);
+        for (const auto& point : priorRequest.timeMap) add(priorClip.startSeconds + point.targetSeconds);
+        for (const auto pair : { std::make_pair(&candidate, &request), std::make_pair(&priorClip, &priorRequest) })
+            for (std::size_t k = 0; double(k) * pair.second->framePeriodMs * .001 < pair.first->durationSeconds; ++k)
+                add(pair.first->startSeconds + double(k) * pair.second->framePeriodMs * .001);
+        uniqueTimes(knots);
+        const auto nodes = knots;
+        for (std::size_t k = 1; k < nodes.size(); ++k)
+        {
+            knots.push_back(nodes[k-1] + (nodes[k] - nodes[k-1]) * .25);
+            knots.push_back(nodes[k-1] + (nodes[k] - nodes[k-1]) * .75);
+        }
+        for (const double time : knots)
+        {
+            if (std::abs(sourceAt(request, time-candidate.startSeconds)
+                - sourceAt(priorRequest, time-priorClip.startSeconds)) > sampleTolerance)
+                return fail("Conflicting overlapping/boundary source clock");
+            if (to <= from + epsilon) continue;
+            for (std::size_t lane = 0; lane < curves.size(); ++lane)
+                if (std::abs(control(request, lane, time-candidate.startSeconds)
+                    - control(priorRequest, lane, time-priorClip.startSeconds)) > 1.e-5f)
+                    return fail("Conflicting authored controls in overlap");
+        }
+    }
+    return true;
+}
+
+struct Mld5ContinuousSourceAppendState
+{
+    std::vector<std::size_t> activeMembers;
+    double endSeconds = 0;
+    juce::String fingerprint, materialId;
+    bool initialized = false;
+};
+
+template <typename Request>
+struct Mld5ContinuousRequestView
+{
+    const std::vector<Request>& values;
+    const std::vector<std::size_t>& indices;
+    [[nodiscard]] std::size_t size() const noexcept { return indices.size(); }
+    [[nodiscard]] bool empty() const noexcept { return indices.empty(); }
+    [[nodiscard]] const Request& operator[](std::size_t index) const { return values[indices[index]]; }
+    [[nodiscard]] const Request& front() const { return (*this)[0]; }
+    [[nodiscard]] const Request& back() const { return (*this)[indices.size()-1]; }
+};
+
+inline void beginMld5ContinuousSourceAppend(Mld5ContinuousSourceAppendState& state, const ClipData& clip)
+{
+    state = {};
+    state.activeMembers.push_back(0);
+    state.endSeconds = clip.startSeconds + clip.durationSeconds;
+    state.fingerprint = clip.materialSourceFingerprint;
+    for (const auto& note : clip.notes) if (note.materialAudioId.isNotEmpty() && state.materialId.isEmpty())
+        state.materialId = note.materialAudioId;
+    state.initialized = true;
+}
+
+[[nodiscard]] inline bool tryAppendMld5ContinuousSource(
+    std::vector<const ClipData*>& clips,
+    std::vector<backend::Mld5FileRenderRequest>& requests,
+    const ClipData& candidate,
+    const backend::Mld5FileRenderRequest& request,
+    const std::map<juce::String, juce::String>& ownerKeys,
+    Mld5ContinuousSourceAppendState& state,
+    juce::String& error,
+    double sourceSampleRate = 48000.)
+{
+    constexpr double epsilon = 1.e-9;
+    error.clear();
+    const auto fail = [&](const char* why) { error = why; return false; };
+    if (!state.initialized || clips.empty() || clips.size() != requests.size()
+        || state.activeMembers.empty() || state.activeMembers.back() != clips.size()-1)
+        return fail("Missing valid bucket append state");
+    if (candidate.startSeconds > state.endSeconds + epsilon) return fail("Target gap");
+    if (candidate.startSeconds + candidate.durationSeconds <= state.endSeconds + epsilon)
+        return fail("Contained or duplicated owner is a layer, not source continuation");
+
+    state.activeMembers.erase(std::remove_if(state.activeMembers.begin(), state.activeMembers.end(), [&](std::size_t index)
+    {
+        const auto* active = clips[index];
+        return active->startSeconds + active->durationSeconds < candidate.startSeconds - epsilon;
+    }), state.activeMembers.end());
+    if (state.activeMembers.empty() || state.activeMembers.back() != clips.size()-1)
+        return fail("Missing active chronological predecessor");
+
+    juce::String nextFingerprint = state.fingerprint;
+    if (candidate.materialSourceFingerprint.isNotEmpty())
+    {
+        if (nextFingerprint.isNotEmpty() && nextFingerprint != candidate.materialSourceFingerprint)
+            return fail("Different source fingerprints");
+        nextFingerprint = candidate.materialSourceFingerprint;
+    }
+    juce::String nextMaterialId = state.materialId;
+    for (const auto& note : candidate.notes) if (note.materialAudioId.isNotEmpty())
+    {
+        if (nextMaterialId.isNotEmpty() && nextMaterialId != note.materialAudioId)
+            return fail("Different annotation variants");
+        nextMaterialId = note.materialAudioId;
+    }
+
+    std::vector<const ClipData*> activeClips;
+    activeClips.reserve(state.activeMembers.size());
+    for (const auto index : state.activeMembers) activeClips.push_back(clips[index]);
+    const Mld5ContinuousRequestView<backend::Mld5FileRenderRequest> activeRequests { requests, state.activeMembers };
+    if (!canAppendMld5ContinuousSource(activeClips, activeRequests, candidate, request, ownerKeys, error, sourceSampleRate))
+        return false;
+
+    clips.push_back(&candidate);
+    requests.push_back(request);
+    state.activeMembers.push_back(clips.size()-1);
+    state.endSeconds = candidate.startSeconds + candidate.durationSeconds;
+    state.fingerprint = nextFingerprint;
+    state.materialId = nextMaterialId;
+    return true;
 }
 }

@@ -75,6 +75,143 @@ inline bool runMld5ContinuousSourcePlanSmoke(const juce::File& out)
         && p.merged.preserveUneditedSource && near(p.merged.noteGain[102],.8) && near(p.merged.formantSemitones[102],.75));
     check("planner_does_not_mutate_inputs",overlap.a.sourceTimeMap.size()==4 && overlap.x.timeMap.size()==4
         && near(overlap.x.targetDurationSeconds,.52) && overlap.x.sourceMidi.size()==105 && !overlap.x.isGlideMerged);
+    {
+        auto base=fixture(false);
+        const auto makeMember=[&](juce::String id,double start,double duration,double sourceOffset)
+        {
+            ClipData clip=base.a;clip.id=id;clip.startSeconds=start;clip.durationSeconds=duration;
+            clip.sourceOffsetSeconds=sourceOffset;clip.sourceDurationSeconds=duration;
+            clip.sourceTimeMap={{0,0},{duration,duration}};
+            Request request=base.x;request.sourceOffsetSeconds=sourceOffset;request.sourceDurationSeconds=duration;
+            request.targetDurationSeconds=duration;request.timeMap={{0,0},{duration,duration}};
+            for(const auto member: mld5_continuous_detail::curves)(request.*member).clear();
+            const auto count=std::size_t(std::ceil(duration/.005))+1;
+            for(std::size_t k=0;k<count;++k)
+            {
+                const double t=start-3+std::min(duration,double(k)*.005);
+                request.sourceMidi.push_back(float(60+2*t));request.targetMidi.push_back(64.f);
+                request.formantSemitones.push_back(.75f);request.noteGain.push_back(.8f);
+                request.tension.push_back(.1f);request.breath.push_back(.2f);request.robustPitchCurve.push_back(0);
+            }
+            return std::make_pair(clip,request);
+        };
+        auto first=makeMember("long-first",3,1,0),middle=makeMember("short-middle",3.2,.9,.2),last=makeMember("late-last",3.9,.4,.9);
+        std::map<juce::String,juce::String> owners{{first.first.id,"physical-A"},{middle.first.id,"physical-B"},{last.first.id,"physical-C"}};
+        std::vector<const ClipData*> clips{&first.first};std::vector<Request> requests{first.second};juce::String reason;
+        Mld5ContinuousSourceAppendState appendState;beginMld5ContinuousSourceAppend(appendState,first.first);
+        const bool appendMiddle=tryAppendMld5ContinuousSource(clips,requests,middle.first,middle.second,owners,appendState,reason);
+        const bool appendLast=tryAppendMld5ContinuousSource(clips,requests,last.first,last.second,owners,appendState,reason);
+        const auto complete=planMld5ContinuousSource(clips,requests,owners);
+        check("incremental_append_matches_full_plan_for_nonadjacent_overlap",appendMiddle&&appendLast&&complete.ready
+            &&complete.clips.size()==3&&near(complete.merged.targetDurationSeconds,1.3));
+        struct Candidate { ClipData clip; Request request; };
+        struct Bucket { std::vector<const ClipData*> clips;std::vector<Request> requests;Mld5ContinuousSourcePlan plan;double end=0;Mld5ContinuousSourceAppendState state; };
+        const auto gapFirst=makeMember("gap-first",4.6,.2,1.6),gapLast=makeMember("gap-last",4.7,.3,1.7);
+        owners[gapFirst.first.id]="physical-D";owners[gapLast.first.id]="physical-E";
+        const auto assign=[&](const std::vector<Candidate>& input,bool incremental)
+        {
+            std::vector<Bucket> result;
+            for(const auto& item:input)
+            {
+                auto& clip=item.clip;auto request=item.request;bool appended=false;
+                for(auto bucket=result.rbegin();bucket!=result.rend();++bucket)
+                {
+                    if(bucket->clips.front()->sourceFile!=clip.sourceFile||clip.startSeconds>bucket->end+1.e-9)continue;
+                    const auto* previous=bucket->clips.back();
+                    const auto physicalOwner=[&](const ClipData& value){const auto found=owners.find(value.id);return found==owners.end()?value.id:found->second;};
+                    const auto owner=physicalOwner(clip);
+                    const bool sameOwner=owner.isNotEmpty()&&owner==physicalOwner(*previous);
+                    const bool sameUsage=clip.materialSourceUsageGroupId.isNotEmpty()&&clip.materialSourceUsageGroupId==previous->materialSourceUsageGroupId;
+                    if(!sameOwner&&!sameUsage&&!(previous->glideConnectedToNext&&clip.glideConnectedFromPrevious))continue;
+                    if(request.sourceOffsetSeconds<=bucket->requests.back().sourceOffsetSeconds+1.e-9
+                        ||clip.startSeconds+clip.durationSeconds<=bucket->end+1.e-9)continue;
+                    if(incremental)
+                    {
+                        juce::String appendError;
+                        if(!tryAppendMld5ContinuousSource(bucket->clips,bucket->requests,clip,request,owners,bucket->state,appendError))continue;
+                    }
+                    else
+                    {
+                        bucket->clips.push_back(&clip);bucket->requests.push_back(request);
+                        auto plan=planMld5ContinuousSource(bucket->clips,bucket->requests,owners);
+                        if(!plan.ready){bucket->clips.pop_back();bucket->requests.pop_back();continue;}
+                        bucket->plan=std::move(plan);
+                    }
+                    bucket->end=clip.startSeconds+clip.durationSeconds;appended=true;break;
+                }
+                if(!appended)
+                {
+                    result.push_back({{&clip},{std::move(request)},{},clip.startSeconds+clip.durationSeconds,{}});
+                    beginMld5ContinuousSourceAppend(result.back().state,clip);
+                }
+            }
+            for(auto& bucket:result)if(incremental&&bucket.clips.size()>1)
+                bucket.plan=planMld5ContinuousSource(bucket.clips,bucket.requests,owners);
+            return result;
+        };
+        const auto sameMergedRequest=[&](const Request& left,const Request& right)
+        {
+            if(left.sourceOffsetSeconds!=right.sourceOffsetSeconds||left.sourceDurationSeconds!=right.sourceDurationSeconds
+                ||left.targetDurationSeconds!=right.targetDurationSeconds||left.isGlideMerged!=right.isGlideMerged
+                ||left.preserveUneditedSource!=right.preserveUneditedSource||left.sourceFile!=right.sourceFile
+                ||!mld5_continuous_detail::optionsMatch(left,right)||left.timeMap.size()!=right.timeMap.size())return false;
+            for(const auto member:mld5_continuous_detail::curves)if(left.*member!=right.*member)return false;
+            for(std::size_t i=0;i<left.timeMap.size();++i)
+                if(left.timeMap[i].targetSeconds!=right.timeMap[i].targetSeconds
+                    ||left.timeMap[i].sourceSeconds!=right.timeMap[i].sourceSeconds)return false;
+            return true;
+        };
+        const auto compareAssignments=[&](const std::vector<Candidate>& input)
+        {
+            auto legacy=assign(input,false),incremental=assign(input,true);
+            if(legacy.size()!=incremental.size())return false;
+            for(std::size_t b=0;b<legacy.size();++b)
+            {
+                if(legacy[b].clips.size()!=incremental[b].clips.size()
+                    ||legacy[b].plan.ready!=incremental[b].plan.ready)return false;
+                for(std::size_t i=0;i<legacy[b].clips.size();++i)
+                    if(legacy[b].clips[i]->id!=incremental[b].clips[i]->id)return false;
+                if(legacy[b].plan.ready&&!sameMergedRequest(legacy[b].plan.merged,incremental[b].plan.merged))return false;
+            }
+            return true;
+        };
+        const std::vector<Candidate> differential{{first.first,first.second},{middle.first,middle.second},
+            {last.first,last.second},{gapFirst.first,gapFirst.second},{gapLast.first,gapLast.second}};
+        check("legacy_and_incremental_groups_and_merged_controls_are_identical",compareAssignments(differential));
+        for(const int count:{100,500,2000})
+        {
+            std::vector<Candidate> stress;stress.reserve(std::size_t(count));
+            for(int i=0;i<count;++i)
+            {
+                const double start=3+double(i)*.01,source=double(i)*.01;
+                auto member=makeMember("stress-"+juce::String(i),start,.01,source);
+                owners[member.first.id]="stress-owner-"+juce::String(i);
+                stress.push_back({std::move(member.first),std::move(member.second)});
+            }
+            const auto legacyStart=juce::Time::getMillisecondCounterHiRes();auto legacy=assign(stress,false);
+            const auto legacyMs=juce::Time::getMillisecondCounterHiRes()-legacyStart;
+            const auto incrementalStart=juce::Time::getMillisecondCounterHiRes();auto incremental=assign(stress,true);
+            const auto incrementalMs=juce::Time::getMillisecondCounterHiRes()-incrementalStart;
+            const bool same=legacy.size()==1&&incremental.size()==1&&legacy[0].plan.ready&&incremental[0].plan.ready
+                &&legacy[0].clips.size()==std::size_t(count)&&incremental[0].clips.size()==std::size_t(count)
+                &&sameMergedRequest(legacy[0].plan.merged,incremental[0].plan.merged);
+            log<<"stress_"<<count<<"_legacy_ms="<<juce::String(legacyMs,3)
+                <<",incremental_ms="<<juce::String(incrementalMs,3)<<"\n";
+            check("legacy_and_incremental_stress_outputs_match",same);
+        }
+        for(auto& value:middle.second.targetMidi)value+=.0000075f;
+        for(auto& value:last.second.targetMidi)value+=.000015f;
+        clips={&first.first};requests={first.second};reason.clear();beginMld5ContinuousSourceAppend(appendState,first.first);
+        const bool tolerantMiddle=tryAppendMld5ContinuousSource(clips,requests,middle.first,middle.second,owners,appendState,reason);
+        reason.clear();
+        const bool acceptsNonAdjacentConflict=tryAppendMld5ContinuousSource(clips,requests,last.first,last.second,owners,appendState,reason);
+        const auto rejectedByFull=planMld5ContinuousSource(
+            {&first.first,&middle.first,&last.first},{first.second,middle.second,last.second},owners);
+        log<<"nonadjacent_details=middle:"<<int(tolerantMiddle)<<",append:"<<int(acceptsNonAdjacentConflict)
+            <<",full:"<<int(rejectedByFull.ready)<<",append_error:"<<reason<<",full_error:"<<rejectedByFull.error<<"\n";
+        check("incremental_append_checks_nonadjacent_overlap_members",tolerantMiddle&&!acceptsNonAdjacentConflict
+            &&!rejectedByFull.ready&&reason==rejectedByFull.error);
+    }
     auto f = fixture(true); f.a.materialSourceUsageGroupId.clear(); f.b.materialSourceUsageGroupId.clear();
     f.a.nativePitchGroupId = f.b.nativePitchGroupId = "not-a-source-identity";
     rejected("independent_same_WAV_and_pitch_group_different_owner_rejected",f);

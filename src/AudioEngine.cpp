@@ -2900,14 +2900,16 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 if(parent.parts.empty())owners[parent.id]=track.id+":"+parent.id;
                 else for(const auto& part:parent.parts)owners[parent.id+":"+part.id]=track.id+":"+parent.id+(parent.nativeAudioLinked?juce::String{}:":"+part.id); // explicit shared-warp parent is source-use proof
             }
-            struct Bucket{std::vector<const ClipData*> clips;std::vector<backend::Mld5FileRenderRequest> requests;Mld5ContinuousSourcePlan plan;double end=0;};
+            struct Bucket{std::vector<const ClipData*> clips;std::vector<backend::Mld5FileRenderRequest> requests;Mld5ContinuousSourcePlan plan;double end=0;Mld5ContinuousSourceAppendState append;};
             std::vector<Bucket> buckets;std::map<juce::String,double> rates;
             std::map<juce::String,juce::StringArray> rejectedCandidates;
+            std::vector<const ClipData*> candidates;
             for(const auto* clip:orderedClips)
             {
                 if(clip->muted||clip->notes.empty()||!clip->sourceFile.existsAsFile()||std::any_of(clip->notes.begin(),clip->notes.end(),[&](const auto& n){return virtualBindings.count(n.id)!=0;}))continue;
                 const auto path=clip->sourceFile.getFullPathName();if(!rates.count(path)){std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(clip->sourceFile));rates[path]=reader?reader->sampleRate:48000.;}
                 auto request=makeRenderRequest(*clip,track,hifiganModelDirectory,inferenceConfiguration,false,false,&nativePitchLines,&nativeEnvelopes);request.exportComponent=renderComponent;
+                candidates.push_back(clip);
                 bool appended=false;
                 // Clips arrive in start order, so a clip starting after a
                 // bucket's end can only be refused as a target gap.  Checking
@@ -2920,9 +2922,9 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 {
                     if(bucket->clips.front()->sourceFile!=clip->sourceFile)continue;
                     if(clip->startSeconds>bucket->end+1.e-9){reject(*bucket,"Target gap");continue;}
-                    // The clip sorts last, right after the bucket's last clip:
-                    // the planner's pairwise checks for that join need only
-                    // these two clips, so refuse here without re-planning.
+                    // Reject common chronological incompatibilities cheaply;
+                    // the append check below still verifies every overlapping
+                    // or touching member, including non-adjacent clips.
                     {
                         const auto* previous=bucket->clips.back();
                         const auto ownerOf=[&](const ClipData& c){const auto found=owners.find(c.id);return found==owners.end()?c.id:found->second;};
@@ -2933,13 +2935,58 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                         if(request.sourceOffsetSeconds<=bucket->requests.back().sourceOffsetSeconds+1.e-9){reject(*bucket,"Source offset does not advance to a new physical slice");continue;}
                         if(clip->startSeconds+clip->durationSeconds<=bucket->end+1.e-9){reject(*bucket,"Contained or duplicated owner is a layer, not source continuation");continue;}
                     }
-                    bucket->clips.push_back(clip);bucket->requests.push_back(request);
-                    auto plan=planMld5ContinuousSource(bucket->clips,bucket->requests,owners,rates[path]);
-                    if(!plan.ready){bucket->clips.pop_back();bucket->requests.pop_back();reject(*bucket,plan.error);continue;}
-                    bucket->plan=std::move(plan);
-                    bucket->end=std::max(bucket->end,clip->startSeconds+clip->durationSeconds);appended=true;break;
+                    juce::String reason;
+                    if(!tryAppendMld5ContinuousSource(bucket->clips,bucket->requests,*clip,request,owners,bucket->append,reason,rates[path]))
+                    {reject(*bucket,reason);continue;}
+                    bucket->end=bucket->append.endSeconds;appended=true;break;
                 }
-                if(!appended)buckets.push_back({{clip},{std::move(request)},{},clip->startSeconds+clip->durationSeconds});
+                if(!appended)
+                {
+                    buckets.push_back({{clip},{std::move(request)},{},clip->startSeconds+clip->durationSeconds,{}});
+                    beginMld5ContinuousSourceAppend(buckets.back().append,*clip);
+                }
+            }
+            bool needsLegacyFallback=false;
+            for(auto& bucket:buckets)if(bucket.clips.size()>1)
+            {
+                bucket.plan=planMld5ContinuousSource(bucket.clips,bucket.requests,owners,
+                    rates[bucket.clips.front()->sourceFile.getFullPathName()]);
+                if(!bucket.plan.ready){needsLegacyFallback=true;break;}
+            }
+            if(needsLegacyFallback)
+            {
+                // Keep the previous full-planning assignment as a correctness
+                // fallback if a future constraint is added without an append
+                // check. This path is not used by a valid incremental plan.
+                std::map<const ClipData*,backend::Mld5FileRenderRequest> requestsByClip;
+                for(const auto& bucket:buckets)for(std::size_t i=0;i<bucket.clips.size();++i)
+                    requestsByClip.emplace(bucket.clips[i],bucket.requests[i]);
+                buckets.clear();rejectedCandidates.clear();
+                for(const auto* clip:candidates)
+                {
+                    auto found=requestsByClip.find(clip);if(found==requestsByClip.end())continue;
+                    auto request=found->second;const auto path=clip->sourceFile.getFullPathName();bool appended=false;
+                    const auto reject=[&](const Bucket& bucket,const juce::String& why)
+                    {auto& list=rejectedCandidates[clip->id];if(list.size()<16)list.addIfNotAlreadyThere(bucket.clips.front()->id+" -> "+clip->id+": "+why);};
+                    for(auto bucket=buckets.rbegin();bucket!=buckets.rend();++bucket)
+                    {
+                        if(bucket->clips.front()->sourceFile!=clip->sourceFile)continue;
+                        if(clip->startSeconds>bucket->end+1.e-9){reject(*bucket,"Target gap");continue;}
+                        const auto* previous=bucket->clips.back();
+                        const auto ownerOf=[&](const ClipData& c){const auto foundOwner=owners.find(c.id);return foundOwner==owners.end()?c.id:foundOwner->second;};
+                        const auto owner=ownerOf(*clip);
+                        const bool sameOwner=owner.isNotEmpty()&&owner==ownerOf(*previous);
+                        const bool sameUsage=clip->materialSourceUsageGroupId.isNotEmpty()&&clip->materialSourceUsageGroupId==previous->materialSourceUsageGroupId;
+                        if(!sameOwner&&!sameUsage&&!(previous->glideConnectedToNext&&clip->glideConnectedFromPrevious)){reject(*bucket,"No physical-owner/source-use/bidirectional-glide identity");continue;}
+                        if(request.sourceOffsetSeconds<=bucket->requests.back().sourceOffsetSeconds+1.e-9){reject(*bucket,"Source offset does not advance to a new physical slice");continue;}
+                        if(clip->startSeconds+clip->durationSeconds<=bucket->end+1.e-9){reject(*bucket,"Contained or duplicated owner is a layer, not source continuation");continue;}
+                        bucket->clips.push_back(clip);bucket->requests.push_back(request);
+                        auto plan=planMld5ContinuousSource(bucket->clips,bucket->requests,owners,rates[path]);
+                        if(!plan.ready){bucket->clips.pop_back();bucket->requests.pop_back();reject(*bucket,plan.error);continue;}
+                        bucket->plan=std::move(plan);bucket->end=std::max(bucket->end,clip->startSeconds+clip->durationSeconds);appended=true;break;
+                    }
+                    if(!appended)buckets.push_back({{clip},{std::move(request)},{},clip->startSeconds+clip->durationSeconds});
+                }
             }
             for(const auto& bucket:buckets)for(const auto* member:bucket.clips)
             {
