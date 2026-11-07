@@ -118,6 +118,9 @@ juce::var makeMld5RequestJson(const Mld5RenderRequest& request)
     auto* json=new juce::DynamicObject();
     const auto arr=[](const std::vector<float>& v){juce::Array<juce::var> a;for(auto x:v)a.add(x);return juce::var(a);};
     json->setProperty("sample_rate",request.sampleRate);json->setProperty("frame_period_ms",request.framePeriodMs);
+    json->setProperty("source_file",request.diagnosticSourceFile);
+    json->setProperty("source_offset_seconds",request.diagnosticSourceOffsetSeconds);
+    json->setProperty("source_duration_seconds",request.diagnosticSourceDurationSeconds);
     json->setProperty("target_samples",request.targetSamples);json->setProperty("input_samples",request.input?request.input->getNumSamples():0);
     json->setProperty("source_midi",arr(request.sourceMidi));json->setProperty("target_midi",arr(request.targetMidi));
     json->setProperty("formant",arr(request.formantSemitones));json->setProperty("note_gain",arr(request.noteGain));

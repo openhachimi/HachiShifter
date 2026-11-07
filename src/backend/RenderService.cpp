@@ -797,6 +797,9 @@ public:
             Mld5RenderRequest mld5Request;
             mld5Request.input = &source;
             mld5Request.sampleRate = sourceRate;
+            mld5Request.diagnosticSourceFile = request.sourceFile.getFullPathName();
+            mld5Request.diagnosticSourceOffsetSeconds = request.sourceOffsetSeconds;
+            mld5Request.diagnosticSourceDurationSeconds = request.sourceDurationSeconds;
             mld5Request.framePeriodMs = request.framePeriodMs;
             mld5Request.sourceMidi = request.sourceMidi;
             mld5Request.targetMidi = request.targetMidi;

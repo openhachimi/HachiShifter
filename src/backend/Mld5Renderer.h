@@ -26,6 +26,9 @@ struct Mld5RenderRequest
 {
     const juce::AudioBuffer<float>* input = nullptr;
     double sampleRate = 48'000.0;
+    juce::String diagnosticSourceFile;
+    double diagnosticSourceOffsetSeconds = 0.0;
+    double diagnosticSourceDurationSeconds = 0.0;
     double framePeriodMs = 5.0;
     std::vector<float> sourceMidi;
     std::vector<float> targetMidi;
