@@ -879,6 +879,9 @@ void writeNativePitchContext(juce::MemoryOutputStream& stream, const ClipData& c
 {
     if (!trackShowsAllNativeRegions(track)) return;
     stream.writeString("native-shared-pitch-envelope-131");
+    // Overhanging tails use a different target curve when overlap is enabled.
+    // Both render keys and waveform identities consume this shared context.
+    stream.writeBool(track.allowNativeAudioOverlap);
     const auto group = clip.nativePitchGroupId.isNotEmpty() ? clip.nativePitchGroupId : clip.id;
     std::vector<NoteData> notes;
     // Expanding a parent copies all its parts, notes and contours.  Called for

@@ -116,6 +116,7 @@
 #include "tests/MelodynePitchSupportSmoke.h"
 #include "tests/Mld5ContinuousSourcePlanSmoke.h"
 #include "tests/Mld5ContinuousAudioSmoke.h"
+#include "tests/NativeOverlapCacheSmoke.h"
 #include "tests/Mld5RealRenderOrdersSmoke.h"
 #include "tests/Mld5OriginalAuthoringRender.h"
 #include "MelodyneJapaneseSliceBatch.h"
@@ -438,6 +439,8 @@ public:
         {setApplicationReturnValue(runMld5NativeControlSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-continuous-audio")
         {setApplicationReturnValue(runMld5ContinuousAudioSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=2&&arguments[0]=="--smoke-native-overlap-cache")
+        {setApplicationReturnValue(runNativeOverlapCacheSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-continuous-plan")
         {setApplicationReturnValue(runMld5ContinuousSourcePlanSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-render-order-ui")
