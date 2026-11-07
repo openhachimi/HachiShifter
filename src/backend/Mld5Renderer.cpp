@@ -3,6 +3,7 @@
 #include "Mld5NativeControl.h"
 #include "Mld5SourcePitchRecovery.h"
 #include "primitives.hpp"
+#include <juce_cryptography/juce_cryptography.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <algorithm>
 #include <cmath>
@@ -86,7 +87,8 @@ float readOriginal(const juce::AudioBuffer<float>& pcm,int channel,double positi
     const auto at=[&](int index){return index>=0&&index<pcm.getNumSamples()?pcm.getSample(channel,index):0.f;};
     return melodyne_re::lagrange_cubic(at(first-1),at(first),at(first+1),at(first+2),fraction);
 }
-int recoverUnknownSource(Mld5RenderRequest& request,const Controls& controls)
+int recoverUnknownSource(Mld5RenderRequest& request,const Controls& controls,
+    std::vector<Mld5SourcePitchRecovery::RecoveryFrame>* diagnosticFrames=nullptr)
 {
     const auto size=request.sourceMidi.size();if(size==0||request.targetMidi.size()!=size||request.sourceMidiHint.size()!=size||request.targetMidiIntent.size()!=size)return 0;
     bool eligible=false;for(std::size_t i=0;i<size;++i)eligible|=request.sourceMidi[i]==0&&request.targetMidi[i]==0&&request.sourceMidiHint[i]>0&&request.targetMidiIntent[i]>0;
@@ -94,6 +96,7 @@ int recoverUnknownSource(Mld5RenderRequest& request,const Controls& controls)
     int channel=0;double strongest=-1;for(int c=0;c<request.input->getNumChannels();++c){double power=0;for(int i=0;i<request.input->getNumSamples();++i){const auto v=request.input->getSample(c,i);power+=double(v)*v;}if(power>strongest){strongest=power;channel=c;}}
     const auto* data=request.input->getReadPointer(channel);const std::vector<float> pcm(data,data+request.input->getNumSamples());
     const auto recovered=Mld5SourcePitchRecovery::recover(pcm,request.sampleRate,controls.frameSeconds,[&](double t){return controls.mapped(t);},request.sourceMidiHint,request.targetMidiIntent,request.sourceMidi,request.targetMidi);
+    if(diagnosticFrames)*diagnosticFrames=recovered;
     return int(recovered.size());
 }
 }
@@ -110,7 +113,43 @@ Mld5Renderer::ControlSnapshot Mld5Renderer::diagnosticControlAt(const Mld5Render
 // control arrays and output, so host-side inputs can be audited per note.
 namespace
 {
-void dumpMld5(const Mld5RenderRequest& request,const juce::AudioBuffer<float>* output,int index)
+juce::var makeMld5RequestJson(const Mld5RenderRequest& request)
+{
+    auto* json=new juce::DynamicObject();
+    const auto arr=[](const std::vector<float>& v){juce::Array<juce::var> a;for(auto x:v)a.add(x);return juce::var(a);};
+    json->setProperty("sample_rate",request.sampleRate);json->setProperty("frame_period_ms",request.framePeriodMs);
+    json->setProperty("target_samples",request.targetSamples);json->setProperty("input_samples",request.input?request.input->getNumSamples():0);
+    json->setProperty("source_midi",arr(request.sourceMidi));json->setProperty("target_midi",arr(request.targetMidi));
+    json->setProperty("formant",arr(request.formantSemitones));json->setProperty("note_gain",arr(request.noteGain));
+    json->setProperty("source_hint",arr(request.sourceMidiHint));json->setProperty("target_intent",arr(request.targetMidiIntent));
+    json->setProperty("source_pitch_grid","target_seconds");json->setProperty("target_pitch_grid","target_seconds");
+    json->setProperty("time_map_input_unit","target_seconds");
+    json->setProperty("time_map_output_unit","source_seconds_local_to_input_pcm");
+    juce::Array<juce::var> map;for(const auto& p:request.timeMap){juce::Array<juce::var> pt;pt.add(p.targetSeconds);pt.add(p.sourceSeconds);map.add(juce::var(pt));}
+    json->setProperty("time_map",juce::var(map));
+    return juce::var(json);
+}
+struct Mld5DiagnosticIdentity
+{
+    juce::String sourcePcmSha256;
+    juce::String requestSha256;
+};
+Mld5DiagnosticIdentity makeMld5DiagnosticIdentity(const Mld5RenderRequest& request)
+{
+    juce::MemoryBlock pcm;
+    if(request.input)
+        for(int c=0;c<request.input->getNumChannels();++c)
+            pcm.append(request.input->getReadPointer(c),std::size_t(request.input->getNumSamples())*sizeof(float));
+    Mld5DiagnosticIdentity identity;
+    identity.sourcePcmSha256=juce::SHA256(pcm.getData(),pcm.getSize()).toHexString();
+    const auto descriptor=juce::JSON::toString(makeMld5RequestJson(request),true)
+        +"\nsource_pcm_sha256="+identity.sourcePcmSha256
+        +"\nimplementation="+juce::String(Mld5Renderer::implementationId);
+    identity.requestSha256=juce::SHA256(descriptor.toRawUTF8(),descriptor.getNumBytesAsUTF8()).toHexString();
+    return identity;
+}
+void dumpMld5(const Mld5RenderRequest& request,const juce::AudioBuffer<float>* output,int index,
+              const Mld5DiagnosticIdentity& identity)
 {
     const auto folder=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_DUMP",{});
     if(folder.isEmpty())return;
@@ -127,18 +166,70 @@ void dumpMld5(const Mld5RenderRequest& request,const juce::AudioBuffer<float>* o
     if(output==nullptr)
     {
         if(request.input)writeWav(*request.input,stem+"_in.wav");
-        auto* json=new juce::DynamicObject();
-        const auto arr=[](const std::vector<float>& v){juce::Array<juce::var> a;for(auto x:v)a.add(x);return juce::var(a);};
-        json->setProperty("sample_rate",request.sampleRate);json->setProperty("frame_period_ms",request.framePeriodMs);
-        json->setProperty("target_samples",request.targetSamples);json->setProperty("input_samples",request.input?request.input->getNumSamples():0);
-        json->setProperty("source_midi",arr(request.sourceMidi));json->setProperty("target_midi",arr(request.targetMidi));
-        json->setProperty("formant",arr(request.formantSemitones));json->setProperty("note_gain",arr(request.noteGain));
-        json->setProperty("source_hint",arr(request.sourceMidiHint));json->setProperty("target_intent",arr(request.targetMidiIntent));
-        juce::Array<juce::var> map;for(const auto& p:request.timeMap){juce::Array<juce::var> pt;pt.add(p.targetSeconds);pt.add(p.sourceSeconds);map.add(juce::var(pt));}
-        json->setProperty("time_map",juce::var(map));
-        dir.getChildFile(stem+"_req.json").replaceWithText(juce::JSON::toString(juce::var(json),true));
+        auto json=makeMld5RequestJson(request);
+        if(auto* object=json.getDynamicObject())
+        {
+            object->setProperty("source_pcm_sha256",identity.sourcePcmSha256);
+            object->setProperty("request_sha256",identity.requestSha256);
+            object->setProperty("implementation",Mld5Renderer::implementationId);
+        }
+        dir.getChildFile(stem+"_req.json").replaceWithText(juce::JSON::toString(json,true));
     }
     else writeWav(*output,stem+"_out.wav");
+}
+void dumpMld5FinalControls(const Mld5RenderRequest& request, const Controls& controls,
+    const std::vector<Mld5SourcePitchRecovery::RecoveryFrame>& recovered, int index,
+    const Mld5DiagnosticIdentity& identity)
+{
+    if (index < 0) return;
+    const auto folder=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_DUMP",{});
+    if (folder.isEmpty()) return;
+    const juce::File dir(folder); dir.createDirectory();
+    const auto stem=juce::String(index).paddedLeft('0',5);
+    const auto arr=[](const std::vector<float>& values)
+    {
+        juce::Array<juce::var> result;
+        for (const auto value : values) result.add(value);
+        return juce::var(result);
+    };
+    auto* json=new juce::DynamicObject();
+    json->setProperty("source_pcm_sha256",identity.sourcePcmSha256);
+    json->setProperty("request_sha256",identity.requestSha256);
+    json->setProperty("implementation",Mld5Renderer::implementationId);
+    json->setProperty("frame_period_seconds",controls.frameSeconds);
+    json->setProperty("target_duration_seconds",controls.targetDuration);
+    json->setProperty("gate_mix_rate",renderRate);
+    json->setProperty("recovered_count", static_cast<juce::int64>(recovered.size()));
+    juce::Array<juce::var> recoveredRows;
+    for (const auto& frame : recovered)
+    {
+        auto* row=new juce::DynamicObject();
+        row->setProperty("index", static_cast<juce::int64>(frame.index));
+        row->setProperty("source_seconds", frame.sourceSeconds);
+        row->setProperty("source_midi", frame.sourceMidi);
+        row->setProperty("target_midi", frame.targetMidi);
+        row->setProperty("confidence", frame.confidence);
+        recoveredRows.add(juce::var(row));
+    }
+    json->setProperty("recovered_frames", juce::var(recoveredRows));
+    json->setProperty("source_midi_final", arr(request.sourceMidi));
+    json->setProperty("target_midi_final", arr(request.targetMidi));
+    const auto count=std::max<std::size_t>(2,std::size_t(std::ceil(controls.targetDuration/controls.frameSeconds))+1);
+    juce::Array<juce::var> times, voiced, gates, switches;
+    bool previous=false;
+    for (std::size_t i=0;i<count;++i)
+    {
+        const auto t=std::min(controls.targetDuration,i*controls.frameSeconds);
+        const auto isVoiced=controls.voiced(t);
+        times.add(t); voiced.add(isVoiced); gates.add(controls.gate(t));
+        if (i>0 && isVoiced!=previous) switches.add(t);
+        previous=isVoiced;
+    }
+    json->setProperty("control_grid_seconds", juce::var(times));
+    json->setProperty("control_grid_voiced", juce::var(voiced));
+    json->setProperty("control_grid_gate", juce::var(gates));
+    json->setProperty("gate_switch_seconds", juce::var(switches));
+    dir.getChildFile(stem+"_final.json").replaceWithText(juce::JSON::toString(juce::var(json),true));
 }
 std::atomic<int> mld5DumpCounter{0};
 }
@@ -146,13 +237,17 @@ std::atomic<int> mld5DumpCounter{0};
 juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequest,juce::String* error) const
 {
     const auto dumpIndex=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_DUMP",{}).isNotEmpty()?mld5DumpCounter.fetch_add(1):-1;
-    if(dumpIndex>=0)dumpMld5(inputRequest,nullptr,dumpIndex);
-    auto rendered=renderImpl(inputRequest,error);
-    if(dumpIndex>=0)dumpMld5(inputRequest,&rendered,dumpIndex);
+    const auto identity=dumpIndex>=0?makeMld5DiagnosticIdentity(inputRequest):Mld5DiagnosticIdentity{};
+    if(dumpIndex>=0)dumpMld5(inputRequest,nullptr,dumpIndex,identity);
+    auto rendered=renderImpl(inputRequest,error,dumpIndex,identity.sourcePcmSha256,identity.requestSha256);
+    if(dumpIndex>=0)dumpMld5(inputRequest,&rendered,dumpIndex,identity);
     return rendered;
 }
 
-juce::AudioBuffer<float> Mld5Renderer::renderImpl(const Mld5RenderRequest& inputRequest,juce::String* error) const
+juce::AudioBuffer<float> Mld5Renderer::renderImpl(const Mld5RenderRequest& inputRequest,juce::String* error,
+                                                  int diagnosticDumpIndex,
+                                                  const juce::String& sourcePcmSha256,
+                                                  const juce::String& requestSha256) const
 {
     auto request=inputRequest; // only render-local acoustic evidence may be repaired
     if(error)error->clear();
@@ -169,7 +264,13 @@ juce::AudioBuffer<float> Mld5Renderer::renderImpl(const Mld5RenderRequest& input
         const auto principalSamples=request.input->getNumSamples()*principalRate/request.sampleRate;
         const auto internalSamples=count*renderRate/request.sampleRate;
         if(!std::isfinite(targetPoints)||!std::isfinite(sourcePoints)||targetPoints>5000000||sourcePoints>5000000||principalSamples>100000000||internalSamples>100000000)throw std::runtime_error("MLD5 internal control/audio allocation exceeds safety limit");
-        Controls controls(request,count);const auto recovered=recoverUnknownSource(request,controls);if(request.sourceRecoveryObserver)request.sourceRecoveryObserver(recovered);
+        Controls controls(request,count);
+        std::vector<Mld5SourcePitchRecovery::RecoveryFrame> recoveredFrames;
+        const auto recovered=recoverUnknownSource(request,controls,diagnosticDumpIndex>=0?&recoveredFrames:nullptr);
+        if (diagnosticDumpIndex>=0)
+            dumpMld5FinalControls(request,controls,recoveredFrames,diagnosticDumpIndex,
+                                  {sourcePcmSha256,requestSha256});
+        if(request.sourceRecoveryObserver)request.sourceRecoveryObserver(recovered);
         controls.preparePitchCarrier();const auto workCount=std::max(1,int(std::llround(internalSamples)));
         const auto controlCount=std::max<std::size_t>(2,std::size_t(std::ceil(controls.targetDuration/controls.frameSeconds))+1);
         bool anyVoiced=false,allVoiced=true,constantQ=true;const auto q0=controls.q(0);

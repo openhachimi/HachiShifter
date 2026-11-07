@@ -54,6 +54,9 @@ public:
                                                  juce::String* error=nullptr) const;
 private:
     [[nodiscard]] juce::AudioBuffer<float> renderImpl(const Mld5RenderRequest& request,
-                                                     juce::String* error) const;
+                                                     juce::String* error,
+                                                     int diagnosticDumpIndex,
+                                                     const juce::String& sourcePcmSha256,
+                                                     const juce::String& requestSha256) const;
 };
 }

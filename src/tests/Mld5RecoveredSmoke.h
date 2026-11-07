@@ -24,6 +24,16 @@ inline bool runMld5RecoveredSmoke(const juce::File& root,const juce::File& proje
         request.sourceMidi.assign(201,0);request.targetMidi.assign(201,0);request.formantSemitones.assign(201,0);const auto uv=renderer.render(request,&error);double uvError=0;if(uv.getNumSamples()==rate)for(int i=0;i<rate;++i)uvError=std::max(uvError,std::abs(double(uv.getSample(0,i)-pcm.getSample(0,i))));else uvError=1;
         check("unvoiced_source_does_not_acquire_fake_F0",uvError<1.e-6);
     }
+    juce::AudioBuffer<float> recoveryPcm(1,48000);
+    for(int i=0;i<recoveryPcm.getNumSamples();++i)
+        recoveryPcm.setSample(0,i,float(.2*std::sin(2.*juce::MathConstants<double>::pi*420*i/48000.)));
+    backend::Mld5RenderRequest recoveryRequest;recoveryRequest.input=&recoveryPcm;recoveryRequest.sampleRate=48000;recoveryRequest.targetSamples=48000;
+    recoveryRequest.sourceMidi.assign(201,0);recoveryRequest.targetMidi.assign(201,0);
+    recoveryRequest.sourceMidiHint.assign(201,68.2f);recoveryRequest.targetMidiIntent.assign(201,79.f);
+    int recoveredFrames=0;recoveryRequest.sourceRecoveryObserver=[&](int count){recoveredFrames=count;};
+    const auto recoveryOutput=renderer.render(recoveryRequest,&error);
+    check("render_recovers_unknown_source_and_reports_frame_count",
+          recoveryOutput.getNumSamples()==48000&&finite(recoveryOutput)&&recoveredFrames>=190);
     auto pcm=wave(48000,2);backend::Mld5RenderRequest dynamic;dynamic.input=&pcm;dynamic.sampleRate=48000;dynamic.targetSamples=38400;dynamic.sourceMidi.resize(161);dynamic.targetMidi.resize(161);dynamic.formantSemitones.resize(161);dynamic.noteGain.resize(161,1);dynamic.timeMap={{0,0},{.2,.12},{.55,.6},{.8,1}};
     for(int i=0;i<161;++i){const bool voiced=i>=20&&i<140;dynamic.sourceMidi[i]=voiced?60.f:0.f;dynamic.targetMidi[i]=voiced?float(65+2*std::sin(i*.1)):0.f;dynamic.formantSemitones[i]=float(std::sin(i*.04));}
     const auto rendered=renderer.render(dynamic,&error);check("dynamic_target_pitch_Q_UV_and_nonlinear_source_clock",rendered.getNumSamples()==38400&&rendered.getNumChannels()==2&&finite(rendered));
