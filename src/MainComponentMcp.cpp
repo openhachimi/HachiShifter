@@ -218,6 +218,13 @@ struct MainComponent::McpState
         double began=juce::Time::getMillisecondCounterHiRes(), timeout=300;
         juce::var args;
         std::shared_ptr<std::atomic<bool>> cancel=std::make_shared<std::atomic<bool>>(false);
+        std::uint64_t buildGeneration = 0;
+        juce::String abortReason;
+        std::thread worker;
+        std::atomic<bool> workerDone { false };
+        bool exportSucceeded = false;
+        juce::String exportError;
+        juce::File exportFile;
     };
     std::unique_ptr<Server> server;
     std::unique_ptr<backend::LiveMcpBridge> bridge;
@@ -249,8 +256,10 @@ void MainComponent::stopLiveMcp()
 {
     if(!mcp)return;
     mcp->alive=false;
+    mcp->bridge.reset();
     for(auto& j:mcp->jobs) j->cancel->store(true);
-    mcp->bridge.reset();mcp.reset();
+    for(auto& j:mcp->jobs)if(j->worker.joinable())j->worker.join();
+    mcp.reset();
 }
 juce::var MainComponent::liveMcpStatus() const
 {
@@ -394,20 +403,48 @@ void MainComponent::showDiffSingerError(const juce::String& message)
     if(!reportMcpDiffSingerError(message))showError(message);
 }
 
-bool MainComponent::mcpExportInProgress() const
-{
-    return mcp&&std::any_of(mcp->jobs.begin(),mcp->jobs.end(),[](const auto& j){return j->state=="running"&&j->kind=="render:export_wav";});
-}
 void MainComponent::pollLiveMcp()
 {
     if(!mcp)return;
     for(auto& j:mcp->jobs)
     {
         if(j->state!="running"||!(j->kind.startsWith("render:")||j->kind=="transport_play"))continue;
-        if(j->cancel->load()){j->state="cancelled";continue;}
-        if(project.revisionNumber()!=j->revision && renderEditFingerprint(project.snapshot())!=j->renderFingerprint){j->state="failed";j->result=fail("STALE_REVISION: document changed before rendering completed");continue;}
-        if((juce::Time::getMillisecondCounterHiRes()-j->began)*.001>j->timeout){j->state="failed";j->result=fail("Render timed out");continue;}
-        if(j->selection!=pianoRoll.selectedNoteIds()||j->track!=selectedTrackId){j->state="failed";j->result=fail("SELECTION_CHANGED: playback/render scope changed; request again");continue;}
+        if(j->abortReason.isEmpty())
+        {
+            if(j->cancel->load())j->abortReason="cancelled";
+            else if(project.revisionNumber()!=j->revision && renderEditFingerprint(project.snapshot())!=j->renderFingerprint)
+                j->abortReason="STALE_REVISION: document changed before rendering completed";
+            else if((juce::Time::getMillisecondCounterHiRes()-j->began)*.001>j->timeout)
+                j->abortReason="Render timed out";
+            else if(j->selection!=pianoRoll.selectedNoteIds()||j->track!=selectedTrackId)
+                j->abortReason="SELECTION_CHANGED: playback/render scope changed; request again";
+        }
+        if(j->abortReason.isNotEmpty())
+        {
+            j->cancel->store(true, std::memory_order_release);
+            audio.cancelProjectBuild(j->buildGeneration);
+            if(j->worker.joinable())
+            {
+                if(!j->workerDone.load(std::memory_order_acquire))continue;
+                j->worker.join();
+            }
+            if(j->abortReason=="cancelled")j->state="cancelled";
+            else {j->state="failed";j->result=fail(j->abortReason);}
+            continue;
+        }
+        if(j->workerDone.load(std::memory_order_acquire))
+        {
+            if(j->worker.joinable())j->worker.join();
+            if(j->exportSucceeded)
+            {
+                auto v=obj();put(v,"path",j->exportFile.getFullPathName());put(v,"size",j->exportFile.getSize());
+                j->result=ok(v);mcp->server->allowFile(j->exportFile);
+            }
+            else j->result=fail(j->exportError);
+            j->state=(bool)j->result["isError"]?"failed":"completed";
+            continue;
+        }
+        if(j->worker.joinable())continue;
         if(audio.renderProgress())continue;
         if(audio.activeRenderWarnings().isNotEmpty()){j->state="failed";j->result=fail(audio.activeRenderWarnings());continue;}
         if(j->kind=="transport_play")
@@ -422,10 +459,21 @@ void MainComponent::pollLiveMcp()
         {
             const auto a=j->args;WavExportOptions opts;opts.channels=(int)a.getProperty("channels",2);
             opts.sampleRate=(int)a.getProperty("sample_rate",0);opts.bitDepth=(int)a.getProperty("bit_depth",24);
-            juce::String error;const juce::File file(str(a,"path"));
-            if(audio.exportWav(file,error,str(a,"track_id"),(double)a.getProperty("from_seconds",0.0),(double)a.getProperty("to_seconds",0.0),opts))
-            {auto v=obj();put(v,"path",file.getFullPathName());put(v,"size",file.getSize());j->result=ok(v);mcp->server->allowFile(file);}
-            else j->result=fail(error);
+            j->exportFile=juce::File(str(a,"path"));
+            auto* engine=&audio;
+            j->worker=std::thread([j,engine,opts,track=str(a,"track_id"),
+                                   from=(double)a.getProperty("from_seconds",0.0),
+                                   to=(double)a.getProperty("to_seconds",0.0)]
+            {
+                try
+                {
+                    j->exportSucceeded=engine->exportWav(j->exportFile,j->exportError,track,from,to,opts,j->cancel.get());
+                }
+                catch (const std::exception& e) { j->exportError=juce::String("WAV export failed: ")+e.what(); }
+                catch (...) { j->exportError="WAV export failed with an unknown error"; }
+                j->workerDone.store(true,std::memory_order_release);
+            });
+            continue;
         }
         else j->result=ok(liveMcpStatus());
         j->state=(bool)j->result["isError"]?"failed":"completed";
@@ -568,7 +616,12 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         {
             for(const auto& j:mcp->jobs)if(j->id==str(args,"job_id"))
             {
-                if(name=="editor_cancel_job"&&j->state=="running") {j->cancel->store(true);if(j->kind.startsWith("render:")||j->kind=="transport_play")j->state="cancelled";}
+                if(name=="editor_cancel_job"&&j->state=="running")
+                {
+                    j->cancel->store(true,std::memory_order_release);
+                    if(j->kind.startsWith("render:")||j->kind=="transport_play")j->abortReason="cancelled";
+                    pollLiveMcp();
+                }
                 auto v=obj();put(v,"job_id",j->id);put(v,"state",j->state);put(v,"kind",j->kind);put(v,"result",j->result);put(v,"revision",(juce::int64)project.revisionNumber());return ok(v);
             }
             return fail("Unknown or expired job_id");
@@ -589,7 +642,18 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
             if(diffSingerBusy)j->cancel=diffSingerCancel;else if(mcp->dsJob)finishMcpDiffSinger(false,"No eligible notes or unsupported voicebank");
             return accepted(j);
         }
-        if(name=="transport_stop") {audio.stop();for(auto& j:mcp->jobs)if(j->kind=="transport_play"&&j->state=="running"){j->cancel->store(true);j->state="cancelled";}return ok(liveMcpStatus());}
+        if(name=="transport_stop")
+        {
+            audio.stop();
+            for(auto& j:mcp->jobs)if(j->kind=="transport_play"&&j->state=="running")
+            {
+                audio.cancelProjectBuild(j->buildGeneration);
+                j->cancel->store(true,std::memory_order_release);
+                j->abortReason="cancelled";
+                j->state="cancelled";
+            }
+            return ok(liveMcpStatus());
+        }
         if(name=="transport_seek") {audio.setPosition((double)args["position_seconds"]);return ok(liveMcpStatus());}
         if(name=="utau_render_selection")
         {
@@ -609,8 +673,9 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                 activeUtauSelectionCount=audio.selectEveryUtauNote(project.snapshot());
             }
             else if(name=="transport_play")armSelectionPlayback();
-            audio.syncProject(project.snapshot(),name=="export_wav");
+            auto buildGeneration=audio.syncProjectAsync(project.snapshot(),name=="export_wav");
             auto j=mcp->add(name=="transport_play"?name:"render:"+name,project.revisionNumber(),args);
+            j->buildGeneration=buildGeneration;
             j->renderFingerprint=renderEditFingerprint(project.snapshot());j->selection=pianoRoll.selectedNoteIds();j->track=selectedTrackId;
             return accepted(j);
         }
