@@ -7,7 +7,10 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
 #include <memory>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -53,7 +56,7 @@ struct UtauNoteWaveform
     std::vector<float> unshapedMaxima;
 };
 
-class AudioEngine final : public juce::AudioSource, public juce::ChangeBroadcaster
+class AudioEngine final : public juce::AudioSource, public juce::ChangeBroadcaster, public juce::ChangeListener
 {
 public:
     // Offline callers can render/export without opening an OS audio device.
@@ -66,6 +69,14 @@ public:
 
     void syncProject(const ProjectData& project, bool diffSingerExport = false,
                      WavExportComponent component = WavExportComponent::full);
+    std::uint64_t syncProjectAsync(ProjectData project, bool diffSingerExport = false,
+                                   WavExportComponent component = WavExportComponent::full);
+    void cancelProjectBuild(std::uint64_t generation);
+    void enableAsyncCoordinator();
+    [[nodiscard]] std::uint64_t asyncBuildRunningGenerationForDiagnostics() const noexcept
+    {
+        return asyncBuildRunningGeneration.load(std::memory_order_acquire);
+    }
     [[nodiscard]] static juce::String componentExportIssue(const ProjectData& project,
         const juce::File& engine, const juce::String& trackId = {},
         const std::vector<juce::String>& noteIds = {}, juce::Range<double> range = {},
@@ -96,8 +107,8 @@ public:
     // headless MCP server drives the same engine and had no way to find it.
     void setUtauResamplerFile(const juce::File& executable);
     void setUtauOutputDefaults(UtauOutputEngine engine, const juce::File& wavtool);
-    [[nodiscard]] UtauOutputEngine currentUtauOutputEngine() const { return defaultUtauOutputEngine; }
-    [[nodiscard]] juce::File currentUtauWavtoolFile() const { return utauWavtoolFile; }
+    [[nodiscard]] UtauOutputEngine currentUtauOutputEngine() const;
+    [[nodiscard]] juce::File currentUtauWavtoolFile() const;
     [[nodiscard]] juce::String outputEngineDisplayName(const TrackData& track) const;
 
     // What that falls back to: engines\WCSNDM.exe or WCSNDM.exe beside the
@@ -132,7 +143,7 @@ public:
     [[nodiscard]] double position() const;
     // Derived negative head support for explicit score-aligned native material.
     // Musical beat zero is unchanged; playback/export may include this preroll.
-    [[nodiscard]] double nativeScorePrerollStart() const { return nativeScorePrerollStartSeconds.load(); }
+    [[nodiscard]] double nativeScorePrerollStart() const;
     [[nodiscard]] float trackPeak(const juce::String& trackId) const;
     [[nodiscard]] std::optional<double> renderProgress() const;
     // Playback only waits for current audio near the transport. Export still
@@ -276,14 +287,16 @@ public:
     bool exportWav(const juce::File& file, juce::String& error,
                    const juce::String& trackId = {},
                    double fromSeconds = 0.0, double toSeconds = 0.0,
-                   WavExportOptions options = {});
+                   WavExportOptions options = {},
+                   const std::atomic<bool>* cancel = nullptr);
     [[nodiscard]] std::optional<float> diagnosticNativeSourceEdgeGain(const juce::String& clipId,double localSeconds) const;
-    [[nodiscard]] double playbackSampleRate() const { return outputSampleRate.load(); }
-    [[nodiscard]] bool isPlaying() const { return playing.load(); }
+    [[nodiscard]] double playbackSampleRate() const;
+    [[nodiscard]] bool isPlaying() const;
     [[nodiscard]] juce::AudioDeviceManager& devices() { return deviceManager; }
     bool ensureOutputDevice(juce::String& error);
     void restoreDeviceState(juce::PropertiesFile& properties);
     void saveDeviceState(juce::PropertiesFile& properties) const;
+    void changeListenerCallback(juce::ChangeBroadcaster* source) override;
 
 private:
     struct RenderedClip
@@ -359,6 +372,32 @@ private:
         juce::AudioBuffer<float> scratch;
     };
 
+    struct AsyncProjectBuild
+    {
+        std::shared_ptr<const ProjectData> project;
+        bool diffSingerExport = false;
+        WavExportComponent component = WavExportComponent::full;
+        std::uint64_t generation = 0;
+    };
+    class DelegateReadGuard
+    {
+    public:
+        explicit DelegateReadGuard(const AudioEngine& owner);
+        ~DelegateReadGuard();
+        AudioEngine* get() const noexcept { return engine; }
+    private:
+        const AudioEngine& owner;
+        AudioEngine* engine = nullptr;
+    };
+    void asyncProjectBuildLoop();
+    void retireDelegatedEngine();
+    void refreshPendingAsyncBuild();
+    [[nodiscard]] bool asyncBuildWasCancelled() const noexcept
+    {
+        return buildGenerationSource != nullptr
+            && buildGenerationSource->load(std::memory_order_acquire) != buildGenerationExpected;
+    }
+
     static float fadeEnvelope(const ClipData& clip, double localSeconds);
     static const NativeSourceEdgeSpan* sourceEdgeAt(const LoadedClip&,double localSeconds);
     static const NativeVirtualBinding* virtualBindingAt(const LoadedClip&,double localSeconds,
@@ -380,6 +419,24 @@ private:
     std::optional<bool> diagnosticUtauNominalBridge;
     juce::AudioDeviceManager deviceManager;
     juce::AudioSourcePlayer sourcePlayer;
+    std::atomic<bool> asyncCoordinator { false };
+    std::atomic<AudioEngine*> delegatedEngine { nullptr };
+    std::shared_ptr<AudioEngine> delegatedOwner;
+    mutable std::atomic<unsigned> delegatedReaders { 0 };
+    std::atomic<bool> asyncBuildPending { false };
+    std::atomic<bool> asyncBuildFailed { false };
+    std::atomic<std::uint64_t> asyncBuildGeneration { 0 };
+    std::atomic<std::uint64_t> asyncBuildRunningGeneration { 0 };
+    mutable std::mutex asyncBuildMutex;
+    mutable std::mutex delegatedOwnerMutex;
+    mutable std::condition_variable asyncBuildWake;
+    std::optional<AsyncProjectBuild> queuedAsyncBuild;
+    std::optional<AsyncProjectBuild> latestAsyncBuild;
+    std::vector<std::shared_ptr<AudioEngine>> retiredEngines;
+    std::atomic<bool> asyncBuildStopping { false };
+    std::thread asyncBuildThread;
+    const std::atomic<std::uint64_t>* buildGenerationSource = nullptr;
+    std::uint64_t buildGenerationExpected = 0;
     mutable juce::ReadWriteLock renderLock;
     std::vector<std::unique_ptr<LoadedClip>> loadedClips;
     std::unordered_map<std::string, std::shared_ptr<std::atomic<float>>> trackMeters;

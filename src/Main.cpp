@@ -115,6 +115,7 @@
 #include "tests/Mld5FalseUvAudioSmoke.h"
 #include "tests/MelodynePitchSupportSmoke.h"
 #include "tests/Mld5ContinuousSourcePlanSmoke.h"
+#include "tests/AsyncAudioRebuildSmoke.h"
 #include "tests/Mld5ContinuousAudioSmoke.h"
 #include "tests/NativeOverlapCacheSmoke.h"
 #include "tests/McpAudioImportSmoke.h"
@@ -444,6 +445,8 @@ public:
         {setApplicationReturnValue(runNativeOverlapCacheSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-continuous-plan")
         {setApplicationReturnValue(runMld5ContinuousSourcePlanSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=2&&arguments[0]=="--smoke-async-audio-rebuild")
+        {setApplicationReturnValue(runAsyncAudioRebuildSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-render-order-ui")
         {MainComponent component;setApplicationReturnValue(component.diagnosticMld5RenderOrderUi(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-recovered")

@@ -1037,6 +1037,7 @@ MainComponent::MainComponent()
     addChildComponent(registrationInfoBar);
 
     project.addChangeListener(this);
+    audio.enableAsyncCoordinator();
     audio.addChangeListener(this);
     // Opening a project read its whole voicebank before the window could draw
     // again: 0.8 s for a thousand-sample bank, several on a cold disk.
@@ -2332,7 +2333,7 @@ void MainComponent::addReferenceTrackFromMenu()
     menuItemsChanged();
 }
 
-void MainComponent::syncAudio(const ProjectData& data)
+void MainComponent::syncAudio(ProjectData data)
 {
     audio.setAuditionTrack(selectedTrackId);
     if (exportWaitingForRender && pendingExportOptions.component != WavExportComponent::full)
@@ -2340,9 +2341,11 @@ void MainComponent::syncAudio(const ProjectData& data)
         // Only prepare the chosen targets. Unrelated DS/accompaniment tracks
         // must neither disable a single-track export nor enter its stem mix.
         const auto scoped = projectForExport(data, pendingExport, pendingExportRange);
-        audio.syncProject(scoped, true, pendingExportOptions.component);
+        audio.syncProjectAsync(scoped, true, pendingExportOptions.component);
     }
-    else audio.syncProject(data, exportWaitingForRender || mcpExportInProgress());
+    else if (exportWaitingForRender)
+        audio.syncProjectAsync(std::move(data), true);
+    else audio.syncProjectAsync(std::move(data));
 }
 
 juce::String MainComponent::selectionAfterRemoving(const std::vector<TrackData>& tracks,

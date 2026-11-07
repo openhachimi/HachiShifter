@@ -98,7 +98,6 @@ public:
     void startLiveMcp();
     void stopLiveMcp();
     void pollLiveMcp();
-    bool mcpExportInProgress() const;
     void liveMcpDocumentChanged();
     void showDiffSingerError(const juce::String& message);
     juce::var handleLiveMcp(const juce::var&, bool& respond);
@@ -299,7 +298,7 @@ public:
     // being worked on with it, because a material track's audibility depends
     // on that and the engine decides it while syncing -- sending one without
     // the other would leave the two disagreeing.
-    void syncAudio(const ProjectData& data);
+    void syncAudio(ProjectData data);
     void rememberDiffSingerParameters();
     std::shared_ptr<const std::vector<UtauNoteWaveform>> rememberedParameterWaveforms;
     juce::String auditionTrackAtLastSync;

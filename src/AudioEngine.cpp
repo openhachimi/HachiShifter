@@ -1820,6 +1820,25 @@ AudioEngine::AudioEngine(bool initialiseOutputDevice)
 
 AudioEngine::~AudioEngine()
 {
+    if (asyncCoordinator)
+    {
+        {
+            const std::lock_guard<std::mutex> guard(asyncBuildMutex);
+            asyncBuildStopping = true;
+            queuedAsyncBuild.reset();
+        }
+        asyncBuildGeneration.fetch_add(1, std::memory_order_acq_rel);
+        asyncBuildWake.notify_all();
+        if (asyncBuildThread.joinable()) asyncBuildThread.join();
+        delegatedEngine.store(nullptr, std::memory_order_seq_cst);
+        while (delegatedReaders.load(std::memory_order_seq_cst) != 0) juce::Thread::sleep(1);
+        {
+            const std::lock_guard<std::mutex> guard(delegatedOwnerMutex);
+            if (delegatedOwner) delegatedOwner->removeChangeListener(this);
+            delegatedOwner.reset();
+        }
+        retiredEngines.clear();
+    }
     // The device callback may be running on the driver's real-time thread.
     // Detach it before changing/destroying the AudioSourcePlayer; doing these
     // operations in the opposite order leaves a small release-build race in
@@ -1833,6 +1852,254 @@ AudioEngine::~AudioEngine()
     // while all callback targets and caches are still alive.
     renderService.cancelAll();
     deviceManager.closeAudioDevice();
+}
+
+AudioEngine::DelegateReadGuard::DelegateReadGuard(const AudioEngine& ownerToRead)
+    : owner(ownerToRead)
+{
+    owner.delegatedReaders.fetch_add(1, std::memory_order_seq_cst);
+    engine = owner.delegatedEngine.load(std::memory_order_seq_cst);
+}
+
+AudioEngine::DelegateReadGuard::~DelegateReadGuard()
+{
+    if (owner.delegatedReaders.fetch_sub(1, std::memory_order_seq_cst) == 1)
+        owner.asyncBuildWake.notify_one();
+}
+
+void AudioEngine::enableAsyncCoordinator()
+{
+    if (asyncCoordinator) return;
+    asyncCoordinator = true;
+    asyncBuildThread = std::thread([this] { asyncProjectBuildLoop(); });
+}
+
+void AudioEngine::retireDelegatedEngine()
+{
+    std::shared_ptr<AudioEngine> old;
+    {
+        const std::scoped_lock guard(delegatedOwnerMutex, asyncBuildMutex);
+        asyncBuildGeneration.fetch_add(1, std::memory_order_acq_rel);
+        asyncBuildPending.store(true, std::memory_order_release);
+        asyncBuildFailed.store(false, std::memory_order_release);
+        delegatedEngine.store(nullptr, std::memory_order_seq_cst);
+        if (delegatedOwner)
+        {
+            delegatedOwner->removeChangeListener(this);
+            old = std::move(delegatedOwner);
+        }
+        if (old) retiredEngines.push_back(std::move(old));
+        latestAsyncBuild.reset();
+        queuedAsyncBuild.reset();
+    }
+    asyncBuildWake.notify_one();
+}
+
+std::uint64_t AudioEngine::syncProjectAsync(ProjectData project, bool diffSingerExport,
+                                            WavExportComponent component)
+{
+    if (!asyncCoordinator)
+    {
+        syncProject(project, diffSingerExport, component);
+        return 0;
+    }
+    AsyncProjectBuild request;
+    request.project = std::make_shared<const ProjectData>(std::move(project));
+    request.diffSingerExport = diffSingerExport;
+    request.component = component;
+    std::uint64_t generation = 0;
+    {
+        const std::scoped_lock guard(delegatedOwnerMutex, asyncBuildMutex);
+        if (asyncBuildStopping) return 0;
+        request.generation = asyncBuildGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
+        generation = request.generation;
+        asyncBuildPending.store(true, std::memory_order_release);
+        asyncBuildFailed.store(false, std::memory_order_release);
+        latestAsyncBuild = request;
+        queuedAsyncBuild = std::move(request);
+    }
+    asyncBuildWake.notify_one();
+    return generation;
+}
+
+void AudioEngine::cancelProjectBuild(std::uint64_t generation)
+{
+    if (!asyncCoordinator || generation == 0) return;
+    {
+        const std::scoped_lock guard(delegatedOwnerMutex, asyncBuildMutex);
+        if (asyncBuildGeneration.load(std::memory_order_acquire) != generation
+            || !asyncBuildPending.load(std::memory_order_acquire))
+            return;
+        asyncBuildGeneration.fetch_add(1, std::memory_order_acq_rel);
+        if (queuedAsyncBuild && queuedAsyncBuild->generation == generation)
+            queuedAsyncBuild.reset();
+        if (latestAsyncBuild && latestAsyncBuild->generation == generation)
+            latestAsyncBuild.reset();
+        asyncBuildPending.store(false, std::memory_order_release);
+    }
+    asyncBuildWake.notify_one();
+}
+
+void AudioEngine::refreshPendingAsyncBuild()
+{
+    if (!asyncCoordinator || !asyncBuildPending.load(std::memory_order_acquire)) return;
+    {
+        const std::scoped_lock guard(delegatedOwnerMutex, asyncBuildMutex);
+        if (asyncBuildStopping || !latestAsyncBuild) return;
+        latestAsyncBuild->generation = asyncBuildGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
+        queuedAsyncBuild = *latestAsyncBuild;
+    }
+    asyncBuildWake.notify_one();
+}
+
+void AudioEngine::asyncProjectBuildLoop()
+{
+    for (;;)
+    {
+        std::optional<AsyncProjectBuild> request;
+        std::vector<std::shared_ptr<AudioEngine>> retired;
+        {
+            std::unique_lock<std::mutex> guard(asyncBuildMutex);
+            asyncBuildWake.wait(guard, [&]
+            {
+                return asyncBuildStopping || queuedAsyncBuild.has_value()
+                    || (!retiredEngines.empty() && delegatedReaders.load(std::memory_order_seq_cst) == 0);
+            });
+            if (asyncBuildStopping) return;
+            request = std::move(queuedAsyncBuild);
+            queuedAsyncBuild.reset();
+            if (delegatedReaders.load(std::memory_order_seq_cst) == 0)
+                retired.swap(retiredEngines);
+        }
+        retired.clear();
+        if (!request) continue;
+
+        asyncBuildRunningGeneration.store(request->generation, std::memory_order_release);
+        struct RunningBuildScope
+        {
+            std::atomic<std::uint64_t>& generation;
+            std::uint64_t expected;
+            ~RunningBuildScope()
+            {
+                generation.compare_exchange_strong(expected, 0, std::memory_order_acq_rel);
+            }
+        } runningBuild { asyncBuildRunningGeneration, request->generation };
+
+        juce::File resampler, wavtool, modelDirectory;
+        UtauOutputEngine outputEngine;
+        backend::OrtExecutionConfig inference;
+        juce::String auditionTrack;
+        std::vector<juce::String> selectedNotes;
+        std::unordered_map<std::string, std::shared_ptr<RenderedClip>> reusableCache;
+        std::unordered_map<std::string, std::shared_ptr<RenderedClip>> playbackFallback;
+        std::unordered_set<std::string> renderedNoteHistory;
+        {
+            const juce::ScopedReadLock guard(renderLock);
+            resampler = utauResamplerFile; wavtool = utauWavtoolFile;
+            outputEngine = defaultUtauOutputEngine; modelDirectory = hifiganModelDirectory;
+            inference = inferenceConfiguration; auditionTrack = auditionTrackId;
+            selectedNotes.reserve(utauRenderNoteSelection.size());
+            for (const auto& id : utauRenderNoteSelection) selectedNotes.emplace_back(id);
+            for (const auto& [key, entry] : renderCache)
+                if (entry != nullptr && entry->ready.load(std::memory_order_acquire)
+                    && entry->finished.load(std::memory_order_acquire))
+                    reusableCache.emplace(key, entry);
+            for (const auto& [id, entry] : playbackFallbackByClip)
+                if (entry != nullptr && entry->ready.load(std::memory_order_acquire))
+                    playbackFallback.emplace(id, entry);
+            renderedNoteHistory = utauRenderedNoteHistory;
+        }
+        {
+            const DelegateReadGuard active(*this);
+            if (active.get() != nullptr)
+            {
+                const juce::ScopedReadLock guard(active.get()->renderLock);
+                reusableCache.clear();
+                playbackFallback.clear();
+                renderedNoteHistory = active.get()->utauRenderedNoteHistory;
+                for (const auto& [key, entry] : active.get()->renderCache)
+                    if (entry != nullptr && entry->ready.load(std::memory_order_acquire)
+                        && entry->finished.load(std::memory_order_acquire))
+                        reusableCache.emplace(key, entry);
+                for (const auto& [id, entry] : active.get()->playbackFallbackByClip)
+                    if (entry != nullptr && entry->ready.load(std::memory_order_acquire))
+                        playbackFallback.emplace(id, entry);
+            }
+        }
+        std::shared_ptr<AudioEngine> candidate;
+        try
+        {
+            candidate = std::make_shared<AudioEngine>(false);
+            candidate->buildGenerationSource = &asyncBuildGeneration;
+            candidate->buildGenerationExpected = request->generation;
+            candidate->renderCache = std::move(reusableCache);
+            candidate->playbackFallbackByClip = std::move(playbackFallback);
+            candidate->utauRenderedNoteHistory = std::move(renderedNoteHistory);
+            candidate->setUtauResamplerFile(resampler);
+            candidate->setUtauOutputDefaults(outputEngine, wavtool);
+            candidate->setHifiganModelDirectory(modelDirectory);
+            candidate->setInferenceConfiguration(inference.requested, inference.deviceIndex);
+            candidate->setAuditionTrack(auditionTrack);
+            candidate->setUtauRenderNoteSelection(selectedNotes);
+            candidate->prepareToPlay(512, outputSampleRate.load(std::memory_order_acquire));
+            candidate->setPosition(position());
+            candidate->setPlayUntil(playUntilSeconds.load(std::memory_order_acquire));
+            candidate->syncProject(*request->project, request->diffSingerExport, request->component);
+        }
+        catch (...)
+        {
+            if (asyncBuildGeneration.load(std::memory_order_acquire) == request->generation
+                && !asyncBuildStopping.load(std::memory_order_acquire))
+            {
+                asyncBuildFailed.store(true, std::memory_order_release);
+                asyncBuildPending.store(false, std::memory_order_release);
+                sendChangeMessage();
+            }
+            continue;
+        }
+
+        if (asyncBuildGeneration.load(std::memory_order_acquire) != request->generation)
+        {
+            candidate->removeChangeListener(this);
+            continue;
+        }
+        bool resume = false;
+        std::shared_ptr<AudioEngine> previous;
+        {
+            const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+            if (asyncBuildGeneration.load(std::memory_order_acquire) != request->generation
+                || asyncBuildStopping.load(std::memory_order_acquire))
+            {
+                candidate->removeChangeListener(this);
+                continue;
+            }
+            resume = isPlaying();
+            const auto publishPosition = position();
+            candidate->addChangeListener(this);
+            previous = std::move(delegatedOwner);
+            delegatedOwner = std::move(candidate);
+            delegatedOwner->prepareToPlay(0, outputSampleRate.load(std::memory_order_acquire));
+            delegatedEngine.store(delegatedOwner.get(), std::memory_order_seq_cst);
+            delegatedOwner->setPosition(publishPosition);
+            playing.store(resume, std::memory_order_release);
+            if (resume) delegatedOwner->play();
+            asyncBuildFailed.store(false, std::memory_order_release);
+            asyncBuildPending.store(false, std::memory_order_release);
+        }
+        if (previous)
+        {
+            previous->removeChangeListener(this);
+            const std::lock_guard<std::mutex> guard(asyncBuildMutex);
+            retiredEngines.push_back(std::move(previous));
+            asyncBuildWake.notify_one();
+        }
+        sendChangeMessage();
+    }
+}
+
+void AudioEngine::changeListenerCallback(juce::ChangeBroadcaster* source)
+{
+    if (source != this) sendChangeMessage();
 }
 
 bool AudioEngine::ensureOutputDevice(juce::String& error)
@@ -1887,6 +2154,8 @@ void AudioEngine::saveDeviceState(juce::PropertiesFile& properties) const
 void AudioEngine::prepareToPlay(int, double sampleRate)
 {
     outputSampleRate.store(sampleRate > 0.0 ? sampleRate : 48'000.0);
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) delegated.get()->prepareToPlay(0, sampleRate);
 }
 
 void AudioEngine::releaseResources()
@@ -1905,6 +2174,7 @@ bool AudioEngine::setAuditionFile(const juce::File& file)
     auto reader = std::shared_ptr<juce::AudioFormatReader>(formatManager.createReaderFor(file));
     if (reader == nullptr) return false;
     stop();
+    const auto savedProjectPosition = position();
     {
         const juce::ScopedWriteLock guard(renderLock);
         auditionReader = std::move(reader);
@@ -1912,7 +2182,7 @@ bool AudioEngine::setAuditionFile(const juce::File& file)
         // Only on the way in: swapping one audition file for another must not
         // overwrite the project position with an audition one.
         if (!auditionMode.exchange(true))
-            projectTimelineSample.store(timelineSample.load());
+            projectTimelineSample.store(static_cast<juce::int64>(savedProjectPosition * outputSampleRate.load()));
     }
     timelineSample.store(0);
     sendChangeMessage();
@@ -1932,6 +2202,9 @@ void AudioEngine::clearAuditionFile()
     // it here sent the playhead to the beginning every time the sample editor
     // was closed, and the next zoom then dragged the whole view after it.
     timelineSample.store(projectTimelineSample.load());
+    const auto restoredPosition = static_cast<double>(timelineSample.load()) / outputSampleRate.load();
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) delegated.get()->setPosition(restoredPosition);
     renderService.setPlaybackPosition(position());
     sendChangeMessage();
 }
@@ -2116,6 +2389,8 @@ std::string AudioEngine::diagnosticUtauRenderKey(const ProjectData& project,
 std::shared_ptr<const std::vector<UtauNoteWaveform>>
     AudioEngine::utauNoteWaveforms() const
 {
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->utauNoteWaveforms();
     const juce::ScopedLock guard(utauWaveformLock);
     return utauWaveformSnapshot;
 }
@@ -2225,11 +2500,15 @@ std::uint64_t AudioEngine::nativeClipWaveformHash(const ClipData& viewClip, cons
 
 std::shared_ptr<const std::vector<NativeRenderedWaveform>> AudioEngine::nativeClipWaveforms() const
 {
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->nativeClipWaveforms();
     const juce::ScopedLock guard(nativeWaveformLock);return nativeWaveformSnapshot;
 }
 
 void AudioEngine::refreshNativeWaveforms()
 {
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) { delegated.get()->refreshNativeWaveforms(); return; }
     const auto generation=nativeWaveformGeneration->load(std::memory_order_acquire);
     if(generation==nativeWaveformSnapshotGeneration)return;
     nativeWaveformSnapshotGeneration=generation;
@@ -2359,6 +2638,8 @@ std::vector<std::vector<const ClipData*>> AudioEngine::glideChains(
 
 int AudioEngine::diagnosticMergedPhraseCount() const
 {
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->diagnosticMergedPhraseCount();
     const juce::ScopedReadLock guard(renderLock);
     auto phrases = 0;
     for (const auto& [key, entry] : renderCache)
@@ -2368,6 +2649,8 @@ int AudioEngine::diagnosticMergedPhraseCount() const
 
 juce::var AudioEngine::diagnosticMld5SourceSessions() const
 {
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->diagnosticMld5SourceSessions();
     const juce::ScopedReadLock guard(renderLock);return juce::var(mld5SourceSessionTrace);
 }
 
@@ -2406,19 +2689,27 @@ backend::Mld5FileRenderRequest AudioEngine::diagnosticNativeRequest(const ClipDa
 void AudioEngine::syncProject(const ProjectData& project, bool diffSingerExport,
                               WavExportComponent component)
 {
-    const juce::ScopedWriteLock guard(renderLock);
-    renderComponent = component;
-    componentExportError = component == WavExportComponent::full ? juce::String{}
-        : componentExportIssue(project, utauResamplerFile, {},
-            std::vector<juce::String>(utauRenderNoteSelection.begin(), utauRenderNoteSelection.end()),
-            {}, auditionTrackId, defaultUtauOutputEngine);
-    rebuildLoadedClips(project, diffSingerExport);
-    auto contentDuration = 0.0;
-    for (const auto& track : project.tracks)
-        for (const auto& clip : track.clips)
-            if (!clip.muted)
-                contentDuration = std::max(contentDuration, clip.startSeconds + clip.durationSeconds);
-    projectDurationSeconds.store(contentDuration);
+    if (asyncCoordinator) retireDelegatedEngine();
+    {
+        const juce::ScopedWriteLock guard(renderLock);
+        renderComponent = component;
+        componentExportError = component == WavExportComponent::full ? juce::String{}
+            : componentExportIssue(project, utauResamplerFile, {},
+                std::vector<juce::String>(utauRenderNoteSelection.begin(), utauRenderNoteSelection.end()),
+                {}, auditionTrackId, defaultUtauOutputEngine);
+        rebuildLoadedClips(project, diffSingerExport);
+        auto contentDuration = 0.0;
+        for (const auto& track : project.tracks)
+            for (const auto& clip : track.clips)
+                if (!clip.muted)
+                    contentDuration = std::max(contentDuration, clip.startSeconds + clip.durationSeconds);
+        projectDurationSeconds.store(contentDuration);
+    }
+    if (asyncCoordinator)
+    {
+        const std::lock_guard<std::mutex> guard(asyncBuildMutex);
+        if (!latestAsyncBuild) asyncBuildPending.store(false, std::memory_order_release);
+    }
 }
 
 bool AudioEngine::trackIsAudible(bool muted, bool solo, bool anySolo,
@@ -2437,6 +2728,12 @@ void AudioEngine::setAuditionTrack(const juce::String& trackId)
 {
     const juce::ScopedWriteLock guard(renderLock);
     auditionTrackId = trackId;
+    {
+        const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+        const DelegateReadGuard delegated(*this);
+        if (delegated.get()) delegated.get()->setAuditionTrack(trackId);
+    }
+    refreshPendingAsyncBuild();
 }
 
 void AudioEngine::setUtauRenderNoteSelection(const std::vector<juce::String>& noteIds)
@@ -2454,6 +2751,12 @@ void AudioEngine::setUtauRenderNoteSelection(const std::vector<juce::String>& no
             utauRenderNoteSelection.insert(id.toStdString());
             utauRenderedNoteHistory.insert(id.toStdString());
         }
+    {
+        const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+        const DelegateReadGuard delegated(*this);
+        if (delegated.get()) delegated.get()->setUtauRenderNoteSelection(noteIds);
+    }
+    refreshPendingAsyncBuild();
 }
 
 int AudioEngine::selectEveryUtauNote(const ProjectData& project)
@@ -2471,6 +2774,9 @@ int AudioEngine::selectEveryUtauNote(const ProjectData& project)
 bool AudioEngine::selectAllRenderedUtauNotes()
 {
     const juce::ScopedWriteLock guard(renderLock);
+    const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->selectAllRenderedUtauNotes();
     ++utauRenderRequestGeneration;
     utauRenderNoteSelection = utauRenderedNoteHistory;
     return !utauRenderNoteSelection.empty();
@@ -2482,6 +2788,12 @@ void AudioEngine::setHifiganModelDirectory(const juce::File& directory)
     if (hifiganModelDirectory == directory) return;
     hifiganModelDirectory = directory;
     renderCache.clear();
+    {
+        const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+        const DelegateReadGuard delegated(*this);
+        if (delegated.get()) delegated.get()->setHifiganModelDirectory(directory);
+    }
+    refreshPendingAsyncBuild();
 }
 
 juce::File AudioEngine::bundledUtauResampler(const juce::File& executableDirectory)
@@ -2517,10 +2829,30 @@ void AudioEngine::setUtauOutputDefaults(UtauOutputEngine engine, const juce::Fil
     defaultUtauOutputEngine = selected;
     utauWavtoolFile = wavtool;
     renderCache.clear();
+    {
+        const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+        const DelegateReadGuard delegated(*this);
+        if (delegated.get()) delegated.get()->setUtauOutputDefaults(selected, wavtool);
+    }
+    refreshPendingAsyncBuild();
+}
+
+UtauOutputEngine AudioEngine::currentUtauOutputEngine() const
+{
+    const DelegateReadGuard delegated(*this);
+    return delegated.get() ? delegated.get()->currentUtauOutputEngine() : defaultUtauOutputEngine;
+}
+
+juce::File AudioEngine::currentUtauWavtoolFile() const
+{
+    const DelegateReadGuard delegated(*this);
+    return delegated.get() ? delegated.get()->currentUtauWavtoolFile() : utauWavtoolFile;
 }
 
 juce::String AudioEngine::outputEngineDisplayName(const TrackData& track) const
 {
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->outputEngineDisplayName(track);
     const juce::ScopedReadLock guard(renderLock);
     if (track.accompaniment || !trackUsesVoicebankSynthesis(track)) return {};
     if (trackIsDiffSinger(track)) return "DiffSinger";
@@ -2542,6 +2874,12 @@ void AudioEngine::setUtauResamplerFile(const juce::File& executable)
     if (utauResamplerFile == resolved) return;
     utauResamplerFile = resolved;
     renderCache.clear();
+    {
+        const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+        const DelegateReadGuard delegated(*this);
+        if (delegated.get()) delegated.get()->setUtauResamplerFile(resolved);
+    }
+    refreshPendingAsyncBuild();
 }
 
 void AudioEngine::setInferenceConfiguration(backend::InferenceBackend inference, int deviceIndex)
@@ -2556,10 +2894,17 @@ void AudioEngine::setInferenceConfiguration(backend::InferenceBackend inference,
         return;
     inferenceConfiguration = next;
     renderCache.clear();
+    {
+        const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+        const DelegateReadGuard delegated(*this);
+        if (delegated.get()) delegated.get()->setInferenceConfiguration(inference, deviceIndex);
+    }
+    refreshPendingAsyncBuild();
 }
 
 void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool diffSingerExport)
 {
+    if (asyncBuildWasCancelled()) return;
     const Mld5SessionDigestScope mld5SessionDigests;
     const auto tracePath=juce::SystemStats::getEnvironmentVariable("HACHI_NATIVE_REQUEST_TRACE",{});
     const auto traceStart=tracePath.isNotEmpty()?juce::Time::getMillisecondCounterHiRes():0.;
@@ -2573,6 +2918,7 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
     std::map<juce::String,std::uint64_t> authorWaveformHashes;
     for(const auto& track:originalProject.tracks)
     {
+        if (asyncBuildWasCancelled()) return;
         const auto owns=[&](const ClipData& clip)
         {
             for(const auto& group:originalProject.nativeVirtualGroups)if(group.enabled&&group.trackId==track.id)
@@ -2584,6 +2930,7 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
         const auto& author=oneTrack.tracks.front();
         for(const auto& clip:author.clips)if(owns(clip))
         {
+            if (asyncBuildWasCancelled()) return;
             const auto hash=nativeClipWaveformHash(clip,author,&originalProject.nativeVirtualGroups);
             for(const auto& note:clip.notes)authorWaveformHashes.emplace(note.id,hash);
         }
@@ -2609,6 +2956,7 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
     std::map<juce::String,NativeVirtualBinding> virtualBindings;
     for(auto& group:virtualGroups)
     {
+        if (asyncBuildWasCancelled()) return;
         // Loaded bindings outlive this rebuild. Keep the validated planning
         // value available below too: moving it here erased every member before
         // the common target F0 could be prepared (diagnostics did not move it).
@@ -2617,8 +2965,11 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
     }
     std::optional<ProjectData> contentProject;
     for (const auto& track : sourceProject.tracks)
+    {
+        if (asyncBuildWasCancelled()) return;
         if (std::any_of(track.clips.begin(), track.clips.end(), [](const auto& clip)
             { return clip.audioDurationSeconds >= 0.0 || !clip.parts.empty(); })) { contentProject = sourceProject; break; }
+    }
     if (contentProject) expandProjectClipParts(*contentProject);
     if (contentProject)
         for (auto& track : contentProject->tracks)
@@ -2644,12 +2995,16 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
     std::unordered_set<std::string> projectNoteIds;
     std::unordered_set<std::string> projectClipIds;
     for (const auto& track : project.tracks)
+    {
+        if (asyncBuildWasCancelled()) return;
         for (const auto& clip : track.clips)
         {
+            if (asyncBuildWasCancelled()) return;
             projectClipIds.insert(clip.id.toStdString());
             for (const auto& note : clip.notes)
                 projectNoteIds.insert(note.id.toStdString());
         }
+    }
     std::erase_if(utauRenderNoteSelection, [&projectNoteIds](const auto& id)
     {
         return !projectNoteIds.contains(id);
@@ -2664,6 +3019,7 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
     });
     for (const auto& loaded : loadedClips)
     {
+        if (asyncBuildWasCancelled()) return;
         auto ready = loaded->rendered != nullptr
                 && loaded->rendered->ready.load(std::memory_order_acquire)
             ? loaded->rendered : loaded->fallbackRendered;
@@ -2731,6 +3087,7 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                                      [](const auto& track) { return track.solo; });
     for (const auto& track : project.tracks)
     {
+        if (asyncBuildWasCancelled()) return;
         auto meter = std::make_shared<std::atomic<float>>(0.0f);
         const auto nativeEnvelopes = nativeSharedEnvelopes(track);
         trackMeters[track.id.toStdString()] = meter;
@@ -2906,6 +3263,7 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             std::vector<const ClipData*> candidates;
             for(const auto* clip:orderedClips)
             {
+                if (asyncBuildWasCancelled()) return;
                 if(clip->muted||clip->notes.empty()||!clip->sourceFile.existsAsFile()||std::any_of(clip->notes.begin(),clip->notes.end(),[&](const auto& n){return virtualBindings.count(n.id)!=0;}))continue;
                 const auto path=clip->sourceFile.getFullPathName();if(!rates.count(path)){std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(clip->sourceFile));rates[path]=reader?reader->sampleRate:48000.;}
                 auto request=makeRenderRequest(*clip,track,hifiganModelDirectory,inferenceConfiguration,false,false,&nativePitchLines,&nativeEnvelopes);request.exportComponent=renderComponent;
@@ -3029,6 +3387,7 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
         }
         for (std::size_t clipIndex = 0; clipIndex < count; ++clipIndex)
         {
+            if (asyncBuildWasCancelled()) return;
             const auto& clip = *orderedClips[clipIndex];
             // A voicebank track drives synthesis from note labels + OTO rather
             // than a placed recording.  It may synthesise through the classic
@@ -3721,6 +4080,7 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
         }
         for (auto& group : pendingGroups)
         {
+            if (asyncBuildWasCancelled()) return;
             // A clip may have been dropped between grouping and loading (an
             // unreadable source), which would leave the slices misaligned.
             if (group.clips.size() < 2 || group.rendered.size() != group.clips.size()) continue;
@@ -3828,6 +4188,8 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
 
 void AudioEngine::refreshUtauWaveforms()
 {
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) { delegated.get()->refreshUtauWaveforms(); return; }
     // Nothing has landed and no clip has moved: the snapshot in hand is still
     // the answer, and rebuilding it would copy every note's peaks for nothing.
     if (utauWaveformGeneration.load(std::memory_order_acquire)
@@ -3914,6 +4276,9 @@ float AudioEngine::fadeEnvelope(const LoadedClip& loaded,double local,double abs
 }
 std::optional<float> AudioEngine::diagnosticNativeSourceEdgeGain(const juce::String& clipId,double local) const
 {
+    if (asyncBuildPending.load(std::memory_order_acquire)) return {};
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->diagnosticNativeSourceEdgeGain(clipId,local);
     const juce::ScopedReadLock guard(renderLock);
     const auto found=std::find_if(loadedClips.begin(),loadedClips.end(),[&](const auto& loaded){return loaded->clip.id==clipId;});
     if(found==loadedClips.end())return {};return fadeEnvelope(**found,local);
@@ -3921,6 +4286,26 @@ std::optional<float> AudioEngine::diagnosticNativeSourceEdgeGain(const juce::Str
 
 void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 {
+    if (asyncCoordinator)
+    {
+        if (!auditionMode.load(std::memory_order_acquire)
+            && asyncBuildPending.load(std::memory_order_acquire))
+        {
+            info.clearActiveBufferRegion();
+            return;
+        }
+        if (!auditionMode.load(std::memory_order_acquire))
+        {
+            const DelegateReadGuard delegated(*this);
+            if (delegated.get())
+            {
+                delegated.get()->outputSampleRate.store(outputSampleRate.load(std::memory_order_acquire),
+                    std::memory_order_release);
+                delegated.get()->getNextAudioBlock(info);
+                return;
+            }
+        }
+    }
     info.clearActiveBufferRegion();
     if (!playing.load() || info.buffer == nullptr || info.numSamples <= 0) return;
 
@@ -4242,6 +4627,17 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
 
 void AudioEngine::play()
 {
+    if (!auditionMode.load(std::memory_order_acquire))
+    {
+        const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+        const DelegateReadGuard delegated(*this);
+        if (delegated.get())
+        {
+            delegated.get()->play();
+            playing.store(true, std::memory_order_release);
+            return;
+        }
+    }
     auto duration = projectDurationSeconds.load();
     {
         const juce::ScopedReadLock guard(renderLock);
@@ -4258,13 +4654,22 @@ void AudioEngine::play()
 
 void AudioEngine::setPlayUntil(double seconds)
 {
-    playUntilSeconds.store(std::isfinite(seconds) ? std::max(0.0, seconds) : 0.0);
+    const auto value = std::isfinite(seconds) ? std::max(0.0, seconds) : 0.0;
+    playUntilSeconds.store(value);
+    const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) delegated.get()->setPlayUntil(value);
 }
 
 void AudioEngine::stop()
 {
     playing.store(false);
     masterLimiterGain.store(1.0f, std::memory_order_relaxed);
+    {
+        const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+        const DelegateReadGuard delegated(*this);
+        if (delegated.get()) delegated.get()->stop();
+    }
     {
         const juce::ScopedReadLock guard(renderLock);
         for (const auto& [_, meter] : trackMeters)
@@ -4276,18 +4681,51 @@ void AudioEngine::stop()
 void AudioEngine::setPosition(double seconds)
 {
     const auto minimum=auditionMode.load()?0.0:nativeScorePrerollStartSeconds.load();
-    timelineSample.store(static_cast<juce::int64>(std::max(minimum,std::isfinite(seconds)?seconds:0.0) * outputSampleRate.load()));
+    const auto value=std::max(minimum,std::isfinite(seconds)?seconds:0.0);
+    timelineSample.store(static_cast<juce::int64>(value * outputSampleRate.load()));
+    if (!auditionMode.load(std::memory_order_acquire))
+    {
+        const std::lock_guard<std::mutex> ownerGuard(delegatedOwnerMutex);
+        const DelegateReadGuard delegated(*this);
+        if (delegated.get()) delegated.get()->setPosition(value);
+    }
     if (!auditionMode.load()) renderService.setPlaybackPosition(position());
     sendChangeMessage();
 }
 
 double AudioEngine::position() const
 {
+    if (auditionMode.load(std::memory_order_acquire))
+        return static_cast<double>(timelineSample.load()) / outputSampleRate.load();
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->position();
     return static_cast<double>(timelineSample.load()) / outputSampleRate.load();
+}
+
+bool AudioEngine::isPlaying() const
+{
+    if (auditionMode.load(std::memory_order_acquire)) return playing.load(std::memory_order_acquire);
+    const DelegateReadGuard delegated(*this);
+    return delegated.get() ? delegated.get()->isPlaying() : playing.load(std::memory_order_acquire);
+}
+
+double AudioEngine::playbackSampleRate() const
+{
+    const DelegateReadGuard delegated(*this);
+    return delegated.get() ? delegated.get()->playbackSampleRate() : outputSampleRate.load();
+}
+
+double AudioEngine::nativeScorePrerollStart() const
+{
+    const DelegateReadGuard delegated(*this);
+    return delegated.get() ? delegated.get()->nativeScorePrerollStart() : nativeScorePrerollStartSeconds.load();
 }
 
 float AudioEngine::trackPeak(const juce::String& trackId) const
 {
+    if (asyncBuildPending.load(std::memory_order_acquire)) return 0.0f;
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->trackPeak(trackId);
     const juce::ScopedReadLock guard(renderLock);
     if (const auto found = trackMeters.find(trackId.toStdString()); found != trackMeters.end())
         return found->second->load(std::memory_order_relaxed);
@@ -4313,6 +4751,9 @@ bool AudioEngine::pendingAudioInRange(double start, double end) const
 
 bool AudioEngine::playbackNeedsRender(double lookAheadSeconds) const
 {
+    const DelegateReadGuard delegated(*this);
+    if (asyncBuildPending.load(std::memory_order_acquire)) return true;
+    if (delegated.get()) return delegated.get()->playbackNeedsRender(lookAheadSeconds);
     const juce::ScopedReadLock guard(renderLock);
     if (auditionMode.load()) return false;
     return pendingAudioInRange(position(), position() + std::max(0.001, lookAheadSeconds));
@@ -4320,6 +4761,9 @@ bool AudioEngine::playbackNeedsRender(double lookAheadSeconds) const
 
 std::optional<double> AudioEngine::renderProgress() const
 {
+    if (asyncBuildPending.load(std::memory_order_acquire)) return 0.0;
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->renderProgress();
     const juce::ScopedReadLock guard(renderLock);
     int total = 0;
     auto completed = 0.0;
@@ -4344,6 +4788,9 @@ std::optional<double> AudioEngine::renderProgress() const
 
 bool AudioEngine::hasPlayableRenderedAudio() const
 {
+    if (asyncBuildPending.load(std::memory_order_acquire)) return false;
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->hasPlayableRenderedAudio();
     const juce::ScopedReadLock guard(renderLock);
     for (const auto& loaded : loadedClips)
         for (const auto& rendered : { loaded->rendered, loaded->fallbackRendered })
@@ -4356,6 +4803,9 @@ bool AudioEngine::hasPlayableRenderedAudio() const
 
 bool AudioEngine::hasCurrentRenderedAudio() const
 {
+    if (asyncBuildPending.load(std::memory_order_acquire)) return false;
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->hasCurrentRenderedAudio();
     const juce::ScopedReadLock guard(renderLock);
     for (const auto& loaded : loadedClips)
         if (loaded->rendered != nullptr
@@ -4368,6 +4818,9 @@ bool AudioEngine::hasCurrentRenderedAudio() const
 
 bool AudioEngine::rewindToFirstPlayableRenderedAudio(double leadInSeconds)
 {
+    if (asyncBuildPending.load(std::memory_order_acquire)) return false;
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->rewindToFirstPlayableRenderedAudio(leadInSeconds);
     std::optional<double> firstAudibleSeconds;
     {
         const juce::ScopedReadLock guard(renderLock);
@@ -4395,6 +4848,9 @@ bool AudioEngine::rewindToFirstPlayableRenderedAudio(double leadInSeconds)
 
 juce::String AudioEngine::activeRenderBackends() const
 {
+    if (asyncBuildPending.load(std::memory_order_acquire)) return {};
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->activeRenderBackends();
     const juce::ScopedReadLock guard(renderLock);
     juce::StringArray names;
     for (const auto& loaded : loadedClips)
@@ -4408,6 +4864,10 @@ juce::String AudioEngine::activeRenderBackends() const
 
 juce::String AudioEngine::activeRenderWarnings() const
 {
+    if (asyncBuildPending.load(std::memory_order_acquire)) return {};
+    if (asyncBuildFailed.load(std::memory_order_acquire)) return "Project audio rebuild failed";
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get()) return delegated.get()->activeRenderWarnings();
     const juce::ScopedReadLock guard(renderLock);
     juce::StringArray warnings;
     if(nativeSourceEdgeError.isNotEmpty())warnings.add(nativeSourceEdgeError);
@@ -4556,8 +5016,30 @@ juce::String AudioEngine::componentExportIssue(const ProjectData& project,
 
 bool AudioEngine::exportWav(const juce::File& file, juce::String& error,
                             const juce::String& trackId,
-                            double fromSeconds, double toSeconds, WavExportOptions options)
+                            double fromSeconds, double toSeconds, WavExportOptions options,
+                            const std::atomic<bool>* cancel)
 {
+    if (asyncBuildPending.load(std::memory_order_acquire))
+    {
+        error = "Project audio rebuild is still in progress";
+        return false;
+    }
+    const DelegateReadGuard delegated(*this);
+    if (delegated.get())
+    {
+        deviceManager.removeAudioCallback(&sourcePlayer);
+        try
+        {
+            const auto result = delegated.get()->exportWav(file,error,trackId,fromSeconds,toSeconds,options,cancel);
+            deviceManager.addAudioCallback(&sourcePlayer);
+            return result;
+        }
+        catch (...)
+        {
+            deviceManager.addAudioCallback(&sourcePlayer);
+            throw;
+        }
+    }
     error.clear();
     if (!options.isValid())
     {
@@ -4667,6 +5149,12 @@ bool AudioEngine::exportWav(const juce::File& file, juce::String& error,
     auto ok = true;
     while (written < totalSamples)
     {
+        if (cancel != nullptr && cancel->load(std::memory_order_acquire))
+        {
+            ok = false;
+            error = "WAV export cancelled";
+            break;
+        }
         const auto count = static_cast<int>(std::min<juce::int64>(blockSize, totalSamples - written));
         block.clear();
         juce::AudioSourceChannelInfo info(&block, 0, count);
