@@ -137,6 +137,12 @@ inline bool MainComponent::diagnosticNativeNoteMove(const juce::File& folder)
         const auto end=begin.translated(static_cast<float>(delta*400),0);
         const auto mods=juce::ModifierKeys::leftButtonModifier|(free?juce::ModifierKeys::altModifier:0);
         const auto revision=model.revisionNumber();roll.mouseDown(event(roll,begin,begin,mods));roll.mouseDrag(event(roll,end,begin,mods));
+        const auto dirty=roll.diagnosticDragRepaintArea(end.x);
+        const auto gestureSpan=std::abs(end.x-begin.x);
+        check("native_drag_repaints_only_affected_band",!dirty.isEmpty()
+            &&dirty.getX()>=0&&dirty.getRight()<=roll.getWidth()
+            &&dirty.getX()<=std::min(begin.x,end.x)&&dirty.getRight()>=std::max(begin.x,end.x)
+            &&(gestureSpan>=roll.getWidth()*.6f||dirty.getWidth()<roll.getWidth()));
         check(imageName,save(imageName,capture()));
         check("edge_preview_does_not_modify_project",model.revisionNumber()==revision);
         roll.mouseUp(event(roll,end,begin,mods));model.dispatchPendingMessages();roll.diagnosticRefresh();
@@ -388,6 +394,110 @@ inline bool MainComponent::diagnosticNativeNoteMove(const juce::File& folder)
     for(std::size_t i=0;childClocks&&i<beforeSources.size();++i)for(double t=0;t<=beforeSources[i].durationSeconds;t+=.013)
         childClocks &= near(nativeSourceTimeAt(nativeClipClock(afterSources[i]),t*30),nativeSourceTimeAt(nativeClipClock(beforeSources[i]),t));
     check("timeline_linked_children_long_stretch_preserves_source_clocks",childClocks);
+
+    auto scoreData=ProjectData{};TrackData scoreTrack;scoreTrack.id="score-track";
+    scoreTrack.pitchAlgorithm=PitchAlgorithm::world;scoreTrack.normalizeVolume=false;
+    ClipData scoreClip;scoreClip.id="score-clip";scoreClip.startSeconds=1;scoreClip.sourceFile=source;
+    scoreClip.durationSeconds=scoreClip.sourceDurationSeconds=1.2;
+    scoreClip.sourceTimeMap={{0,0},{1.2,1.2}};
+    NoteData scoreNote;scoreNote.id="score-note";scoreNote.label="ba";
+    scoreNote.startSeconds=.2;scoreNote.durationSeconds=.8;scoreNote.midiNote=scoreNote.sourceMidiCenter=60;
+    scoreNote.sourcePitchMeasured=true;scoreNote.nativeScoreMaterialAligned=true;
+    scoreNote.materialAudioId="audio";scoreNote.materialRegionId="region";
+    scoreNote.materialSourceStartSeconds=scoreNote.nativeSourceStartSeconds=0;
+    scoreNote.materialSourceEndSeconds=scoreNote.nativeSourceEndSeconds=1.0;
+    scoreNote.utauPreutteranceOverrideEnabled=true;scoreNote.utauPreutteranceSeconds=.2;
+    scoreNote.nativeSegments={{"c","ba",NativeSegmentRole::consonant,0,.2,"user",1,.2,0,false,1},
+        {"v","ba",NativeSegmentRole::vowel,.2,1.0,"user",1,.2,0,true,1}};
+    scoreNote.pitchControlPoints={{0,60},{.4,62},{.8,60}};
+    scoreNote.contour={{0,0,0,true},{.4,20,20,true},{.8,0,0,true}};
+    scoreClip.notes={scoreNote};scoreTrack.clips={scoreClip};scoreData.tracks={scoreTrack};
+    model.replace(scoreData);model.dispatchPendingMessages();roll.setFocusedTrack(scoreTrack.id);
+    roll.setFocusedClip(scoreClip.id);roll.setTool(PianoRollComponent::Tool::note);
+    roll.setPixelsPerSecond(400);roll.setSelectedNoteIds({});roll.diagnosticRefresh();
+    auto scoreSnapshot=model.snapshot();const auto scoreBeforeClipStart=scoreSnapshot.tracks[0].clips[0].startSeconds;
+    const auto scoreBefore=scoreSnapshot.tracks[0].clips[0].notes[0];
+    auto scoreBounds=roll.diagnosticHitBounds(0);
+    const auto scoreStart=juce::Point<float>(scoreBounds.getX()+2,scoreBounds.getCentreY());
+    const auto scoreLeft=scoreStart.translated(-40,0);const auto exact=juce::ModifierKeys::leftButtonModifier|juce::ModifierKeys::altModifier;
+    const auto scoreRevision=model.revisionNumber();roll.mouseDown(event(roll,scoreStart,scoreStart,exact));
+    roll.mouseDrag(event(roll,scoreLeft,scoreStart,exact));
+    check("unselected_score_front_preview_is_uncommitted",model.revisionNumber()==scoreRevision);
+    roll.mouseUp(event(roll,scoreLeft,scoreStart,exact));model.dispatchPendingMessages();roll.diagnosticRefresh();
+    scoreSnapshot=model.snapshot();const auto scoreAfterFrontClipStart=scoreSnapshot.tracks[0].clips[0].startSeconds;
+    const auto scoreAfterFront=scoreSnapshot.tracks[0].clips[0].notes[0];
+    NativeScoreMaterialSupport scoreSupport;juce::String scoreSupportError;
+    check("unselected_score_front_drag_changes_consonant_only",near(scoreAfterFront.utauPreutteranceSeconds,.3)
+        &&near(scoreAfterFrontClipStart+scoreAfterFront.startSeconds,
+            scoreBeforeClipStart+scoreBefore.startSeconds)
+        &&near(scoreAfterFront.durationSeconds,scoreBefore.durationSeconds)
+        &&scoreAfterFront.nativeSourceStartSeconds==scoreBefore.nativeSourceStartSeconds
+        &&scoreAfterFront.nativeSourceEndSeconds==scoreBefore.nativeSourceEndSeconds);
+    check("unselected_score_front_drag_keeps_pitch_and_vowel_onset",scoreAfterFront.pitchControlPoints.size()==scoreBefore.pitchControlPoints.size()
+        &&scoreAfterFront.contour.size()==scoreBefore.contour.size()
+        &&nativeScoreMaterialAudioSupport(scoreAfterFront,scoreSnapshot.tracks[0].clips[0],
+            nativeClipClock(scoreSnapshot.tracks[0].clips[0]),scoreSupport,scoreSupportError)
+        &&near(scoreSupport.alignmentSource,scoreSupport.sourceBegin+.2)
+        &&near(scoreSupport.targetBegin,scoreAfterFront.startSeconds-.3)
+        &&near(nativeTargetTimeAt(nativeClipClock(scoreSnapshot.tracks[0].clips[0]),
+            scoreSupport.alignmentSource),scoreAfterFront.startSeconds));
+    roll.setSelectedNoteIds({});roll.diagnosticRefresh();
+    auto scoreTail=juce::Point<float>(roll.diagnosticHitBounds(0).getRight()-2,
+        roll.diagnosticHitBounds(0).getCentreY());const auto scoreTailEnd=scoreTail.translated(40,0);
+    const auto scoreBeforeRight=scoreAfterFront;
+    roll.mouseDown(event(roll,scoreTail,scoreTail,exact));roll.mouseDrag(event(roll,scoreTailEnd,scoreTail,exact));
+    roll.mouseUp(event(roll,scoreTailEnd,scoreTail,exact));model.dispatchPendingMessages();roll.diagnosticRefresh();
+    scoreSnapshot=model.snapshot();const auto scoreAfterRightClipStart=scoreSnapshot.tracks[0].clips[0].startSeconds;
+    const auto scoreAfterRight=scoreSnapshot.tracks[0].clips[0].notes[0];
+    scoreSupport={};scoreSupportError.clear();
+    check("unselected_score_back_drag_changes_vowel_only",scoreAfterRight.durationSeconds>scoreBeforeRight.durationSeconds
+        &&near(scoreAfterRight.startSeconds,scoreBeforeRight.startSeconds)
+        &&near(scoreAfterRight.utauPreutteranceSeconds,scoreBeforeRight.utauPreutteranceSeconds)
+        &&near(scoreAfterRight.nativeSegments[0].sourceEndSeconds,scoreBeforeRight.nativeSegments[0].sourceEndSeconds)
+        &&nativeScoreMaterialAudioSupport(scoreAfterRight,scoreSnapshot.tracks[0].clips[0],
+            nativeClipClock(scoreSnapshot.tracks[0].clips[0]),scoreSupport,scoreSupportError)
+        &&near(nativeTargetTimeAt(nativeClipClock(scoreSnapshot.tracks[0].clips[0]),scoreSupport.alignmentSource),
+            scoreAfterRight.startSeconds));
+    roll.setSelectedNoteIds({"score-note"});roll.diagnosticRefresh();
+    const auto scoreBeforeSelectedSnapshot=model.snapshot();
+    scoreBounds=roll.diagnosticHitBounds(0);
+    const auto selectedStart=juce::Point<float>(scoreBounds.getX()+2,scoreBounds.getCentreY());
+    const auto selectedLeft=selectedStart.translated(-40,0);
+    const auto selectedBeforeRevision=model.revisionNumber();
+    std::cout<<"selected_before_clip_start="<<scoreAfterRightClipStart
+        <<"; selected_before_start="<<scoreAfterRight.startSeconds
+        <<"; selected_before_duration="<<scoreAfterRight.durationSeconds
+        <<"; selected_hit_left="<<scoreBounds.getX()<<std::endl;
+    roll.mouseDown(event(roll,selectedStart,selectedStart,exact));roll.mouseDrag(event(roll,selectedLeft,selectedStart,exact));
+    roll.mouseUp(event(roll,selectedLeft,selectedStart,exact));model.dispatchPendingMessages();roll.diagnosticRefresh();
+    scoreSnapshot=model.snapshot();const auto scoreAfterSelectedClipStart=scoreSnapshot.tracks[0].clips[0].startSeconds;
+    const auto scoreAfterSelected=scoreSnapshot.tracks[0].clips[0].notes[0];
+    scoreSupport={};scoreSupportError.clear();
+    const auto selectedScoreSupport=nativeScoreMaterialAudioSupport(scoreAfterSelected,
+        scoreSnapshot.tracks[0].clips[0],nativeClipClock(scoreSnapshot.tracks[0].clips[0]),
+        scoreSupport,scoreSupportError);
+    ProjectModel directSelected;directSelected.replace(scoreBeforeSelectedSnapshot);
+    const auto directSelectedResize=directSelected.resizeNativeNoteEdge("score-note",-.1,true);
+    const auto directSelectedNote=directSelected.snapshot().tracks[0].clips[0].notes[0];
+    std::cout<<"selected_score_start="<<scoreAfterSelected.startSeconds
+        <<"; selected_score_duration="<<scoreAfterSelected.durationSeconds
+        <<"; selected_after_clip_start="<<scoreAfterSelectedClipStart
+        <<"; selected_revision_delta="<<model.revisionNumber()-selectedBeforeRevision
+        <<"; direct_resize="<<directSelectedResize
+        <<"; direct_start="<<directSelectedNote.startSeconds<<"; direct_duration="<<directSelectedNote.durationSeconds
+        <<"; selected_score_preutterance="<<scoreAfterSelected.utauPreutteranceSeconds
+        <<"; selected_score_support="<<selectedScoreSupport
+        <<"; selected_score_error="<<scoreSupportError
+        <<"; selected_score_source_P="<<scoreSupport.alignmentSource
+        <<"; selected_score_target_P="<<(selectedScoreSupport
+            ? nativeTargetTimeAt(nativeClipClock(scoreSnapshot.tracks[0].clips[0]),scoreSupport.alignmentSource)
+            : -1.0)<<std::endl;
+    check("selected_score_front_drag_stretches_whole_note_with_onset_aligned",scoreAfterSelected.durationSeconds>scoreAfterRight.durationSeconds
+        &&scoreAfterSelectedClipStart+scoreAfterSelected.startSeconds
+            <scoreAfterRightClipStart+scoreAfterRight.startSeconds
+        &&selectedScoreSupport
+        &&near(nativeTargetTimeAt(nativeClipClock(scoreSnapshot.tracks[0].clips[0]),scoreSupport.alignmentSource),
+            scoreAfterSelected.startSeconds));
     std::cout<<"native_note_move_ok="<<ok<<"; checks="<<checks<<std::endl;return ok;
 }
 }

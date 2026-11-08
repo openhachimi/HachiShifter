@@ -206,6 +206,7 @@
 #include "tests/NativeTrimExpandSmoke.h"
 #include "tests/NativeNoteJoinSmoke.h"
 #include "tests/NativeAudioLinkSmoke.h"
+#include "tests/NativeFadeHandleSmoke.h"
 #include "tests/NativeAudioOverlapSmoke.h"
 #include "tests/NativeAudioOverlapFocusSmoke.h"
 #include "tests/NativeShutdownSmoke.h"
@@ -1596,6 +1597,12 @@ public:
         if (arguments.size() >= 2 && arguments[0] == "--smoke-native-pitch-visibility")
         {
             const auto ok = runNativePitchVisibilitySmoke(juce::File(arguments[1].unquoted()));
+            setApplicationReturnValue(ok ? 0 : 4);
+            juce::MessageManager::callAsync([this] { quit(); }); return;
+        }
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-native-fade-handles")
+        {
+            const auto ok=runNativeFadeHandleSmoke(juce::File(arguments[1].unquoted()));
             setApplicationReturnValue(ok ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); }); return;
         }

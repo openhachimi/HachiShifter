@@ -1,6 +1,7 @@
 #pragma once
 #include "ProjectModel.h"
 #include "MaterialPronunciationCatalog.h"
+#include "NativeNoteTiming.h"
 #include "PronunciationTiming.h"
 #include "backend/UtauRenderer.h"
 #include <algorithm>
@@ -139,5 +140,129 @@ inline bool planNativeScoreMaterialClocks(const std::vector<NativeScoreMaterialS
         result.push_back(std::move(group));begin=end+1;
     }
     output=std::move(result);return true;
+}
+
+inline bool planNativeScoreMaterialLeadIn(TrackData& track, const juce::String& noteId,
+    double targetPreutterance, int consonantVelocity, juce::String& error)
+{
+    error.clear();
+    if (!trackShowsAllNativeRegions(track) || !std::isfinite(targetPreutterance)
+        || targetPreutterance < 0.001)
+    { error = "Invalid score-aligned consonant timing"; return false; }
+
+    ClipData* parent = nullptr;
+    NoteData* target = nullptr;
+    for (auto& clip : track.clips) for (auto& note : clip.notes)
+        if (note.id == noteId) { parent = &clip; target = &note; }
+    if (!parent || !target || !target->nativeScoreMaterialAligned
+        || target->pronunciationKind == PronunciationKind::transition)
+    { error = "The note has no score-aligned consonant to stretch"; return false; }
+
+    ClipData* owner = parent;
+    std::vector<const NoteData*> members;
+    if (parent->parts.empty())
+    {
+        if (parent->notes.size() != 1)
+        { error = "Separate this source owner before editing its consonant"; return false; }
+        members.push_back(target);
+    }
+    else
+    {
+        owner = nullptr;
+        for (auto& part : parent->parts)
+            if (part.id == target->clipPartId)
+            {
+                if (owner) { error = "The note has an ambiguous source owner"; return false; }
+                owner = &part;
+            }
+        if (!owner) { error = "The note's source owner is missing"; return false; }
+        for (const auto& note : parent->notes)
+            if (note.clipPartId == target->clipPartId)
+            {
+                if (!note.nativeScoreMaterialAligned)
+                { error = "Mixed score and legacy notes share this source owner"; return false; }
+                members.push_back(&note);
+            }
+    }
+    if (!owner->nativeTrimClock.empty())
+    { error = "Trimmed source history prevents consonant clock replanning"; return false; }
+
+    const auto clock = nativeClipClock(*owner);
+    auto completeRows = std::make_shared<std::vector<SampleRegionSetting>>();
+    std::vector<NativeScoreMaterialSource> nodes;
+    nodes.reserve(members.size());
+    completeRows->reserve(members.size());
+    for (const auto* note : members)
+    {
+        auto local = *note;
+        if (!parent->parts.empty()) local.startSeconds -= owner->startSeconds;
+        auto row = nativeNoteSourceTiming(local, *owner, clock);
+        row.name = note->materialBoundAlias.isEmpty() ? note->label : note->materialBoundAlias;
+        row.materialAudioId = note->materialAudioId;
+        row.materialRegionId = note->materialRegionId;
+        row.connectedNextRegionId = note->materialConnectedNextRegionId;
+        row.role = note->nativeRole;
+        row.provenance = note->nativeProvenance;
+        row.confidence = note->nativeConfidence;
+        row.additionalAliases = note->materialAdditionalAliases;
+        row.nativeUnpitched = note->nativeUnpitched;
+        completeRows->push_back(row);
+
+        NativeScoreMaterialSource source;
+        source.noteId = note->id;
+        source.audioId = note->materialAudioId;
+        source.regionId = note->materialRegionId;
+        source.audio = owner->sourceFile;
+        source.row = std::move(row);
+        source.scoreStart = note->startSeconds;
+        source.scoreDuration = note->durationSeconds;
+        source.preutteranceKnown = note->utauPreutteranceOverrideEnabled;
+        source.targetPreutterance = note->id == noteId
+            ? targetPreutterance : note->utauPreutteranceSeconds;
+        source.consonantVelocity = note->id == noteId ? consonantVelocity
+            : note->utauConsonantVelocity == inheritedUtauConsonantVelocity
+                ? track.utauConsonantVelocity : note->utauConsonantVelocity;
+        source.retainedNextRegion = note->materialConnectedNextRegionId;
+        nodes.push_back(std::move(source));
+    }
+    for (auto& node : nodes) node.completeRows = completeRows;
+
+    std::vector<NativeScoreMaterialGroup> groups;
+    if (!planNativeScoreMaterialClocks(nodes, groups, error)) return false;
+    if (groups.size() != 1 || groups.front().members.size() != nodes.size())
+    { error = "Separate disconnected source regions before editing this consonant"; return false; }
+    const auto& group = groups.front();
+    auto sourceMap = std::vector<SourceTimePoint>();
+    sourceMap.reserve(group.clock.size());
+    for (const auto& point : group.clock)
+        sourceMap.push_back({ point.targetSeconds - group.targetBegin,
+                              point.sourceSeconds - group.sourceBegin });
+
+    if (parent->parts.empty())
+    {
+        parent->startSeconds += group.targetBegin;
+        parent->durationSeconds = group.targetEnd - group.targetBegin;
+        for (auto& note : parent->notes) note.startSeconds -= group.targetBegin;
+    }
+    else
+    {
+        owner->startSeconds = group.targetBegin;
+        owner->durationSeconds = group.targetEnd - group.targetBegin;
+        parent->durationSeconds = std::max(parent->durationSeconds,
+            owner->startSeconds + owner->durationSeconds);
+    }
+    owner->audioStartSeconds = 0.0;
+    owner->audioDurationSeconds = -1.0;
+    owner->sourceOffsetSeconds = group.sourceBegin;
+    owner->sourceDurationSeconds = group.sourceEnd - group.sourceBegin;
+    owner->sourceTimeMap = std::move(sourceMap);
+    target = nullptr;
+    for (auto& clip : track.clips) for (auto& note : clip.notes)
+        if (note.id == noteId) target = &note;
+    if (!target) { error = "The note disappeared during consonant replanning"; return false; }
+    target->utauPreutteranceOverrideEnabled = true;
+    target->utauPreutteranceSeconds = targetPreutterance;
+    target->utauConsonantVelocity = consonantVelocity;
+    return true;
 }
 }

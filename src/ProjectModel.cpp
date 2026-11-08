@@ -4640,6 +4640,37 @@ bool ProjectModel::resizeNativeNoteEdge(const juce::String& id, double delta, bo
     return changed;
 }
 
+bool ProjectModel::setNativeScoreMaterialLeadIn(const juce::String& noteId,
+    double preutteranceSeconds, int consonantVelocity, juce::String* error)
+{
+    if (error) error->clear();
+    if (noteId.isEmpty() || !std::isfinite(preutteranceSeconds)) return false;
+    bool changed = false;
+    {
+        const juce::ScopedLock guard(lock);
+        for (auto& track : project.tracks)
+        {
+            if (std::none_of(track.clips.begin(), track.clips.end(), [&](const auto& clip)
+                { return std::any_of(clip.notes.begin(), clip.notes.end(), [&](const auto& note)
+                    { return note.id == noteId; }); })) continue;
+            auto staged = track;
+            juce::String issue;
+            if (!planNativeScoreMaterialLeadIn(staged, noteId, preutteranceSeconds,
+                                               consonantVelocity, issue))
+            {
+                if (error) *error = issue;
+                return false;
+            }
+            pushUndoLocked();
+            track = std::move(staged);
+            changed = true;
+            break;
+        }
+    }
+    if (changed) sendChangeMessage();
+    return changed;
+}
+
 bool ProjectModel::alignNotePreutteranceToGrid(const juce::String& noteId, double quarterStep, juce::String& error)
 {
     error.clear();
@@ -7349,6 +7380,89 @@ bool ProjectModel::setNoteAmplitudeEnvelope(
     std::vector<std::pair<juce::String, std::vector<AmplitudeEnvelopePoint>>> envelopes;
     envelopes.emplace_back(noteId, std::move(points));
     return setNotesAmplitudeEnvelopes(std::move(envelopes));
+}
+
+bool ProjectModel::setNativeNoteEdgeFades(const juce::String& noteId,
+    double fadeInSeconds, double fadeOutSeconds)
+{
+    if (noteId.isEmpty() || !std::isfinite(fadeInSeconds) || !std::isfinite(fadeOutSeconds)) return false;
+    bool changed = false;
+    {
+        const juce::ScopedLock guard(lock);
+        for (auto& track : project.tracks)
+        {
+            if (!trackShowsAllNativeRegions(track) || track.pitchAlgorithm == PitchAlgorithm::utau) continue;
+            auto staged = track;
+            NoteData* target = nullptr;
+            for (auto& clip : staged.clips) for (auto& note : clip.notes)
+                if (note.id == noteId) target = &note;
+            if (!target) continue;
+
+            const auto groups = nativeSharedEnvelopes(track);
+            auto span = std::pair{0.0, target->durationSeconds};
+            for (const auto& parent : staged.clips) for (const auto& owner : expandedClipParts(parent))
+                for (const auto& note : owner.notes) if (note.id == noteId)
+                    span = nativeNoteEdgeFadeSpan(note, owner);
+            if (!target->nativeFadeSourceCaptured)
+            {
+                if (const auto found = groups.find(noteId); found != groups.end())
+                {
+                    for (auto& clip : staged.clips) for (auto& note : clip.notes)
+                        if (const auto other = groups.find(note.id);
+                            other != groups.end() && other->second.points == found->second.points)
+                            materializeNativeSharedEnvelope(note, groups);
+                    auto baseline = sliceNativeSharedEnvelope(*found->second.points,
+                        found->second.noteStart + span.first, found->second.noteStart + span.second);
+                    for (auto& point : baseline) point.timeSeconds += span.first;
+                    target->amplitudeEnvelope = unscaledAmplitudeEnvelope(baseline, target->amplitudeEnvelopeBasePercent);
+                }
+                target->nativeFadeSourceEnvelope = target->amplitudeEnvelope;
+                target->nativeFadeSourceCaptured = true;
+            }
+            const auto duration = std::max(0.01, span.second - span.first);
+            auto fadeIn = juce::jlimit(0.0, duration, fadeInSeconds);
+            auto fadeOut = juce::jlimit(0.0, duration, fadeOutSeconds);
+            if (fadeIn + fadeOut > duration)
+            { const auto scale = duration / (fadeIn + fadeOut); fadeIn *= scale; fadeOut *= scale; }
+            const auto hasFade = fadeIn > 1.e-6 || fadeOut > 1.e-6;
+            if (!hasFade)
+            {
+                target->amplitudeEnvelope = target->nativeFadeSourceEnvelope;
+                target->nativeAmplitudeEnvelopeIndependent = false;
+                target->nativeFadeSourceCaptured = false;
+                target->nativeFadeSourceEnvelope.clear();
+                fadeIn = fadeOut = 0.0;
+            }
+            else
+            {
+                auto baseline = scaledAmplitudeEnvelope(target->nativeFadeSourceEnvelope,
+                    target->amplitudeEnvelopeBasePercent);
+                const auto baseGain = scaledEnvelopeGainDb(0.0f,
+                    target->amplitudeEnvelopeBasePercent / 100.0f);
+                if (baseline.empty()) baseline = {{span.first, baseGain}, {span.second, baseGain}};
+                auto shaped = nativeAmplitudeEnvelopeWithEdgeFades(std::move(baseline), span.first, span.second,
+                    fadeIn, fadeOut);
+                target->amplitudeEnvelope = unscaledAmplitudeEnvelope(std::move(shaped),
+                    target->amplitudeEnvelopeBasePercent);
+                target->nativeAmplitudeEnvelopeIndependent = true;
+            }
+            const auto same = target->nativeFadeInSeconds == fadeIn
+                && target->nativeFadeOutSeconds == fadeOut
+                && target->nativeAmplitudeEnvelopeIndependent ==
+                    std::any_of(track.clips.begin(), track.clips.end(), [&](const auto& clip)
+                    { return std::any_of(clip.notes.begin(), clip.notes.end(), [&](const auto& note)
+                        { return note.id == noteId && note.nativeAmplitudeEnvelopeIndependent; }); });
+            if (same) return false;
+            target->nativeFadeInSeconds = fadeIn;
+            target->nativeFadeOutSeconds = fadeOut;
+            pushUndoLocked();
+            track = std::move(staged);
+            changed = true;
+            break;
+        }
+    }
+    if (changed) sendChangeMessage();
+    return changed;
 }
 
 bool ProjectModel::setNotesAmplitudeEnvelopes(
@@ -10896,6 +11010,14 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
                 noteTree.setProperty("nativeEnvelope",juce::JSON::toString(backend::nativeEnvelopeToVar(note.nativeEnvelope),true,17),nullptr);
                 noteTree.setProperty("amplitudeEnvelopeBasePercent",
                                      note.amplitudeEnvelopeBasePercent, nullptr);
+                if(note.nativeAmplitudeEnvelopeIndependent)
+                    noteTree.setProperty("nativeAmplitudeEnvelopeIndependent",true,nullptr);
+                if(note.nativeFadeSourceCaptured)
+                {
+                    noteTree.setProperty("nativeFadeSourceCaptured",true,nullptr);
+                    noteTree.setProperty("nativeFadeInSeconds",note.nativeFadeInSeconds,nullptr);
+                    noteTree.setProperty("nativeFadeOutSeconds",note.nativeFadeOutSeconds,nullptr);
+                }
                 noteTree.setProperty("utauFlagSplit", note.utauFlagSplit, nullptr);
                 noteTree.setProperty("utauFlagCurveEnabled",
                                      note.utauFlagCurveEnabled, nullptr);
@@ -11059,6 +11181,15 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
                         pointTree.setProperty("linearToNext", true, nullptr);
                     if (point.nativeSeamAnchor) pointTree.setProperty("nativeSeamAnchor", true, nullptr);
                     noteTree.addChild(pointTree, -1, nullptr);
+                }
+                for (const auto& point : note.nativeFadeSourceEnvelope)
+                {
+                    juce::ValueTree pointTree("NativeFadeSourceEnvelopePoint");
+                    pointTree.setProperty("timeSeconds",point.timeSeconds,nullptr);
+                    pointTree.setProperty("gainDb",point.gainDb,nullptr);
+                    if(point.linearToNext)pointTree.setProperty("linearToNext",true,nullptr);
+                    if(point.nativeSeamAnchor)pointTree.setProperty("nativeSeamAnchor",true,nullptr);
+                    noteTree.addChild(pointTree,-1,nullptr);
                 }
                 for (const auto& segment : note.nativeSegments)
                 {
@@ -11456,6 +11587,11 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
                 note.amplitudeEnvelopeBasePercent = juce::jlimit(0.0f, 200.0f,
                     static_cast<float>(static_cast<double>(
                         noteTree.getProperty("amplitudeEnvelopeBasePercent", 100.0))));
+                note.nativeAmplitudeEnvelopeIndependent=static_cast<bool>(
+                    noteTree.getProperty("nativeAmplitudeEnvelopeIndependent",false));
+                note.nativeFadeSourceCaptured=static_cast<bool>(noteTree.getProperty("nativeFadeSourceCaptured",false));
+                note.nativeFadeInSeconds=std::max(0.0,static_cast<double>(noteTree.getProperty("nativeFadeInSeconds",0.0)));
+                note.nativeFadeOutSeconds=std::max(0.0,static_cast<double>(noteTree.getProperty("nativeFadeOutSeconds",0.0)));
                 note.cvvcBoundaries=backend::cvvcBoundariesFromVar(juce::JSON::parse(noteTree.getProperty("cvvcBoundaries").toString()));
                 note.cvvcEnvelopes=backend::cvvcEnvelopesFromVar(juce::JSON::parse(noteTree.getProperty("cvvcEnvelopes").toString()));
                 const auto phonemes=noteTree.getProperty("cvvcPhonemeCache").toString();
@@ -11656,6 +11792,12 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
                                 static_cast<float>(child.getProperty("gainDb", 0.0))),
                             static_cast<bool>(child.getProperty("linearToNext", false)),
                             static_cast<bool>(child.getProperty("nativeSeamAnchor", false)) });
+                    else if(child.hasType("NativeFadeSourceEnvelopePoint"))
+                        note.nativeFadeSourceEnvelope.push_back({
+                            static_cast<double>(child.getProperty("timeSeconds",0.0)),
+                            juce::jlimit(-60.0f,12.0f,static_cast<float>(child.getProperty("gainDb",0.0))),
+                            static_cast<bool>(child.getProperty("linearToNext",false)),
+                            static_cast<bool>(child.getProperty("nativeSeamAnchor",false))});
                     else if (child.hasType("NativeSegment"))
                         note.nativeSegments.push_back({
                             child.getProperty("id", "segment").toString(),

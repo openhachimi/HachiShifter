@@ -521,6 +521,12 @@ struct NoteData
     // An older file may only contain its current pitch, not a DS prediction.
     bool diffSingerPitchReferenceFromSavedPitch = false;
     std::vector<AmplitudeEnvelopePoint> amplitudeEnvelope;
+    // A sample fade can opt this note out of a connected group's common gain
+    // line while keeping the audio and pitch connections intact.
+    bool nativeAmplitudeEnvelopeIndependent = false;
+    bool nativeFadeSourceCaptured = false;
+    double nativeFadeInSeconds = 0.0, nativeFadeOutSeconds = 0.0;
+    std::vector<AmplitudeEnvelopePoint> nativeFadeSourceEnvelope;
     backend::CvvcEnvelopeEdits cvvcEnvelopes;
     backend::CvvcBoundaryPositions cvvcBoundaries;
     // Derived phoneme layout, immutable JSON. Saved, but excluded from dirty
@@ -1289,6 +1295,8 @@ public:
     bool setNativeNoteTransition(const juce::String& noteId,std::optional<double> middleSourceSeconds,juce::String& error);
     bool trimNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge);
     bool resizeNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge);
+    bool setNativeScoreMaterialLeadIn(const juce::String& noteId, double preutteranceSeconds,
+                                      int consonantVelocity, juce::String* error = nullptr);
     // Align the physical preutterance marker (or score onset) to the nearest
     // feasible musical grid, preserving pitch data and committing one undo.
     bool alignNotePreutteranceToGrid(const juce::String& noteId, double quarterStep, juce::String& error);
@@ -1460,6 +1468,8 @@ public:
                               const juce::String& speaker);
     bool setNoteAmplitudeEnvelope(const juce::String& noteId,
                                   std::vector<AmplitudeEnvelopePoint> points);
+    bool setNativeNoteEdgeFades(const juce::String& noteId,
+                                double fadeInSeconds, double fadeOutSeconds);
     // Resolved sounding spans from the editor; points use absolute seconds,
     // before base gain and automatic OTO mixing. part=0 is a whole note.
     struct CrossfadeSpan

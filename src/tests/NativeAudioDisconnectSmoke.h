@@ -21,6 +21,8 @@ inline bool runNativeAudioDisconnectSmoke(const juce::File& folder)
         n.midiNote=n.sourceMidiCenter=57;n.sourcePitchMeasured=true;n.gain=.9f;
         n.amplitudeEnvelope={{0,-1},{n.durationSeconds,0}};n.formantSemitones=.2f;n.tension=.1f;
         n.pitchControlPoints={{0,57},{n.durationSeconds,57}};
+        n.utauPreutteranceOverrideEnabled=true;n.utauPreutteranceSeconds=.02;
+        n.nativeSegments={{"c","ba",NativeSegmentRole::consonant,0,.02,"smoke",1,.02,0,false,1}};
         for (int k=0;k<=static_cast<int>(std::round(n.durationSeconds/.005));++k)n.contour.push_back({k*.005,0,0,true});
         bindNativeNoteSource(n,clip);clip.notes.push_back(n);
     }
@@ -84,7 +86,13 @@ inline bool runNativeAudioDisconnectSmoke(const juce::File& folder)
     check("already_disconnected_is_noop",!model.disconnectNativeAudio({"n0","n1","n2"}));
     check("first_segment_moves_independently",model.moveNativeNotes({"n0"},-.2,0));
     auto moved=model.snapshot();check("move_leaves_all_neighbors_untouched",stable(detached,moved,"n1")&&stable(detached,moved,"n2")&&stable(detached,moved,"n3"));
+    model.dispatchPendingMessages();roll.diagnosticRefresh();
+    const auto consonantBeforeStretch=roll.diagnosticNativeYellowBounds("n1");
+    check("disconnected_consonant_is_visible_before_stretch",consonantBeforeStretch.getWidth()>0.0f);
     check("middle_left_stretches_independently",model.resizeNativeNoteEdge("n1",-.15,true));moved=model.snapshot();
+    model.dispatchPendingMessages();roll.diagnosticRefresh();
+    const auto consonantAfterStretch=roll.diagnosticNativeYellowBounds("n1");
+    check("disconnected_stretch_keeps_consonant_visible",consonantAfterStretch.getWidth()>0.0f);
     check("middle_left_does_not_move_or_compress_neighbors",stable(detached,moved,"n2")&&stable(detached,moved,"n3"));
     const auto afterLeft=moved;check("middle_right_stretches_independently",model.resizeNativeNoteEdge("n1",.6,false));moved=model.snapshot();
     check("middle_right_does_not_move_neighbors",stable(afterLeft,moved,"n0")&&stable(afterLeft,moved,"n2")&&stable(afterLeft,moved,"n3"));
@@ -112,7 +120,8 @@ inline bool runNativeAudioDisconnectSmoke(const juce::File& folder)
     const auto mergedResult=model.snapshot();check("merged_source_gain_layers_preserved",near(mergedResult.tracks[0].clips[0].gain,parent.gain*child.gain)
         &&!mergedResult.tracks[0].clips[0].inheritedGainEnvelopes.empty());
     auto utau=before;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;model.replace(utau);model.dispatchPendingMessages();roll.diagnosticRefresh();roll.setSelectedNoteIds({"n0","n1"});
-    check("utau_has_no_disconnect_audio_item",!has(roll.diagnosticNoteMenuIds("n0"),29)&&!model.disconnectNativeAudio({"n0","n1"}));
+    check("utau_has_no_enabled_disconnect_audio_item",!has(roll.diagnosticEnabledNoteMenuIds("n0"),29)
+        &&!model.disconnectNativeAudio({"n0","n1"}));
     model.replace(detached);const auto rendered=model.snapshot();AudioEngine engine;engine.prepareToPlay(256,48000);engine.syncProject(rendered);
     for(int i=0;i<1000&&engine.renderProgress();++i)juce::Thread::sleep(10);
     WavExportOptions options;options.sampleRate=48000;options.channels=2;options.bitDepth=32;
@@ -122,6 +131,60 @@ inline bool runNativeAudioDisconnectSmoke(const juce::File& folder)
         for(int i=0;i<4;++i){const int begin=static_cast<int>((boundaries[i]+.05)*48000),length=static_cast<int>((boundaries[i+1]-boundaries[i]-.1)*48000);
             audible &= length>0&&sound.getRMSLevel(0,begin,length)>.01f;}}
     check("every_detached_segment_is_audible",audible);engine.releaseResources();
+
+    ClipData scoreClip;scoreClip.id="score-audio";scoreClip.startSeconds=3;
+    scoreClip.durationSeconds=1.2;scoreClip.sourceDurationSeconds=1.2;scoreClip.sourceFile=source;
+    scoreClip.sourceTimeMap={{0,0},{1.2,1.2}};
+    TrackData scoreTrack;scoreTrack.id="score-native";scoreTrack.pitchAlgorithm=PitchAlgorithm::world;
+    scoreTrack.normalizeVolume=false;
+    for(int i=0;i<4;++i)
+    {
+        const auto sourceStart=i*.3;
+        NoteData n;n.id="score-"+juce::String(i);n.label="ba";
+        n.startSeconds=sourceStart+.06;n.durationSeconds=.3;n.midiNote=n.sourceMidiCenter=60;
+        n.sourcePitchMeasured=true;n.nativeScoreMaterialAligned=true;
+        n.materialAudioId="audio";n.materialRegionId="region-"+juce::String(i);
+        n.materialSourceStartSeconds=n.nativeSourceStartSeconds=sourceStart;
+        n.materialSourceEndSeconds=n.nativeSourceEndSeconds=sourceStart+.3;
+        n.utauPreutteranceOverrideEnabled=true;n.utauPreutteranceSeconds=.06;
+        n.nativeSegments={{"c"+juce::String(i),"ba",NativeSegmentRole::consonant,0,.06,"smoke",1,.06,0,false,1},
+            {"v"+juce::String(i),"ba",NativeSegmentRole::vowel,.06,.3,"smoke",1,.06,0,true,1}};
+        n.contour={{0,0,0,true},{.3,0,0,true}};scoreClip.notes.push_back(std::move(n));
+    }
+    scoreTrack.clips={scoreClip};ProjectData scoreData;scoreData.tracks={scoreTrack};model.replace(scoreData);
+    model.setNotesConnection({"score-0","score-1","score-2","score-3"},true);
+    const auto scoreDisconnect=model.disconnectNativeAudio({"score-1","score-2"});
+    model.dispatchPendingMessages();const auto scoreDetached=model.snapshot();
+    const auto locateScore=[](const ProjectData& data,const juce::String& id)->std::pair<ClipData,NoteData>{
+        for(const auto& tr:data.tracks)for(const auto& c:tr.clips)for(const auto& n:c.notes)if(n.id==id)return {c,n};return {};};
+    auto scoreOne=locateScore(scoreDetached,"score-1");NativeScoreMaterialSupport scoreSupport;
+    juce::String scoreSupportError;
+    const auto scoreSupportValid=nativeScoreMaterialAudioSupport(scoreOne.second,scoreOne.first,
+        nativeClipClock(scoreOne.first),scoreSupport,scoreSupportError);
+    std::cout<<"score_disconnect="<<scoreDisconnect<<"; score_clips="<<scoreDetached.tracks[0].clips.size()
+        <<"; score_note="<<scoreOne.second.id<<"; score_clip_start="<<scoreOne.first.startSeconds
+        <<"; score_note_start="<<scoreOne.second.startSeconds<<"; score_source_offset="<<scoreOne.first.sourceOffsetSeconds
+        <<"; score_support_error="<<scoreSupportError<<std::endl;
+    check("score_aligned_selection_disconnects_at_audio_boundaries",scoreDisconnect
+        &&scoreDetached.tracks[0].clips.size()==4&&scoreOne.second.id=="score-1"
+        &&scoreSupportValid
+        &&near(scoreSupport.sourceBegin,.3)&&near(scoreSupport.targetBegin,0));
+    I18n scoreStrings;PianoRollComponent scoreRoll(model,scoreStrings);
+    scoreRoll.setFocusedTrack(scoreTrack.id);scoreRoll.setFocusedClip(scoreOne.first.id);
+    scoreRoll.setPixelsPerSecond(400);scoreRoll.setSize(1400,scoreRoll.getHeight());scoreRoll.diagnosticRefresh();
+    const auto yellowBefore=scoreRoll.diagnosticNativeYellowBounds("score-1");
+    const auto scoreStretch=model.resizeNativeNoteEdge("score-1",-.05,true);
+    model.dispatchPendingMessages();scoreRoll.diagnosticRefresh();
+    scoreOne=locateScore(model.snapshot(),"score-1");scoreSupport={};scoreSupportError.clear();
+    const auto yellowAfter=scoreRoll.diagnosticNativeYellowBounds("score-1");
+    const auto scoreSupportAfter=nativeScoreMaterialAudioSupport(scoreOne.second,scoreOne.first,
+        nativeClipClock(scoreOne.first),scoreSupport,scoreSupportError);
+    std::cout<<"score_stretch="<<scoreStretch<<"; yellow_before="<<yellowBefore.getWidth()
+        <<"; yellow_after="<<yellowAfter.getWidth()<<"; score_support_after="<<scoreSupportAfter
+        <<"; score_support_error_after="<<scoreSupportError<<std::endl;
+    check("disconnected_score_consonant_remains_visible_after_stretch",yellowBefore.getWidth()>0
+        &&scoreStretch&&yellowAfter.getWidth()>0
+        &&scoreSupportAfter);
     std::cout<<"native_audio_disconnect_ok="<<ok<<"; checks="<<checks<<std::endl;return ok;
 }
 }

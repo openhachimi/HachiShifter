@@ -54,6 +54,28 @@ inline bool runVowelStretchAlignmentSmoke(const juce::File& output)
         &&near(targetAt(right->clip,.2),.2)&&near(targetAt(right->clip,.12),.12)&&near(right->clip.notes[0].consonantSeconds,.2));
     check("right_stretch_preserves_source_and_pitch_values",right&&near(right->clip.notes[0].nativeSourceStartSeconds,4)
         &&near(right->clip.notes[0].nativeSourceEndSeconds,5)&&valuesKept(base.notes[0],right->clip.notes[0]));
+    auto scoreAligned=base;scoreAligned.notes[0].startSeconds=.12;scoreAligned.notes[0].durationSeconds=.88;
+    scoreAligned.notes[0].nativeScoreMaterialAligned=true;
+    scoreAligned.notes[0].materialAudioId="audio";scoreAligned.notes[0].materialRegionId="region";
+    const auto alignedRight=planNativeNoteMove(scoreAligned,{"n"},.5,0,NativeNoteTimeEdit::rightEdge);
+    NativeScoreMaterialSupport alignedSupport;juce::String alignedSupportError;
+    check("score_aligned_right_stretch_preserves_pre_onset_consonant_support",alignedRight
+        &&nativeScoreMaterialAudioSupport(alignedRight->clip.notes[0],alignedRight->clip,
+            nativeClipClock(alignedRight->clip),alignedSupport,alignedSupportError)
+        &&near(alignedRight->clip.notes[0].nativeSourceStartSeconds,4)
+        &&near(alignedRight->clip.notes[0].nativeSourceEndSeconds,5)
+        &&alignedRight->clip.notes[0].nativeSegments.size()==2
+        &&near(alignedRight->clip.notes[0].nativeSegments[0].sourceStartSeconds,0)
+        &&near(alignedRight->clip.notes[0].nativeSegments[0].sourceEndSeconds,.2));
+    const auto alignedLeft=planNativeNoteMove(scoreAligned,{"n"},.05,0,NativeNoteTimeEdit::leftEdge);
+    alignedSupport={};alignedSupportError.clear();
+    check("score_aligned_left_stretch_preserves_pre_onset_consonant_support",alignedLeft
+        &&nativeScoreMaterialAudioSupport(alignedLeft->clip.notes[0],alignedLeft->clip,
+            nativeClipClock(alignedLeft->clip),alignedSupport,alignedSupportError)
+        &&near(alignedLeft->clip.notes[0].nativeSourceStartSeconds,4)
+        &&alignedLeft->clip.notes[0].nativeSegments.size()==2
+        &&near(alignedLeft->clip.notes[0].nativeSegments[0].sourceStartSeconds,0)
+        &&near(alignedLeft->clip.notes[0].nativeSegments[0].sourceEndSeconds,.2));
     const auto left=planNativeNoteMove(base,{"n"},.1,0,NativeNoteTimeEdit::leftEdge);
     check("left_stretch_moves_leading_protected_block_rigidly",left&&near(left->clip.notes[0].startSeconds,.1)
         &&near(left->clip.notes[0].startSeconds+left->clip.notes[0].durationSeconds,1)

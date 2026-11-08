@@ -6,6 +6,7 @@
 #include "SourceWaveformPreview.h"
 #include "NativePitchVoicingDisplay.h"
 #include "NativeNoteTiming.h"
+#include "NativeSourceReplacementPlan.h"
 #include "DiffSingerParameterCurves.h"
 #include "PianoRollComponent.h"
 #include "backend/CvvcPhonemeCache.h"
@@ -1301,6 +1302,8 @@ std::vector<AmplitudeEnvelopePoint> PianoRollComponent::diagnosticDrawnEnvelope(
 std::vector<AmplitudeEnvelopePoint> PianoRollComponent::amplitudeEnvelopeFor(
     const NoteData& note, double absoluteStart) const
 {
+    if (dragMode == DragMode::nativeFade && note.id == draggedNote)
+        return amplitudeStroke;
     if(pointGroupGesture)for(const auto& d:pointGroupGesture->curves)
         if(d.identity.kind==PointSelection::amplitude)
         {
@@ -7301,37 +7304,48 @@ juce::Rectangle<int> PianoRollComponent::diagnosticDragRepaintArea(float mouseX)
     if (band.isEmpty()) return getLocalBounds();
     const auto left = static_cast<int>(std::floor(band.getStart())) - 8;
     const auto right = static_cast<int>(std::ceil(band.getEnd())) + 8;
-    return { left, 0, std::max(1, right - left), getHeight() };
+    return juce::Rectangle<int>(left, 0, std::max(1, right - left), getHeight())
+        .getIntersection(getLocalBounds());
 }
 
 juce::Range<float> PianoRollComponent::dragRepaintBand(float mouseX) const
 {
-    // Region handles are collected while painting, so a partial paint would
-    // lose the ones it skipped.  Wrench mode always repaints in full.
-    if (sourceEditMode || dragMode == DragMode::moveNativeNote
-        || dragMode == DragMode::resizeNativeLeft || dragMode == DragMode::resizeNativeRight) return {};
     if (dragMode == DragMode::marquee)
         return { std::min(marqueeStart.x, marqueeCurrent.x),
                  std::max(marqueeStart.x, marqueeCurrent.x) };
     juce::Range<float> involved;
     auto found = false;
+    const auto movingSelection = dragMode == DragMode::moveNativeNote
+        || dragMode == DragMode::moveUtauNote || sourceEditMode;
     for (const auto& hit : noteHits)
     {
         if (hit.id != draggedNote
-            && !(dragMode == DragMode::moveUtauNote
-                 && selectedNotes.contains(hit.id.toStdString())))
+            && !(movingSelection && selectedNotes.contains(hit.id.toStdString())))
             continue;
-        const juce::Range<float> bounds(hit.bounds.getX(), hit.bounds.getRight());
-        involved = found ? involved.getUnionWith(bounds) : bounds;
+        const auto originalBounds = juce::Range<float>(hit.bounds.getX(), hit.bounds.getRight());
+        auto bounds = originalBounds;
+        if (dragMode == DragMode::moveNativeNote || dragMode == DragMode::moveUtauNote)
+        {
+            const auto offset = static_cast<float>(previewMoveDeltaSeconds * pixelsPerSecond);
+            bounds = { bounds.getStart() + offset, bounds.getEnd() + offset };
+        }
+        else if (dragMode == DragMode::resizeNativeConsonant)
+            bounds = bounds.getUnionWith({ timeToX(dragClipStartSeconds + dragStartSeconds
+                - previewConsonantPreutterance), bounds.getEnd() });
+        else if (dragMode == DragMode::resizeNativeLeft || dragMode == DragMode::resizeLeft)
+            bounds = bounds.getUnionWith({ timeToX(dragClipStartSeconds + previewStartSeconds), bounds.getEnd() });
+        else if (dragMode == DragMode::resizeNativeRight || dragMode == DragMode::resizeRight)
+            bounds = bounds.getUnionWith({ bounds.getStart(),
+                timeToX(dragClipStartSeconds + dragStartSeconds + previewDurationSeconds) });
+        const auto affected = bounds.getUnionWith(originalBounds);
+        involved = found ? involved.getUnionWith(affected) : affected;
         found = true;
     }
     if (!found) return {};
-    // The hits still hold where the drag started, and whatever is being
-    // dragged follows the cursor without growing, so it cannot have reached
-    // further from the cursor than its own width.  The extra margin covers
-    // the pitch line handing over to the note next door.
-    const auto reach = involved.getLength() + 96.0f;
-    return involved.getUnionWith({ mouseX - reach, mouseX + reach });
+    // Include both old and preview positions. A fixed margin covers handles
+    // and pitch lines without growing with the drag distance.
+    juce::ignoreUnused(mouseX);
+    return involved.expanded(48.0f);
 }
 
 void PianoRollComponent::repaintDrag(float mouseX)
@@ -7350,6 +7364,62 @@ void PianoRollComponent::repaintDrag(float mouseX)
     // Full height deliberately: the viewport clips it to the rows on screen
     // anyway, and a pitch line may leave its note's own row entirely.
     repaint(left, 0, std::max(1, right - left), getHeight());
+}
+
+std::optional<juce::Point<float>> PianoRollComponent::diagnosticNativeFadeHandle(
+    const juce::String& id, bool fadeIn) const
+{
+    if (sourceEditMode || tool != Tool::note || !nativeNoteTimingEnabled(id)) return {};
+    const auto* note = findNote(id);
+    if (!note) return {};
+    for (const auto& hit : noteHits) if (hit.id == id && hit.bounds.getWidth() >= 18.0f)
+    {
+        const auto in = dragMode == DragMode::nativeFade && id == draggedNote
+            ? nativeFadePreviewIn : note->nativeFadeInSeconds;
+        const auto out = dragMode == DragMode::nativeFade && id == draggedNote
+            ? nativeFadePreviewOut : note->nativeFadeOutSeconds;
+        const auto x = fadeIn ? hit.bounds.getX() + static_cast<float>(in * pixelsPerSecond)
+            : hit.bounds.getRight() - static_cast<float>(out * pixelsPerSecond);
+        return juce::Point<float>(juce::jlimit(hit.bounds.getX() + 4.0f,
+            hit.bounds.getRight() - 4.0f, x), hit.bounds.getY() - 5.0f);
+    }
+    return {};
+}
+
+std::optional<PianoRollComponent::NativeFadeHandleInfo>
+PianoRollComponent::nativeFadeHandleAt(juce::Point<float> position) const
+{
+    auto closest = 49.0f;
+    std::optional<NativeFadeHandleInfo> result;
+    for (auto it = noteHits.rbegin(); it != noteHits.rend(); ++it)
+        for (const auto fadeIn : {true, false})
+            if (const auto centre = diagnosticNativeFadeHandle(it->id, fadeIn))
+                if (const auto distance = centre->getDistanceSquaredFrom(position); distance < closest)
+                { closest = distance; result = NativeFadeHandleInfo{it->id, fadeIn}; }
+    return result;
+}
+
+void PianoRollComponent::paintNativeFadeHandles(juce::Graphics& g, const NoteData& note,
+    juce::Rectangle<float> bounds) const
+{
+    if (sourceEditMode || tool != Tool::note || bounds.getWidth() < 18.0f) return;
+    const auto active = dragMode == DragMode::nativeFade && note.id == draggedNote;
+    const auto in = active ? nativeFadePreviewIn : note.nativeFadeInSeconds;
+    const auto out = active ? nativeFadePreviewOut : note.nativeFadeOutSeconds;
+    const auto top = bounds.getY() - 5.0f;
+    g.setColour(Palette::text.withAlpha(selectedNotes.contains(note.id.toStdString()) ? .95f : .65f));
+    for (const auto fadeIn : {true, false})
+    {
+        const auto x = juce::jlimit(bounds.getX() + 4.0f, bounds.getRight() - 4.0f,
+            fadeIn ? bounds.getX() + static_cast<float>(in * pixelsPerSecond)
+                   : bounds.getRight() - static_cast<float>(out * pixelsPerSecond));
+        juce::Path arrow;
+        arrow.addTriangle(x - 4.0f, top - 3.0f, x + 4.0f, top - 3.0f, x, top + 4.0f);
+        g.fillPath(arrow);
+        const auto length = fadeIn ? in : out;
+        if (length > 1.e-6)
+            g.drawLine(fadeIn ? bounds.getX() : bounds.getRight(), bounds.getBottom(), x, bounds.getY(), 1.0f);
+    }
 }
 
 void PianoRollComponent::rebuildNoteHits()
@@ -8286,6 +8356,25 @@ void PianoRollComponent::paint(juce::Graphics& g)
         // the restored snapshot or a later drag position.
         nativePitchVisibilityCache.clear(); nativePitchAuthoredCache.clear();
     }
+    else if (!sourceEditMode && dragMode == DragMode::resizeNativeConsonant)
+    {
+        restore.original = snapshot;
+        std::swap(snapshot,*restore.original);
+        snapshot = model.snapshot();
+        for (auto& track : snapshot.tracks)
+        {
+            juce::String issue;
+            if (planNativeScoreMaterialLeadIn(track, draggedNote,
+                    previewConsonantPreutterance,
+                    findNote(draggedNote) ? findNote(draggedNote)->utauConsonantVelocity
+                                           : inheritedUtauConsonantVelocity,
+                    issue))
+                break;
+        }
+        rebuildForcedNativeSeams(snapshot);
+        expandProjectClipParts(snapshot,true);
+        nativePitchVisibilityCache.clear(); nativePitchAuthoredCache.clear();
+    }
 
     struct ClearPreviewPitchMask
     {
@@ -8652,6 +8741,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     }
                 const auto noteHasSelection = selectedNotes.contains(note.id.toStdString());
                 auto nativeVisual=nativeNoteVisualSpan(note,clip,&visualClock);
+                if (note.id == draggedNote && dragMode == DragMode::resizeNativeConsonant)
+                    nativeVisual.from = nativeVisual.p - previewConsonantPreutterance;
                 if(!sourceEditMode&&logicalTransitionMembers.contains(note.id.toStdString())){nativeVisual.transition=true;nativeVisual.p=nativeVisual.from;}
                 const auto nativeRangeColour=nativeNotePhaseColour(false,nativeVisual.transition,noteHasSelection);
                 const auto nativeEnvelopeColour=nativeRangeColour.interpolatedWith(juce::Colours::white,.22f);
@@ -9106,6 +9197,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
                             }
                         }
                     }
+
+                    if (!dataIsUtau) paintNativeFadeHandles(g, note, displayBounds);
 
                     // The envelope's base value, small, at the note's top left
                     // corner: part of the envelope display, so it comes and
@@ -10220,6 +10313,12 @@ void PianoRollComponent::mouseMove(const juce::MouseEvent& event)
     hoverSeconds = std::max(0.0,
         static_cast<double>(event.position.x - 58.0f) / pixelsPerSecond);
     if (sourceEditMode || (tool != Tool::note && tool != Tool::trim) || event.mods.isAnyMouseButtonDown()) return;
+    if (nativeFadeHandleAt(event.position))
+    {
+        setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+        setTooltip(I18n::uiText("拖动设置此素材的淡入／淡出"));
+        return;
+    }
     if (const auto vibratoHandle = tool == Tool::note ? vibratoHandleAt(event.position) : std::nullopt)
     {
         setMouseCursor(vibratoHandle->which == VibratoHandle::depth
@@ -10870,6 +10969,33 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
     }
     if (!sourceEditMode && tool == Tool::note && event.mods.isLeftButtonDown())
     {
+        if (const auto handle = nativeFadeHandleAt(event.position))
+        {
+            const auto* note = findNote(handle->noteId);
+            if (!note) return;
+            for (const auto& hit : noteHits) if (hit.id == handle->noteId)
+            {
+                selectedNote = draggedNote = note->id;
+                if (!selectedNotes.contains(note->id.toStdString()))
+                { selectedNotes.clear(); selectedNotes.insert(note->id.toStdString()); }
+                if (onNoteSelected) onNoteSelected(note->id);
+                nativeFadeDraggingIn = handle->fadeIn;
+                nativeFadeHasMoved = false;
+                nativeFadeInitialIn = nativeFadePreviewIn = note->nativeFadeInSeconds;
+                nativeFadeInitialOut = nativeFadePreviewOut = note->nativeFadeOutSeconds;
+                const auto absoluteStart = hit.clipStartSeconds + hit.startSeconds;
+                nativeFadeFrom = (hit.bounds.getX() - 58.0f) / pixelsPerSecond - absoluteStart;
+                nativeFadeTo = (hit.bounds.getRight() - 58.0f) / pixelsPerSecond - absoluteStart;
+                nativeFadeBaseline = note->nativeFadeSourceCaptured
+                    ? scaledAmplitudeEnvelope(note->nativeFadeSourceEnvelope, note->amplitudeEnvelopeBasePercent)
+                    : amplitudeEnvelopeFor(*note, absoluteStart);
+                amplitudeStroke = nativeAmplitudeEnvelopeWithEdgeFades(nativeFadeBaseline,
+                    nativeFadeFrom, nativeFadeTo, nativeFadePreviewIn, nativeFadePreviewOut);
+                dragMode = DragMode::nativeFade;
+                setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
+                repaint(); return;
+            }
+        }
         if (const auto vibratoHandle = vibratoHandleAt(event.position))
         {
             selectedNote = vibratoHandle->noteId;
@@ -11132,7 +11258,21 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
                                 if (selectedNotes.contains(note.id.toStdString()))
                                     minimumMoveDeltaSeconds=std::max(minimumMoveDeltaSeconds,-note.startSeconds);
             }
-            if (!sourceEditMode && event.position.x <= hit.bounds.getX() + 6.0f)
+            const auto* nativeEdgeNote = findNote(hit.id);
+            const auto splitConsonantEdge = !sourceEditMode && !wasSelected
+                && event.position.x <= hit.bounds.getX() + 6.0f
+                && nativeNoteTimingEnabled(hit.id) && nativeEdgeNote
+                && nativeEdgeNote->nativeScoreMaterialAligned
+                && nativeEdgeNote->pronunciationKind != PronunciationKind::transition;
+            if (splitConsonantEdge)
+            {
+                nativeScoreConsonantInitialPreutterance =
+                    std::max(0.001, nativeEdgeNote->utauPreutteranceSeconds);
+                previewConsonantPreutterance = nativeScoreConsonantInitialPreutterance;
+                consonantDragTravelled = false;
+                dragMode = DragMode::resizeNativeConsonant;
+            }
+            else if (!sourceEditMode && event.position.x <= hit.bounds.getX() + 6.0f)
                 dragMode = nativeNoteTimingEnabled(hit.id)?DragMode::resizeNativeLeft:DragMode::resizeLeft;
             else if (draggedNoteIsUtau && !sourceEditMode)
                 dragMode = DragMode::moveUtauNote;
@@ -11758,6 +11898,18 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& event)
         repaintDrag(event.position.x);
         return;
     }
+    if (dragMode == DragMode::nativeFade)
+    {
+        const auto delta = static_cast<double>(event.getDistanceFromDragStartX()) / pixelsPerSecond;
+        const auto duration = nativeFadeTo - nativeFadeFrom;
+        if (nativeFadeDraggingIn)
+            nativeFadePreviewIn = juce::jlimit(0.0, std::max(0.0, duration - nativeFadeInitialOut), nativeFadeInitialIn + delta);
+        else nativeFadePreviewOut = juce::jlimit(0.0, std::max(0.0, duration - nativeFadeInitialIn), nativeFadeInitialOut - delta);
+        nativeFadeHasMoved = nativeFadeHasMoved || event.getDistanceFromDragStart() >= 2;
+        amplitudeStroke = nativeAmplitudeEnvelopeWithEdgeFades(nativeFadeBaseline,
+            nativeFadeFrom, nativeFadeTo, nativeFadePreviewIn, nativeFadePreviewOut);
+        repaintDrag(event.position.x); return;
+    }
     if (nativeTrimDrag)
     {
         auto delta = static_cast<double>(event.position.x - event.mouseDownPosition.x) / pixelsPerSecond;
@@ -11777,6 +11929,16 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& event)
         }
         else previewDurationSeconds = dragDurationSeconds + delta;
         repaintDrag(event.position.x); return;
+    }
+    if (dragMode == DragMode::resizeNativeConsonant)
+    {
+        const auto delta = static_cast<double>(event.getDistanceFromDragStartX()) / pixelsPerSecond;
+        previewConsonantPreutterance = juce::jlimit(0.001, 5.0,
+            nativeScoreConsonantInitialPreutterance - delta);
+        consonantDragTravelled |= event.getDistanceFromDragStart() >= consonantClickSlopPixels;
+        noteDragPassedThreshold = consonantDragTravelled;
+        repaintDrag(event.position.x);
+        return;
     }
     // Moving and resizing a note wait for the pointer to travel first.
     // Placing a lyric means double clicking the note, and two presses with a
@@ -12052,6 +12214,7 @@ void PianoRollComponent::finishDrag()
     }
     if (draggedNote.isEmpty()) return;
     const auto geometryDrag = dragMode == DragMode::resizeNativeLeft || dragMode == DragMode::resizeNativeRight
+        || dragMode == DragMode::resizeNativeConsonant
         || dragMode == DragMode::moveNativeNote || dragMode == DragMode::pitch
         || dragMode == DragMode::moveUtauNote
         || dragMode == DragMode::resizeLeft
@@ -12090,6 +12253,12 @@ void PianoRollComponent::finishDrag()
         if (committed && dragMode == DragMode::pointPitch && selectedPoint)
             selectedPoint = PointSelection {
                 draggedNote, draggedPitchAnchor, model.revisionNumber() };
+    }
+    else if (dragMode == DragMode::nativeFade)
+    {
+        if (nativeFadeHasMoved)
+            model.setNativeNoteEdgeFades(draggedNote, nativeFadePreviewIn, nativeFadePreviewOut);
+        nativeFadeBaseline.clear();
     }
     else if (dragMode == DragMode::amplitudePoint || dragMode == DragMode::flagPoint)
     {
@@ -12171,6 +12340,19 @@ void PianoRollComponent::finishDrag()
         model.trimNativeNoteEdge(draggedNote,
             dragMode==DragMode::resizeNativeLeft?previewStartSeconds-dragStartSeconds
                 :previewDurationSeconds-dragDurationSeconds,dragMode==DragMode::resizeNativeLeft);
+    else if (dragMode == DragMode::resizeNativeConsonant)
+    {
+        if (consonantDragTravelled)
+        {
+            const auto* note = findNote(draggedNote);
+            juce::String error;
+            if (!model.setNativeScoreMaterialLeadIn(draggedNote,
+                    previewConsonantPreutterance,
+                    note ? note->utauConsonantVelocity : inheritedUtauConsonantVelocity,
+                    &error) && error.isNotEmpty() && onEditRejected)
+                onEditRejected(error);
+        }
+    }
     else if(dragMode==DragMode::resizeNativeLeft || dragMode==DragMode::resizeNativeRight)
         model.resizeNativeNoteEdge(draggedNote,
             dragMode==DragMode::resizeNativeLeft?previewStartSeconds-dragStartSeconds

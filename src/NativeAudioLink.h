@@ -9,7 +9,8 @@ inline bool nativeAudioLinkAvailable(const ProjectData& data,const std::vector<j
     for(const auto& track:data.tracks)for(const auto& clip:track.clips)for(const auto& note:clip.notes)
         if(std::find(ids.begin(),ids.end(),note.id)!=ids.end())
         {
-            if(!trackShowsAllNativeRegions(track)||(owner.isNotEmpty()&&owner!=track.id))return false;
+            if(!trackShowsAllNativeRegions(track)||track.pitchAlgorithm==PitchAlgorithm::utau
+                ||(owner.isNotEmpty()&&owner!=track.id))return false;
             owner=track.id;++count;
             if(region.isEmpty())region=clip.id;else separate |= region!=clip.id;
             separate |= !clip.parts.empty()&&!clip.nativeAudioLinked;

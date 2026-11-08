@@ -24,6 +24,33 @@ inline bool runNativeScoreMaterialReplacementSmoke(const juce::File& output)
     const auto preview=model.replaceNotesMaterialSources(choices,revision,error,false);check("batch_preview_no_mutation",!preview.rejected&&preview.changed&&model.contentFingerprint()==before&&model.revisionNumber()==revision&&!model.canUndo());
     const auto applied=model.replaceNotesMaterialSources(choices,revision,error,true);const auto after=model.snapshot();check("batch_one_atomic_undo",!applied.rejected&&applied.changed&&model.revisionNumber()==revision+1&&model.canUndo());
     bool identities=true,controls=true,owners=true;for(const auto& n:after.tracks[0].clips[0].notes){identities&=n.id.startsWith("score-")&&n.midiNote==60&&n.nativeScoreMaterialAligned;controls&=n.durationSeconds>0&&n.materialSourceStartSeconds>=0;owners&=n.clipPartId.isNotEmpty();}check("score_ids_controls_and_explicit_owners_preserved",identities&&controls&&owners);
+    const auto timingFingerprint=model.contentFingerprint();
+    const auto beforeLeadIn=model.snapshot();
+    NoteData beforeLeadNote;bool foundLeadNote=false;
+    for(const auto& owner:beforeLeadIn.tracks[0].clips)for(const auto& note:owner.notes)
+        if(note.id=="score-re"){beforeLeadNote=note;foundLeadNote=true;}
+    juce::String leadInError;
+    const auto leadInChanged=model.setNativeScoreMaterialLeadIn("score-re",.22,100,&leadInError);
+    const auto afterLeadIn=model.snapshot();
+    NoteData afterLeadNote;bool foundAfterLeadNote=false;double leadScoreStart=0;
+    for(const auto& owner:afterLeadIn.tracks[0].clips)for(const auto& note:owner.notes)
+        if(note.id=="score-re"){afterLeadNote=note;leadScoreStart=owner.startSeconds+note.startSeconds;foundAfterLeadNote=true;}
+    bool leadPitchUnchanged=foundLeadNote&&foundAfterLeadNote
+        &&beforeLeadNote.pitchControlPoints.size()==afterLeadNote.pitchControlPoints.size()
+        &&beforeLeadNote.contour.size()==afterLeadNote.contour.size();
+    if(leadPitchUnchanged)for(std::size_t i=0;i<beforeLeadNote.pitchControlPoints.size();++i)
+        leadPitchUnchanged &= beforeLeadNote.pitchControlPoints[i].timeSeconds==afterLeadNote.pitchControlPoints[i].timeSeconds
+            &&beforeLeadNote.pitchControlPoints[i].targetMidi==afterLeadNote.pitchControlPoints[i].targetMidi;
+    check("unselected_front_edge_changes_only_consonant_timing",leadInChanged&&foundLeadNote&&foundAfterLeadNote
+        &&afterLeadNote.utauPreutteranceOverrideEnabled&&std::abs(afterLeadNote.utauPreutteranceSeconds-.22)<1.e-6
+        &&std::abs(afterLeadNote.startSeconds-beforeLeadNote.startSeconds)<1.e-8
+        &&std::abs(afterLeadNote.durationSeconds-beforeLeadNote.durationSeconds)<1.e-8
+        &&std::abs(afterLeadNote.nativeSourceStartSeconds-beforeLeadNote.nativeSourceStartSeconds)<1.e-8
+        &&std::abs(afterLeadNote.nativeSourceEndSeconds-beforeLeadNote.nativeSourceEndSeconds)<1.e-8);
+    check("score_onset_and_pitch_stay_fixed_during_consonant_edit",leadPitchUnchanged
+        &&std::abs(leadScoreStart-(beforeLeadIn.tracks[0].clips[0].startSeconds+beforeLeadNote.startSeconds))<1.e-8);
+    check("consonant_timing_edit_is_one_undo",leadInChanged&&model.undo()
+        &&model.contentFingerprint()==timingFingerprint);
     check("batch_undo_restores_score_exactly",model.undo()&&model.contentFingerprint()==before&&!model.canUndo());
     const auto current=model.revisionNumber(); // undo itself advances the revision counter
     const auto stale=model.replaceNotesMaterialSources(choices,current+99,error,false);check("stale_revision_rejected_atomically",stale.rejected&&model.contentFingerprint()==before&&model.revisionNumber()==current);

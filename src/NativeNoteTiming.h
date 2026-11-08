@@ -58,6 +58,16 @@ inline bool nativeScoreMaterialAudioSupport(const NoteData& note,const ClipData&
     output=result;return true;
 }
 
+inline std::pair<double, double> nativeNoteEdgeFadeSpan(const NoteData& note, const ClipData& owner)
+{
+    NativeScoreMaterialSupport support; juce::String error;
+    if (note.nativeScoreMaterialAligned && nativeScoreMaterialAudioSupport(note, owner,
+            nativeClipClock(owner), support, error))
+        return {support.targetBegin - note.startSeconds,
+            std::max(note.durationSeconds, support.targetEnd - note.startSeconds)};
+    return {0.0, note.durationSeconds};
+}
+
 // Bind each split to its own source interval. Older splits copied the whole
 // syllable's segment metadata into both halves; the shared audio clock is truth.
 inline void bindNativeNoteSource(NoteData& note, const ClipData& clip,
@@ -524,7 +534,10 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
             ||std::any_of(shared->second.points->begin(),shared->second.points->end(),
                 [&](const auto& p){return std::abs(p.gainDb-defaultLevel)>1.e-6;})))
             materializeNativeSharedEnvelope(note,sharedEnvelopes);
-        bindNativeNoteSource(note, original, &clock);
+        // Score-aligned material can own consonant audio before the musical
+        // note onset. Rebinding it to the note rectangle would crop that lead-in.
+        if (!note.nativeScoreMaterialAligned)
+            bindNativeNoteSource(note, original, &clock);
         const auto start = warp(note.startSeconds);
         const auto duration = warp(note.startSeconds + note.durationSeconds) - start;
         const auto ratio = note.durationSeconds>1.e-9 ? duration/note.durationSeconds : 1.0;

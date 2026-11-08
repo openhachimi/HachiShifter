@@ -651,6 +651,8 @@ void writeNoteRenderFields(juce::MemoryOutputStream& stream, const NoteData& not
     // accepted project/cache keys exactly. True changes the playable domain.
     if(note.pitchSupportAuthored)stream.writeString("pitch-support-authored-v1");
     if(note.nativeScoreMaterialAligned)stream.writeString("native-score-material-aligned-v1");
+    if(withAmplitudeEnvelope&&note.nativeAmplitudeEnvelopeIndependent)
+        stream.writeString("native-independent-amplitude-envelope-v1");
     const auto label = note.label.toUTF8();
     stream.write(label.getAddress(), label.sizeInBytes());
     const auto flags = note.utauFlags.toUTF8();

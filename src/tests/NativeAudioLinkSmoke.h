@@ -10,8 +10,7 @@ inline bool runNativeAudioLinkSmoke(const juce::File& folder)
     const auto near=[](double a,double b){return std::abs(a-b)<1.e-5;};ProjectModel model;juce::String error;
     if(!model.load(folder.getChildFile("seed/disconnected.hjpx"),error))return false;
     model.disconnectNativeAudio({"n0","n1","n2","n3"});auto initial=model.snapshot();initial.tracks[0].allowNativeAudioOverlap=true;
-    const auto secondSource=folder.getChildFile("second-source.wav");initial.tracks[0].clips[1].sourceFile.copyFileTo(secondSource);
-    initial.tracks[0].clips[1].sourceFile=secondSource;model.replace(initial);
+    model.replace(initial);
     const auto locate=[](const ProjectData& d,const juce::String& id)->std::pair<ClipData,NoteData>{
         for(const auto& t:d.tracks)for(const auto& c:t.clips)for(const auto& part:expandedClipParts(c))
             for(const auto& n:part.notes)if(n.id==id)return {part,n};return {};};
@@ -21,20 +20,31 @@ inline bool runNativeAudioLinkSmoke(const juce::File& folder)
             ||!near(x.first.startSeconds+x.second.startSeconds,y.first.startSeconds+y.second.startSeconds)
             ||!near(x.second.durationSeconds,y.second.durationSeconds)||!near(x.second.midiNote,y.second.midiNote)
             ||x.second.contour.size()!=y.second.contour.size()||x.second.amplitudeEnvelope.size()!=y.second.amplitudeEnvelope.size()
+            ||x.second.pitchControlPoints.size()!=y.second.pitchControlPoints.size()
             ||!near(x.first.gain,y.first.gain)||!near(x.second.formantSemitones,y.second.formantSemitones))return false;
         for(double t=0;t<=x.second.durationSeconds;t+=.005)
             if(!near(x.first.sourceOffsetSeconds+nativeSourceTimeAt(nativeClipClock(x.first),x.second.startSeconds+t),
                 y.first.sourceOffsetSeconds+nativeSourceTimeAt(nativeClipClock(y.first),y.second.startSeconds+t)))return false;
+        for(std::size_t i=0;i<x.second.contour.size();++i)
+            if(!near(x.second.contour[i].timeSeconds,y.second.contour[i].timeSeconds)
+                ||!near(x.second.contour[i].relativeCents,y.second.contour[i].relativeCents)
+                ||!near(x.second.contour[i].withoutVibratoCents,y.second.contour[i].withoutVibratoCents))return false;
+        for(std::size_t i=0;i<x.second.pitchControlPoints.size();++i)
+            if(!near(x.second.pitchControlPoints[i].timeSeconds,y.second.pitchControlPoints[i].timeSeconds)
+                ||!near(x.second.pitchControlPoints[i].targetMidi,y.second.pitchControlPoints[i].targetMidi))return false;
         return true;
     };
     I18n strings;PianoRollComponent roll(model,strings);roll.setFocusedTrack(initial.tracks[0].id);roll.setFocusedClip(initial.tracks[0].clips[0].id);roll.diagnosticRefresh();
     const auto has=[](const auto& list,int id){return std::find(list.begin(),list.end(),id)!=list.end();};
     roll.setSelectedNoteIds({"n0"});check("single_selection_cannot_link",!has(roll.diagnosticEnabledNoteMenuIds("n0"),30));
+    const auto pitchBefore=roll.diagnosticPitchLineAt("n1",2.55);
     roll.setSelectedNoteIds({"n0","n1","n2"});check("multi_source_selection_offers_link",has(roll.diagnosticEnabledNoteMenuIds("n0"),30));
     roll.applyNoteMenuChoice("n0",30,0,{});model.dispatchPendingMessages();roll.diagnosticRefresh();const auto joined=model.snapshot();
     const auto parent=std::find_if(joined.tracks[0].clips.begin(),joined.tracks[0].clips.end(),[](const auto& c){return c.nativeAudioLinked;});
     check("three_sources_linked_without_unselected_neighbor",parent!=joined.tracks[0].clips.end()&&parent->parts.size()==3&&parent->notes.size()==3&&joined.tracks[0].clips.size()==2);
     check("join_keeps_audio_timing_pitch_and_source_clocks",stable(initial,joined,"n0")&&stable(initial,joined,"n1")&&stable(initial,joined,"n2")&&stable(initial,joined,"n3"));
+    const auto pitchAfter=roll.diagnosticPitchLineAt("n1",2.55);
+    check("linked_pitch_line_remains_visible_and_usable",pitchBefore&&pitchAfter&&near(*pitchBefore,*pitchAfter));
     check("only_context_fragment_selected_after_link",roll.selectedNoteIds().size()==1&&roll.selectedNoteIds()[0]=="n0");
     check("already_linked_is_noop",!model.linkNativeAudio({"n0","n1","n2"}));
     check("linked_head_moves",model.moveNativeNotes({"n0"},-.1,0));auto moved=model.snapshot();
@@ -66,7 +76,7 @@ inline bool runNativeAudioLinkSmoke(const juce::File& folder)
     const auto detached=model.snapshot();check("disconnected_group_moves_independently",model.moveNativeNotes({"n0"},-.1,0)&&stable(detached,model.snapshot(),"n1"));
     check("detached_sources_can_link_again",model.linkNativeAudio({"n0","n1","n2"}));
     auto utau=initial;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;model.replace(utau);model.dispatchPendingMessages();roll.diagnosticRefresh();roll.setSelectedNoteIds({"n0","n1"});
-    check("utau_has_no_link_audio_item",!has(roll.diagnosticNoteMenuIds("n0"),30)&&!model.linkNativeAudio({"n0","n1"}));
+    check("utau_has_no_enabled_link_audio_item",!has(roll.diagnosticEnabledNoteMenuIds("n0"),30)&&!model.linkNativeAudio({"n0","n1"}));
     AudioEngine engine;engine.prepareToPlay(256,48000);WavExportOptions options;options.sampleRate=48000;options.channels=2;options.bitDepth=32;
     const auto exportAudio=[&](const ProjectData& d,const juce::File& f){engine.syncProject(d);for(int i=0;i<1000&&engine.renderProgress();++i)juce::Thread::sleep(10);
         return engine.hasCurrentRenderedAudio()&&engine.exportWav(f,error,initial.tracks[0].id,2,4,options);};

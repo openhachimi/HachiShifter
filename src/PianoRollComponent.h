@@ -383,6 +383,8 @@ public:
     // Existing native support -> physical P, in painted roll coordinates.
     // Empty for typed/logical transitions or P at support start; never infers P.
     [[nodiscard]] juce::Rectangle<float> diagnosticNativeYellowBounds(const juce::String& id) const;
+    [[nodiscard]] std::optional<juce::Point<float>> diagnosticNativeFadeHandle(
+        const juce::String& id, bool fadeIn) const;
     [[nodiscard]] std::size_t diagnosticHitCount() const { return noteHits.size(); }
     [[nodiscard]] float diagnosticHitX(std::size_t index) const
     {
@@ -915,6 +917,10 @@ private:
         double endSeconds = 0.0;
         bool automaticTransition = true;
     };
+
+    struct NativeFadeHandleInfo { juce::String noteId; bool fadeIn = true; };
+    [[nodiscard]] std::optional<NativeFadeHandleInfo> nativeFadeHandleAt(juce::Point<float>) const;
+    void paintNativeFadeHandles(juce::Graphics&, const NoteData&, juce::Rectangle<float>) const;
 
     struct ConsonantHandleInfo
     {
@@ -1454,6 +1460,7 @@ private:
     bool finePitchDrag = false;
     bool nativeTrimDrag = false;
     enum class DragMode { none, pitch, moveUtauNote, moveNativeNote, resizeNativeLeft, resizeNativeRight,
+                          resizeNativeConsonant, nativeFade,
                           resizeLeft, resizeRight, consonantLeadIn,
                           drawPitch, linePitch, drawNewNote,
                           pointPitch, amplitudePoint, flagPoint, continuousFlag, jieSplit, vibrato,
@@ -1489,6 +1496,12 @@ private:
     double minimumMoveDeltaSeconds = 0.0;
     float minimumDragPitchDelta=-127.f, maximumDragPitchDelta=127.f;
     double resizeMaximumDurationSeconds = 1.0e12;
+    bool nativeFadeDraggingIn = true;
+    bool nativeFadeHasMoved = false;
+    double nativeFadeFrom = 0.0, nativeFadeTo = 0.0;
+    double nativeFadeInitialIn = 0.0, nativeFadeInitialOut = 0.0;
+    double nativeFadePreviewIn = 0.0, nativeFadePreviewOut = 0.0;
+    std::vector<AmplitudeEnvelopePoint> nativeFadeBaseline;
     double consonantNoteAbsoluteStart = 0.0;
     double consonantScaledPreutterance = 0.0;
     std::function<double(int)> consonantCvvcLead;
@@ -1500,6 +1513,7 @@ private:
     double consonantMinimumPreutterance = 0.0;
     double consonantMaximumPreutterance = 0.0;
     double previewConsonantPreutterance = 0.0;
+    double nativeScoreConsonantInitialPreutterance = 0.0;
     int previewConsonantVelocity = 100;
     bool consonantSetsPin = false;
     double consonantOverlapSeconds = 0.0;
