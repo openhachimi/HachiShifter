@@ -169,7 +169,12 @@ inline void uniqueTimes(std::vector<double>& times)
             const bool sameOwner = owner.isNotEmpty() && owner == previousOwner;
             const bool sameUsage = c.materialSourceUsageGroupId.isNotEmpty()
                 && c.materialSourceUsageGroupId == previous.materialSourceUsageGroupId;
-            if (!sameOwner && !sameUsage && !(previous.glideConnectedToNext && c.glideConnectedFromPrevious))
+            // An exact target touch is source-use evidence of its own: the clock
+            // check below must still prove the source continues within half a
+            // sample there, so only a split of ONE physical take qualifies
+            // (e.g. pieces of a note cut and then disconnected for editing).
+            const bool touching = std::abs(c.startSeconds - (previous.startSeconds + previous.durationSeconds)) <= epsilon;
+            if (!sameOwner && !sameUsage && !touching && !(previous.glideConnectedToNext && c.glideConnectedFromPrevious))
                 return fail("No physical-owner/source-use/bidirectional-glide identity");
             if (c.startSeconds > result.endSeconds + epsilon) return fail("Target gap");
             if (r.sourceOffsetSeconds <= result.requests[i-1].sourceOffsetSeconds + epsilon) return fail("Source offset does not advance to a new physical slice");
@@ -370,7 +375,9 @@ template <typename ClipCollection, typename RequestCollection>
     const bool sameOwner = owner.isNotEmpty() && owner == previousOwner;
     const bool sameUsage = candidate.materialSourceUsageGroupId.isNotEmpty()
         && candidate.materialSourceUsageGroupId == previous.materialSourceUsageGroupId;
-    if (!sameOwner && !sameUsage && !(previous.glideConnectedToNext && candidate.glideConnectedFromPrevious))
+    // Exact touch: see planMld5ContinuousSource; the boundary clock check below proves continuity.
+    const bool touching = std::abs(candidate.startSeconds - (previous.startSeconds + previous.durationSeconds)) <= epsilon;
+    if (!sameOwner && !sameUsage && !touching && !(previous.glideConnectedToNext && candidate.glideConnectedFromPrevious))
         return fail("No physical-owner/source-use/bidirectional-glide identity");
     if (candidate.startSeconds > bucketEnd + epsilon) return fail("Target gap");
     if (request.sourceOffsetSeconds <= previousRequest.sourceOffsetSeconds + epsilon)

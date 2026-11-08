@@ -3289,7 +3289,8 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                         const auto owner=ownerOf(*clip);
                         const bool sameOwner=owner.isNotEmpty()&&owner==ownerOf(*previous);
                         const bool sameUsage=clip->materialSourceUsageGroupId.isNotEmpty()&&clip->materialSourceUsageGroupId==previous->materialSourceUsageGroupId;
-                        if(!sameOwner&&!sameUsage&&!(previous->glideConnectedToNext&&clip->glideConnectedFromPrevious)){reject(*bucket,"No physical-owner/source-use/bidirectional-glide identity");continue;}
+                        const bool touching=std::abs(clip->startSeconds-(previous->startSeconds+previous->durationSeconds))<=1.e-9; // exact split of one take; clock continuity is verified by the append check
+                        if(!sameOwner&&!sameUsage&&!touching&&!(previous->glideConnectedToNext&&clip->glideConnectedFromPrevious)){reject(*bucket,"No physical-owner/source-use/bidirectional-glide identity");continue;}
                         if(request.sourceOffsetSeconds<=bucket->requests.back().sourceOffsetSeconds+1.e-9){reject(*bucket,"Source offset does not advance to a new physical slice");continue;}
                         if(clip->startSeconds+clip->durationSeconds<=bucket->end+1.e-9){reject(*bucket,"Contained or duplicated owner is a layer, not source continuation");continue;}
                     }
@@ -3335,7 +3336,8 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                         const auto owner=ownerOf(*clip);
                         const bool sameOwner=owner.isNotEmpty()&&owner==ownerOf(*previous);
                         const bool sameUsage=clip->materialSourceUsageGroupId.isNotEmpty()&&clip->materialSourceUsageGroupId==previous->materialSourceUsageGroupId;
-                        if(!sameOwner&&!sameUsage&&!(previous->glideConnectedToNext&&clip->glideConnectedFromPrevious)){reject(*bucket,"No physical-owner/source-use/bidirectional-glide identity");continue;}
+                        const bool touching=std::abs(clip->startSeconds-(previous->startSeconds+previous->durationSeconds))<=1.e-9; // exact split of one take; clock continuity is verified by the append check
+                        if(!sameOwner&&!sameUsage&&!touching&&!(previous->glideConnectedToNext&&clip->glideConnectedFromPrevious)){reject(*bucket,"No physical-owner/source-use/bidirectional-glide identity");continue;}
                         if(request.sourceOffsetSeconds<=bucket->requests.back().sourceOffsetSeconds+1.e-9){reject(*bucket,"Source offset does not advance to a new physical slice");continue;}
                         if(clip->startSeconds+clip->durationSeconds<=bucket->end+1.e-9){reject(*bucket,"Contained or duplicated owner is a layer, not source continuation");continue;}
                         bucket->clips.push_back(clip);bucket->requests.push_back(request);
@@ -3367,6 +3369,9 @@ void AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 }
                 mld5SourceSessionTrace.add(juce::var(row));
             }
+            // DIAGNOSTIC (off by default): dump the session assignment/rejections.
+            if(const auto tracePath=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_SESSION_TRACE",{});tracePath.isNotEmpty())
+                juce::File(tracePath).replaceWithText(juce::JSON::toString(juce::var(mld5SourceSessionTrace),true));
             for(auto& bucket:buckets)if(bucket.plan.ready)
             {
                 PendingGroup group;group.clips=bucket.plan.clips;group.mld5Request=std::move(bucket.plan.merged);
