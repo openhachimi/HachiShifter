@@ -1,6 +1,7 @@
 #include "backend/LegacyTextCodec.h"
 #include "backend/UstText.h"
 #include "SampleSettings.h"
+#include "NativeNoteTiming.h"
 #include "OttoMaterialIO.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
@@ -275,7 +276,8 @@ std::vector<NativeSegment> SampleSettings::nativeSegmentsFor(
 }
 
 bool SampleSettings::convertMelodyneProject(ProjectData& project,
-                                            juce::StringArray& warnings)
+                                            juce::StringArray& warnings,
+                                            bool publishAnnotations)
 {
     auto converted = false;
     std::map<juce::String, std::vector<SampleRegionSetting>> materialRows;
@@ -285,26 +287,12 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
             if (!clip.sourceFile.existsAsFile() || clip.notes.empty()) continue;
             std::vector<SampleRegionSetting> rows;
             rows.reserve(clip.notes.size());
-            const auto sourceAtTarget = [&clip](double target)
+            const auto originalClock = nativeClipClock(clip);
+            const auto sourceAtTarget = [&clip, &originalClock](double target)
             {
-                if (clip.sourceTimeMap.empty())
-                    return clip.sourceOffsetSeconds + target * clip.sourceDurationSeconds
-                        / std::max(1.0e-9, clip.durationSeconds);
-                const auto& map = clip.sourceTimeMap;
-                if (target <= map.front().targetSeconds)
-                    return clip.sourceOffsetSeconds + map.front().sourceSeconds;
-                for (std::size_t index = 1; index < map.size(); ++index)
-                {
-                    if (target > map[index].targetSeconds) continue;
-                    const auto width = map[index].targetSeconds
-                        - map[index - 1].targetSeconds;
-                    const auto amount = width > 1.0e-9
-                        ? (target - map[index - 1].targetSeconds) / width : 0.0;
-                    return clip.sourceOffsetSeconds + map[index - 1].sourceSeconds
-                        + (map[index].sourceSeconds - map[index - 1].sourceSeconds) * amount;
-                }
-                return clip.sourceOffsetSeconds + map.back().sourceSeconds;
+                return clip.sourceOffsetSeconds + nativeSourceTimeAt(originalClock, target);
             };
+            if (clip.sourceTimeMap.empty()) clip.sourceTimeMap = originalClock;
 
             for (auto& note : clip.notes)
             {
@@ -319,8 +307,12 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
                 row.regionEndSeconds = std::min(clip.sourceOffsetSeconds + clip.sourceDurationSeconds,
                     sourceAtTarget(note.startSeconds + note.durationSeconds));
                 if (row.regionEndSeconds <= row.regionStartSeconds) continue;
-                row.alignmentSeconds = std::clamp(
-                    sourceAtTarget(note.startSeconds + note.consonantSeconds),
+                const auto hasCarriedP = note.utauPreutteranceOverrideEnabled
+                    || std::abs(note.utauPreutteranceSeconds) > 1.0e-12
+                    || !note.nativeSegments.empty();
+                const auto effectiveBefore = nativeNoteSourceTiming(note, clip, originalClock);
+                row.alignmentSeconds = std::clamp(hasCarriedP ? effectiveBefore.alignmentSeconds
+                    : sourceAtTarget(note.startSeconds + note.consonantSeconds),
                     row.regionStartSeconds, row.regionEndSeconds);
                 // The internal boundary is alignment/preutterance, not OTO's
                 // fixed-region end. Estimate a separate vowel centre from the
@@ -366,15 +358,20 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
                 note.nativeRole = NativeSegmentRole::unknown;
                 note.nativeProvenance = "melodyne";
                 note.nativeConfidence = 0.0f;
-                note.nativeSourceStartSeconds = row.regionStartSeconds;
-                note.nativeSourceEndSeconds = row.regionEndSeconds;
+                note.nativeSourceStartSeconds = rows.back().regionStartSeconds;
+                note.nativeSourceEndSeconds = rows.back().regionEndSeconds;
                 note.nativeSegments = nativeSegmentsFor(rows.back());
                 // Convert the imported source/target attack slope into the
                 // common velocity scale (100 = neutral) without changing audio.
                 note.utauConsonantVelocity = static_cast<int>(std::lround(100.0
                     + 100.0 * std::log2(std::max(1.0e-6f, note.attackSpeed))));
                 note.utauPreutteranceOverrideEnabled = true;
-                note.utauPreutteranceSeconds = note.consonantSeconds;
+                const auto sourceBase = note.materialSourceStartSeconds >= 0.0
+                    ? note.materialSourceStartSeconds : rows.back().regionStartSeconds;
+                note.utauPreutteranceSeconds = rows.back().alignmentSeconds - sourceBase;
+                note.consonantSeconds = std::clamp(nativeTargetTimeAt(originalClock,
+                    rows.back().alignmentSeconds - clip.sourceOffsetSeconds) - note.startSeconds,
+                    0.0, note.durationSeconds);
                 note.utauOverlapOverrideEnabled = false;
                 note.utauOverlapSeconds = 0.0;
             }
@@ -441,6 +438,23 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
                     std::abs(nucleus.overlapSeconds) > 1.0e-9;
                 vowelNote.utauOverlapSeconds = nucleus.overlapSeconds;
             }
+            // The source editor starts C at the same physical point as P.
+            // Retain the estimated segment/stretch snapshot and audio clock.
+            if (rows.size() == clip.notes.size())
+                for (std::size_t i = 0; i < rows.size(); ++i)
+                {
+                    auto& row = rows[i];
+                    auto& note = clip.notes[i];
+                    if (row.regionEndSeconds <= row.regionStartSeconds) continue;
+                    row.fixedDurationSeconds = row.alignmentSeconds - row.regionStartSeconds;
+                    const auto base = note.materialSourceStartSeconds >= 0.0
+                        ? note.materialSourceStartSeconds : note.nativeSourceStartSeconds;
+                    note.utauPreutteranceSeconds = row.alignmentSeconds - base;
+                    const auto effective = nativeNoteSourceTiming(note, clip, originalClock);
+                    note.consonantSeconds = std::clamp(nativeTargetTimeAt(originalClock,
+                        effective.alignmentSeconds - clip.sourceOffsetSeconds) - note.startSeconds,
+                        0.0, note.durationSeconds);
+                }
             rows.erase(std::remove_if(rows.begin(), rows.end(),
                 [](const auto& row)
                 {
@@ -474,6 +488,7 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
                 project.nativeConnections.push_back(std::move(connection));
             }
         }
+    if (!publishAnnotations) return !materialRows.empty();
     for (const auto& [path, rows] : materialRows)
     {
         juce::String error;

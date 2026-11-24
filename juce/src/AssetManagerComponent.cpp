@@ -14,6 +14,16 @@ namespace hachi
 namespace
 {
 constexpr const char* audioExtensions = "wav;flac;aif;aiff;mp3;ogg";
+bool includesTtsGenerator()
+{
+    static const bool included = []
+    {
+        const auto manifest = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+            .getSiblingFile("package-manifest.json");
+        return juce::JSON::parse(manifest).getProperty("profile", "full").toString() != "light";
+    }();
+    return included;
+}
 juce::String materialPathKey(const juce::File& file)
 {
     auto key = file.getFullPathName().replaceCharacter('\\', '/');
@@ -160,6 +170,7 @@ int AssetManagerComponent::registerFolder(const juce::File& folder,
 
 bool AssetManagerComponent::setProjectVoicebanks(const ProjectData& project)
 {
+    ttsGenerator.projectChanged(project.materialBrowserSessionId);
     const bool changedDocument = browserSession != project.materialBrowserSessionId;
     const bool changedState = browserState != project.materialBrowserState;
     if (changedDocument || changedState)
@@ -391,8 +402,7 @@ juce::File AssetManagerComponent::takeAudioIntoFolder(const juce::File& source,
 void AssetManagerComponent::addCommunityDatasetImportAction(juce::PopupMenu& menu) const
 {
     menu.addItem(communityDatasetImportAction,
-        strings.getLanguage() == I18n::Language::zhCN
-            ? juce::String::fromUTF8("导入社区 DiffSinger 数据集…") : "Import community DiffSinger dataset...",
+        strings.text("csv.menu"),
         onRequestCommunityDatasetImport != nullptr);
 }
 
@@ -416,7 +426,9 @@ void AssetManagerComponent::showFolderActions()
     const auto selected = juce::isPositiveAndBelow(selectedFolder, static_cast<int>(folders.size()));
     juce::PopupMenu menu;
     menu.addItem(1, strings.text("asset.importFolder"));
-    // Community dataset UI is postponed; keep the host seam dormant.
+    addCommunityDatasetImportAction(menu);
+    if (includesTtsGenerator())
+        menu.addItem(21, strings.text("tts.menu"));
     menu.addItem(2, strings.text("asset.newFolder"));
     menu.addSeparator();
     menu.addItem(3, strings.text("asset.addAudio"), selected);
@@ -427,12 +439,71 @@ void AssetManagerComponent::showFolderActions()
         {
             if (safe == nullptr || safe->browserGeneration != generation) return;
             if (result == communityDatasetImportAction) safe->requestCommunityDatasetImport({});
+            else if (result == 21) safe->openTtsGenerator();
             else if (result == 1) safe->importAudioFolderDialog();
             else if (result == 2) safe->createFolderDialog();
             else if (result == 3) safe->addAudioToSelectedFolderDialog();
             else if (result == 4) safe->assembleLyricsDialog();
             else if (result == 5) safe->removeSelectedFolder();
         });
+}
+
+// The optional workbench stays external; only accepted audio uses the ordinary
+// material-copy and project browser persistence paths.
+void AssetManagerComponent::openTtsGenerator()
+{
+    const auto configured = properties.getValue("tts.pluginManifest");
+    const auto bundled = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+        .getSiblingFile("plugins/tts/index-tts.local.json");
+    const auto manifest = juce::File::isAbsolutePath(configured) ? juce::File(configured) : bundled;
+    if (manifest.existsAsFile()) { launchTtsGenerator(manifest); return; }
+    chooser = std::make_unique<juce::FileChooser>(strings.text("tts.choosePlugin"), juce::File{}, "*.json");
+    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), owningSession = browserSession]
+        (const juce::FileChooser& selection)
+        {
+            const auto file = selection.getResult();
+            if (!safe || safe->browserSession != owningSession || !file.existsAsFile()) return;
+            safe->launchTtsGenerator(file);
+        });
+}
+
+void AssetManagerComponent::launchTtsGenerator(const juce::File& manifest)
+{
+    auto target = copyRoot().getChildFile("tts-materials").getChildFile(juce::Uuid().toString());
+    for (const auto& folder : folders)
+        if (folder.registered && folder.directory.isAChildOf(copyRoot().getChildFile("tts-materials")))
+        { target = folder.directory; break; }
+    juce::String error;
+    const auto opened = ttsGenerator.open(manifest, properties.getFile().getSiblingFile("tts-sessions"),
+        browserSession, strings.text("tts.materialFolder"),
+        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), target, owningSession = browserSession]
+        (const juce::File& audio, juce::String& issue) -> juce::File
+        {
+            if (!safe) { issue = "Material manager closed."; return {}; }
+            return safe->importGeneratedAudio(audio, target, owningSession, issue);
+        }, error);
+    if (opened)
+    {
+        properties.setValue("tts.pluginManifest", manifest.getFullPathName());
+        properties.saveIfNeeded();
+    }
+    else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+        strings.text("tts.menu"), error);
+}
+
+juce::File AssetManagerComponent::importGeneratedAudio(const juce::File& audio,
+    const juce::File& target, const juce::String& owningSession, juce::String& error)
+{
+    error.clear();
+    if (owningSession.isEmpty() || browserSession != owningSession)
+    { error = "The target project has changed. Open the generator from the current project."; return {}; }
+    const auto landed = takeAudioIntoFolder(audio, target, error);
+    if (landed == juce::File{} || error.isNotEmpty()) return {};
+    const auto index = registerFolder(target, strings.text("tts.materialFolder"));
+    if (index < 0) { error = registrationError; return {}; }
+    if (!folders[static_cast<size_t>(index)].expanded) toggleFolder(index);
+    return landed;
 }
 
 void AssetManagerComponent::createFolderDialog()
@@ -853,7 +924,7 @@ const AssetManagerComponent::ManifestCache& AssetManagerComponent::ensureManifes
         ++manifestLoadCount;
         if (OttoMaterialIO::loadDocument(file, document, cache.error))
             for (auto& audio : document.audio)
-                cache.recordings[materialPathKey(root.getChildFile(audio.relativePath))].push_back({audio.id, std::move(audio.rows)});
+                cache.recordings[materialPathKey(root.getChildFile(audio.relativePath))].push_back({audio.id, std::move(audio.rows),audio.originalLanguage});
     }
     return cache;
 }
@@ -1365,7 +1436,8 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
             juce::PopupMenu menu;
             menu.addItem(1, strings.text("Migrate to native OTTO annotations..."));
             menu.addItem(2, strings.text("asset.exportOto"));
-            // Community dataset UI is postponed; no public root action.
+            menu.addItem(5, strings.text("jaAuto.menu"), onJapaneseAutoAnnotation != nullptr);
+            addCommunityDatasetImportAction(menu);
             menu.addItem(3, strings.text("Use for current track"), onUseMaterialFolder != nullptr);
             menu.addSeparator();
             menu.addItem(4, strings.text("asset.remove"));
@@ -1378,6 +1450,7 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
                     else if (result == 2) safe->chooseOtoExport(folder);
                     else if (result == 3 && safe->onUseMaterialFolder) safe->onUseMaterialFolder(folder);
                     else if (result == 4) safe->removeFromBrowser(folder, true);
+                    else if (result == 5 && safe->onJapaneseAutoAnnotation) safe->onJapaneseAutoAnnotation(folder, {});
                 });
             return;
         }
@@ -1385,6 +1458,18 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
         juce::PopupMenu menu;
         menu.addItem(1, strings.text("asset.loadAudio"), onLoadMaterialSelection != nullptr || onLoadPronunciations != nullptr || onLoadAudio != nullptr);
         menu.addItem(2, strings.text("Edit material annotations..."));
+        if(row.region==-1){
+            const auto& manifest=ensureManifest(rootForAudio(file));
+            const auto entries=manifest.recordings.find(materialPathKey(file));
+            bool japanese=false;
+            if(entries!=manifest.recordings.end())for(const auto& item:entries->second)
+                if(item.audioId==row.audioVariantId || (row.audioVariantId.isEmpty() && entries->second.size()==1))
+                    japanese=item.originalLanguage=="ja";
+            juce::PopupMenu languages;
+            languages.addItem(6,strings.text("materialLanguage.japanese"),onRegisterJapaneseLanguage!=nullptr,japanese);
+            menu.addSubMenu(strings.text("materialLanguage.menu"),languages);
+        }
+        menu.addItem(5, strings.text("jaAuto.menu"), onJapaneseAutoAnnotation != nullptr);
         menu.addSeparator();
         menu.addItem(3, strings.text("asset.remove"));
         menu.showMenuAsync(popupOptions,
@@ -1397,7 +1482,10 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
                     safe->dispatchSelection(file, audioId, ids);
                 }
                 else if (result == 2) safe->openMemberEditor(file, regionId, audioId);
+                else if(result==6 && safe->onRegisterJapaneseLanguage)
+                    safe->onRegisterJapaneseLanguage(safe->rootForAudio(file),file,audioId);
                 else if (result == 3) safe->removeFromBrowser(file, false);
+                else if (result == 5 && safe->onJapaneseAutoAnnotation) safe->onJapaneseAutoAnnotation(safe->rootForAudio(file), file);
             });
     }
 }
@@ -1782,7 +1870,7 @@ void AssetManagerComponent::paint(juce::Graphics& g)
             {
                 g.setFont(10.0f);
                 g.drawText(folder.projectVoicebank ? strings.text("asset.projectVoicebank")
-                    : strings.getLanguage() == I18n::Language::zhCN ? juce::String::fromUTF8("工程素材") : "Project audio", title.removeFromRight(76),
+                    : strings.text("Project audio"), title.removeFromRight(76),
                            juce::Justification::centredRight, true);
             }
             g.setFont(13.0f);

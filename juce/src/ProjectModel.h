@@ -113,8 +113,13 @@ enum class PitchAlgorithm
     world,
     vocalShifter,
     llsm2,
-    utau
+    utau,
+    wcsK1, wcsK2, wcsHF, wcsK0
 };
+inline bool isNativeWcsPitch(PitchAlgorithm a)
+{return a==PitchAlgorithm::wcsK0||a==PitchAlgorithm::wcsK1||a==PitchAlgorithm::wcsK2||a==PitchAlgorithm::wcsHF;}
+inline juce::String nativeWcsPitchName(PitchAlgorithm a)
+{return a==PitchAlgorithm::wcsK0?"wcsndm-k0":a==PitchAlgorithm::wcsK1?"wcsndm-k1":a==PitchAlgorithm::wcsK2?"wcsndm-k2":"wcsndm-hf";}
 
 // The two NSF-exclusive variable-hop Mel stretch orders.  Melodyne5 applies
 // its pitch/frequency-domain mask to each element before the time-domain
@@ -280,6 +285,8 @@ struct FlagCurveKind
     float defaultValue = 0.0f;
 };
 [[nodiscard]] const std::vector<FlagCurveKind>& flagCurveKinds();
+[[nodiscard]] const std::vector<FlagCurveKind>& nativeWcsFlagCurveKinds();
+[[nodiscard]] const std::vector<FlagCurveKind>& reFlagCurveKinds();
 [[nodiscard]] const std::vector<FlagCurveKind>& hifisamplerFlagCurveKinds();
 [[nodiscard]] const std::vector<FlagCurveKind>& diffSingerFlagCurveKinds();
 [[nodiscard]] const std::vector<FlagCurveKind>& diffSingerParameterKinds();
@@ -363,6 +370,8 @@ struct NoteData
     juce::String diffSingerTiming;
     juce::String diffSingerPronunciation;
     juce::String utauFlags;
+    juce::String nativeWcsFlags; // Independent of voicebank/OTO flags.
+    std::optional<PitchAlgorithm> nativeWcsKernel; // Unassigned notes follow the track default.
     // Every signed integer, including negative values, is a valid resampler
     // velocity.  INT_MIN is reserved internally for the track-wide value.
     int utauConsonantVelocity = inheritedUtauConsonantVelocity;
@@ -450,6 +459,7 @@ struct NoteData
     // from the curve below and the g written in the Flags text is ignored;
     // every other flag in that text goes on working as before.
     bool utauFlagCurveEnabled = false;
+    bool nativeWcsCurveEnabled = false;
     std::vector<FlagCurve> utauFlagCurves;
     bool utauJieSplitSet = false;
     double utauJieSplit1 = 0.0;
@@ -616,12 +626,31 @@ inline UtauOutputEngine parseUtauOutputEngine(const juce::String& key)
         : key == "resampler" ? UtauOutputEngine::resampler : UtauOutputEngine::inherit;
 }
 
+// Pair-specific, nondestructive mixer fades. Source IDs are the canonical IDs
+// produced by expandedClipParts; positions are always derived from live audio.
+struct NativeCrossfadeSetting
+{
+    juce::String left, right;
+    bool enabled = true, linked = true, cosine = false;
+    double inPower = 0.5, outPower = 0.5;
+    bool smoothstep = false; // Existing virtual-group default; ordinary fades remain unchanged.
+    bool operator==(const NativeCrossfadeSetting&) const = default;
+};
+
 enum class TrackType { hachi, utau, diffSinger };
 [[nodiscard]] juce::String trackTypeName(TrackType);
 [[nodiscard]] std::optional<TrackType> parseTrackType(const juce::String&);
 
+struct NativeVirtualGroup
+{
+    juce::String id;
+    std::vector<juce::String> orderedNoteIds;
+    bool enabled = false; // old/new projects never opt in implicitly
+};
+
 struct TrackData
 {
+    std::vector<NativeVirtualGroup> nativeVirtualGroups;
     juce::String id;
     juce::String name;
     bool compose = true;
@@ -636,6 +665,7 @@ struct TrackData
     float pan = 0.0f;
     bool smoothOverlaps = false;
     bool allowNativeAudioOverlap = false;
+    std::vector<NativeCrossfadeSetting> nativeCrossfades;
     bool normalizeVolume = false;
     bool nsfSmoothPitchTransitions = true;
     // Native NSF: transpose harmonics, map source noise and restore clear UV PCM.
@@ -664,9 +694,20 @@ struct TrackData
     bool chineseCvvc = false;
     bool utauPianoPreview = true;
     bool cvvcCurveCrossfade = false;
-    // MLD5/MLD3 remain loadable for old projects. New native tracks default
-    // explicitly to NSF-HiFiGAN; a missing model is reported, not substituted.
+    // MLD5 is selectable through the recovered period DSP; MLD3 remains legacy
+    // load-only/disabled. New tracks still default to NSF-HiFiGAN, with missing
+    // models reported rather than silently substituted.
     PitchAlgorithm pitchAlgorithm = defaultPitchAlgorithm();
+    PitchAlgorithm lastWcsKernel = PitchAlgorithm::wcsHF;
+    [[nodiscard]] PitchAlgorithm preferredWcsKernel() const
+    {
+        return isNativeWcsPitch(pitchAlgorithm) ? pitchAlgorithm : lastWcsKernel;
+    }
+    void selectPitchAlgorithm(PitchAlgorithm next)
+    {
+        lastWcsKernel = isNativeWcsPitch(next) ? next : preferredWcsKernel();
+        pitchAlgorithm = next;
+    }
     // Explicit native picker selection must not reactivate legacy NSF+OTO
     // synthesis merely because a previously selected voicebank is remembered.
     bool nativeNsfAudio = false;
@@ -676,6 +717,9 @@ struct TrackData
     RenderOrder renderOrder = RenderOrder::processThenSplice;
     // Optional same-source decode continuity, also valid in process order.
     bool mergeContiguousSource = false;
+    // Initial MLD5 choice defaults to continuous same-source processing. Once
+    // initialized, explicit saved/user orders survive switching engines.
+    bool mld5RenderPolicyInitialized = false;
     std::vector<ClipData> clips;
     // Backing audio always uses the source reader; engine fields are inert.
     bool accompaniment = false;
@@ -687,6 +731,7 @@ struct TrackData
     std::optional<TrackType> trackType;
 };
 [[nodiscard]] TrackType effectiveTrackType(const TrackData&);
+void initialiseMld5RenderPolicy(TrackData&);
 
 // One pitch line for UTAU notes whose pitch points reach into one another.
 //
@@ -757,6 +802,7 @@ struct SharedPitchLineMember
     // Native request overlay only: when its old base did not render a shared
     // line, consumers must retain the old request outside these graph windows.
     bool connectionPitchOnly = false;
+    std::function<float(double)> virtualVibratoMidi; // derived, never a second editable curve
     [[nodiscard]] bool owns(double absoluteSeconds) const
     {
         for(const auto& window:connectionPitchWindows)
@@ -827,6 +873,7 @@ struct SharedPitchLines
 
 [[nodiscard]] inline bool trackTakesFlagCurves(const TrackData& track)
 {
+    if(trackShowsAllNativeRegions(track)&&isNativeWcsPitch(track.pitchAlgorithm))return true;
     return !track.accompaniment && track.pitchAlgorithm == PitchAlgorithm::utau
         && utauModeUsesFlagCurves(track.utauMode);
 }
@@ -854,6 +901,7 @@ struct NativeConnection
 struct ResolvedConnectionPitchCurve
 {
     juce::String connectionId, leftNoteId, rightNoteId;
+    bool involves(const juce::String& noteId) const { return leftNoteId == noteId || rightNoteId == noteId; }
     bool active = false;
     juce::String issue;
     double fromSeconds = 0, toSeconds = 0, anchorSeconds = 0;
@@ -896,6 +944,14 @@ struct TempoChange
     double bpm = 120.0;
 };
 
+struct TrackEditorView
+{
+    double horizontalZoom = 140.0;
+    double verticalZoom = 1.0;
+    double leftSeconds = 0.0;
+    double topMidi = 96.0;
+};
+
 struct ProjectData
 {
     juce::String name = "Untitled";
@@ -908,6 +964,9 @@ struct ProjectData
     int noteEditDivision = 64;
     juce::String baseScale = "C";
     bool assetManagerVisible = false;
+    // Saved view preference; stable identity survives track renaming/reordering.
+    juce::String lastActiveTrackId;
+    std::map<juce::String, TrackEditorView> trackEditorViews;
     // Browser membership/removals belong to this document, never global preferences.
     juce::String materialBrowserState;
     // Transient identity: distinct even for two new/identical documents.
@@ -938,6 +997,9 @@ public:
     void clear();
     // Saved document UI state; does not enter musical undo or trigger audio sync.
     void setAssetManagerVisible(bool visible);
+    // Capture at save/recovery without musical undo, revision or audio updates.
+    void setLastActiveTrack(const juce::String& id);
+    void setTrackEditorView(const juce::String& id, TrackEditorView view, const juce::String& documentSession);
     void setMaterialBrowserState(const juce::String& state);
     bool setHamoodState(const juce::String& state, juce::String& error);
     bool undo();
@@ -1055,6 +1117,8 @@ public:
     void setTrackSmoothOverlaps(const juce::String& trackId, bool enabled);
     void setTrackNormalizeVolume(const juce::String& trackId, bool enabled);
     void setTrackNsfSmoothPitchTransitions(const juce::String& trackId, bool enabled);
+    bool setNativeVirtualConnection(const std::vector<juce::String>& noteIds, bool enabled, juce::String& error);
+    bool removeNativeVirtualConnection(const std::vector<juce::String>& noteIds);
     void setTrackNsfNoiseProtection(const juce::String& trackId, bool enabled);
     void setTrackVoicebankDirectory(const juce::String& trackId,
                                     const juce::File& directory);
@@ -1162,6 +1226,8 @@ public:
     void setClipGain(const juce::String& clipId, float gain);
     void setClipFades(const juce::String& clipId, double fadeInSeconds,
                       double fadeOutSeconds);
+    bool setNativeCrossfade(const juce::String& trackId, NativeCrossfadeSetting setting,
+                            std::uint64_t expectedRevision);
     void setClipMuted(const juce::String& clipId, bool muted);
     void setClipNoteHints(const juce::String& clipId, bool enabled);
     void setClipNormalDisplay(const juce::String& clipId, bool enabled);
@@ -1267,6 +1333,9 @@ public:
     // renderer; callers decide which track/selection to apply it to.
 
     void setNoteUtauFlags(const juce::String& noteId, const juce::String& flags);
+    bool setNotesNativeWcsFlags(const std::vector<juce::String>& noteIds, const juce::String& flags, juce::String& error);
+    bool setNotesNativeWcsControls(const std::vector<juce::String>& ids, std::optional<PitchAlgorithm> kernel,
+                                   const std::optional<juce::String>& flags, juce::String& error);
     void setNotesUtauFlags(const std::vector<juce::String>& noteIds,
                            const juce::String& flags);
     void setNotesUtauConsonantVelocity(const std::vector<juce::String>& noteIds,

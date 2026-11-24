@@ -3,6 +3,7 @@
 #include "AudioEngine.h"
 #include "SourceWaveformPreview.h"
 #include "TimelineComponent.h"
+#include "I18n.h"
 #include "ClipParts.h"
 #include "TrackGainEnvelope.h"
 #include "Theme.h"
@@ -198,8 +199,13 @@ void TimelineComponent::rebuildNativeWaveformHashes()
     nativeClipHashes.clear();if(!showNativeRenderedWaveforms)return;
     for(const auto& track:snapshot.tracks)
         if(track.compose&&!track.accompaniment&&!trackUsesVoicebankSynthesis(track))
-            for(const auto& clip:track.clips)for(const auto& part:expandedClipParts(clip))
+            for(const auto& clip:track.clips)for(auto part:expandedClipParts(clip))
+            {
+                // Match expandProjectClipParts' read-only pitch ownership. The
+                // upper lane keeps the authored parent for its clip rectangle.
+                if(!clip.parts.empty())part.nativePitchGroupId=clip.nativeAudioLinked?clip.id:part.id;
                 nativeClipHashes.emplace(part.id.toStdString(),AudioEngine::nativeClipWaveformHash(part,track));
+            }
 }
 
 void TimelineComponent::setNativeClipWaveforms(std::shared_ptr<const std::vector<NativeRenderedWaveform>> waveforms)
@@ -884,7 +890,7 @@ void TimelineComponent::showTempoMenu(double quarterPosition,
                                       juce::Point<int> screenPosition)
 {
     juce::PopupMenu menu;
-    menu.addItem(1, juce::String::fromUTF8("改变曲速…"));
+    menu.addItem(1, I18n::uiText("改变曲速…"));
     juce::Component::SafePointer<TimelineComponent> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(
         juce::Rectangle<int>(screenPosition.x, screenPosition.y, 1, 1)),
@@ -902,19 +908,19 @@ void TimelineComponent::showTempoDialog(double quarterPosition)
 {
     const auto initialTempo = snapshot.tempoAtQuarterPosition(quarterPosition);
     auto* dialog = new juce::AlertWindow(
-        juce::String::fromUTF8("改变曲速"),
-        juce::String::fromUTF8("从当前四分之一小节开始使用新的曲速。\n"
+        I18n::uiText("改变曲速"),
+        I18n::uiText("从当前四分之一小节开始使用新的曲速。\n"
             "同步修改音符：按曲速调整音符位置和长度。\n"
             "不修改音符：保留音符位置和长度，只修改曲速。"),
         juce::MessageBoxIconType::NoIcon);
     dialog->addTextEditor("bpm", juce::String(initialTempo, 2),
                           juce::String::fromUTF8("BPM（20–400）"));
-    dialog->addComboBox("noteTiming", { juce::String::fromUTF8("同步修改音符"),
-        juce::String::fromUTF8("不修改音符") }, juce::String::fromUTF8("音符处理"));
+    dialog->addComboBox("noteTiming", { I18n::uiText("同步修改音符"),
+        I18n::uiText("不修改音符") }, I18n::uiText("音符处理"));
     dialog->getComboBoxComponent("noteTiming")->setSelectedItemIndex(0,
         juce::dontSendNotification);
-    dialog->addButton(juce::String::fromUTF8("确定"), 1);
-    dialog->addButton(juce::String::fromUTF8("取消"), 0,
+    dialog->addButton(I18n::uiText("确定"), 1);
+    dialog->addButton(I18n::uiText("取消"), 0,
                       juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<TimelineComponent> safe(this);
     dialog->enterModalState(true,

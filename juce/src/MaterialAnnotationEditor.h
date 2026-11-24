@@ -30,6 +30,8 @@ private:
     MaterialAnnotationEditor(std::shared_ptr<MaterialAnnotationSession>, I18n&,
         std::function<void(const std::vector<SampleRegionSetting>&)> onSaved);
     std::function<void(const juce::String&)> onEditPronunciation;
+    std::function<void()> onJapaneseAutoAnnotation;
+    juce::TextButton japaneseAutoButton;
     juce::Component& overviewWaveform();
     void openDetail(const juce::String& id);
     void createRangeAlias();

@@ -154,7 +154,8 @@ inline bool MainComponent::diagnosticTrackEditingInterfacesUi(const juce::File& 
     for(auto mode:{UtauMode::classic,UtauMode::jie,UtauMode::mou})
     {
         project.setTrackUtauMode(utauId,mode);project.setTrackVoicebankDirectory(utauId,bank);project.dispatchPendingMessages();choose(utauId);
-        check("unified_picker_has_all_algorithms_and_DS",pitchAlgorithm.getNumItems()==7
+        check("unified_picker_has_all_algorithms_and_DS",pitchAlgorithm.getNumItems()==8
+            &&pitchAlgorithm.getItemText(pitchAlgorithm.indexOfItemId(11))=="WCSNDM"&&!wcsKernel.isVisible()
             &&pitchAlgorithm.indexOfItemId(10)>=0&&pitchAlgorithm.getSelectedId()==utauModePickerItem(mode));
         check("picker_replaces_heading_mode_menu_and_old_label",!pitchLabel.isVisible()
             &&!trackEditingHeading.isVisible()&&utauVoicebankName.getText()==bank.getFileName()

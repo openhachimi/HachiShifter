@@ -113,7 +113,7 @@ inline bool MainComponent::diagnosticProjectSafety(const juce::File& folder)
     check("gui_new_project_has_no_previous_history_or_path",!project.canUndo()&&!project.canRedo()&&currentProjectFile==juce::File{}&&project.snapshot().tracks.empty());
     project.replace(a);currentProjectFile=file;replaceImportedProject(b);
     check("replacement_import_cannot_overwrite_previous_path",currentProjectFile==juce::File{}&&savedProjectRevision!=project.revisionNumber()&&!project.canUndo()&&project.snapshot().name==b.name);
-    projectRecovery->capture(project,{});projectRecovery->finish();savedProjectRevision=project.revisionNumber();bool closed=false;
+    projectRecovery->capture(project,{});projectRecovery->finish();savedProjectRevision=project.revisionNumber();currentProjectFile=recovered;bool closed=false;
     requestClose([&]{closed=true;});check("approved_close_removes_own_snapshot",closed&&!projectRecovery->currentFile().exists()&&unrelated.existsAsFile());
     projectRecovery.reset();
     project.resetDocument();setAssetManagerVisible(false);
@@ -151,6 +151,55 @@ inline bool MainComponent::diagnosticProjectSafety(const juce::File& folder)
         &&fresh.load(panelRecovery,error)&&fresh.snapshot().assetManagerVisible);
     savedProjectRevision=project.revisionNumber();newProject();
     check("asset_panel_new_project_defaults_closed",!assetManagerVisible&&!project.snapshot().assetManagerVisible);
+
+    // Save and reopen through the same GUI entry points used by Ctrl+S/Open.
+    ProjectData selectionData;
+    TrackData nativeTrack;nativeTrack.id="remember-native";nativeTrack.name="Native";nativeTrack.pitchAlgorithm=PitchAlgorithm::world;
+    TrackData dsTrack=nativeTrack;dsTrack.id="remember-ds";dsTrack.name="DS";dsTrack.trackType=TrackType::diffSinger;
+    TrackData backing=nativeTrack;backing.id="remember-backing";backing.name="Backing";backing.compose=false;backing.accompaniment=true;
+    selectionData.tracks={nativeTrack,dsTrack,backing};project.resetDocument(selectionData);project.dispatchPendingMessages();
+    currentProjectFile=juce::File{};savedProjectRevision=project.revisionNumber();
+    const auto selectionRevision=project.revisionNumber();
+    const auto selectionFingerprint=project.contentFingerprint();
+    trackList.onTrackSelected(dsTrack.id);
+    project.setLastActiveTrack(selectedTrackId);
+    check("track_memory_no_music_edit_or_undo",project.revisionNumber()==selectionRevision&&!project.canUndo()
+        &&project.contentFingerprint()==selectionFingerprint);
+    const auto selectionA=folder.getChildFile("track-memory-a.hjpx"),selectionB=folder.getChildFile("track-memory-b.hjpx");
+    check("track_memory_save_current_track",saveProjectTo(selectionA)&&fresh.load(selectionA,error)
+        &&fresh.snapshot().lastActiveTrackId==dsTrack.id&&!hasUnsavedProject());
+    trackList.onTrackSelected(nativeTrack.id);
+    check("track_memory_switch_alone_keeps_saved_project_clean",!hasUnsavedProject());
+    check("track_memory_reopen_restores_main_and_editor",loadProjectFile(selectionA,false,false));
+    project.dispatchPendingMessages();
+    check("track_memory_restores_ds_track",selectedTrackId==dsTrack.id&&pianoRoll.diagnosticFocusedTrack()==dsTrack.id);
+    project.setTrackName(dsTrack.id,"Renamed DS");project.moveTrackBefore(dsTrack.id,nativeTrack.id);project.dispatchPendingMessages();
+    check("track_memory_save_after_rename_and_reorder",saveProjectTo(selectionA));
+    trackList.onTrackSelected(backing.id);check("track_memory_save_as_independent_choice",saveProjectTo(selectionB));
+    check("track_memory_project_a_restores_by_id",loadProjectFile(selectionA,false,false));project.dispatchPendingMessages();
+    check("track_memory_id_survives_reorder",selectedTrackId==dsTrack.id&&pianoRoll.diagnosticFocusedTrack()==dsTrack.id);
+    check("track_memory_project_b_load",loadProjectFile(selectionB,false,false));project.dispatchPendingMessages();
+    check("track_memory_noncompose_track_restores",selectedTrackId==backing.id&&pianoRoll.diagnosticFocusedTrack()==backing.id);
+    auto legacySelection=projectio::validatedTree(bytes(selectionA));legacySelection.removeProperty("lastActiveTrackId",nullptr);
+    const auto legacySelectionFile=folder.getChildFile("track-memory-legacy.hjpx");
+    juce::MemoryOutputStream legacySelectionBytes;legacySelection.writeToStream(legacySelectionBytes);
+    legacySelectionFile.replaceWithData(legacySelectionBytes.getData(),legacySelectionBytes.getDataSize());
+    check("track_memory_legacy_file_loads",loadProjectFile(legacySelectionFile,false,false));project.dispatchPendingMessages();
+    check("track_memory_legacy_defaults_to_first_compose",selectedTrackId==dsTrack.id&&pianoRoll.diagnosticFocusedTrack()==dsTrack.id);
+    legacySelection.setProperty("lastActiveTrackId","deleted-track",nullptr);
+    juce::MemoryOutputStream invalidSelectionBytes;legacySelection.writeToStream(invalidSelectionBytes);
+    legacySelectionFile.replaceWithData(invalidSelectionBytes.getData(),invalidSelectionBytes.getDataSize());
+    check("track_memory_deleted_id_loads",loadProjectFile(legacySelectionFile,false,false));project.dispatchPendingMessages();
+    check("track_memory_deleted_id_falls_back",selectedTrackId==dsTrack.id&&pianoRoll.diagnosticFocusedTrack()==dsTrack.id);
+    trackList.onTrackSelected(backing.id);project.setLastActiveTrack(selectedTrackId);project.setTrackName(nativeTrack.id,"Edited");
+    check("track_memory_music_undo_preserves_view",project.undo()&&project.snapshot().lastActiveTrackId==backing.id);
+    check("track_memory_music_redo_preserves_view",project.redo()&&project.snapshot().lastActiveTrackId==backing.id);
+    const auto trackRecovery=folder.getChildFile("track-memory-recovery.hjpx");
+    check("track_memory_recovery_save",ProjectModel::saveRecoverySnapshot(project.snapshot(),trackRecovery,selectionB,error));
+    check("track_memory_recovery_load",loadProjectFile(trackRecovery,true,false));project.dispatchPendingMessages();
+    check("track_memory_recovery_restores_track",selectedTrackId==backing.id&&pianoRoll.diagnosticFocusedTrack()==backing.id);
+    savedProjectRevision=project.revisionNumber();currentProjectFile=selectionB;newProject();project.dispatchPendingMessages();
+    check("track_memory_new_project_clears_preference",project.snapshot().lastActiveTrackId.isEmpty()&&selectedTrackId.isEmpty());
     return ok;
 }
 }

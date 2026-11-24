@@ -59,6 +59,11 @@ jobs:
           # executable by the CMake POST_BUILD step.  A package missing them
           # cannot run the neural backends at all, so treat them as required.
           $runtimeDir = $binary.DirectoryName
+          $languages = Join-Path $runtimeDir "lang"
+          if (-not (Test-Path (Join-Path $languages "translations.tsv") -PathType Leaf)) {
+            throw "Missing external UI translations: $languages"
+          }
+          Copy-Item $languages "$stage/lang" -Recurse
           foreach ($dll in @("onnxruntime.dll", "onnxruntime_providers_shared.dll", "DirectML.dll")) {
             $source = Join-Path $runtimeDir $dll
             if (-not (Test-Path $source)) { throw "Missing runtime library: $dll" }

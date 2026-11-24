@@ -1,6 +1,7 @@
 #pragma once
 
 #include "I18n.h"
+#include "TtsGeneratorPlugin.h"
 #include "SampleSettings.h"
 #include "MaterialAnnotationSession.h"
 #include <optional>
@@ -45,7 +46,9 @@ public:
     std::function<void(const MaterialSelection&)> onLoadMaterialSelection;
     std::function<void(const juce::File&)> onLoadAudio;
     std::function<void(const juce::File&, const juce::StringArray&)> onLoadPronunciations;
+    std::function<void(const juce::File&, const juce::File&)> onJapaneseAutoAnnotation;
     std::function<void(const juce::File&)> onUseMaterialFolder;
+    std::function<void(const juce::File&,const juce::File&,const juce::String&)> onRegisterJapaneseLanguage;
     // Host owns the existing async dataset wizard/publication service.
     // Empty root requests a chooser; a root context supplies that exact folder.
     std::function<void(const juce::File& initialRoot)> onRequestCommunityDatasetImport;
@@ -128,6 +131,8 @@ public:
     [[nodiscard]] juce::File diagnosticAssembleLyrics(int sourceFolderIndex,
         const juce::String& lyrics, const juce::String& newFolderName,
         int& matched, int& missing, juce::String& error);
+    juce::File importGeneratedAudio(const juce::File& audio, const juce::File& target,
+                                    const juce::String& owningSession, juce::String& error);
     // Test seam: export the registered folder at this index as one oto.ini.
     int diagnosticExportFolderAsOto(int folderIndex, const juce::File& otoFile,
                                     juce::String& error);
@@ -151,7 +156,7 @@ private:
     // member -1: folder, -2: missing/empty folder; region -1: audio,
     // -2: no-pronunciation/error hint, >=0: cached pronunciation (ID authoritative).
     struct TreeRow { int folder; int member; int top; int height; int region = -1; juce::String regionId, audioVariantId; };
-    struct Registration { juce::String audioId; std::vector<SampleRegionSetting> rows; };
+    struct Registration { juce::String audioId; std::vector<SampleRegionSetting> rows; juce::String originalLanguage; };
     struct ManifestCache
     {
         bool loaded = false, exists = false;
@@ -167,6 +172,9 @@ private:
     void addCommunityDatasetImportAction(juce::PopupMenu&) const;
     bool requestCommunityDatasetImport(const juce::File& initialRoot);
     void showFolderActions();
+    void openTtsGenerator();
+    void launchTtsGenerator(const juce::File& manifest);
+    TtsGeneratorPlugin ttsGenerator;
     const ManifestCache& ensureManifest(const juce::File& root) const;
     const std::vector<SampleRegionSetting>* cachedRows(const juce::File& audio,
                                                        const juce::String& audioVariantId = {}) const;

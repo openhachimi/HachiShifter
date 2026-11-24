@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "version_source": "juce/CMakeLists.txt",
+  "profiles": [
+    "full",
+    "light"
+  ],
+  "exclude_components_in_light": [
+    {
+      "path": "plugins/tts",
+      "reason": "无中生有（IndexTTS 声音生成器）仅完整版提供"
+    },
+    {
+      "path": "models/japanese_annotation",
+      "reason": "Optional Japanese ASR recognition and TIFA alignment"
+    },
+    {
+      "path": "engines/hamood/models",
+      "reason": "Optional accompaniment beat analysis and source separation"
+    },
+    {
+      "path": "engines/hamood/vendor/BTC-ISMIR19/test/btc_model_large_voca.pt",
+      "reason": "Optional accompaniment chord recognition"
+    }
+  ],
+  "required_in_both": [
+    "HachiShifter Next.exe",
+    "onnxruntime.dll",
+    "DirectML.dll",
+    "lang/translations.tsv",
+    "engines/WCSNDM.exe",
+    "engines/wcs_cs.py",
+    "WCSNDM-CS.exe",
+    "engines/WCSNDM-K0.exe",
+    "engines/WCSNDM-K0-native.exe",
+    "engines/WCSNDM-K0-source.json",
+    "engines/python/python.exe",
+    "models/fcpe/fcpe.onnx",
+    "models/game/medium/encoder.onnx",
+    "models/game/medium/estimator.onnx",
+    "models/game/medium/segmenter.onnx",
+    "models/nsf_hifigan/pc_nsf_hifigan.onnx",
+    "models/nsf_hifigan/hnsep/model.onnx",
+    "engines/WCSNDM-native.exe",
+    "engines/hf_backend/hf_daemon.py",
+    "engines/hf_backend/model.ckpt",
+    "engines/hf_backend/config.json",
+    "engines/WCSNDM-RE.exe",
+    "engines/WCSNDM-RE-source.json",
+    "engines/licenses/resampler-MIT.txt"
+  ],
+  "required_in_full": [
+    "plugins/tts/install-index-tts.py",
+    "plugins/tts/hachi_bridge.py",
+    "plugins/tts/candidate_layout.py",
+    "plugins/tts/candidate_export.py",
+    "plugins/tts/voice_preset_install.py",
+    "plugins/tts/voice_presets.py",
+    "models/japanese_annotation/asr/model.onnx",
+    "models/japanese_annotation/asr/model.meta.json",
+    "models/japanese_annotation/asr/phoneme_vocab.json",
+    "models/japanese_annotation/tifa/model.onnx",
+    "models/japanese_annotation/tifa/spectrogram.onnx",
+    "models/japanese_annotation/tifa/config.json",
+    "models/japanese_annotation/tifa/vocabulary.json",
+    "models/japanese_annotation/tifa/japanese_dict_full.txt",
+    "models/japanese_annotation/manifest.json"
+  ],
+  "exclude_directory_names": [
+    "settings",
+    "cache",
+    "caches",
+    "logs",
+    "__pycache__",
+    ".git",
+    "verification",
+    "tts-sessions"
+  ],
+  "exclude_file_patterns": [
+    "*.pyc",
+    "*.pdb",
+    "*.log",
+    "*.dmp",
+    "*.bak",
+    "local-build-info.json",
+    "verification-results.json",
+    "本地构建说明.txt",
+    "启动本地开发版.cmd",
+    "package-manifest.json",
+    "PACKAGE-README.txt",
+    "native_input.npy",
+    "input.npy",
+    "wcsndm_lastcall.txt",
+    "default-kernel-validation.json",
+    "K0-validation.json",
+    "K0-native-validation.json",
+    "*.local.json"
+  ],
+  "preserve_model_roots": [
+    "models/fcpe",
+    "models/game",
+    "models/nsf_hifigan",
+    "models/diffsinger"
+  ],
+  "notes": "Never remove pitch analysis, segmentation, synthesis, vocoder, shared runtimes or DiffSinger dependencies merely because they analyze audio. Unknown new model roots require explicit classification in this file."
+}

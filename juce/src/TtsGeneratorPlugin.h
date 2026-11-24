@@ -1,0 +1,33 @@
+#pragma once
+#include <juce_gui_extra/juce_gui_extra.h>
+#include <functional>
+#include <memory>
+
+namespace hachi
+{
+// Optional out-of-process generator. Only explicit, acknowledged transfers
+// enter the material browser; model lifetime and inference stay in the plugin.
+class TtsGeneratorPlugin final : private juce::Timer
+{
+public:
+    using ImportAudio = std::function<juce::File(const juce::File&, juce::String&)>;
+    ~TtsGeneratorPlugin() override;
+    bool open(const juce::File& manifest, const juce::File& sessionParent,
+              const juce::String& projectSession, const juce::String& destinationLabel,
+              ImportAudio import, juce::String& error);
+    void projectChanged(const juce::String& projectSession);
+    // Both production timer and integration checks use this same consumer.
+    void poll();
+    juce::File sessionDirectory() const { return directory; }
+    static bool validateManifest(const juce::File&, juce::File& executable,
+                                 juce::File& script, juce::String& error);
+private:
+    void timerCallback() override { poll(); }
+    void retire();
+    bool writeState(bool active);
+    juce::File directory;
+    juce::String session, label;
+    ImportAudio importAudio;
+    juce::ChildProcess process;
+};
+}

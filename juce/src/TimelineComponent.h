@@ -21,6 +21,12 @@ public:
     void setShowNativeRenderedWaveforms(bool show);
     void setAudioOverlapLabel(juce::String label) { nativeOverlapLabel=std::move(label); }
     void setNativeFocusedNote(juce::String id) { if(nativeFocusedNote!=id){nativeFocusedNote=std::move(id);repaint();} }
+    [[nodiscard]] bool diagnosticHasNativeRenderedWaveform(const juce::String& partId) const
+    {
+        const auto hash=nativeClipHashes.find(partId.toStdString());
+        return showNativeRenderedWaveforms && hash!=nativeClipHashes.end()
+            && nativePeaksByHash.find(hash->second)!=nativePeaksByHash.end();
+    }
     [[nodiscard]] juce::String diagnosticNativeFocusedNote() const { return nativeFocusedNote; }
     void setNativeClipWaveforms(std::shared_ptr<const std::vector<NativeRenderedWaveform>> waveforms);
     void paint(juce::Graphics& g) override;

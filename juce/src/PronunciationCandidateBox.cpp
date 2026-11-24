@@ -7,7 +7,7 @@ namespace hachi
 juce::String PronunciationCandidateBox::tr(const char* zh, const char* en) const
 {
     const auto language = strings.getLanguage();
-    return juce::String::fromUTF8(language == I18n::Language::zhCN || language == I18n::Language::zhTW ? zh : en);
+    return I18n::pairText(zh, en, language);
 }
 
 PronunciationCandidateBox::PronunciationCandidateBox(I18n& i18n, std::vector<Candidate> sources,

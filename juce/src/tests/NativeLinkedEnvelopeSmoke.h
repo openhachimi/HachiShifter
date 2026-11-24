@@ -113,7 +113,7 @@ inline bool runNativeLinkedEnvelopeSmoke(const juce::File& folder)
     for(auto& n:legacy.tracks[0].clips[0].notes)n.amplitudeEnvelope={{0,-60,true},{n.durationSeconds,-60,true}};
     const auto legacyCurve=nativeSharedEnvelopes(legacy.tracks[0]);
     check("linked_envelope_legacy_internal_edges_removed",legacyCurve.at("whole").points->size()==2);
-    auto utau=split.tracks[0];utau.pitchAlgorithm=PitchAlgorithm::utau;
+    auto utau=split.tracks[0];utau.pitchAlgorithm=PitchAlgorithm::utau;utau.trackType=TrackType::utau;
     check("linked_envelope_utau_unaffected",nativeSharedEnvelopes(utau).empty());
     auto overlap=split.tracks[0];overlap.clips[0].notes[1].startSeconds=.4;overlap.clips[0].notes[2].startSeconds=.8;
     check("linked_envelope_overlapping_voices_independent",nativeSharedEnvelopes(overlap).empty());

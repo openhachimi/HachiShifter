@@ -22,7 +22,7 @@ public:
     juce::var processRequest(const juce::var& request, bool& shouldRespond) { return handle(request, shouldRespond); }
     juce::var executeTool(const juce::String& name, const juce::var& args) { return callTool(name, args); }
     juce::var snapshotJson() const { return projectJson(); }
-    static juce::var noteJson(const NoteData& note, bool includeCurves = true);
+    static juce::var noteJson(const NoteData& note, bool includeCurves = true, bool nativeWcs = false);
     void allowFile(const juce::File& file) { allow(file); }
     static juce::var result(const juce::String& text, bool failed = false) { return toolResult(text, failed); }
     int run();

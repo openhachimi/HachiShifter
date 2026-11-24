@@ -79,6 +79,28 @@ inline bool runHostPitchProjectionSmoke(const juce::File& output)
     check("authored_endpoints_are_on_the_prepared_curve",std::abs(sample(a->sampledLocalCents,.8)-25)<.001
         &&std::abs(sample(b->sampledLocalCents,.1)-75)<.001&&std::abs(sample(a->sampledLocalCents,.95)-400)<.1);
     check("point_first_support_covers_both_transition_endpoints",a->supportEndSeconds>=1.1&&b->supportStartSeconds<=.8);
+    {
+        auto spaced = data;
+        auto& clips = spaced.tracks.front().clips;
+        clips.push_back(clip("clip-d","D","d",4,65,65));
+        clips.front().notes.front().pitchControlPoints.front().timeSeconds = -.12;
+        clips.back().notes.front().pitchControlPoints.back().timeSeconds = 1.08;
+        ProjectModel displayModel;
+        displayModel.resetDocument(spaced);
+        I18n strings;
+        PianoRollComponent roll(displayModel, strings);
+        roll.setFocusedTrack(track.id);
+        roll.diagnosticRefresh();
+        const auto left = roll.diagnosticPitchLineSpan("A"), tail = roll.diagnosticPitchLineSpan("B");
+        const auto head = roll.diagnosticPitchLineSpan("C"), right = roll.diagnosticPitchLineSpan("D");
+        check("roll_leaves_rest_between_two_point_chains_clear",
+              tail && head && near(tail->second,2.) && near(head->first,3.));
+        check("roll_joins_touching_note_bodies_at_the_musical_boundary",
+              left && tail && head && right && near(left->second,1.) && near(tail->first,1.)
+              && near(head->second,4.) && near(right->first,4.));
+        check("roll_keeps_real_leading_and_trailing_pitch_points",
+              left && right && near(left->first,-.12) && near(right->second,5.08));
+    }
     bool display=true;
     for(const auto& p:legacy)for(const auto t:{-.3,.0,.123456,.987654,1.23456})
         display&=p.continuousLocalCents&&std::abs(p.continuousLocalCents(t)-sample(p.sampledLocalCents,t))<=1.e-5f;
@@ -126,6 +148,88 @@ inline bool runHostPitchProjectionSmoke(const juce::File& output)
     check("explicit_graph_resolves_for_OWN_base_projection",curves.size()==1&&curves[0].active);
     if(curves.size()==1&&curves[0].active)
     {
+        // Compare the actual roll pixels with the pitch layer on and off. A
+        // projection-only check would miss both a paint mask and a second swing.
+        auto view = forced;
+        const auto probeTime = (1.0 + curves.front().toSeconds) * .5;
+        // The graph rejects overlapping note bodies. An independently authored
+        // lead-in can still enter its window from a later note.
+        auto other = clip("independent","third","e",2.125,78,78);
+        auto& third = other.notes.front();
+        third.pitchControlPoints = {{probeTime-other.startSeconds-.05,78.f},{probeTime-other.startSeconds,78.f},{1.,78.f}};
+        view.tracks.front().clips.push_back(other);
+        ProjectModel viewModel;
+        viewModel.resetDocument(view);
+        I18n strings;
+        PianoRollComponent roll(viewModel, strings);
+        roll.setSize(1500,4000);
+        roll.setRowHeight(24);
+        roll.setPixelsPerSecond(500);
+        roll.setFocusedTrack(track.id);
+        roll.setPitchScope(PianoRollComponent::PitchScope::currentTrack);
+        roll.setTool(PianoRollComponent::Tool::note);
+        roll.setShowLyrics(false);
+        roll.setShowNoteLabels(false);
+        roll.diagnosticRefresh();
+        const auto pitchInk = [&](double time,float midi)
+        {
+            juce::Rectangle<int> box(juce::roundToInt(roll.diagnosticEdgeX(time))-2,
+                                     juce::roundToInt(roll.diagnosticYForMidi(midi))-2,5,5);
+            roll.setShowPitchLine(false);
+            const auto off = roll.createComponentSnapshot(box);
+            roll.setShowPitchLine(true);
+            const auto on = roll.createComponentSnapshot(box);
+            for(int y=0;y<on.getHeight();++y) for(int x=0;x<on.getWidth();++x)
+                if(on.getPixelAt(x,y)!=off.getPixelAt(x,y)) return true;
+            return false;
+        };
+        const auto handles = roll.diagnosticOfferedPitchAnchors("third");
+        std::cout<<"overlap probe t="<<probeTime<<" third MIDI="
+                 <<roll.diagnosticPitchLineAt("third",probeTime).value_or(-1.f)
+                 <<" handles="<<handles.size()<<std::endl;
+        check("graph_stays_active_above_an_independent_note",roll.diagnosticConnectionPitchCurves().size()==1);
+        check("graph_window_preserves_independent_note_line",pitchInk(probeTime,78));
+        check("offscreen_note_lead_stays_visible_outside_graph_window",pitchInk(1.22,78));
+        check("graph_window_preserves_independent_note_handle",
+              std::any_of(handles.begin(),handles.end(),[&](const auto& point)
+                 {return near(other.startSeconds+point.timeSeconds,probeTime);}));
+
+        auto vibrato = data;
+        vibrato.tracks.front().clips.resize(1);
+        auto& voice = vibrato.tracks.front().clips.front().notes.front();
+        voice.vibratoEnabled = voice.vibratoRealLine = true;
+        voice.vibratoLengthPercent = 100;
+        voice.vibratoFadeInPercent = voice.vibratoFadeOutPercent = 0;
+        voice.vibratoDepthCents = 100;
+        voice.vibratoCycleMs = 200;
+        viewModel.resetDocument(vibrato);
+        roll.diagnosticRefresh();
+        constexpr double peak = .45;
+        const auto sounding = roll.diagnosticPitchLineAt(voice.id,peak);
+        const auto swing = float(vibratoCentsAt(voice,peak)/100.);
+        check("actual_vibrato_trace_matches_rendered_pitch_once",
+              sounding && std::abs(swing)>.8f && pitchInk(peak,*sounding) && !pitchInk(peak,*sounding+swing));
+
+        voice.vibratoEnabled = false;
+        viewModel.resetDocument(vibrato);
+        roll.diagnosticRefresh();
+        const juce::Point<float> down(roll.diagnosticEdgeX(.35),roll.diagnosticYForMidi(60));
+        const auto dest = down.translated(500,-48);
+        const auto mouse = [&](juce::Point<float> pos)
+        {
+            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),pos,
+                juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,&roll,&roll,
+                juce::Time::getCurrentTime(),down,juce::Time::getCurrentTime(),1,pos!=down);
+        };
+        roll.createComponentSnapshot(roll.getLocalBounds());
+        roll.mouseDown(mouse(down));
+        roll.mouseDrag(mouse(dest));
+        const auto tailWhileDragging = pitchInk(1.82,62.25f);
+        roll.mouseUp(mouse(dest));
+        roll.diagnosticRefresh();
+        check("moving_note_pitch_tail_tracks_time_and_pitch_before_and_after_release",
+              tailWhileDragging && pitchInk(1.82,62.25f) && near(viewModel.snapshot().tracks[0].clips[0].notes[0].startSeconds,1.));
+
         const auto projected=AudioEngine::projectTrackNotePitch(forced.tracks[0],forced.nativeConnections);
         const auto* pa=find(projected,"A");const auto* pb=find(projected,"B");const auto* ba=find(base,"A");const auto* bb=find(base,"B");
         bool graphAudible=pa&&pb&&ba&&bb,roi=graphAudible;double maximumCentsError=0;

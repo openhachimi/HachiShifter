@@ -1,14 +1,20 @@
+#include "backend/WcsNativeFlags.h"
+#include "backend/WcsK0Compatibility.h"
 #include "backend/MixedEnvelopeIO.h"
 #include "backend/CvvcPhonemeCache.h"
 #include "NativeAudioTrim.h"
 #include "NativeNoteJoin.h"
 #include "NativeAudioOverlap.h"
+#include "NativeTrimEdges.h"
+#include "LegacyNativeSourceUsage.h"
+#include "NativeCrossfade.h"
 #include "NativeAudioLink.h"
 #include "NativeAudioDisconnect.h"
 #include "NativeUnpitchedRegions.h"
 #include "DiffSingerParameterCurves.h"
 #include "DiffSingerPitchHandles.h"
 #include "ProjectModel.h"
+#include "NativeVirtualPitchLine.h"
 #include "JoinedVibrato.h"
 #include "JoinedVibratoBake.h"
 #include "backend/UstExchange.h"
@@ -69,8 +75,8 @@ namespace
 void configureNewTrackType(TrackData& track,TrackType type)
 {
     track.trackType=type;
-    if(type==TrackType::hachi){track.pitchAlgorithm=PitchAlgorithm::nsfHifigan;track.nativeNsfAudio=true;track.renderOrder=RenderOrder::stretchSpliceThenPitch;}
-    else{track.pitchAlgorithm=PitchAlgorithm::utau;track.nativeNsfAudio=false;track.utauMode=type==TrackType::diffSinger?UtauMode::mou:UtauMode::classic;}
+    if(type==TrackType::hachi){track.selectPitchAlgorithm(PitchAlgorithm::nsfHifigan);track.nativeNsfAudio=true;track.renderOrder=RenderOrder::stretchSpliceThenPitch;}
+    else{track.selectPitchAlgorithm(PitchAlgorithm::utau);track.nativeNsfAudio=false;track.utauMode=type==TrackType::diffSinger?UtauMode::mou:UtauMode::classic;}
 }
 }
 PitchAlgorithm defaultPitchAlgorithm(const juce::File& modelDirectory)
@@ -257,15 +263,20 @@ const std::vector<FlagCurveKind>& flagCurveKinds()
     // curve is usually wanted for, then the rest of the timbre controls.
     static const std::vector<FlagCurveKind> kinds {
         { "g",  "共振峰平移", -50.0f,  50.0f },
-        { "Mt", "张力",      -100.0f, 100.0f },
+        { "MT", "WCS 张力", -100.0f, 100.0f },
+        { "MO", "WCS 开口度", -100.0f, 100.0f },
+        { "MB", "WCS 元音气声", -100.0f, 100.0f },
+        { "Mt", "MO 声源紧张度",      -100.0f, 100.0f },
         { "Rd", "声门 Rd",    -100.0f, 100.0f },
-        { "Mo", "开口度",     -100.0f, 100.0f },
+        { "Mo", "MO 开口度",     -100.0f, 100.0f },
         { "ME", "共振峰强调", -100.0f, 100.0f },
         { "Mr", "歌手共振峰", -100.0f, 100.0f },
         { "MH", "高频滚降",   -100.0f, 100.0f },
         { "Mq", "高次谐波滚降", 0.0f,  100.0f },
         { "Mf", "共振峰调谐",   0.0f,  100.0f },
-        { "Mb", "元音气声",   -100.0f, 100.0f },
+        { "Mg", "MO 颗粒低吼", 0, 100 }, { "Mc", "MO 粗糙度", 0, 100 },
+        { "MG", "WCS 低吼", 0, 100 }, { "MC", "WCS 粗糙度", 0, 100 },
+        { "Mb", "MO 气声",   -100.0f, 100.0f },
         { "Ab", "全帧气声",   -100.0f, 100.0f },
         { "Md", "干燥度",     -100.0f, 100.0f },
         { "Mn", "噪声平滑",   -100.0f, 100.0f },
@@ -280,6 +291,40 @@ const std::vector<FlagCurveKind>& flagCurveKinds()
         { "MY", "嘶吼",          0.0f, 100.0f }
     };
     return kinds;
+}
+
+const std::vector<FlagCurveKind>& reFlagCurveKinds()
+{
+    static const std::vector<FlagCurveKind> kinds {
+        {"RE:B","周期／噪声混合",0,100,false,50}, {"RE:g","共振峰平移",-100,100},
+        {"RE:t","音高偏移（音分）",-1200,1200}, {"RE:P","归一化强度",0,100,false,86},
+        {"RE:h","混合前平滑",0,100}, {"RE:H","输出平滑",0,100},
+        {"RE:c","混合前居中平滑",0,100,false,50}, {"RE:C","一级居中平滑",0,100},
+        {"RE:D","二级居中平滑",0,100}, {"RE:E","三级居中平滑",0,100},
+        {"RE:F","基频滤波倍数",0,35,false,1}, {"RE:RL","滤波频点",0,9},
+        {"RE:X","波形指数",0.1f,4,false,1}
+    };
+    return kinds;
+}
+
+const std::vector<FlagCurveKind>& nativeWcsFlagCurveKinds()
+{
+    static const std::vector<FlagCurveKind> kinds{
+        {"WCS:g","共振峰平移",-50,50},{"WCS:Mo","MO 开口度",-100,100},
+        {"WCS:ME","共振峰强调",-100,100},{"WCS:Mr","歌手共振峰",-100,100},
+        {"WCS:NA","鼻音度",-100,100},{"WCS:Mt","MO 声源紧张度",-100,100},{"WCS:Mb","MO 气声",-100,100},
+        {"WCS:Mg","MO 颗粒低吼",0,100},{"WCS:Mc","MO 粗糙度",0,100},
+        {"WCS:MG","WCS 低吼",0,100},{"WCS:MC","WCS 粗糙度",0,100},{"WCS:MO","WCS 开口度",-100,100},{"WCS:MT","WCS 张力",-100,100},{"WCS:MB","WCS 元音气声",-100,100}};
+    return kinds;
+}
+
+static bool flagKeyFitsTrack(const TrackData& track,const juce::String& key)
+{
+    if(key.startsWith("WCS:"))
+        return trackShowsAllNativeRegions(track)&&isNativeWcsPitch(track.pitchAlgorithm)
+            &&std::any_of(nativeWcsFlagCurveKinds().begin(),nativeWcsFlagCurveKinds().end(),
+                [&](const auto& kind){return key==kind.flag;});
+    return !isNativeWcsPitch(track.pitchAlgorithm)&&trackTakesFlagCurves(track)&&trackIsDiffSinger(track)==key.startsWith("DS:");
 }
 
 const std::vector<FlagCurveKind>& hifisamplerFlagCurveKinds()
@@ -327,6 +372,8 @@ const std::vector<FlagCurveKind>& diffSingerParameterKinds()
 
 const FlagCurveKind& flagCurveKindFor(const juce::String& flag)
 {
+    for(const auto& kind:reFlagCurveKinds())if(flag==kind.flag)return kind;
+    for(const auto& kind:nativeWcsFlagCurveKinds())if(flag==kind.flag)return kind;
     for (const auto& kind : hifisamplerFlagCurveKinds())
         if (flag == kind.flag) return kind;
     for (const auto& kind : diffSingerParameterKinds())
@@ -768,7 +815,11 @@ SharedPitchLines sharedPitchLines(const TrackData& track, const juce::String& re
 {
     SharedPitchLines result;
     if (trackShowsAllNativeRegions(track))
-        return nativeSharedPitchLines(track, replacedNoteId, replacedPoints, nativeEnvelopeGrouping);
+    {
+        auto native=nativeSharedPitchLines(track,replacedNoteId,replacedPoints,nativeEnvelopeGrouping);
+        if(!nativeEnvelopeGrouping)applyNativeVirtualPitchLines(track,native,replacedNoteId,replacedPoints);
+        return native;
+    }
     if (track.pitchAlgorithm != PitchAlgorithm::utau) return result;
     struct Entry
     {
@@ -1094,6 +1145,10 @@ juce::String pitchAlgorithmName(PitchAlgorithm value)
         case PitchAlgorithm::vocalShifter: return "vslib";
         case PitchAlgorithm::llsm2: return "llsm2";
         case PitchAlgorithm::utau: return "utau";
+        case PitchAlgorithm::wcsK0: return "wcsndm-k0";
+        case PitchAlgorithm::wcsK1: return "wcsndm-k1";
+        case PitchAlgorithm::wcsK2: return "wcsndm-k2";
+        case PitchAlgorithm::wcsHF: return "wcsndm-hf";
     }
     return "llsm2";
 }
@@ -1107,6 +1162,10 @@ PitchAlgorithm parsePitchAlgorithm(const juce::String& value)
     if (value == "vslib") return PitchAlgorithm::vocalShifter;
     if (value == "llsm2") return PitchAlgorithm::llsm2;
     if (value == "utau") return PitchAlgorithm::utau;
+    if (value == "wcsndm-k0") return PitchAlgorithm::wcsK0;
+    if (value == "wcsndm-k1") return PitchAlgorithm::wcsK1;
+    if (value == "wcsndm-k2") return PitchAlgorithm::wcsK2;
+    if (value == "wcsndm-hf") return PitchAlgorithm::wcsHF;
     return PitchAlgorithm::llsm2;
 }
 
@@ -1319,6 +1378,8 @@ SharedPitchLines sharedPitchLines(const TrackData& track,const std::vector<Nativ
         auto restored=old->pieces[restore];restored.from=curve.toSeconds;line->pieces.push_back(std::move(restored));
         for(const auto& piece:old->pieces)if(piece.from>curve.toSeconds)line->pieces.push_back(piece);
         if(found->second.connectionPitchWindows.empty())found->second.connectionPitchOnly=!found->second.renderSharedCurve;
+        if(found->second.virtualVibratoMidi)
+            for(auto& entry:result.byNote)if(entry.second.line==old)entry.second.line=line;
         found->second.line=std::move(line);found->second.renderSharedCurve=true;
         found->second.nativeSharedCurve=trackShowsAllNativeRegions(track);
         found->second.connectionPitchWindows.emplace_back(curve.fromSeconds,curve.toSeconds);
@@ -1537,6 +1598,8 @@ void ProjectModel::replaceInternal(ProjectData replacement, bool newDocument)
         else
         {
             replacement.assetManagerVisible = project.assetManagerVisible;
+            replacement.lastActiveTrackId = project.lastActiveTrackId;
+            replacement.trackEditorViews = project.trackEditorViews;
             replacement.materialBrowserState = project.materialBrowserState;
             replacement.materialBrowserSessionId = project.materialBrowserSessionId;
             pushUndoLocked();
@@ -1558,6 +1621,39 @@ bool ProjectModel::setHamoodState(const juce::String& state, juce::String& error
 void ProjectModel::clear()
 {
     resetDocument();
+}
+
+namespace
+{
+std::optional<TrackEditorView> validatedTrackEditorView(TrackEditorView view)
+{
+    if (!std::isfinite(view.horizontalZoom) || !std::isfinite(view.verticalZoom)
+        || !std::isfinite(view.leftSeconds) || !std::isfinite(view.topMidi)
+        || view.horizontalZoom <= 0.0 || view.verticalZoom <= 0.0) return {};
+    view.horizontalZoom = juce::jlimit(40.0, 8000.0, view.horizontalZoom);
+    view.verticalZoom = juce::jlimit(0.5, 2.0, view.verticalZoom);
+    view.leftSeconds = juce::jlimit(-58.0/view.horizontalZoom, 3.2e7/view.horizontalZoom, view.leftSeconds);
+    view.topMidi = juce::jlimit(-128.0, 255.0, view.topMidi);
+    return view;
+}
+}
+
+void ProjectModel::setTrackEditorView(const juce::String& id, TrackEditorView view, const juce::String& documentSession)
+{
+    const auto valid = validatedTrackEditorView(view);
+    if (!valid) return;
+    const juce::ScopedLock guard(lock);
+    // Loading another document can trigger focus callbacks for its old view.
+    if (documentSession != project.materialBrowserSessionId) return;
+    if (std::none_of(project.tracks.begin(), project.tracks.end(), [&](const auto& t){return t.id==id;})) return;
+    project.trackEditorViews[id] = *valid;
+}
+
+void ProjectModel::setLastActiveTrack(const juce::String& id)
+{
+    const juce::ScopedLock guard(lock);
+    project.lastActiveTrackId = std::any_of(project.tracks.begin(), project.tracks.end(),
+        [&](const auto& track) { return track.id == id; }) ? id : juce::String{};
 }
 
 void ProjectModel::setAssetManagerVisible(bool visible)
@@ -1584,10 +1680,14 @@ bool ProjectModel::undo()
         redoHistory.push_back(project);
         if (redoHistory.size() > maxHistory) redoHistory.erase(redoHistory.begin());
         const auto visible = project.assetManagerVisible;
+        const auto activeTrack = project.lastActiveTrackId;
+        const auto editorViews = project.trackEditorViews;
         const auto browserState = project.materialBrowserState;
         const auto browserSession = project.materialBrowserSessionId;
         project = std::move(undoHistory.back());
         project.assetManagerVisible = visible;
+        project.lastActiveTrackId = activeTrack;
+        project.trackEditorViews = editorViews;
         project.materialBrowserState = browserState;
         project.materialBrowserSessionId = browserSession;
         undoHistory.pop_back();
@@ -1605,10 +1705,14 @@ bool ProjectModel::redo()
         undoHistory.push_back(project);
         if (undoHistory.size() > maxHistory) undoHistory.erase(undoHistory.begin());
         const auto visible = project.assetManagerVisible;
+        const auto activeTrack = project.lastActiveTrackId;
+        const auto editorViews = project.trackEditorViews;
         const auto browserState = project.materialBrowserState;
         const auto browserSession = project.materialBrowserSessionId;
         project = std::move(redoHistory.back());
         project.assetManagerVisible = visible;
+        project.lastActiveTrackId = activeTrack;
+        project.trackEditorViews = editorViews;
         project.materialBrowserState = browserState;
         project.materialBrowserSessionId = browserSession;
         redoHistory.pop_back();
@@ -3542,6 +3646,57 @@ void ProjectModel::setTrackNsfSmoothPitchTransitions(const juce::String& trackId
     if (changed) sendChangeMessage();
 }
 
+bool ProjectModel::setNativeVirtualConnection(const std::vector<juce::String>& ids,bool enabled,juce::String& error)
+{
+    error.clear();bool changed=false;
+    {
+        const juce::ScopedLock guard(lock);
+        TrackData* target=nullptr;std::set<juce::String> unique(ids.begin(),ids.end());
+        for(auto& track:project.tracks)for(const auto& clip:track.clips)for(const auto& note:clip.notes)if(unique.contains(note.id))
+        {if(target&&target!=&track){error="Select notes on one native track";return false;}target=&track;}
+        if(!target||unique.empty()){error="Select native notes first";return false;}
+        auto& groups=target->nativeVirtualGroups;
+        std::vector<juce::String> members(ids);
+        for(const auto& group:groups)
+            if(std::any_of(group.orderedNoteIds.begin(),group.orderedNoteIds.end(),[&](const auto& id){return unique.contains(id);}))
+                members.insert(members.end(),group.orderedNoteIds.begin(),group.orderedNoteIds.end());
+        std::sort(members.begin(),members.end());members.erase(std::unique(members.begin(),members.end()),members.end());
+        if(enabled)
+        {
+            if(target->pitchAlgorithm!=PitchAlgorithm::nsfHifigan&&target->pitchAlgorithm!=PitchAlgorithm::world&&!isNativeWcsPitch(target->pitchAlgorithm))
+            {error="Virtual groups require native NSF-HiFiGAN, WORLD, K1, K2 or HF";return false;}
+            std::map<juce::String,double> starts;
+            for(const auto& id:members){NativeVirtualMember m;if(!resolveNativeVirtualMember(*target,id,m,error))return false;starts[id]=m.from;}
+            std::stable_sort(members.begin(),members.end(),[&](const auto& a,const auto& b){return starts[a]<starts[b];});
+            NativeVirtualConnectionPlan plan;
+            if(!planNativeVirtualConnection(*target,members,plan,error)||!nativeVirtualOwnersIndependentlyRenderable(*target,plan,error))return false;
+        }
+        if(!enabled&&!std::any_of(groups.begin(),groups.end(),[&](const auto& g){return g.enabled&&std::any_of(g.orderedNoteIds.begin(),g.orderedNoteIds.end(),[&](const auto& id){return unique.contains(id);});}))return false;
+        pushUndoLocked();
+        if(enabled)
+        {
+            std::erase_if(groups,[&](const auto& g){return std::any_of(g.orderedNoteIds.begin(),g.orderedNoteIds.end(),[&](const auto& id){return std::find(members.begin(),members.end(),id)!=members.end();});});
+            groups.push_back({juce::Uuid().toString(),std::move(members),true});changed=true;
+        }
+        else for(auto& group:groups)if(std::any_of(group.orderedNoteIds.begin(),group.orderedNoteIds.end(),[&](const auto& id){return unique.contains(id);}))
+        {changed|=group.enabled;group.enabled=false;}
+    }
+    if(changed)sendChangeMessage();return changed;
+}
+
+bool ProjectModel::removeNativeVirtualConnection(const std::vector<juce::String>& ids)
+{
+    bool changed=false;{
+        const juce::ScopedLock guard(lock);
+        for(auto& track:project.tracks)
+        {
+            const auto matches=[&](const auto& g){return std::any_of(g.orderedNoteIds.begin(),g.orderedNoteIds.end(),[&](const auto& id){return std::find(ids.begin(),ids.end(),id)!=ids.end();});};
+            if(std::any_of(track.nativeVirtualGroups.begin(),track.nativeVirtualGroups.end(),matches))
+            {if(!changed)pushUndoLocked();std::erase_if(track.nativeVirtualGroups,matches);changed=true;}
+        }
+    }if(changed)sendChangeMessage();return changed;
+}
+
 void ProjectModel::setTrackNsfNoiseProtection(const juce::String& trackId, bool enabled)
 {
     auto changed = false;
@@ -3687,6 +3842,14 @@ void ProjectModel::setTrackCvvcCurveCrossfade(const juce::String& trackId, bool 
     if(changed)sendChangeMessage();
 }
 
+void initialiseMld5RenderPolicy(TrackData& track)
+{
+    if(track.pitchAlgorithm!=PitchAlgorithm::mld5||track.mld5RenderPolicyInitialized)return;
+    track.renderOrder=RenderOrder::processThenSplice;
+    track.mergeContiguousSource=true;
+    track.mld5RenderPolicyInitialized=true;
+}
+
 void ProjectModel::setPitchAlgorithm(PitchAlgorithm algorithm)
 {
     auto changed = false;
@@ -3698,7 +3861,8 @@ void ProjectModel::setPitchAlgorithm(PitchAlgorithm algorithm)
             {
                 if (!changed) pushUndoLocked();
                 const auto previousType=effectiveTrackType(track);
-                track.pitchAlgorithm = algorithm;
+                track.selectPitchAlgorithm(algorithm);
+                initialiseMld5RenderPolicy(track);
                 track.trackType=algorithm==PitchAlgorithm::utau?(previousType==TrackType::diffSinger?TrackType::diffSinger:TrackType::utau):TrackType::hachi;
                 if (algorithm == PitchAlgorithm::nsfHifigan) track.nativeNsfAudio = true;
                 changed = true;
@@ -3769,7 +3933,7 @@ void ProjectModel::setTrackEditingType(const juce::String& trackId, TrackType ty
     if (type != TrackType::hachi && type != TrackType::utau && type != TrackType::diffSinger) return;
     if (algorithm && ((type != TrackType::hachi && *algorithm != PitchAlgorithm::utau)
         || (type == TrackType::hachi && *algorithm != PitchAlgorithm::nsfHifigan
-            && *algorithm != PitchAlgorithm::world && *algorithm != PitchAlgorithm::llsm2))) return;
+            && *algorithm != PitchAlgorithm::mld5 && *algorithm != PitchAlgorithm::world && *algorithm != PitchAlgorithm::llsm2 && !isNativeWcsPitch(*algorithm)))) return;
     bool changed = false;
     {
         const juce::ScopedLock guard(lock);
@@ -3795,7 +3959,8 @@ void ProjectModel::setTrackEditingType(const juce::String& trackId, TrackType ty
                     if (type == TrackType::hachi || dsBank != (type == TrackType::diffSinger))
                         track.voicebankDirectory = {};
                 }
-                track.pitchAlgorithm = targetAlgorithm;
+                track.selectPitchAlgorithm(targetAlgorithm);
+                initialiseMld5RenderPolicy(track);
                 track.utauMode = targetMode;
                 track.stretchAlgorithm = targetStretch;
                 changed = true;
@@ -3817,7 +3982,8 @@ void ProjectModel::setTrackPitchAlgorithm(const juce::String& trackId,
             {
                 pushUndoLocked();
                 const auto previousType=effectiveTrackType(track);
-                track.pitchAlgorithm = algorithm;
+                track.selectPitchAlgorithm(algorithm);
+                initialiseMld5RenderPolicy(track);
                 track.trackType=algorithm==PitchAlgorithm::utau?(previousType==TrackType::diffSinger?TrackType::diffSinger:TrackType::utau):TrackType::hachi;
                 if (algorithm == PitchAlgorithm::nsfHifigan) track.nativeNsfAudio = true;
                 changed = true;
@@ -3885,10 +4051,12 @@ void ProjectModel::setTrackRenderOrder(const juce::String& trackId, RenderOrder 
         const juce::ScopedLock guard(lock);
         for (auto& track : project.tracks)
             if (track.id == trackId && !track.accompaniment
-                && (track.renderOrder != order || (mergeContiguous && track.mergeContiguousSource != *mergeContiguous)))
+                && (track.renderOrder != order || (mergeContiguous && track.mergeContiguousSource != *mergeContiguous)
+                    || (track.pitchAlgorithm==PitchAlgorithm::mld5&&!track.mld5RenderPolicyInitialized)))
             {
                 pushUndoLocked();
                 track.renderOrder = order;
+                if(track.pitchAlgorithm==PitchAlgorithm::mld5)track.mld5RenderPolicyInitialized=true;
                 if (mergeContiguous) track.mergeContiguousSource = *mergeContiguous;
                 changed = true;
                 break;
@@ -4443,6 +4611,25 @@ void ProjectModel::setClipGain(const juce::String& clipId, float gain)
     if (changed) sendChangeMessage();
 }
 
+bool ProjectModel::setNativeCrossfade(const juce::String& trackId,NativeCrossfadeSetting setting,std::uint64_t expectedRevision)
+{
+    const juce::ScopedLock guard(lock);
+    if(expectedRevision!=revisionNumber()||!std::isfinite(setting.inPower)||!std::isfinite(setting.outPower))return false;
+    for(auto& track:project.tracks)if(track.id==trackId)
+    {
+        const auto pairs=nativeCrossfadesForEditing(track);
+        const auto pair=std::find_if(pairs.begin(),pairs.end(),[&](const auto& f){return f.setting.left==setting.left&&f.setting.right==setting.right;});
+        if(pair==pairs.end())return false;
+        setting.inPower=std::clamp(setting.inPower,0.125,8.0);setting.outPower=std::clamp(setting.outPower,0.125,8.0);
+        if(pair->setting==setting)return true;
+        pushUndoLocked();
+        const auto existing=std::find_if(track.nativeCrossfades.begin(),track.nativeCrossfades.end(),[&](const auto& f){return f.left==setting.left&&f.right==setting.right;});
+        if(existing==track.nativeCrossfades.end())track.nativeCrossfades.push_back(std::move(setting));else *existing=std::move(setting);
+        sendChangeMessage();return true;
+    }
+    return false;
+}
+
 void ProjectModel::setClipFades(const juce::String& clipId, double fadeInSeconds,
                                 double fadeOutSeconds)
 {
@@ -4682,22 +4869,10 @@ bool ProjectModel::trimNativeNoteEdge(const juce::String& id, double delta, bool
         const juce::ScopedLock guard(lock);
         for (auto& track : project.tracks) if (trackShowsAllNativeRegions(track))
             for (auto& clip : track.clips)
-                if (auto plan = planNativeNoteTrim(clip, id, delta, left, track.allowNativeAudioOverlap))
+                if (auto plan = planNativeOuterNoteTrim(track, project.nativeConnections, clip, id, delta, left))
                 {
-                    const auto safe=constrainedNativeTrimDelta(track,id,plan->delta,left);
-                    plan=planNativeNoteTrim(clip,id,safe,left,track.allowNativeAudioOverlap);
-                    if(!plan)return false;
                     if (std::abs(plan->delta) < 1.e-9) return false;
                     pushUndoLocked(); clip = std::move(plan->clip);
-                    if(plan->sharedTrimBoundary){sendChangeMessage();return true;}
-                    const auto cut = [&](const auto& link) { return left ? link.rightNoteId == id : link.leftNoteId == id; };
-                    for (auto& t : project.tracks) for (auto& c : t.clips) for (auto& n : c.notes)
-                        for (const auto& link : project.nativeConnections) if (cut(link))
-                        {
-                            if (n.id == link.leftNoteId) n.connectedToNext = false;
-                            if (n.id == link.rightNoteId) n.connectedToPrevious = false;
-                        }
-                    std::erase_if(project.nativeConnections, cut);
                     sendChangeMessage(); return true;
                 }
     }
@@ -6352,6 +6527,40 @@ void ProjectModel::setNoteUtauFlags(const juce::String& noteId, const juce::Stri
     if (changed) sendChangeMessage();
 }
 
+bool ProjectModel::setNotesNativeWcsFlags(const std::vector<juce::String>& ids,const juce::String& text,juce::String& error)
+{
+    auto flags=text.trim();
+    std::optional<PitchAlgorithm> kernel;
+    for(auto k:{PitchAlgorithm::wcsK0,PitchAlgorithm::wcsK1,PitchAlgorithm::wcsK2,PitchAlgorithm::wcsHF}){
+        const auto token=nativeWcsPitchName(k).fromFirstOccurrenceOf("-",false,false);
+        if(flags.startsWithIgnoreCase(token)){
+            kernel=k;flags=flags.substring(token.length()).trimStart();break;
+        }
+    }
+    // A kernel alone changes only routing, whereas an empty field clears tone flags.
+    return setNotesNativeWcsControls(ids,kernel,kernel&&flags.isEmpty()?std::nullopt:std::optional<juce::String>(flags),error);
+}
+
+bool ProjectModel::setNotesNativeWcsControls(const std::vector<juce::String>& ids,std::optional<PitchAlgorithm> kernel,
+    const std::optional<juce::String>& flags,juce::String& error)
+{
+    backend::WcsNativeFlagValues values;juce::String canonical;error.clear();
+    if((kernel&&!isNativeWcsPitch(*kernel))||(flags&&!backend::parseWcsNativeFlags(*flags,values,&canonical))){
+        error="Supported: K0/K1/K2/HF, g (-50..50), MO/MT/MB/Mo/Mt/Mb/ME/Mr/NA (-100..100), Mg/Mc/MG/MC (0..100).";return false;}
+    bool changed=false;
+    {const juce::ScopedLock guard(lock);
+        for(auto& t:project.tracks)if(trackShowsAllNativeRegions(t)&&isNativeWcsPitch(t.pitchAlgorithm))
+            for(auto& c:t.clips)for(auto& n:c.notes)if(std::find(ids.begin(),ids.end(),n.id)!=ids.end()
+                &&((flags&&n.nativeWcsFlags!=canonical)||(kernel&&n.nativeWcsKernel!=kernel))){
+                if(!changed)pushUndoLocked();
+                if(flags)n.nativeWcsFlags=canonical;
+                if(kernel)n.nativeWcsKernel=kernel;
+                changed=true;
+            }
+    }
+    if(changed)sendChangeMessage();return changed;
+}
+
 void ProjectModel::setNotesUtauFlags(const std::vector<juce::String>& noteIds,
                                      const juce::String& flags)
 {
@@ -6620,11 +6829,12 @@ void ProjectModel::setNotesUtauFlagCurveEnabled(
             if (enabled && !trackTakesFlagCurves(track)) continue;
             for (auto& clip : track.clips)
                 for (auto& note : clip.notes)
-                    if (std::find(noteIds.begin(), noteIds.end(), note.id) != noteIds.end()
-                        && note.utauFlagCurveEnabled != enabled)
+                    if (std::find(noteIds.begin(), noteIds.end(), note.id) != noteIds.end())
                     {
+                        auto& active=isNativeWcsPitch(track.pitchAlgorithm)?note.nativeWcsCurveEnabled:note.utauFlagCurveEnabled;
+                        if(active==enabled)continue;
                         if (!changed) pushUndoLocked();
-                        note.utauFlagCurveEnabled = enabled;
+                        active = enabled;
                         // Nothing is written here.  This used to seed a flat
                         // two-point curve on g so the lane had something to
                         // drag; the lane now draws that starting line itself,
@@ -6651,14 +6861,17 @@ bool ProjectModel::resetNotesUtauFlagCurves(
         for (auto& track : project.tracks)
             for (auto& clip : track.clips)
                 for (auto& note : clip.notes)
-                    if (note.utauFlagCurveEnabled
-                        && (!note.utauFlagCurves.empty() || backend::hasCvvcFlagCurve(note.cvvcEnvelopes))
+                    if ((isNativeWcsPitch(track.pitchAlgorithm)?note.nativeWcsCurveEnabled:note.utauFlagCurveEnabled)
+                        && (std::any_of(note.utauFlagCurves.begin(),note.utauFlagCurves.end(),[&](const auto& c){
+                            return c.flag.startsWith("WCS:")==isNativeWcsPitch(track.pitchAlgorithm)&&!isDiffSingerParameter(c.flag);})
+                            ||(!isNativeWcsPitch(track.pitchAlgorithm)&&backend::hasCvvcFlagCurve(note.cvvcEnvelopes)))
                         && std::find(noteIds.begin(), noteIds.end(), note.id)
                                != noteIds.end())
                     {
                         if (!changed) pushUndoLocked();
-                        std::erase_if(note.utauFlagCurves, [](const auto& c) { return !isDiffSingerParameter(c.flag); });
-                        for(auto& [part, curves]:note.cvvcEnvelopes)std::erase_if(curves,[](const auto& c){return c.first.isNotEmpty();});
+                        const bool native=isNativeWcsPitch(track.pitchAlgorithm);
+                        std::erase_if(note.utauFlagCurves, [native](const auto& c) { return c.flag.startsWith("WCS:")==native&&!isDiffSingerParameter(c.flag); });
+                        if(!native)for(auto& [part, curves]:note.cvvcEnvelopes)std::erase_if(curves,[](const auto& c){return c.first.isNotEmpty();});
                         changed = true;
                     }
     }
@@ -6677,7 +6890,8 @@ bool ProjectModel::resetNotesUtauFlagCurve(
             for (auto& clip : track.clips)
                 for (auto& note : clip.notes)
                 {
-                    if ((!note.utauFlagCurveEnabled && !flag.startsWith("DS:ABS:"))
+                    if (flag.startsWith("WCS:")!=isNativeWcsPitch(track.pitchAlgorithm))continue;
+                    if ((!(flag.startsWith("WCS:")?note.nativeWcsCurveEnabled:note.utauFlagCurveEnabled) && !flag.startsWith("DS:ABS:"))
                         || std::find(noteIds.begin(),noteIds.end(),note.id)==noteIds.end()) continue;
                     // HiFisampler may display a legacy unprefixed curve. Reset
                     // its native view without deleting the other engine's data.
@@ -6872,10 +7086,11 @@ bool ProjectModel::setNoteUtauFlagCurves(const juce::String& flag,
                 for (auto& note : clip.notes)
                 {
                     const auto found = prepared.find(note.id);
-                    if (found == prepared.end() || (enabledOnly && !note.utauFlagCurveEnabled && !flag.startsWith("DS:ABS:"))) continue;
+                    if (found == prepared.end() || (enabledOnly && !(flag.startsWith("WCS:")?note.nativeWcsCurveEnabled:note.utauFlagCurveEnabled) && !flag.startsWith("DS:ABS:"))) continue;
                     const auto& normalized = found->second;
-                    if (!normalized.empty() && (!trackTakesFlagCurves(track)
-                        || trackIsDiffSinger(track) != flag.startsWith("DS:"))) continue;
+                    if ((!normalized.empty()||flag.startsWith("WCS:")||isNativeWcsPitch(track.pitchAlgorithm))&&!flagKeyFitsTrack(track,flag))continue;
+                    if(flag.startsWith("RE:")&&!normalized.empty()&&
+                       !backend::wcsKernelControls(note.utauFlags+track.utauGlobalFlags).reActive)continue;
                     const auto existing = flagCurvePointsFor(note, flag);
                     const auto same = existing.size() == normalized.size()
                         && std::equal(existing.begin(),
@@ -7522,9 +7737,35 @@ int ProjectModel::crossfadeNotes(std::vector<CrossfadeSpan> spans, std::uint64_t
 bool ProjectModel::setNoteAmplitudeEnvelope(
     const juce::String& noteId, std::vector<AmplitudeEnvelopePoint> points)
 {
-    std::vector<std::pair<juce::String, std::vector<AmplitudeEnvelopePoint>>> envelopes;
-    envelopes.emplace_back(noteId, std::move(points));
-    return setNotesAmplitudeEnvelopes(std::move(envelopes));
+    // A seam point is stored on both adjacent slices. Replace the shared
+    // interval, then materialize every slice, so a stale duplicate cannot win
+    // merely because its floating-point timestamp sorts a few ulps later.
+    const juce::ScopedLock guard(lock);
+    std::vector<std::pair<juce::String, std::vector<AmplitudeEnvelopePoint>>> edits;
+    std::erase_if(points, [](const auto& p){return !std::isfinite(p.timeSeconds)||!std::isfinite(p.gainDb);});
+    if(points.size()<2)return false;
+    for(auto& p:points){p.timeSeconds=juce::jlimit(-5.,60.,p.timeSeconds);p.gainDb=juce::jlimit(-60.f,12.f,p.gainDb);}
+    std::stable_sort(points.begin(),points.end(),[](const auto& a,const auto& b){return a.timeSeconds<b.timeSeconds;});
+    for(const auto& track:project.tracks)if(trackShowsAllNativeRegions(track))
+        for(const auto& clip:track.clips)for(const auto& note:clip.notes)if(note.id==noteId){
+            for(auto& point:points)point.nativeSeamAnchor=true;
+            const auto groups=nativeSharedEnvelopes(track);const auto found=groups.find(noteId);
+            if(found==groups.end())break;
+            const auto& member=found->second;auto absolute=*member.points;
+            auto authored=scaledAmplitudeEnvelope(points,note.amplitudeEnvelopeBasePercent);
+            for(auto& point:authored)point.timeSeconds+=member.noteStart;
+            const auto from=std::min(member.noteStart,authored.front().timeSeconds),to=std::max(member.noteEnd,authored.back().timeSeconds);
+            std::erase_if(absolute,[&](const auto& p){return p.timeSeconds>=from-1e-7&&p.timeSeconds<=to+1e-7;});
+            absolute.insert(absolute.end(),authored.begin(),authored.end());
+            std::stable_sort(absolute.begin(),absolute.end(),[](const auto& a,const auto& b){return a.timeSeconds<b.timeSeconds;});
+            for(const auto& owner:track.clips)for(const auto& other:owner.notes){
+                const auto peer=groups.find(other.id);if(peer==groups.end()||peer->second.points!=member.points)continue;
+                edits.emplace_back(other.id,unscaledAmplitudeEnvelope(sliceNativeSharedEnvelope(absolute,
+                    peer->second.noteStart,peer->second.noteEnd),other.amplitudeEnvelopeBasePercent));
+            }
+        }
+    if(edits.empty())edits.emplace_back(noteId,std::move(points));
+    return setNotesAmplitudeEnvelopes(std::move(edits));
 }
 
 bool ProjectModel::setNotesAmplitudeEnvelopes(
@@ -7809,7 +8050,7 @@ bool ProjectModel::planPointCurvesLocked(const std::vector<PointCurveEdit>& edit
             {
                 if(e.key.isEmpty()||e.key.startsWith("DS:REF:")||e.key.startsWith("DS:PTS:"))return fail("Read-only or missing parameter key");
                 if(e.key.startsWith("DS:ABS:")&&!trackIsDiffSinger(*owner))return fail("This track has no DiffSinger parameter adapter");
-                if(!e.flagPoints.empty()&&(!trackTakesFlagCurves(*owner)||trackIsDiffSinger(*owner)!=e.key.startsWith("DS:")))return fail("Unsupported parameter curve for this track");
+                if(!e.flagPoints.empty()&&!flagKeyFitsTrack(*owner,e.key))return fail("Unsupported parameter curve for this track");
                 const auto& kind=flagCurveKindFor(e.key);
                 for(const auto& p:e.flagPoints)if(!std::isfinite(p.timeSeconds)||!std::isfinite(p.value)||!std::isfinite(p.bezierX1)||!std::isfinite(p.bezierY1)
                     ||!std::isfinite(p.bezierX2)||!std::isfinite(p.bezierY2)||p.timeSeconds< -5||p.timeSeconds>60||p.value<kind.minimum||p.value>kind.maximum)return fail("Invalid parameter controls");
@@ -10473,6 +10714,7 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
     root.setProperty("version", 19, nullptr);
     if(data.hamoodState.isNotEmpty())root.setProperty("hamoodState",data.hamoodState,nullptr);
     root.setProperty("nativeSchemaVersion", 2, nullptr);
+    root.setProperty("wcsFlagDialect", 3, nullptr);
     root.setProperty("materialAnnotationVersion", 1, nullptr);
     root.setProperty("diffSingerPitchReferenceVersion", 1, nullptr);
     root.setProperty("cvvcEnvelopeVersion", 2, nullptr);
@@ -10485,7 +10727,22 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
     root.setProperty("noteEditDivision", data.noteEditDivision, nullptr);
     root.setProperty("baseScale", data.baseScale, nullptr);
     root.setProperty("assetManagerVisible", data.assetManagerVisible, nullptr);
+    // View-only state must not change the musical content fingerprint.
+    if (includeDerived && data.lastActiveTrackId.isNotEmpty())
+        root.setProperty("lastActiveTrackId", data.lastActiveTrackId, nullptr);
     root.setProperty("materialBrowserState", data.materialBrowserState, nullptr);
+    if (includeDerived) for (const auto& [id, view] : data.trackEditorViews)
+    {
+        if (std::none_of(data.tracks.begin(), data.tracks.end(), [&](const auto& t){return t.id==id;})) continue;
+        juce::ValueTree state("TrackEditorView");
+        state.setProperty("trackId",id,nullptr);
+        state.setProperty("horizontalZoom",view.horizontalZoom,nullptr);
+        state.setProperty("verticalZoom",view.verticalZoom,nullptr);
+        state.setProperty("leftSeconds",view.leftSeconds,nullptr);
+        state.setProperty("topMidi",view.topMidi,nullptr);
+        root.addChild(state,-1,nullptr);
+    }
+
 
     for (const auto& change : data.tempoChanges)
     {
@@ -10546,9 +10803,24 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
         trackTree.setProperty("pan", track.pan, nullptr);
         trackTree.setProperty("smoothOverlaps", track.smoothOverlaps, nullptr);
         trackTree.setProperty("allowNativeAudioOverlap",track.allowNativeAudioOverlap,nullptr);
+        for(const auto& fade:track.nativeCrossfades)
+        {
+            juce::ValueTree f("NativeCrossfade");
+            f.setProperty("left",fade.left,nullptr);f.setProperty("right",fade.right,nullptr);
+            f.setProperty("enabled",fade.enabled,nullptr);f.setProperty("linked",fade.linked,nullptr);
+            f.setProperty("cosine",fade.cosine,nullptr);f.setProperty("smoothstep",fade.smoothstep,nullptr);
+            f.setProperty("inPower",fade.inPower,nullptr);f.setProperty("outPower",fade.outPower,nullptr);
+            trackTree.appendChild(f,nullptr);
+        }
         trackTree.setProperty("normalizeVolume", track.normalizeVolume, nullptr);
         trackTree.setProperty("nsfSmoothPitchTransitions", track.nsfSmoothPitchTransitions, nullptr);
         trackTree.setProperty("nsfNoiseProtection", track.nsfNoiseProtection, nullptr);
+        for(const auto& group:track.nativeVirtualGroups)
+        {
+            juce::ValueTree tree("NativeVirtualGroup");tree.setProperty("id",group.id,nullptr);tree.setProperty("enabled",group.enabled,nullptr);
+            for(const auto& id:group.orderedNoteIds){juce::ValueTree m("Member");m.setProperty("noteId",id,nullptr);tree.appendChild(m,nullptr);}
+            trackTree.appendChild(tree,nullptr);
+        }
         trackTree.setProperty("nativeNsfAudio", track.nativeNsfAudio, nullptr);
         trackTree.setProperty("voicebankDirectory",
                               track.voicebankDirectory.getFullPathName(), nullptr);
@@ -10587,10 +10859,12 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
                 trackTree.setProperty("voicebankDirectoryRelative", relative, nullptr);
         }
         trackTree.setProperty("pitchAlgorithm", pitchAlgorithmName(track.pitchAlgorithm), nullptr);
+        trackTree.setProperty("lastWcsKernel", pitchAlgorithmName(track.preferredWcsKernel()), nullptr);
         trackTree.setProperty("trackType",trackTypeName(effectiveTrackType(track)),nullptr);
         trackTree.setProperty("stretchAlgorithm", stretchAlgorithmName(track.stretchAlgorithm), nullptr);
         trackTree.setProperty("renderOrder", renderOrderName(track.renderOrder), nullptr);
         trackTree.setProperty("mergeContiguousSource", track.mergeContiguousSource, nullptr);
+        trackTree.setProperty("mld5RenderPolicyInitialized",track.mld5RenderPolicyInitialized,nullptr);
 
         for (const auto& clip : track.clips)
         {
@@ -10598,8 +10872,9 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
             clipTree.setProperty("id", clip.id, nullptr);
             clipTree.setProperty("sourceFile", clip.sourceFile.getFullPathName(), nullptr);
             clipTree.setProperty("materialSourceFingerprint",clip.materialSourceFingerprint,nullptr);
-            if(clip.materialSourceUsageGroupId.isNotEmpty())
-                clipTree.setProperty("materialSourceUsageGroupId",clip.materialSourceUsageGroupId,nullptr);
+            // Explicit empty is a modern decision; only absent legacy fields
+            // may be recovered from saved connection evidence on load.
+            clipTree.setProperty("materialSourceUsageGroupId",clip.materialSourceUsageGroupId,nullptr);
             clipTree.setProperty("materialSourceAnalysisPending",clip.materialSourceAnalysisPending,nullptr);
             clipTree.setProperty("materialSourceResumeMuted",clip.materialSourceResumeMuted,nullptr);
             if (projectFile != juce::File{} && clip.sourceFile != juce::File{})
@@ -10667,6 +10942,9 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
                 noteTree.setProperty("nativeSourceEndSeconds",
                     note.nativeSourceEndSeconds, nullptr);
                 noteTree.setProperty("utauFlags", note.utauFlags, nullptr);
+                noteTree.setProperty("nativeWcsFlags", note.nativeWcsFlags, nullptr);
+                noteTree.setProperty("nativeWcsCurveEnabled",note.nativeWcsCurveEnabled,nullptr);
+                if(note.nativeWcsKernel)noteTree.setProperty("nativeWcsKernel",pitchAlgorithmName(*note.nativeWcsKernel),nullptr);
                 noteTree.setProperty("diffSingerTiming", note.diffSingerTiming, nullptr);
                 noteTree.setProperty("diffSingerPronunciation", note.diffSingerPronunciation, nullptr);
                 noteTree.setProperty("vibratoEnabled", note.vibratoEnabled, nullptr);
@@ -10934,11 +11212,46 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
     return root;
 }
 
+static juce::String migrateWcsFlagNames(int dialect, const juce::String& value)
+{
+    juce::String result;
+    for (int i=0; i<value.length(); ++i) {
+        const auto c=value[i], next=value[i+1];
+        if (c=='M' && (next=='g' || next=='c')) {
+            result+=(next=='g' ? "NG" : "NC");
+            ++i;
+            continue;
+        }
+        result+=c;
+        if (c=='M' && juce::CharacterFunctions::isLetter(next)) {
+            result+=(dialect<2 && (next=='o'||next=='t'||next=='b')) ? juce::CharacterFunctions::toUpperCase(next) : next;
+            ++i;
+        } else if (c=='T' && next=='M') {
+            result+=next;
+            ++i;
+        }
+    }
+    return result;
+}
+
 ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
                                         const juce::File& projectFile)
 {
     ProjectData data;
     data.hamoodState=root["hamoodState"].toString();
+    const int dialect = int(root.getProperty("wcsFlagDialect", 1));
+    const bool oldWcsDialect = dialect < 3;
+    juce::File defaultResampler;
+    if (oldWcsDialect) {
+        juce::PropertiesFile::Options options;
+        options.applicationName="HachiShifterNext"; options.filenameSuffix="settings";
+        options.folderName=juce::SystemStats::getEnvironmentVariable("HACHI_TEST_SETTINGS_DIR","HachiShifterNext");
+        options.osxLibrarySubFolder="Application Support";
+        options.storageFormat=juce::PropertiesFile::storeAsXML;
+        juce::PropertiesFile settings(options);
+        const auto path=settings.getValue("algorithm.utauResampler").trim().unquoted();
+        if(juce::File::isAbsolutePath(path))defaultResampler=juce::File(path);
+    }
     const auto projectDirectory = projectFile.getParentDirectory();
     std::map<juce::String, juce::File> recursiveMedia;
     auto indexedMedia = false;
@@ -10981,6 +11294,17 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
         static_cast<int>(root.getProperty("noteEditDivision", 64)));
     data.baseScale = root.getProperty("baseScale", "C").toString();
     data.assetManagerVisible = static_cast<bool>(root.getProperty("assetManagerVisible", false));
+    data.lastActiveTrackId = root.getProperty("lastActiveTrackId").toString();
+    for (const auto state : root) if (state.hasType("TrackEditorView"))
+    {
+        const auto id=state.getProperty("trackId").toString();
+        if (id.isEmpty() || !state.hasProperty("horizontalZoom") || !state.hasProperty("verticalZoom")
+            || !state.hasProperty("leftSeconds") || !state.hasProperty("topMidi")) continue;
+        if (const auto view=validatedTrackEditorView({static_cast<double>(state["horizontalZoom"]),
+            static_cast<double>(state["verticalZoom"]),static_cast<double>(state["leftSeconds"]),static_cast<double>(state["topMidi"])}))
+            data.trackEditorViews[id]=*view;
+    }
+
     data.materialBrowserState = root.getProperty("materialBrowserState").toString();
 
     for (const auto child : root)
@@ -11059,9 +11383,29 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
         track.pan = static_cast<float>(trackTree.getProperty("pan", 0.0));
         track.smoothOverlaps = static_cast<bool>(trackTree.getProperty("smoothOverlaps", false));
         track.allowNativeAudioOverlap=static_cast<bool>(trackTree.getProperty("allowNativeAudioOverlap",false));
+        for(const auto f:trackTree)if(f.hasType("NativeCrossfade"))
+        {
+            NativeCrossfadeSetting setting;
+            setting.left=f["left"].toString();setting.right=f["right"].toString();
+            setting.enabled=static_cast<bool>(f.getProperty("enabled",true));
+            setting.linked=static_cast<bool>(f.getProperty("linked",true));
+            setting.cosine=static_cast<bool>(f.getProperty("cosine",false));
+            setting.smoothstep=static_cast<bool>(f.getProperty("smoothstep",false));
+            setting.inPower=static_cast<double>(f.getProperty("inPower",0.5));
+            setting.outPower=static_cast<double>(f.getProperty("outPower",0.5));
+            if(!std::isfinite(setting.inPower)||!std::isfinite(setting.outPower))continue;
+            setting.inPower=std::clamp(setting.inPower,0.125,8.0);setting.outPower=std::clamp(setting.outPower,0.125,8.0);
+            if(setting.left.isNotEmpty()&&setting.right.isNotEmpty())track.nativeCrossfades.push_back(std::move(setting));
+        }
         track.normalizeVolume = static_cast<bool>(trackTree.getProperty("normalizeVolume", false));
         track.nsfSmoothPitchTransitions = static_cast<bool>(trackTree.getProperty("nsfSmoothPitchTransitions", true));
         track.nsfNoiseProtection = static_cast<bool>(trackTree.getProperty("nsfNoiseProtection", false));
+        for(const auto tree:trackTree)if(tree.hasType("NativeVirtualGroup"))
+        {
+            NativeVirtualGroup group;group.id=tree["id"].toString();group.enabled=(bool)tree.getProperty("enabled",false);
+            for(const auto member:tree)if(member.hasType("Member"))group.orderedNoteIds.push_back(member["noteId"].toString());
+            if(group.id.isNotEmpty()&&group.orderedNoteIds.size()>=2)track.nativeVirtualGroups.push_back(std::move(group));
+        }
         track.nativeNsfAudio = static_cast<bool>(trackTree.getProperty("nativeNsfAudio", false));
         track.voicebankDirectory = juce::File(
             trackTree.getProperty("voicebankDirectory").toString());
@@ -11094,6 +11438,9 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
             }
         }
         track.pitchAlgorithm = parsePitchAlgorithm(trackTree.getProperty("pitchAlgorithm", "mld5").toString());
+        const auto savedKernel = parsePitchAlgorithm(trackTree.getProperty("lastWcsKernel").toString());
+        track.lastWcsKernel = isNativeWcsPitch(savedKernel) ? savedKernel : PitchAlgorithm::wcsHF;
+        if (isNativeWcsPitch(track.pitchAlgorithm)) track.lastWcsKernel = track.pitchAlgorithm;
         track.outputEngine = parseUtauOutputEngine(trackTree.getProperty("outputEngine").toString());
         const auto engineFile = [&](const char* key) {
             juce::File file(trackTree.getProperty(key).toString());
@@ -11106,6 +11453,10 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
         };
         track.outputResampler = engineFile("outputResampler");
         track.outputWavtool = engineFile("outputWavtool");
+        const auto flagEngine=effectiveUtauResampler(track,defaultResampler);
+        const bool oldWcsTrack=oldWcsDialect && (flagEngine==juce::File{} ||
+            flagEngine.getFileNameWithoutExtension().startsWithIgnoreCase("WCSNDM"));
+        if (oldWcsTrack) track.utauGlobalFlags = migrateWcsFlagNames(dialect, track.utauGlobalFlags);
         if (!track.trackType && !track.nativeNsfAudio && !trackTree.hasProperty("outputEngine") && track.pitchAlgorithm == PitchAlgorithm::nsfHifigan
             && !track.accompaniment && (utauModeUsesRegions(track.utauMode) || track.voicebankDirectory != juce::File{})
             && !track.voicebankDirectory.getChildFile("dsconfig.yaml").existsAsFile()) {
@@ -11117,6 +11468,9 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
         track.stretchAlgorithm = parseStretchAlgorithm(trackTree.getProperty("stretchAlgorithm", "melodyne-hybrid").toString());
         track.renderOrder = parseRenderOrder(trackTree.getProperty("renderOrder", "process-then-splice").toString());
         track.mergeContiguousSource = static_cast<bool>(trackTree.getProperty("mergeContiguousSource", false));
+        track.mld5RenderPolicyInitialized=bool(trackTree.getProperty("mld5RenderPolicyInitialized",
+            track.pitchAlgorithm==PitchAlgorithm::mld5&&(trackTree.hasProperty("renderOrder")||trackTree.hasProperty("mergeContiguousSource"))));
+        initialiseMld5RenderPolicy(track);
 
         for (const auto clipTree : trackTree)
         {
@@ -11222,6 +11576,12 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
                 note.nativeSourceEndSeconds = static_cast<double>(
                     noteTree.getProperty("nativeSourceEndSeconds", -1.0));
                 note.utauFlags = noteTree.getProperty("utauFlags").toString();
+                if (oldWcsTrack) note.utauFlags=migrateWcsFlagNames(dialect, note.utauFlags);
+                note.nativeWcsFlags = noteTree.getProperty("nativeWcsFlags").toString();
+                if (oldWcsDialect) note.nativeWcsFlags=migrateWcsFlagNames(dialect, note.nativeWcsFlags);
+                note.nativeWcsCurveEnabled=static_cast<bool>(noteTree.getProperty("nativeWcsCurveEnabled",false));
+                const auto kernel=parsePitchAlgorithm(noteTree.getProperty("nativeWcsKernel").toString());
+                if(isNativeWcsPitch(kernel))note.nativeWcsKernel=kernel;
                 note.diffSingerTiming = noteTree.getProperty("diffSingerTiming").toString();
                 note.diffSingerPronunciation = noteTree.getProperty("diffSingerPronunciation").toString();
                 note.diffSingerPitchReferenceFromSavedPitch = static_cast<bool>(
@@ -11296,9 +11656,13 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
                 note.nativePitchHandlesPlaced = static_cast<bool>(noteTree.getProperty("nativePitchHandlesPlaced", false));
                 note.nativeSparsePitchControls = static_cast<bool>(noteTree.getProperty("nativeSparsePitchControls", false));
                 note.utauRegionFlags1 = noteTree.getProperty("utauRegionFlags1").toString();
+                if (oldWcsTrack) note.utauRegionFlags1=migrateWcsFlagNames(dialect, note.utauRegionFlags1);
                 note.utauRegionFlags2 = noteTree.getProperty("utauRegionFlags2").toString();
+                if (oldWcsTrack) note.utauRegionFlags2=migrateWcsFlagNames(dialect, note.utauRegionFlags2);
                 note.utauRegionFlags3 = noteTree.getProperty("utauRegionFlags3").toString();
+                if (oldWcsTrack) note.utauRegionFlags3=migrateWcsFlagNames(dialect, note.utauRegionFlags3);
                 note.utauRegionFlags4 = noteTree.getProperty("utauRegionFlags4").toString();
+                if (oldWcsTrack) note.utauRegionFlags4=migrateWcsFlagNames(dialect, note.utauRegionFlags4);
                 note.utauJieSplit1 = noteTree.getProperty("utauJieSplit1", 0.0);
                 note.utauJieSplit2 = noteTree.getProperty("utauJieSplit2", 0.0);
                 note.utauJieSplit3 = noteTree.getProperty("utauJieSplit3", 0.0);
@@ -11471,9 +11835,11 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
                     else if (child.hasType("FlagCurvePoint")
                              || child.hasType("FlagCurveG"))
                     {
-                        const auto flag = child.hasType("FlagCurveG")
+                        auto flag = child.hasType("FlagCurveG")
                             ? juce::String("g")
                             : child.getProperty("flag", "g").toString();
+                        if (oldWcsDialect && (flag.startsWith("WCS:") || (oldWcsTrack && !flag.containsChar(':'))))
+                            flag=migrateWcsFlagNames(dialect, flag);
                         const auto& kind = flagCurveKindFor(flag);
                         auto found = std::find_if(note.utauFlagCurves.begin(),
                             note.utauFlagCurves.end(),
@@ -11632,6 +11998,7 @@ bool ProjectModel::load(const juce::File& file, juce::String& error)
             };
             if(!validTrackTypes(tree))return false;
             auto loaded = fromValueTree(tree, file);
+            restoreLegacyNativeSourceUsages(loaded, tree);
             juce::StringArray missing;
             for (const auto& track : loaded.tracks)
                 for (const auto& clip : track.clips)

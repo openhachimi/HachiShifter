@@ -54,7 +54,11 @@ inline bool runNativeAudioTrimSmoke(const juce::File& folder)
     const double edges[]={0,.4,1.4,2};
     for(int i=0;i<3;++i){auto n=note;n.id="s"+juce::String(i);n.startSeconds=edges[i];n.durationSeconds=edges[i+1]-edges[i];
         n.contour={{0,0,0,true},{n.durationSeconds,120,120,true}};n.amplitudeEnvelope={{0,-6},{n.durationSeconds,0}};bindNativeNoteSource(n,c);c.notes.push_back(n);}
-    model.replace(split);model.setNotesConnection({"s0","s1","s2"},true);check("middle_trim_succeeds",model.trimNativeNoteEdge("s1",.1234567,true));
+    model.replace(split);model.setNotesConnection({"s0","s1","s2"},true);
+    const auto connectedFingerprint=model.contentFingerprint();
+    check("connected_internal_crop_requires_disconnect",!model.trimNativeNoteEdge("s1",.1234567,true)
+        &&model.contentFingerprint()==connectedFingerprint);
+    model.resetDocument(split);check("middle_trim_succeeds",model.trimNativeNoteEdge("s1",.1234567,true));
     auto expanded=model.snapshot();expandProjectClipParts(expanded,false);bool stable=true;int found=0;
     for(const auto& child:expanded.tracks[0].clips)for(const auto& n:child.notes)
     {
@@ -66,7 +70,7 @@ inline bool runNativeAudioTrimSmoke(const juce::File& folder)
             stable &= near(child.sourceOffsetSeconds+nativeSourceTimeAt(nativeClipClock(child),n.startSeconds+t),nativeSourceTimeAt(nativeClipClock(c),edges[index]+cut+t));
     }
     check("all_three_segments_keep_timing_and_nonlinear_source_clock",stable&&found==3);
-    check("shared_boundary_keeps_both_connections",model.snapshot().nativeConnections.size()==2&&model.snapshot().tracks[0].clips[0].parts.empty());
+    check("unconnected_shared_boundary_keeps_source_owner",model.snapshot().nativeConnections.empty()&&model.snapshot().tracks[0].clips[0].parts.empty());
     auto words=initial;auto& wordsClip=words.tracks[0].clips[0];wordsClip.notes.clear();
     for(int i=0;i<2;++i)
     {
@@ -103,8 +107,12 @@ inline bool runNativeAudioTrimSmoke(const juce::File& folder)
     auto grouped=words;auto extra=wordsClip;extra.id="extra";extra.startSeconds=4;
     for(auto& n:extra.notes)n.id="extra-"+n.id;
     grouped.tracks[0].clips={assembledLinkedAudio({wordsClip,extra})};grouped.tracks[0].clips[0].gain=.7f;grouped.tracks[0].clips[0].parts[0].gain=.5f;
+    model.resetDocument(grouped);const auto linkedBefore=model.contentFingerprint();
+    check("linked_parent_internal_crop_requires_disconnect",!model.trimNativeNoteEdge("word0",.2,false)
+        &&model.contentFingerprint()==linkedBefore&&!model.canUndo());
+    grouped.tracks[0].clips[0].nativeAudioLinked=false;
     model.resetDocument(grouped);model.trimNativeNoteEdge("word0",.2,false);const auto groupAfter=model.snapshot().tracks[0].clips[0];
-    check("internal_trim_keeps_merged_group_and_gain_ownership",groupAfter.parts.size()==2&&groupAfter.nativeAudioLinked&&groupAfter.gain==.7f&&groupAfter.parts[0].gain==.5f
+    check("unlinked_internal_trim_keeps_parts_and_gain_ownership",groupAfter.parts.size()==2&&!groupAfter.nativeAudioLinked&&groupAfter.gain==.7f&&groupAfter.parts[0].gain==.5f
         &&near(groupAfter.parts[1].startSeconds,3)&&near(groupAfter.parts[0].durationSeconds,2)
         &&near(groupAfter.notes[0].durationSeconds,1.2)&&near(groupAfter.notes[1].startSeconds,1.2));
     model.resetDocument(words);model.trimNativeNoteEdge("word0",-100,false);

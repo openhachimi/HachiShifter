@@ -529,6 +529,7 @@ bool OttoMaterialIO::validate(const Document& d, S& e)
     for (const auto& a : d.audio)
     {
         if (!idValid(a.id) || !ids.insert(a.id).second) return fail(e, "Invalid/duplicate audio identity: " + a.id);
+        if(a.originalLanguage.isNotEmpty() && a.originalLanguage!="ja") return fail(e,"Unknown original material language");
         if (!pathValid(a.relativePath)) return fail(e, "Unsafe audio path: " + a.relativePath);
         std::map<S, const SampleRegionSetting*> rows;
         for (const auto& r : a.rows)
@@ -605,6 +606,8 @@ bool OttoMaterialIO::decode(const S& text, Document& document, S& e)
     for (auto line : juce::StringArray::fromLines(input))
     {
         ++lineNo; line = line.trim();
+        // A section comment remains readable by older v1 codecs.
+        if(current && line==";@hachi-original-language=ja"){current->originalLanguage="ja";continue;}
         if (line.isEmpty() || line.startsWithChar('#') || line.startsWithChar(';')) continue;
         auto bad = [&](const S& reason) { return fail(e, "Line " + S(lineNo) + ": " + reason); };
         if (line.startsWithChar('['))
@@ -649,6 +652,7 @@ bool OttoMaterialIO::encode(const Document& d, S& text, S& e)
     for (const auto& a : d.audio)
     {
         out += "\n[" + a.id + ":" + escape(a.relativePath) + "]\n";
+        if(a.originalLanguage=="ja") out+=";@hachi-original-language=ja\n";
         for (const auto& r : a.rows) out += rowText(r) + "\n";
     }
     D check; if (!decode(out, check, e)) return false;

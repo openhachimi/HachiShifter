@@ -85,8 +85,9 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     language.addItem("ja-JP", 3);
     language.addItem("ko-KR", 4);
     language.addItem("en-US", 5);
-    theme.addItem("Dark", 1);
-    theme.addItem("Light", 2);
+    theme.setComponentID("settings-theme");
+    theme.addItem(strings.text("settings.themeDark"), 1);
+    theme.addItem(strings.text("settings.themeLight"), 2);
     interfacePage.addRow(languageLabel, language);
     interfacePage.addRow(themeLabel, theme);
     interfacePage.addRow(accentLabel, accent);
@@ -101,6 +102,34 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     uiScale.setTextBoxStyle(juce::Slider::TextBoxRight, false, 48, 20);
     uiScale.setValue(1.0);
     interfacePage.addRow(uiScaleLabel, uiScale);
+    openTranslations.setComponentID("settings-open-translations");
+    reloadTranslations.setComponentID("settings-reload-translations");
+    openTranslations.onClick = [this]
+    {
+        // Opening a hand-maintained file is read-only. Generate only when
+        // absent; even malformed/partially edited TSV must not be overwritten.
+        juce::String error; const auto file = I18n::translationFile();
+        if (!file.existsAsFile()&&!I18n::exportTranslations(file, error)) { translationStatus.setText(error, juce::dontSendNotification); return; }
+        file.startAsProcess();
+        translationStatus.setText(file.getFullPathName(), juce::dontSendNotification);
+    };
+    reloadTranslations.onClick = [this]
+    {
+        const auto report = I18n::loadTranslations();
+        auto text = strings.text("settings.translationsLoaded").replace("{count}", juce::String(report.overrides));
+        if (report.rejected > 0 || !report.problems.isEmpty())
+            text += "  |  " + strings.text("settings.translationsRejected").replace("{count}", juce::String(std::max(report.rejected, report.problems.size())))
+                + "  " + report.problems[0];
+        translationStatus.setText(text, juce::dontSendNotification);
+        translationStatus.setTooltip(report.problems.joinIntoString("\n"));
+        setTexts();
+        if (onApplied) onApplied(); // the host re-reads every visible caption
+    };
+    interfacePage.addRow(translationLabel, openTranslations);
+    interfacePage.addRow(translationReloadLabel, reloadTranslations);
+    interfacePage.addWide(translationStatus);
+
+
 
     currentAudioDevice.setColour(juce::Label::backgroundColourId, Palette::background);
     currentAudioDevice.setColour(juce::Label::outlineColourId, Palette::border);
@@ -167,6 +196,7 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     melodyneCompose.addItem("Audio only", 4);
     melodynePitchSource.addItem("Project data", 1);
     melodynePitchSource.addItem("GAME + FCPE / Native fallback", 2);
+    importedAlgorithm.addItem("MLD5", 1);
     importedAlgorithm.addItem("nsf-hifigan", 2);
     importedAlgorithm.addItem("WORLD", 3);
     importedAlgorithm.addItem("llsm2", 6);
@@ -380,6 +410,19 @@ void SettingsComponent::saveValues()
 
 void SettingsComponent::setTexts()
 {
+    // JUCE changeItemText updates the menu, but not its selected label. Keep
+    // IDs before translating and refresh them afterwards, without callbacks.
+    // Otherwise getSelectedId() becomes zero and closing Settings can reset
+    // a saved choice (notably the light theme) while changing UI language.
+    std::vector<std::pair<juce::ComboBox*, int>> selectedItems;
+    for (auto* box : { &theme, &dsBackend, &dsPreview, &dsExport, &inference,
+                      &inferenceDevice, &melodyneCompose, &melodynePitchSource })
+        selectedItems.emplace_back(box, box->getSelectedId());
+    translationLabel.setText(strings.text("settings.translationFile"), juce::dontSendNotification);
+    translationReloadLabel.setText({}, juce::dontSendNotification);
+    openTranslations.setButtonText(strings.text("settings.openTranslations"));
+    openTranslations.setTooltip(strings.text("settings.openTranslationsTip"));
+    reloadTranslations.setButtonText(strings.text("settings.reloadTranslations"));
     dsBackend.changeItemText(1,strings.text("Automatic (GPU preferred, CPU fallback)"));
     for(auto* box:{&dsPreview,&dsExport})
     {box->changeItemText(1,strings.text("Fast"));box->changeItemText(2,strings.text("Standard"));box->changeItemText(3,strings.text("Fine"));box->changeItemText(4,strings.text("Custom"));}
@@ -446,6 +489,8 @@ void SettingsComponent::setTexts()
     preserveProjectEdits.setButtonText(strings.text("settings.preserveEdits"));
     locateMediaRecursively.setButtonText(strings.text("settings.recursiveMedia"));
     applyButton.setButtonText(strings.text("dialog.apply"));
+    for (const auto& selected : selectedItems)
+        if (selected.second > 0) selected.first->setSelectedId(selected.second, juce::dontSendNotification);
 }
 
 void SettingsComponent::refreshImportedStretchItems(int preferredId)

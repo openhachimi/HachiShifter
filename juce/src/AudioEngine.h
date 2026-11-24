@@ -1,4 +1,6 @@
 #pragma once
+#include "NativeVirtualConnectionPlan.h"
+#include "NativeCrossfade.h"
 
 #include "ProjectModel.h"
 #include "RenderedWaveformPeaks.h"
@@ -196,7 +198,10 @@ public:
     void setDiagnosticUtauNominalBridge(bool enabled) { diagnosticUtauNominalBridge = enabled; }
 
     // How many phrases the last sync decided to decode in one pass.
+    struct VirtualRenderTrace {juce::String id;double from,to;std::vector<float> targetMidi;std::size_t sources;};
+    [[nodiscard]] std::vector<VirtualRenderTrace> diagnosticVirtualTargets() const {const juce::ScopedReadLock guard(renderLock);return virtualRenderTraces;}
     [[nodiscard]] int diagnosticMergedPhraseCount() const;
+    [[nodiscard]] std::uint64_t diagnosticScheduledVirtualRenders() const { return scheduledVirtualRenders.load(); }
     [[nodiscard]] std::uint64_t diagnosticScheduledNsfUtauRenders() const { return scheduledNsfUtauRenders.load(); }
     [[nodiscard]] double diagnosticRenderPriorityPosition() const
     { return renderService.playbackPriorityPosition(); }
@@ -293,6 +298,9 @@ private:
         // Computed on the message thread with this immutable render key.
         bool preservesNativeSource = false;
         bool hasEmptyLyricPreview = false;
+        // Absolute-timeline window normalization, applied at the mixer sample
+        // instead of being baked ahead of fractional source reads.
+        std::function<float(double)> contributionNormalization;
         // Under stretchSpliceThenPitch a whole glide chain is decoded in one
         // pass; this entry then holds the phrase, and each target is the span
         // belonging to one clip.  A target is filled the moment the phrase
@@ -302,6 +310,9 @@ private:
             std::shared_ptr<RenderedClip> clip;
             int startSample = 0;
             int sampleCount = 0;
+            double timelineOffsetSeconds = 0;
+            std::function<void(juce::AudioBuffer<float>&,double,double)> applyExpression;
+            std::function<float(double)> contributionNormalization;
         };
         std::vector<SliceTarget> pendingSlices;
         juce::CriticalSection sliceLock;
@@ -313,8 +324,14 @@ private:
         std::shared_ptr<const NativeRenderedPeaks> nativePeaks;
     };
 
+    struct VirtualBinding { std::shared_ptr<const NativeVirtualConnectionPlan> plan; std::size_t index=0; };
     struct LoadedClip
     {
+        std::vector<NativeCrossfade> nativeCrossfades;
+        std::vector<VirtualBinding> virtualBindings;
+        bool virtualOnly=false;
+        struct AssemblyView {std::shared_ptr<RenderedClip> state;double from;std::shared_ptr<const NativeVirtualConnectionPlan> plan;};
+        std::vector<AssemblyView> assemblyViews;
         ClipData clip;
         std::string trackId;
         std::uint64_t nativeWaveformHash = 0;
@@ -331,6 +348,14 @@ private:
     };
 
     static float fadeEnvelope(const ClipData& clip, double localSeconds);
+    static bool virtualCovered(const LoadedClip& loaded,double absolute)
+    {
+        for(const auto& binding:loaded.virtualBindings)
+        {const auto& m=binding.plan->members[binding.index];if(absolute>=m.from&&absolute<m.to)return true;}
+        return false;
+    }
+    juce::String virtualGroupWarning;
+    std::vector<VirtualRenderTrace> virtualRenderTraces;
     void rebuildLoadedClips(const ProjectData& project, bool forExport);
     [[nodiscard]] bool pendingAudioInRange(double start, double end) const; // renderLock held
 
@@ -363,6 +388,7 @@ private:
     std::unordered_set<std::string> utauRenderNoteSelection;
     std::uint64_t utauRenderRequestGeneration = 0;
     std::atomic<std::uint64_t> scheduledNsfUtauRenders { 0 };
+    std::atomic<std::uint64_t> scheduledVirtualRenders { 0 };
     std::unordered_map<std::string, std::string> voicebankRenderStamps;
     // The track being worked on, for the material-track rule above.
     juce::String auditionTrackId;

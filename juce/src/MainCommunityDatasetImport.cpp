@@ -1,6 +1,4 @@
-// DRAFT: intentionally UNREGISTERED until the parent adds the six declarations
-// and entry/close/shutdown hooks described in the handoff. This translation unit
-// is Main orchestration only: no new import parser, publisher or model action.
+// GUI entry orchestration; parsing and atomic OTTO publication belong to CommunityDatasetIO.
 #include "MainComponent.h"
 #include "CommunityDatasetImportDialog.h"
 #include "OtoWaveformEditorComponent.h"
@@ -9,6 +7,8 @@
 #include <atomic>
 #include <map>
 #include <set>
+#include <cmath>
+#include <juce_cryptography/juce_cryptography.h>
 
 namespace hachi
 {
@@ -109,7 +109,7 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
     if (closingUI) return;
     if (communityDatasetImportBlocksProjectEdits())
     { statusLabel.setText("Dataset annotation publication is in progress; wait for its actual result.", juce::dontSendNotification); return; }
-    if (importInProgress || exportWaitingForRender || projectRegistrationOperation)
+    if (importInProgress || exportWaitingForRender || projectRegistrationOperation || japaneseAnnotationPublishing)
     { showError("Finish the current project import/export/material-registration operation before importing a community dataset."); return; }
     constexpr const char* windowKey = "community-dataset-import";
     communityDatasetImportWindows.removeClosed();
@@ -118,6 +118,7 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
     if (!assetManager) { showError("The material manager is unavailable."); return; }
     if (!communityDatasetImportState) communityDatasetImportState = std::make_shared<CommunityDatasetImportState>();
     const auto state = communityDatasetImportState;
+    const auto projectSession = project.snapshot().materialBrowserSessionId;
     juce::Component::SafePointer<MainComponent> safe(this);
     CommunityDatasetImportDialog::Host host;
     host.runOnWorker = [state](std::function<void()> work) { state->enqueue(std::move(work)); };
@@ -147,17 +148,21 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
                 state->gatedEditors.push_back({juce::Component::SafePointer<juce::Component>(editor.getComponent()), editor->isEnabled()});
                 editor->setEnabled(false);
             }
+        safe->stopOtoPreviews();
+        safe->playWhenRenderReady = false;
         safe->audio.stop();
         safe->setEnabled(false); // main widgets, keys and drag/drop are gated
         safe->statusLabel.setText("Publishing dataset annotations; normal project editing is temporarily gated.", juce::dontSendNotification);
     };
-    host.preflight = [safe,state](const CommunityDatasetIO::Plan& plan, juce::String& error)
+    host.preflight = [safe,state,projectSession](const CommunityDatasetIO::Plan& plan, juce::String& error)
     {
         error.clear();
         const auto reject = [&](const juce::String& message) { error = message; return false; };
         if (!safe || safe->closingUI || state->stopping || safe->communityDatasetImportState != state || !state->publicationGate)
             return reject("The Main publication gate is unavailable.");
-        if (safe->importInProgress || safe->exportWaitingForRender || safe->projectRegistrationOperation || safe->pendingNativeAnalyses > 0)
+        if (safe->project.snapshot().materialBrowserSessionId != projectSession)
+            return reject("Project changed; close and reopen dataset import for the current project.");
+        if (safe->importInProgress || safe->exportWaitingForRender || safe->projectRegistrationOperation || safe->pendingNativeAnalyses > 0 || safe->japaneseAnnotationPublishing)
             return reject("Finish pending project imports, material registration, source analysis or export before publishing this dataset.");
         if (!safe->assetManager || !plan.ready || plan.published || plan.audio.empty() || plan.manifest != plan.dataset.root.getChildFile("otto.ini"))
             return reject("The current preview/manager/root publication target is unavailable; preview again.");
@@ -212,7 +217,7 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
             state->expectedSourceFingerprints.emplace(communityPathKey(recording.audio), recording.audioFingerprint);
         return true; // service still owns source hashes + cooperative manifest token checks
     };
-    host.published = [safe,state](const CommunityDatasetIO::Plan& plan, const CommunityDatasetIO::Report& report)
+    host.published = [safe,state,projectSession](const CommunityDatasetIO::Plan& plan, const CommunityDatasetIO::Report& report)
     {
         if (!report.published || !plan.published) return;
         if (!safe || safe->closingUI || state->stopping || safe->communityDatasetImportState != state)
@@ -220,6 +225,8 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
             juce::Logger::writeToLog("Community dataset OTTO committed and retained; Main registration could not complete: " + plan.dataset.root.getFullPathName());
             return; // never delete a successfully committed source root
         }
+        if (safe->project.snapshot().materialBrowserSessionId != projectSession)
+        { safe->showError(safe->strings.text("jaAuto.retained") + "\n" + plan.manifest.getFullPathName()); return; }
         const bool revisionDrift = safe->project.revisionNumber() != state->expectedRevision;
         juce::String error;
         // Use the REAL manager authority directly, never a diagnostic root-writer
@@ -245,9 +252,11 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
     auto* dialog = new CommunityDatasetImportDialog(strings, std::move(host), initialRoot);
     state->wizard = dialog;
     juce::DialogWindow::LaunchOptions options;
-    options.dialogTitle = "Import community DiffSinger dataset annotations";
+    options.dialogTitle = strings.text("csv.ui0");
     options.dialogBackgroundColour = Palette::panel; options.escapeKeyTriggersCloseButton = true;
     options.useNativeTitleBar = true; options.resizable = true; options.content.setOwned(dialog);
     if (auto* window = communityDatasetImportWindows.show(options, windowKey)) window->setResizeLimits(1000, 820, 1800, 1400);
 }
 }
+
+#include "tests/LocalCommunityHostSmoke.h"

@@ -116,7 +116,10 @@ public:
     // Convert the already-parsed Melodyne project into native HJM annotations
     // and bind the resulting segments back to its native notes.  This is the
     // single conversion service used by GUI and headless imports.
-    static bool convertMelodyneProject(ProjectData& project, juce::StringArray& warnings);
+    // Import callers keep annotations inside the project. Explicit material
+    // conversion may publish them to disk using publishAnnotations.
+    static bool convertMelodyneProject(ProjectData& project, juce::StringArray& warnings,
+                                      bool publishAnnotations = true);
     static bool importOto(const juce::File& oto, const juce::File& audio,
                           double audioDuration, std::vector<SampleRegionSetting>& rows,
                           juce::String& error);

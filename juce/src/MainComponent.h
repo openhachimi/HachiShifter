@@ -366,6 +366,8 @@ public:
     // if it does, whether the item is enabled.
     [[nodiscard]] std::optional<bool> diagnosticEditMenuItemEnabled(int itemId);
     void diagnosticChooseMenuItem(int itemId);
+    bool diagnosticMld5Picker(const juce::File&);
+    bool diagnosticMld5RenderOrderUi(const juce::File&);
     void diagnosticSelectTrack(const juce::String& trackId);
     // The track area's 导入 MIDI 轨道.
     static constexpr int importMidiTrackMenuItem = 4;
@@ -382,6 +384,7 @@ public:
     void diagnosticSelectNotes(const std::vector<juce::String>& ids) { pianoRoll.setSelectedNoteIds(ids); }
     [[nodiscard]] juce::String diagnosticStatusText() const { return statusLabel.getText(); }
     [[nodiscard]] ProjectModel& diagnosticProject() { return project; }
+    void diagnosticTtsMaterialImport(const juce::File&, const juce::File&, std::function<void(bool)>);
     void diagnosticAssetAudio(const juce::File& output, const juce::File& source,
                               std::function<void(bool)> completed);
     void diagnosticOtoAudio(const juce::File& output, std::function<void(bool)> completed);
@@ -416,6 +419,7 @@ public:
     // The texts refreshed again, as closing the settings does.
     void diagnosticRefreshTexts();
     bool diagnosticHasEditorViewItems();
+    bool diagnosticFileOnlyTranslationUi(const juce::File& output);
     bool diagnosticSingleEntryUi(const juce::File& output);
     bool diagnosticTrackEditingInterfacesUi(const juce::File& output);
     bool diagnosticUtauSelectionScope(const juce::File& output);
@@ -423,9 +427,13 @@ public:
     bool diagnosticNativeWorkflow(const juce::File& output, const juce::File& nsfModel);
     bool diagnosticMaterialSourceReplacementUi(const juce::File& output, const juce::File& nsfModel);
     bool diagnosticMaterialVariantHandoffUi(const juce::File& output);
+    void diagnosticCommunityImport(const juce::File& output, std::function<void(bool)> finished);
+    void diagnosticJapaneseAnnotation(const juce::File& output, const juce::File& recording,
+        const juce::File& models, std::function<void(bool)> finished);
     bool diagnosticProjectRegistrationUi(const juce::File& output);
     [[nodiscard]] bool diagnosticRenderOrderPicker();
     [[nodiscard]] bool diagnosticIntegratedLayout(const juce::File& directory);
+    [[nodiscard]] bool diagnosticTrackEditorView(const juce::File& directory);
     [[nodiscard]] bool diagnosticScrollZoom(const juce::File& directory);
     [[nodiscard]] bool diagnosticClipSplit(const juce::File& directory);
     [[nodiscard]] bool diagnosticClipTrim(const juce::File& directory);
@@ -455,6 +463,7 @@ public:
     [[nodiscard]] bool diagnosticCrossRegionEditing(const juce::File& directory);
     [[nodiscard]] bool diagnosticHamoodPersistence(const juce::File& directory);
     [[nodiscard]] bool diagnosticProjectSafety(const juce::File& directory);
+    void diagnosticUnsavedProject(const juce::File& directory, std::function<void(bool)> finished);
     [[nodiscard]] bool diagnosticNormalDisplay(const juce::File& directory);
     [[nodiscard]] bool diagnosticIndependentZoom();
     [[nodiscard]] bool diagnosticNsfPicker();
@@ -541,6 +550,14 @@ private:
     void saveProject(std::function<void(bool)> completion = {});
     void saveProjectAs(std::function<void(bool)> completion = {});
     bool saveProjectTo(const juce::File& file);
+    void rememberTrackEditorView();
+    void restoreTrackEditorView(const juce::String& trackId);
+    void applyPendingTrackEditorView();
+    juce::String editorViewTrackId, editorViewSessionId;
+    std::optional<TrackEditorView> pendingTrackEditorView;
+    bool restoringTrackEditorView = false;
+    void commitPendingProjectEdits();
+    bool hasUnsavedProject() const;
     void performWithUnsavedCheck(std::function<void()> action);
     void addRecentProject(const juce::File& file);
     void restoreRecentProjects();
@@ -699,6 +716,7 @@ private:
     juce::TextButton trimButton;
     juce::TextButton nativeLoudnessButton;
     juce::TextButton connectButton;
+    juce::TextButton virtualGroupButton;
     juce::TextButton pitchParamButton;
     juce::TextButton driftParamButton;
     juce::TextButton attackParamButton;
@@ -710,6 +728,7 @@ private:
     // curve.  The lane is only reachable once the notes are switched over:
     // with flags held as a single number there is no curve to show.
     ToolButton flagCurveButton, flagEnvelopeButton;
+    juce::TextButton nativeAmplitudeButton;
     juce::TextButton advancedEnvelopeButton;
     void showAdvancedEnvelopeMenu();
     DropdownButton phonemizerButton;
@@ -726,6 +745,7 @@ private:
     juce::ComboBox envelopePresetMenu;
     juce::ToggleButton robustPitchCurveButton;
     juce::ComboBox pitchAlgorithm;
+    juce::ComboBox wcsKernel;
     juce::ComboBox stretchAlgorithm;
     // Only the neural decoder can render a phrase in one pass, so this picker
     // is shown only when that decoder is the one selected.
@@ -758,6 +778,7 @@ private:
     bool noteConsonantVelocityDirty = false;
     bool noteFlagsMixed = false;
     bool noteFlagsDirty = false;
+    std::vector<juce::String> nativeFlagEditIds;
     juce::Label parameterTitle;
     juce::Label trackEditingHeading, diffSingerContextLabel;
     juce::TextButton diffSingerModelButton, diffSingerTimingButton, diffSingerPronunciationButton,
@@ -770,6 +791,20 @@ private:
     double progress = 0.0;
     juce::ProgressBar progressBar;
     bool importInProgress = false;
+    std::shared_ptr<std::atomic_bool> materialLanguageCancel;
+    std::unique_ptr<juce::AlertWindow> materialLanguageProgress;
+    void registerJapaneseMaterialLanguage(const juce::File&,const juce::File&,const juce::String&);
+    void showJapaneseAutoAnnotation(const juce::File& root = {}, const juce::File& audio = {});
+    void cancelJapaneseAutoAnnotation();
+    struct CommunityDatasetImportState;
+    std::shared_ptr<CommunityDatasetImportState> communityDatasetImportState;
+    ModelessWindows communityDatasetImportWindows;
+    void showCommunityDatasetImport(const juce::File& initialRoot = {});
+    void cancelCommunityDatasetImport();
+    bool communityDatasetImportBlocksProjectEdits() const;
+    juce::ThreadPool japaneseAnnotationWorkers { 1 };
+    ModelessWindows japaneseAnnotationWindows;
+    bool japaneseAnnotationPublishing = false;
     bool closingUI = false;
     // An export waits for every note in the song to render before it writes,
     // and the wait is done by the timer rather than by blocking the message
@@ -856,6 +891,8 @@ private:
     juce::File currentProjectFile;
     juce::StringArray recentProjectPaths;
     std::uint64_t savedProjectRevision = 0;
+    bool unsavedCheckPending = false;
+    juce::Component::SafePointer<juce::AlertWindow> unsavedProjectDialog;
     enum class ParameterMode { pitchSmooth, pitchDrift, attackSpeed, breath, tension, formant, volume };
     ParameterMode parameterMode = ParameterMode::pitchSmooth;
     bool updatingSmoothSlider = false;

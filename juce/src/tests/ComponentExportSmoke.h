@@ -138,19 +138,23 @@ inline void componentExportChecks(const juce::File& folder, AudioEngine& audio,
 
     if (engine.existsAsFile())
     {
-        for(const auto* flags : {"K2","K2Mb100","K2HF2","K2Mx1","L2g-12","K2HN1","HNK2","HN0K2","HN2K2","HN-1K2","HN10K2"})
+        for(const auto* flags : {"K2","K2Mb100","K2HF2","K2Mx1","L2g-12","K2HN1","HNK2","HN0K2","HN2K2","HN-1K2","HN10K2",
+            "PK","PK1","PK1.0","PKg12","PKHF2","PKK1","K2PK","PKHN1","PK0K2","PK2PK","PKMx2"})
             check(juce::String("wcs_enabled_")+flags,backend::UtauRenderer::supportsComponentExport(engine,flags));
-        for(const auto* flags : {"","K1","V2","M1","HF2K2","K2u","K2Mm0","K2Mm100","K1K2","HN1","HN1K2","HNHN1K2","HN0HN1K2","HN2HN1K2"})
+        for(const auto* flags : {"","K1","V2","M1","HF2K2","K2u","K2Mm0","K2Mm100","K1K2","HN1","HN1K2","HNHN1K2","HN0HN1K2","HN2HN1K2",
+            "PK0","PK2","PK10","PK1.5","PK1e1","PKu","PKMm0","PKMm100","K1PK","HF2PK","HN1PK","PK0HN1PK"})
             check(juce::String("wcs_disabled_")+flags,!backend::UtauRenderer::supportsComponentExport(engine,flags));
         const auto bank=folder.getChildFile("component-bank");bank.createDirectory();fixture.copyFileTo(bank.getChildFile("a.wav"));
         bank.getChildFile("oto.ini").replaceWithText("a.wav=a,0,50,-950,0,0\n");
         backend::UtauRenderRequest request;request.voicebankDirectory=bank;request.resamplerExecutable=engine;
         request.targetDurationSeconds=1;backend::UtauNoteRenderSpec n;n.alias="a";n.flags="K2P0Mb20";
         n.durationSeconds=.8;n.startSeconds=.1;n.midiNote=57;request.notes.push_back(n);
+        for(const auto* kernel : {"K2", "PK"})
         for(auto component : {WavExportComponent::breath,WavExportComponent::nonBreath})
         {
+            request.notes.front().flags=juce::String(kernel)+"P0Mb20";
             request.exportComponent=component;auto result=backend::UtauRenderer::render(request);
-            check(component==WavExportComponent::breath ? "wcs_real_breath" : "wcs_real_non_breath",
+            check(juce::String(kernel)+(component==WavExportComponent::breath ? "_real_breath" : "_real_non_breath"),
                 result.warning.isEmpty() && result.buffer.getNumSamples()>0 && result.buffer.getMagnitude(0,0,result.buffer.getNumSamples())>1e-5f);
         }
         request.notes.front().flags="K1";

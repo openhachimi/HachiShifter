@@ -1,0 +1,97 @@
+"""Upgrade the existing candidate UI without replacing synthesis/crop logic."""
+PATCHES = [('        self.history=ttk.Combobox(r,textvariable=self.v["batch"],state="readonly")\n'
+  '        '
+  'self.history.pack(side="left",fill="x",expand=True,padx=5);self.history.bind("<<ComboboxSelected>>",lambda '
+  '_:self.load_batch())\n'
+  '        '
+  'self.tree=ttk.Treeview(host,columns=("kind","reading","text","state"),show="headings",selectmode="browse",height=5)\n'
+  '        for key,label,width in '
+  '(("kind","候选",94),("reading","读音",100),("text","原文",380),("state","状态",110)):\n'
+  '            self.tree.heading(key,text=label);self.tree.column(key,width=width,stretch=key=="text")\n'
+  '        tr=ttk.Frame(host);tr.pack(fill="both",expand=True,pady=(4,2))\n'
+  '        self.tree.pack(in_=tr,side="left",fill="both",expand=True)\n'
+  '        '
+  'sb=ttk.Scrollbar(tr,command=self.tree.yview);sb.pack(side="right",fill="y");self.tree.configure(yscrollcommand=sb.set)\n'
+  '        self.tree.bind("<<TreeviewSelect>>",lambda _:self.select())\n'
+  '        self.tree.bind("<Double-1>",lambda _:self.action("raw"))\n'
+  '        self.info=tk.StringVar(value="生成后，选择一行即可试听及调整边界。")\n'
+  '        ttk.Label(host,textvariable=self.info,wraplength=870).pack(anchor="w")\n',
+  '        self.history=ttk.Combobox(r,textvariable=self.v["batch"],state="readonly")\n'
+  '        '
+  'self.history.pack(side="left",fill="x",expand=True,padx=5);self.history.bind("<<ComboboxSelected>>",lambda '
+  '_:self.load_batch())\n'
+  '        tr=ttk.Frame(host);tr.pack(fill="both",expand=True,pady=(4,2))\n'
+  '        '
+  'self.tree=ttk.Treeview(tr,columns=("kind","reading","text","state"),show="headings",selectmode="browse",height=5)\n'
+  '        for key,label,width in '
+  '(("kind","候选",94),("reading","读音",100),("text","原文",380),("state","状态",110)):\n'
+  '            self.tree.heading(key,text=label);self.tree.column(key,width=width,stretch=key=="text")\n'
+  '        self.tree.pack(side="left",fill="both",expand=True)\n'
+  '        '
+  'sb=ttk.Scrollbar(tr,command=self.tree.yview);sb.pack(side="right",fill="y");self.tree.configure(yscrollcommand=sb.set)\n'
+  '        self.tree.bind("<<TreeviewSelect>>",lambda _:self.select())\n'
+  '        self.tree.bind("<Double-1>",lambda _:self.action("raw"))\n'
+  '        r=line()\n'
+  '        self.previous=button(r,"上一组",lambda:self.navigate(-1))\n'
+  '        self.next=button(r,"下一组",lambda:self.navigate(1))\n'
+  '        self.position=tk.StringVar(value="暂无候选")\n'
+  '        ttk.Label(r,textvariable=self.position).pack(side="left",padx=10)\n'
+  '        ttk.Label(r,text="单击列表切换；双击试听裁剪",style="Hint.TLabel").pack(side="left",padx=6)\n'
+  '        self.info=tk.StringVar(value="生成后，选择一行即可试听及调整边界。")\n'
+  '        ttk.Label(host,textvariable=self.info,wraplength=870).pack(anchor="w")\n'),
+ ('            for p in sorted((BATCHES/batch).glob("row-*.json")):\n'
+  '                self.display(json.loads(p.read_text(encoding="utf-8")))\n'
+  '        self.draw()\n'
+  '        if not self.rows:self.info.set("结果生成后会逐行出现。")\n'
+  '    def display(self,row):\n',
+  '            for p in sorted((BATCHES/batch).glob("row-*.json")):\n'
+  '                self.display(json.loads(p.read_text(encoding="utf-8")))\n'
+  '        self.draw();self.update_navigation()\n'
+  '        if not self.rows:self.info.set("结果生成后会逐行出现。")\n'
+  '    def display(self,row):\n'),
+ ('        if self.tree.exists(key):self.tree.item(key,values=values)\n'
+  '        else:self.tree.insert("","end",iid=key,values=values)\n'
+  '        if self.selected is None:self.tree.selection_set(key)\n'
+  '        if self.selected==key:self.select()\n'
+  '    def select(self):\n'
+  '        import numpy as np\n',
+  '        if self.tree.exists(key):self.tree.item(key,values=values)\n'
+  '        else:self.tree.insert("","end",iid=key,values=values)\n'
+  '        if self.selected is None:self.tree.selection_set(key);self.select()\n'
+  '        elif self.selected==key:self.select()\n'
+  '        self.update_navigation()\n'
+  '    def update_navigation(self):\n'
+  '        keys=list(self.tree.get_children())\n'
+  '        index=keys.index(self.selected) if self.selected in keys else -1\n'
+  '        self.position.set(f"当前 {index+1} / {len(keys)} 组" if keys else "暂无候选")\n'
+  '        self.previous.state(["!disabled"] if index>0 else ["disabled"])\n'
+  '        self.next.state(["!disabled"] if 0<=index<len(keys)-1 else ["disabled"])\n'
+  '    def navigate(self,step):\n'
+  '        keys=list(self.tree.get_children())\n'
+  '        if not keys:return\n'
+  '        index=keys.index(self.selected) if self.selected in keys else 0\n'
+  '        key=keys[max(0,min(len(keys)-1,index+step))]\n'
+  '        self.tree.selection_set(key);self.tree.focus(key);self.tree.see(key);self.select()\n'
+  '    def select(self):\n'
+  '        import numpy as np\n'),
+ ('        keys=self.tree.selection()\n'
+  '        if not keys:return\n'
+  '        self.selected=keys[0];r=self.rows[self.selected];self.peaks=[]\n'
+  '        if "duration" in r and not Path(r["source"]).is_file():\n'
+  '            self.info.set("这组的原句文件已移动或删除。");self.draw();return\n',
+  '        keys=self.tree.selection()\n'
+  '        if not keys:return\n'
+  '        if self.selected!=keys[0]:self.app.stop_audio()\n'
+  '        self.selected=keys[0];r=self.rows[self.selected];self.peaks=[]\n'
+  '        self.update_navigation()\n'
+  '        if "duration" in r and not Path(r["source"]).is_file():\n'
+  '            self.info.set("这组的原句文件已移动或删除。");self.draw();return\n')]
+
+def upgrade(text):
+    if '    def update_navigation(self):' in text and 'ttk.Treeview(tr,' in text:
+        return text
+    for before,after in PATCHES:
+        if text.count(before)!=1:
+            raise ValueError("Unsupported candidate layout; original workbench was not modified.")
+        text=text.replace(before,after,1)
+    return text

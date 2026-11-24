@@ -95,6 +95,8 @@ private:
     juce::ComboBox language, theme;
     juce::TextEditor accent, accentLight, noteColour;
     juce::ToggleButton showNoteLabels, softwareRendering;
+    juce::Label translationLabel, translationReloadLabel, translationStatus;
+    juce::TextButton openTranslations, reloadTranslations;
     juce::Label uiScaleLabel;
     juce::Slider uiScale;
 

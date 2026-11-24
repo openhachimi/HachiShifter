@@ -318,7 +318,7 @@ juce::var MainComponent::liveMcpNotes(const juce::var& args, bool selectionOnly)
     {
         const auto& row=rows[(size_t)i];const auto& note=*row.note;
         // Only serialize rows on this page. Unselected curves never enter the response.
-        auto n=selectionOnly&&!curves?obj():Server::noteJson(note,curves);
+        auto n=selectionOnly&&!curves?obj():Server::noteJson(note,curves,isNativeWcsPitch(row.track->pitchAlgorithm));
         put(n,"id",note.id);put(n,"label",note.label);put(n,"lyric",note.label);
         put(n,"midi",note.midiNote);
         const auto pitch=juce::MidiMessage::getMidiNoteName(note.midiNote,true,true,4);

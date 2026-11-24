@@ -1,6 +1,8 @@
+#include "WcsNativeFlags.h"
 #pragma once
 
 #include "Mld5Renderer.h"
+#include "NsfHifiganRenderer.h"
 #include "UtauRenderer.h"
 #include "OrtExecution.h"
 #include "PlaybackRenderQueue.h"
@@ -17,12 +19,24 @@ enum class PitchRenderBackend
     nsfHifigan = 2,
     world = 3,
     vslib = 4,
-    llsm2 = 5
+    llsm2 = 5,
+    wcsK1 = 6, wcsK2 = 7, wcsHF = 8, wcsK0 = 9
+};
+
+struct WcsKernelSpan {
+    double from, to;
+    PitchRenderBackend kernel;
 };
 
 struct Mld5FileRenderRequest
 {
     juce::File sourceFile;
+    // Optional immutable in-memory source on its ORIGINAL sample clock. This is
+    // not target-time stretched PCM. When present it is authoritative: invalid
+    // memory input must fail, never reopen sourceFile or bake a temporary WAV.
+    std::shared_ptr<const juce::AudioBuffer<float>> sourceBuffer;
+    double sourceRate = 0.0;
+    std::shared_ptr<const NsfHifiganSourceAssembly> sourceAssembly;
     double sourceOffsetSeconds = 0.0;
     double sourceDurationSeconds = 0.0;
     double targetDurationSeconds = 0.0;
@@ -30,6 +44,9 @@ struct Mld5FileRenderRequest
     std::vector<float> sourceMidi;
     std::vector<float> targetMidi;
     std::vector<float> formantSemitones;
+    std::vector<WcsNativeFlagValues> nativeWcsFlags;
+    std::vector<WcsKernelSpan> wcsKernelSpans;
+    std::vector<PitchRenderBackend> wcsPartKernels;
     std::vector<float> noteGain;
     std::vector<float> tension;
     std::vector<float> breath;
@@ -61,6 +78,10 @@ struct Mld5FileRenderRequest
     float neighborEdgeF0Start = 0.0f;
     float neighborEdgeF0End = 0.0f;
     bool isGlideMerged = false;
+    // Separate musical intent from an incomplete acoustic voicing sample.
+    // Only MLD5 may recover a missing frame after strong source-PCM evidence.
+    std::vector<float> mld5SourceMidiHint, mld5TargetMidiIntent;
+    bool mld5SpliceBeforePitch = false; // order2 graph-first scheduling; time stretch stays inside native S/dS
     WavExportComponent exportComponent = WavExportComponent::full;
     // Transient per-render diagnostic switch, never a project preference.
     // True preserves current native incremental decoding; false uses legacy

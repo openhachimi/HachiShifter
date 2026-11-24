@@ -216,7 +216,7 @@ struct CommunityDatasetImportDialog::Impl
     bool loading = false, working = false, committing = false;
 
     String tr(const char* zh, const char* en) const
-    { return strings.getLanguage() == I18n::Language::zhCN ? String::fromUTF8(zh) : String(en); }
+    { return I18n::pairText(zh, en, strings.getLanguage()); }
     bool hostReady() const { return host.runOnWorker && host.publishing && host.preflight && host.published; }
     Impl(CommunityDatasetImportDialog& o, I18n& s, Host h, const File& initialRoot) : owner(o), strings(s), host(std::move(h))
     {

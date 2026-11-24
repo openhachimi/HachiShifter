@@ -1,5 +1,7 @@
 #include "LegacyTextCodec.h"
 #include "UtauRenderer.h"
+#include "WcsK0Compatibility.h"
+#include "../ProjectModel.h"
 #include "ChineseCvvcPhonemizer.h"
 #include "PlaybackRenderPriority.h"
 #include "DiffSingerRenderer.h"
@@ -138,6 +140,7 @@ struct RenderedNote
     double overlap = 0.0;
     bool found = false;
     bool external = false;
+    juce::String externalError; // Explicit companion kernels must never become a different voice.
     bool piano = false;
     bool rest = false;
     // A lyric the voicebank has no sample for: sung as the piano, and still
@@ -230,6 +233,13 @@ double adjustedPreutterance(const VoiceSample& sample, int velocity)
     // subtracted.  The latter can incorrectly collapse a valid lead-in to 0.
     return scaledUtauPreutterance(sample.preutterance, sample.consonant,
         sample.end - sample.offset, velocity);
+}
+
+// OTO overlap is measured from the sounding start. Its sign distinguishes
+// a crossfade from a gap. Per-note timing overrides are already in output time.
+double adjustedOverlap(const VoiceSample& sample, int requestedVelocity)
+{
+    return sample.overlap * consonantVelocityScale(headConsonantVelocity(sample, requestedVelocity));
 }
 
 float pitchCentsAt(const UtauNoteRenderSpec& note, double localSeconds)
@@ -945,6 +955,7 @@ ExternalResamplerAttempt runExternalResampler(
     const auto offsetMs = sample.offset * 1000.0;
     const auto consonantMs = sample.consonant * 1000.0;
     const auto cutoffMs = -(sample.end - sample.offset) * 1000.0;
+    const auto k0 = wcsK0Compatibility(request.resamplerExecutable, note.flags);
     juce::StringArray args;
     args.add(request.resamplerExecutable.getFullPathName());
     args.add(sample.file.getFullPathName());
@@ -955,7 +966,7 @@ ExternalResamplerAttempt runExternalResampler(
     // builder drops an empty String, shifting every argument after Flags one
     // place to the left.  g0 is the ecosystem-wide neutral spelling and keeps
     // the position stable for the default resampler, moresampler and WCSNDM.
-    args.add(note.flags.isEmpty() ? juce::String("g0") : note.flags);
+    args.add(k0.flags.isEmpty() ? juce::String("g0") : k0.flags);
     args.add(juce::String(offsetMs, 3));
     args.add(juce::String(outputSeconds * 1000.0, 3));
     args.add(juce::String(consonantMs, 3));
@@ -1038,11 +1049,22 @@ ExternalResamplerAttempt runExternalResampler(
         {
             if (flag.startsWith("DS:") || flag.startsWith("HIFI:")) continue;
             if (points.empty()) continue;
+            auto engineKey=flag;
+            if(flag.startsWith("RE:")){
+                if(!k0.reActive)continue;
+                engineKey=flag.substring(3);
+            }
+            if(k0.reActive){
+                if(!flag.startsWith("RE:")&&std::any_of(note.flagCurves.begin(),note.flagCurves.end(),
+                    [&](const auto& curve){return curve.first=="RE:"+flag&&!curve.second.empty();}))continue;
+                if(std::none_of(reFlagCurveKinds().begin(),reFlagCurveKinds().end(),
+                    [&](const auto& kind){return juce::String(kind.flag)=="RE:"+engineKey;}))continue;
+            }
             juce::StringArray written;
             for (const auto& [timeSeconds, value] : points)
                 written.add(juce::String((timeSeconds + effectivePreutterance) * 1000.0, 3)
                             + "," + juce::String(value, 3));
-            curves.add(flag + ":" + written.joinIntoString(";"));
+            curves.add(engineKey + ":" + written.joinIntoString(";"));
         }
         curveArgument = curves.joinIntoString("|");
     }
@@ -1060,7 +1082,7 @@ ExternalResamplerAttempt runExternalResampler(
     // A per-track resampler may differ from the one warmed in application
     // preferences. Start its HF service here as well so the engine never
     // needs to create an unowned daemon of its own.
-    (void) UtauRenderer::startHfDaemonIfNeeded(request.resamplerExecutable);
+    if (!k0.reActive) (void) UtauRenderer::startHfDaemonIfNeeded(request.resamplerExecutable);
     if (request.cancelled && request.cancelled())
     {
         output.deleteFile();
@@ -1083,6 +1105,18 @@ ExternalResamplerAttempt runExternalResampler(
     // vocoder daemon to load its model, which alone takes half a minute, so
     // 30 seconds killed exactly the note that needed the most patience.
     const auto processStarted = juce::Time::getMillisecondCounterHiRes();
+    // Drain concurrently: a multi-pass resampler can fill the OS pipe before
+    // exiting. Reading only after wait would deadlock. Bound retained diagnostics.
+    std::string diagnosticTail;
+    std::thread outputReader([&] {
+        char bytes[4096];
+        for (;;) {
+            const int count=process.readProcessOutput(bytes,sizeof(bytes));
+            if(count<=0)break;
+            diagnosticTail.append(bytes,static_cast<size_t>(count));
+            if(diagnosticTail.size()>65536)diagnosticTail.erase(0,diagnosticTail.size()-65536);
+        }
+    });
     auto cancelled = false;
     auto timedOut = false;
     while (process.isRunning())
@@ -1097,13 +1131,14 @@ ExternalResamplerAttempt runExternalResampler(
     {
         if (process.isRunning()) process.kill();
         process.waitForProcessToFinish(2000);
+        outputReader.join();
         output.deleteFile();
         attempt.error = request.resamplerExecutable.getFileName()
             + (cancelled ? " cancelled" : " timed out after 120 seconds");
         return attempt;
     }
-    // Safe to drain only now that the child is gone: the pipe cannot refill.
-    const auto diagnostics = process.readAllProcessOutput().trim();
+    outputReader.join();
+    const auto diagnostics = juce::String::fromUTF8(diagnosticTail.data(),static_cast<int>(diagnosticTail.size())).trim();
     juce::AudioBuffer<float> rendered;
     double rate = 0.0;
     if (process.getExitCode() != 0)
@@ -1491,7 +1526,7 @@ std::vector<double> crossfadeTails(const UtauRenderRequest& request,
                        std::max(0.0, next.startSeconds))
             : natural;
         const auto nextOverlap = next.overlapOverrideEnabled
-            ? next.overlapSeconds : sample->overlap;
+            ? next.overlapSeconds : adjustedOverlap(*sample, next.consonantVelocity);
         const auto soundStart = next.startSeconds - nextPreutterance;
         const auto noteEnd = note.startSeconds + note.durationSeconds;
         // Exactly the case the mixer crossfades: where the next note starts
@@ -1515,7 +1550,15 @@ std::string renderedNoteKey(const UtauRenderRequest& request, const VoiceSample&
 {
     juce::MemoryOutputStream stream;
     stream.writeDouble(note.modulationPercent);
-    stream.writeInt(15); // Timeline PIT and native expression parameters.
+    stream.writeInt(request.resamplerExecutable.getFileNameWithoutExtension().startsWithIgnoreCase("WCSNDM") ? 18 : 15);
+    if (wcsK0Compatibility(request.resamplerExecutable, note.flags).reActive)
+    {
+        stream.writeString("RE-companion-curves-v2");
+        const auto companion=request.resamplerExecutable.getSiblingFile("WCSNDM-RE.exe");
+        stream.writeInt64(companion.getSize());
+        stream.writeInt64(companion.getLastModificationTime().toMilliseconds());
+    }
+    // K0 protocol capability adaptation; retain other kernels' cache identity.
     stream.writeString(encodePitchbend(note, note.bpm > 0.0 ? note.bpm : request.bpm,
                                       naturalPreutterance, naturalOutputSeconds));
     stream.writeBool(request.fourRegion);
@@ -2165,7 +2208,7 @@ std::optional<UtauSampleTiming> UtauRenderer::sampleTiming(
         const auto velocity = headConsonantVelocity(*sample, consonantVelocity);
         const auto scale = consonantVelocityScale(velocity);
         return UtauSampleTiming { adjustedPreutterance(*sample, velocity),
-                                  sample->consonant * scale, sample->overlap,
+                                  sample->consonant * scale, adjustedOverlap(*sample, consonantVelocity),
                                   sample->hasRegions, sample->regionSeconds,
                                   sample->mouClasses,
                                   std::max(0.0, sample->end - sample->offset),
@@ -2208,7 +2251,7 @@ UtauRenderer::ResolvedSample UtauRenderer::resolveVoiceSample(
         : adjustedPreutterance(sample, velocity);
     resolved.consonantSeconds = sample.consonant;
     resolved.overlapSeconds = overlapOverrideEnabled ? overlapSecondsOverride
-                                                     : sample.overlap;
+                                                     : adjustedOverlap(sample, consonantVelocity);
     resolved.sourceMidi = sample.sourceMidi;
     resolved.hasRegions = fourRegion && sample.hasRegions;
     resolved.regionSeconds = resolved.hasRegions ? sample.regionSeconds : std::array<double, 4>{};
@@ -2226,7 +2269,7 @@ bool UtauRenderer::supportsComponentExport(const juce::File& engine,
     double kernelValue = 0.0;
     bool direct = false, modelMix = false, seenMix = false;
     const juce::StringArray pairs { "bh", "SK", "LD", "PB", "Rd", "Ab", "NA", "RG",
-        "DN", "JZ", "Jt", "BX", "TM", "QX", "CR", "HF", "HN", "OD", "FC", "FQ" };
+        "DN", "JZ", "Jt", "BX", "TM", "QX", "CR", "HF", "HN", "PK", "OD", "FC", "FQ", "RE", "RL" };
     for (int i = 0; i < flags.length();)
     {
         if (!juce::CharacterFunctions::isLetter(flags[i])) { ++i; continue; }
@@ -2237,16 +2280,19 @@ bool UtauRenderer::supportsComponentExport(const juce::File& engine,
         auto end = i;
         if (end < flags.length() && (flags[end] == '+' || flags[end] == '-')) ++end;
         while (end < flags.length() && juce::CharacterFunctions::isDigit(flags[end])) ++end;
-        const auto hasNumber = end > i;
-        const auto value = flags.substring(i, end).getDoubleValue();
+        const auto hasNumber = end > i && juce::CharacterFunctions::isDigit(flags[end - 1]);
+        // PK must agree with the engine's atof check even for PK1.5/PK1e1.
+        const auto value = (key == "PK" ? flags.substring(i) : flags.substring(i, end)).getDoubleValue();
         i = end;
-        if (kernel.isEmpty() && (key == "K" || key == "L" || key == "V" || key == "M" || key == "HF" || (key == "HN" && hasNumber && value == 1.0)))
+        if (kernel.isEmpty() && (key == "K" || key == "L" || key == "V" || key == "M" || key == "HF" || key == "RE"
+            || (key == "HN" && hasNumber && value == 1.0)
+            || (key == "PK" && (!hasNumber || value == 1.0))))
         { kernel = key; kernelValue = value; }
         if (key == "u") direct = true;
         if (key == "Mm" && !seenMix) { seenMix = true; modelMix = true; }
     }
-    return !direct && !modelMix && (kernel == "K" || kernel == "L")
-        && static_cast<int>(kernelValue + 0.5) == 2;
+    return !direct && !modelMix && (kernel == "PK"
+        || ((kernel == "K" || kernel == "L") && static_cast<int>(kernelValue + 0.5) == 2));
 }
 
 std::optional<UtauSampleTiming> UtauRenderer::mappedAliasTiming(
@@ -2494,7 +2540,7 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
                                std::max(0.0, note.startSeconds))
                     : naturalPreutterance;
                 destination.overlap = note.overlapOverrideEnabled
-                    ? note.overlapSeconds : sample.overlap;
+                    ? note.overlapSeconds : adjustedOverlap(sample, note.consonantVelocity);
                 // Long enough to still be sounding where the next note's
                 // overlap fades it out, or there is nothing there to fade.
                 const auto tail = crossfadeTailSeconds[index];
@@ -2520,7 +2566,9 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
                 }
                 else
                 {
-                    auto external = externalResamplerHealthy.load(std::memory_order_acquire)
+                    const auto selectedKernel = wcsK0Compatibility(request.resamplerExecutable, note.flags);
+                    const auto companionSelected = selectedKernel.active || selectedKernel.reActive;
+                    auto external = (companionSelected || externalResamplerHealthy.load(std::memory_order_acquire))
                         ? runExternalResampler(request, sample, note,
                             naturalPreutterance, naturalOutputSeconds)
                         : ExternalResamplerAttempt {};
@@ -2534,6 +2582,13 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
                         retimeLeadIn(destination.audio, naturalPreutterance,
                                      destination.preutterance);
                         destination.external = true;
+                    }
+                    else if (companionSelected)
+                    {
+                        destination.externalError = external.error.isNotEmpty()
+                            ? external.error : juce::String(selectedKernel.reActive ? "RE returned no audio" : "K0 returned no audio");
+                        // Keep this note silent and report the failure. Do not poison
+                        // unrelated notes or synthesize them with a different engine.
                     }
                     else
                     {
@@ -2596,6 +2651,9 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
     auto nativeCount = 0;
     auto pianoCount = 0;
     auto missingCount = 0;
+    auto k0FailureCount = 0;
+    juce::String k0Failure;
+    juce::StringArray inactiveK0Controls;
     std::vector<std::size_t> mixOrder(request.notes.size());
     std::iota(mixOrder.begin(), mixOrder.end(), std::size_t { 0 });
     std::stable_sort(mixOrder.begin(), mixOrder.end(), [&](auto left, auto right)
@@ -2613,6 +2671,28 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
             continue;
         }
         if (rendered.rest || (note.preserveEnvelopeTiming && note.gain <= 0)) continue;
+        if (rendered.externalError.isNotEmpty())
+        {
+            ++k0FailureCount;
+            if (k0Failure.isEmpty()) k0Failure = rendered.externalError;
+            continue;
+        }
+        if (!note.alias.trim().isEmpty())
+        {
+            const auto k0 = wcsK0Compatibility(request.resamplerExecutable, note.flags);
+            if (k0.active)
+            {
+                for (const auto& flag : k0.inactive) inactiveK0Controls.addIfNotAlreadyThere(flag);
+                if (request.fourRegion && note.flagSplit)
+                    for (const auto& region : note.regionFlags)
+                        for (const auto& flag : wcsK0Compatibility(request.resamplerExecutable, "K0" + region, true).inactive)
+                            inactiveK0Controls.addIfNotAlreadyThere(flag + " per-region");
+                if (note.flagCurve)
+                    for (const auto& [flag, points] : note.flagCurves)
+                        if (!points.empty() && !wcsK0CurveSupported(flag) && !flag.startsWith("DS:") && !flag.startsWith("HIFI:"))
+                            inactiveK0Controls.addIfNotAlreadyThere(flag + " automation");
+            }
+        }
         if (rendered.missing) ++missingCount;
         if (rendered.piano) ++pianoCount;
         else if (rendered.external) ++externalCount;
@@ -2777,6 +2857,17 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
         result.warning = "Selected resampler failed; no fallback used: " + externalFailure;
         return result;
     }
+    if (k0FailureCount > 0)
+    {
+        if (externalCount == 0 && nativeCount == 0) result.backend = "utau-resampler-error+internal-wavtool";
+        if (result.warning.isNotEmpty()) result.warning += "; ";
+        result.warning += "WCSNDM companion kernel failed for " + juce::String(k0FailureCount)
+            + " note(s); no native fallback used: " + k0Failure;
+    }
+    // Informational backend status, not a failed-render warning: unsupported
+    // controls remain saved and resume when their WCS kernel is selected again.
+    if (!inactiveK0Controls.isEmpty())
+        result.backend += " [K0: not applied: " + inactiveK0Controls.joinIntoString(", ") + "]";
     if (request.wavtoolExecutable != juce::File{} && result.buffer.getNumSamples() > 0) {
         juce::TemporaryFile input(".wav"), output(".wav");
         const auto whd = juce::File(output.getFile().getFullPathName() + ".whd");

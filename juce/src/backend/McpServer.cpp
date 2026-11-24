@@ -250,6 +250,7 @@ juce::String pitchAlgorithmText(PitchAlgorithm value)
     if (value == PitchAlgorithm::world) return "world";
     if (value == PitchAlgorithm::vocalShifter) return "vslib";
     if (value == PitchAlgorithm::mld3) return "mld3";
+    if (isNativeWcsPitch(value)) return nativeWcsPitchName(value);
     if (value == PitchAlgorithm::llsm2) return "llsm2";
     if (value == PitchAlgorithm::utau) return "utau";
     return "mld5";
@@ -563,7 +564,7 @@ juce::var McpServer::diagnosticTools()
                 { .name = "pitch_algorithm", .type = "string",
                   .description = "What sings the notes.  utau is a plain UTAU track; utau4 (jie) "
                                  "and utaumou (mou) are the four-region modes.",
-                  .choices = { "mld5", "mld3", "llsm2", "world", "vslib", "nsf-hifigan",
+                  .choices = { "mld5", "mld3", "llsm2", "world", "vslib", "nsf-hifigan", "wcsndm-k0", "wcsndm-k1", "wcsndm-k2", "wcsndm-hf",
                                "utau", "utau4", "jie", "utaumou", "mou" } },
                 { .name = "output_engine", .type = "string",
                   .description = "UTAU output backend, independent of classic/jie/mou editing mode. pc-nsf-hifigan selects HiFisampler (PC-NSF-HiFiGAN); inherit follows Settings; DiffSinger keeps its own renderer.",
@@ -726,7 +727,7 @@ juce::var McpServer::diagnosticTools()
                 { .name = "flag_curve_enabled", .type = "boolean",
                   .description = "Whether this note's flag curves are drawn on" },
                 { .name = "flag_curve", .type = "object",
-                  .description = "One flag's curve across the note. HiFisampler keys are HIFI:g, HIFI:Hb, HIFI:Hv, HIFI:Ht, HIFI:HG, HIFI:P, HIFI:t, HIFI:A; these preserve the native flag units.",
+                  .description = "One flag's curve in note-local seconds. Native WCSNDM keys: WCS:g, WCS:Mo, WCS:ME, WCS:Mr, WCS:NA, WCS:Mt, WCS:Mb, WCS:MO, WCS:MT, WCS:MB, WCS:Mg, WCS:Mc, WCS:MG, WCS:MC. HiFisampler keys: HIFI:g, HIFI:Hb, HIFI:Hv, HIFI:Ht, HIFI:HG, HIFI:P, HIFI:t, HIFI:A.",
                   .shape = flagCurveShape },
                 { .name = "flag_curve_g", .type = "array",
                   .description = "The g curve on its own, as [[seconds, value], ...]; an empty "
@@ -1078,7 +1079,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             {
                 juce::StringArray annotationWarnings;
                 SampleSettings::convertMelodyneProject(imported->project,
-                                                       annotationWarnings);
+                                                       annotationWarnings, false);
                 project.resetDocument(std::move(imported->project));
                 return toolResult(summary(project.snapshot())
                     + (annotationWarnings.isEmpty() ? juce::String()
@@ -1183,7 +1184,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             }
             juce::StringArray annotationWarnings;
             SampleSettings::convertMelodyneProject(imported->project,
-                                                   annotationWarnings);
+                                                   annotationWarnings, false);
             project.resetDocument(std::move(imported->project));
             return toolResult(summary(project.snapshot())
                 + (annotationWarnings.isEmpty() ? juce::String()
@@ -1218,11 +1219,12 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         if (args.hasProperty("pitch_algorithm"))
         {
             const auto chosen = string(args, "pitch_algorithm").toLowerCase();
-            if (chosen == "mld5" || chosen == "mld3")
+            if (chosen == "mld3")
                 return toolResult(chosen + " is disabled (incomplete algorithm)", true);
             if (chosen == "vslib")
                 return toolResult("vslib native implementation is not integrated", true);
-            if (chosen != "nsf-hifigan" && chosen != "world" && chosen != "llsm2"
+            if (chosen != "mld5" && chosen != "nsf-hifigan" && chosen != "world" && chosen != "llsm2"
+                && chosen != "wcsndm-k0" && chosen != "wcsndm-k1" && chosen != "wcsndm-k2" && chosen != "wcsndm-hf"
                 && chosen != "utau" && chosen != "utau4" && chosen != "utaumou")
                 return toolResult("Unknown pitch algorithm: " + chosen, true);
         }
@@ -1253,6 +1255,10 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
                 : value == "world" ? PitchAlgorithm::world
                 : value == "vslib" ? PitchAlgorithm::vocalShifter
                 : value == "mld3" ? PitchAlgorithm::mld3
+                : value == "wcsndm-k0" ? PitchAlgorithm::wcsK0
+                : value == "wcsndm-k1" ? PitchAlgorithm::wcsK1
+                : value == "wcsndm-k2" ? PitchAlgorithm::wcsK2
+                : value == "wcsndm-hf" ? PitchAlgorithm::wcsHF
                 : value == "llsm2" ? PitchAlgorithm::llsm2
                 : value.startsWith("utau") ? PitchAlgorithm::utau
                 : PitchAlgorithm::mld5);
@@ -1829,7 +1835,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     return toolResult(error.isNotEmpty() ? error : "Operation failed", true);
 }
 
-juce::var McpServer::noteJson(const NoteData& note, bool includeCurves)
+juce::var McpServer::noteJson(const NoteData& note, bool includeCurves, bool nativeWcs)
 {
     auto noteValue = object();
     set(noteValue, "id", note.id);
@@ -1924,7 +1930,8 @@ juce::var McpServer::noteJson(const NoteData& note, bool includeCurves)
                               note.utauRegionFlags3, note.utauRegionFlags4 })
         regionFlags.emplace_back(text);
     set(noteValue, "region_flags", array(std::move(regionFlags)));
-    set(noteValue, "flag_curve_enabled", note.utauFlagCurveEnabled);
+    set(noteValue, "flag_curve_enabled", nativeWcs?note.nativeWcsCurveEnabled:note.utauFlagCurveEnabled);
+    set(noteValue, "native_wcs_curve_enabled", note.nativeWcsCurveEnabled);
     if (includeCurves)
     {
         auto flagCurves = object();
@@ -2057,7 +2064,7 @@ juce::var McpServer::projectJson() const
             std::vector<juce::var> notes;
             for (const auto& note : clip.notes)
             {
-                notes.push_back(noteJson(note));
+                notes.push_back(noteJson(note,true,isNativeWcsPitch(track.pitchAlgorithm)));
             }
             set(clipValue, "notes", array(std::move(notes)));
             clips.push_back(std::move(clipValue));

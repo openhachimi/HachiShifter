@@ -33,6 +33,7 @@
 #include "tests/HostPitchProjectionSmoke.h"
 #include "tests/MainSourceReplacementUiSmoke.h"
 #include "tests/LocalMaterialScopeSmoke.h"
+#include "tests/NativeVirtualGroupSmoke.h"
 #include "tests/NoteMaterialLocalOverrideSmoke.h"
 #include "tests/CommunityDatasetSmoke.h"
 #include "tests/UstxImporterSmoke.h"
@@ -51,6 +52,7 @@
 #include "tests/TrackEditingInterfacesUiSmoke.h"
 #include "tests/UtauSelectionScopeSmoke.h"
 #include "tests/TrackTypeSmoke.h"
+#include "tests/TranslationFileSmoke.h"
 #include "tests/VoicebankFamilySmoke.h"
 #include "tests/EmptyLyricPianoSmoke.h"
 #include "tests/AssetContextSmoke.h"
@@ -82,6 +84,7 @@
 #include "AssetManagerComponent.h"
 #include "tests/ProjectVoicebankAssetsSmoke.h"
 #include "tests/AssetAudioSmoke.h"
+#include "tests/TtsMaterialImportSmoke.h"
 #include "tests/OtoAudioSmoke.h"
 #include "SampleSettings.h"
 #include <juce_gui_extra/juce_gui_extra.h>
@@ -107,6 +110,7 @@
 #include "tests/NativeBatchFlattenSmoke.h"
 #include "tests/NativeLinkedPitchSmoke.h"
 #include "tests/NativePointFirstSmoke.h"
+#include "tests/MelodyneTimingSmoke.h"
 #include "tests/NativeSparsePitchSmoke.h"
 #include "tests/NativeConsonantDisplaySmoke.h"
 #include "tests/NativePitchVisibilitySmoke.h"
@@ -114,6 +118,13 @@
 #include "tests/SourceBreathinessSmoke.h"
 #include "tests/NativeLinkedEnvelopeSmoke.h"
 #include "tests/AutoCrossfadeSmoke.h"
+#include "tests/NativeCrossfadeHandleSmoke.h"
+#include "tests/WcsNativeSmoke.h"
+#include "tests/TtsPluginSmoke.h"
+#include "tests/Mld5FalseUvAudioSmoke.h"
+#include "tests/Mld5ContinuousAudioSmoke.h"
+#include "tests/Mld5RecoveredSmoke.h"
+#include "tests/Mld5ContinuousSourcePlanSmoke.h"
 #include "tests/PitchPointSelectionSmoke.h"
 #include "tests/EnvelopePointSelectionSmoke.h"
 #include "tests/PointGroupSmoke.h"
@@ -130,6 +141,8 @@
 #include "tests/NativeNoteCopyPasteSmoke.h"
 #include "tests/NativeAudioDisconnectSmoke.h"
 #include "tests/NativeAudioTrimSmoke.h"
+#include "tests/NativeTrimEdgesSmoke.h"
+#include "tests/LegacyNativeSourceUsageSmoke.h"
 #include "tests/NativeTrimExpandSmoke.h"
 #include "tests/NativeNoteJoinSmoke.h"
 #include "tests/NativeAudioLinkSmoke.h"
@@ -145,6 +158,10 @@
 #include "tests/NoteHintsSmoke.h"
 #include "tests/NormalDisplaySmoke.h"
 #include "tests/ProjectSafetySmoke.h"
+#include "tests/UnsavedProjectSmoke.h"
+#include "tests/JapaneseInferenceModeSmoke.h"
+#include "tests/JapaneseInferenceDialogSmoke.h"
+#include "tests/JapaneseAnnotationSafetySmoke.h"
 #include "tests/CrossRegionEditingSmoke.h"
 #include "tests/AdvancedEnvelopeSmoke.h"
 #include "tests/AdvancedEnvelopePanelSmoke.h"
@@ -191,6 +208,7 @@
 
 namespace hachi
 {
+bool materialJapaneseLanguageSmoke(const juce::File&, const juce::File&, const juce::File&);
 class HachiShifterApplication final : public juce::JUCEApplication
 {
 public:
@@ -282,6 +300,20 @@ public:
         if (arguments.size() >= 3 && arguments[0] == "--inspect-piano-project")
         {
             setApplicationReturnValue(pianoProjectInspection(juce::File(arguments[1].unquoted()), juce::File(arguments[2].unquoted())) ? 0 : 4);
+            juce::MessageManager::callAsync([this] { quit(); }); return;
+        }
+        if (arguments.size() >= 2 && (arguments[0] == "--smoke-translation-file" || arguments[0] == "--smoke-translation-no-file"))
+        {
+            const auto output = juce::File(arguments[1].unquoted());
+            setApplicationReturnValue((arguments[0] == "--smoke-translation-file"
+                ? runTranslationFileSmoke(output) : runTranslationNoFileSmoke(output)) ? 0 : 4);
+            quit(); return;
+        }
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-file-only-translation-ui")
+        {
+            MainComponent component;
+            const auto ok = component.diagnosticFileOnlyTranslationUi(juce::File(arguments[1].unquoted()));
+            setApplicationReturnValue(ok ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); }); return;
         }
         if (arguments.size() >= 2 && arguments[0] == "--smoke-track-types")
@@ -937,6 +969,36 @@ public:
             CvvcLayoutCacheSmoke::start(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),[this](bool ok)
             {setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});});return;
         }
+        if(arguments.size()>=3&&arguments[0]=="--smoke-tts-plugin") {
+            const bool ok=runTtsPluginSmoke(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()));
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-wcs-case") {
+            const bool ok=runWcsCaseSmoke(juce::File(arguments[1].unquoted()));
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-false-uv-audio")
+        {setApplicationReturnValue(runMld5FalseUvAudioSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-continuous-audio")
+        {setApplicationReturnValue(runMld5ContinuousAudioSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-recovered")
+        {setApplicationReturnValue(runMld5RecoveredSmoke(juce::File(arguments[1].unquoted()),arguments.size()>=3?juce::File(arguments[2].unquoted()):juce::File{})?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-picker")
+        {MainComponent component;setApplicationReturnValue(component.diagnosticMld5Picker(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-render-order-ui")
+        {MainComponent component;setApplicationReturnValue(component.diagnosticMld5RenderOrderUi(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-continuous-plan")
+        {setApplicationReturnValue(runMld5ContinuousSourcePlanSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=3&&arguments[0]=="--smoke-wcs-native")
+        {
+            const auto ok=runWcsNativeSmoke(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()));
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-native-crossfade-handle")
+        {
+            const auto ok=runNativeCrossfadeHandleSmoke(juce::File(arguments[1].unquoted()));
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
+        }
         if(arguments.size()>=2&&arguments[0]=="--smoke-auto-crossfade")
         {
             const auto ok=runAutoCrossfadeSmoke(juce::File(arguments[1].unquoted()));
@@ -969,6 +1031,69 @@ public:
         }
         if(arguments.size()>=3&&arguments[0]=="--smoke-playback-priority"){const auto ok=playbackRenderSmoke(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()));setApplicationReturnValue(ok?0:3);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-ust-fidelity"){const auto ok=ustFidelitySmoke(juce::File(arguments[1].unquoted()),arguments.size()>2?juce::File(arguments[2].unquoted()):juce::File());setApplicationReturnValue(ok?0:3);juce::MessageManager::callAsync([this]{quit();});return;}
+        if (arguments.size() >= 4 && arguments[0] == "--smoke-material-japanese-language")
+        {
+            const bool ok = materialJapaneseLanguageSmoke(juce::File(arguments[1]), juce::File(arguments[2]), juce::File(arguments[3]));
+            setApplicationReturnValue(ok ? 0 : 4); juce::MessageManager::callAsync([this]{quit();}); return;
+        }
+        if (arguments.size() >= 3 && arguments[0] == "--smoke-japanese-packaged")
+        {
+            const juce::File input(arguments[2].unquoted());
+            const auto hash=juce::SHA256(input).toHexString();
+            JapaneseAutoAnnotation::Result result;juce::String error;
+            backend::OrtExecutionConfig execution;execution.requested=backend::InferenceBackend::cpu;execution.intraOpThreads=4;
+            const auto modelRoot=JapaneseAutoAnnotation::defaultModelRoot();
+            const bool inferred=JapaneseAutoAnnotation::preview(input,{},execution,result,error);
+            const bool missing=arguments.size()>3&&arguments[3]=="missing";
+            const bool ok=juce::SHA256(input).toHexString()==hash
+                &&(missing?(!inferred&&!result.ready&&error.containsIgnoreCase("incomplete")&&!modelRoot.exists()):(inferred&&result.ready&&!result.rows.empty()));
+            const juce::File out(arguments[1].unquoted());out.createDirectory();
+            out.getChildFile("packaged-models.txt").replaceWithText("success="+juce::String(int(ok))+"\nmodels="+modelRoot.getFullPathName()+"\n"+error);
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-main-community")
+        {
+            auto component=std::make_shared<MainComponent>();
+            component->diagnosticCommunityImport(juce::File(arguments[1].unquoted()), [this,component](bool ok) { setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();}); });
+            return;
+        }
+        if (arguments.size() >= 4 && arguments[0] == "--smoke-main-japanese")
+        {
+            auto component=std::make_shared<MainComponent>();
+            component->diagnosticJapaneseAnnotation(juce::File(arguments[1].unquoted()), juce::File(arguments[2].unquoted()), juce::File(arguments[3].unquoted()), [this,component](bool ok) { setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();}); });
+            return;
+        }
+        if (arguments.size() >= 4 && arguments[0] == "--smoke-japanese-dialog")
+        {
+            runJapaneseInferenceDialogSmoke(juce::File(arguments[1].unquoted()), juce::File(arguments[2].unquoted()), juce::File(arguments[3].unquoted()), [this](bool ok) { setApplicationReturnValue(ok?0:4); juce::MessageManager::callAsync([this]{quit();}); });
+            return;
+        }
+        if (arguments.size() >= 4 && arguments[0] == "--smoke-japanese-safety")
+        {
+            const bool ok=runJapaneseAnnotationSafetySmoke(juce::File(arguments[1].unquoted()), juce::File(arguments[2].unquoted()), juce::File(arguments[3].unquoted()));
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-japanese-modes")
+        {
+            const bool ok = runJapaneseInferenceModeSmoke(juce::File(arguments[1].unquoted()), arguments.size()>2?juce::File(arguments[2].unquoted()):juce::File{}, arguments.size()>3?juce::File(arguments[3].unquoted()):juce::File{});
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-unsaved-project")
+        {
+            auto component = std::make_shared<MainComponent>();
+            component->diagnosticUnsavedProject(juce::File(arguments[1].unquoted()), [this, component](bool ok)
+            {
+                setApplicationReturnValue(ok ? 0 : 4);
+                juce::MessageManager::callAsync([this] { quit(); });
+            });
+            return;
+        }
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-track-editor-view")
+        {
+            MainComponent component;
+            const auto ok=component.diagnosticTrackEditorView(juce::File(arguments[1].unquoted()));
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
+        }
         if (arguments.size() >= 2 && arguments[0] == "--smoke-project-safety")
         {
             MainComponent component;
@@ -1109,6 +1234,17 @@ public:
         {
             const auto ok=runNativeTrimExpandSmoke(juce::File(arguments[1].unquoted()));
             setApplicationReturnValue(ok?0:1);quit();return;
+        }
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-native-trim-edges")
+        {
+            setApplicationReturnValue(runNativeTrimEdgesSmoke(juce::File(arguments[1].unquoted())) ? 0 : 4);
+            juce::MessageManager::callAsync([this]{quit();}); return;
+        }
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-legacy-native-source-usage")
+        {
+            setApplicationReturnValue(runLegacyNativeSourceUsageSmoke(juce::File(arguments[1].unquoted()),
+                arguments.size() >= 3 ? juce::File(arguments[2].unquoted()) : juce::File{}) ? 0 : 4);
+            juce::MessageManager::callAsync([this]{quit();}); return;
         }
         if (arguments.size() >= 2 && arguments[0] == "--smoke-native-audio-trim")
         {
@@ -8722,6 +8858,13 @@ public:
                 });
             return;
         }
+        if (arguments.size() >= 3 && arguments[0] == "--smoke-melodyne-timing")
+        {
+            setApplicationReturnValue(runMelodyneTimingSmoke(juce::File(arguments[1]),
+                juce::File(arguments[2])) ? 0 : 4);
+            juce::MessageManager::callAsync([this] { quit(); });
+            return;
+        }
         if (arguments.size() >= 1 && arguments[0] == "--smoke-native-timing")
         {
             const auto file = juce::File::createTempFile(".wav");
@@ -8753,7 +8896,7 @@ public:
             const auto rows = SampleSettings::loadOrDerive(file, {});
             const auto boundaries = rows.size() == 1 && rows[0].segments.size() == 3
                 && std::abs(rows[0].alignmentSeconds - 10.4) < 1.0e-6
-                && rows[0].fixedDurationSeconds > 0.4
+                && std::abs(rows[0].fixedDurationSeconds - 0.4) < 1.0e-6
                 && rows[0].segments[0].role == NativeSegmentRole::consonant
                 && rows[0].segments[1].role == NativeSegmentRole::vowel;
             ProjectModel model;
@@ -16118,7 +16261,7 @@ public:
             const auto tailEndsAt = [&](double secondBeat, double secondLength,
                                         double preutterance, double overlap,
                                         bool shaped = false, bool spliced = false,
-                                        bool fromOwnOto = false)
+                                        bool fromOwnOto = false, int velocity = 100)
             {
                 ProjectModel project;
                 const auto clipId = project.addAudioFile(
@@ -16132,6 +16275,7 @@ public:
                                                     secondLength, 60.0f);
                 project.setNoteLabel(first, "aa");
                 project.setNoteLabel(second, "bb");
+                project.setNotesUtauConsonantVelocity({ second }, velocity);
                 if (fromOwnOto)
                 {
                     // The same two numbers from the note's own oto instead of
@@ -16336,12 +16480,22 @@ public:
             const auto shapeEndsWhereTheSoundDoes =
                 std::abs(envelopeEnd - (1.0 + wantedNoLeadIn)) < 0.001;
 
+            constexpr int fast = 263;
+            const auto scale = backend::consonantVelocityScale(fast);
+            const auto fastTail = tailEndsAt(1.0, 0.5, .08, .04, false, false, true, fast);
+            const auto fastGap = tailEndsAt(1.0, 0.5, .08, -.04, false, false, true, fast);
+            const auto pinnedTail = tailEndsAt(1.0, 0.5, .08, .04, false, false, false, fast);
+            const auto display = backend::UtauRenderer::sampleTiming(folder, "bb", 60, fast, false, false);
+            const bool velocityJoins = display && std::abs(display->overlapSeconds - .04 * scale) < 1.e-6
+                && std::abs(fastTail + .04 * scale) < slack
+                && std::abs(fastGap + .12 * scale) < slack
+                && std::abs(pinnedTail + .04) < slack;
             work.deleteRecursively();
             const auto ok = reachesIntoTheNextNote && stopsShortWhenOverlapIsSmall
                 && movesWithTheNumber && crossesWithNoLeadIn && shapedTailSurvives
                 && spliceCarriesTheTail && silentAcrossAGap && heldToTheNextNote
                 && drawnFollowsTheOverlap && shapeEndsWhereTheSoundDoes
-                && ownOtoCarriesTheTail;
+                && ownOtoCarriesTheTail && velocityJoins;
             const auto report = [](double got, double want)
             {
                 return juce::String(got, 4) + " (want " + juce::String(want, 4) + ")";
@@ -16355,6 +16509,10 @@ public:
                       << "|splice_carries_the_tail=" << (spliceCarriesTheTail ? 1 : 0)
                       << "|own_oto_carries_the_tail=" << (ownOtoCarriesTheTail ? 1 : 0)
                       << "|own_oto_tail=" << juce::String(ownOtoTail, 4)
+                      << "|velocity_joins=" << (velocityJoins ? 1 : 0)
+                      << "|fast_tail=" << report(fastTail, -.04 * scale)
+                      << "|fast_gap=" << report(fastGap, -.12 * scale)
+                      << "|pinned_tail=" << report(pinnedTail, -.04)
                       << "|silent_across_a_gap=" << (silentAcrossAGap ? 1 : 0)
                       << "|held_to_the_next_note=" << (heldToTheNextNote ? 1 : 0)
                       << "|drawn_follows_the_overlap=" << (drawnFollowsTheOverlap ? 1 : 0)
@@ -17772,6 +17930,14 @@ public:
                 });
             });
             return;
+        }
+        if (arguments.size() >= 3 && arguments[0] == "--smoke-tts-material-import")
+        {
+            auto component=std::make_shared<MainComponent>();
+            juce::Timer::callAfterDelay(100,[this,component,arguments] {
+                component->diagnosticTtsMaterialImport(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),
+                    [this,component](bool ok) {setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this,component]{quit();});});
+            });return;
         }
         if (arguments.size() >= 3 && arguments[0] == "--smoke-asset-audio")
         {
@@ -20080,6 +20246,11 @@ public:
             std::cout << std::flush;
             juce::MessageManager::callAsync([this] { quit(); });
             return;
+        }
+        if(arguments.size()>=4&&arguments[0]=="--smoke-native-virtual-groups")
+        {
+            const bool ok=runNativeVirtualGroupSmoke(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),juce::File(arguments[3].unquoted()));
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
         }
         if (arguments.size() >= 3 && arguments[0] == "--render-project")
         {

@@ -229,7 +229,7 @@ MaterialAnnotationEditor::MaterialAnnotationEditor(std::shared_ptr<MaterialAnnot
     for (auto* component : std::initializer_list<juce::Component*>{&title, &status, &aliasLabel, &extraLabel,
         &cutLabel, &batchLabel, &segmentLabel, &pronunciationKindLabel, &alias, &extraAliases, &cuts, &batchAliases, &segmentEditor, &pronunciationKindChoice, &adjacentPronunciation,
         &applyButton, &splitButton, &renameButton, &mergeButton, &deleteButton, &undoButton, &redoButton, &saveButton,
-        &createAliasButton, &cancelAliasButton, &detailButton})
+        &createAliasButton, &cancelAliasButton, &detailButton, &japaneseAutoButton})
         addAndMakeVisible(component);
     title.setText(audio.getFileName(), juce::dontSendNotification);
     aliasLabel.setText(tr("主别名", "Primary alias"), juce::dontSendNotification);
@@ -266,6 +266,9 @@ MaterialAnnotationEditor::MaterialAnnotationEditor(std::shared_ptr<MaterialAnnot
     mergeButton.setButtonText(tr("合并所选", "Merge selected"));
     deleteButton.setButtonText(tr("删除所选", "Delete selected"));
     undoButton.setButtonText(tr("撤销", "Undo")); redoButton.setButtonText(tr("重做", "Redo"));
+    japaneseAutoButton.setButtonText(strings.text("jaAuto.current"));
+    japaneseAutoButton.setComponentID("material.overview.japaneseAnnotation");
+    japaneseAutoButton.onClick = [this] { if (onJapaneseAutoAnnotation) onJapaneseAutoAnnotation(); };
     saveButton.setButtonText(tr("保存标注", "Save annotations"));
     applyButton.onClick = [this] { if (commitFields()) refresh(selectedIds()); };
     splitButton.onClick = [this] { splitAtText(); };
@@ -639,6 +642,7 @@ void MaterialAnnotationEditor::resized()
 {
     auto area = getLocalBounds().reduced(12);
     auto titleRow = area.removeFromTop(26);
+    japaneseAutoButton.setBounds(titleRow.removeFromRight(350).reduced(3, 0));
     adjacentPronunciation.setBounds(titleRow.removeFromRight(230));
     title.setBounds(titleRow);
     waveform->setBounds(area.removeFromTop(std::max(140, getHeight() / 3)));

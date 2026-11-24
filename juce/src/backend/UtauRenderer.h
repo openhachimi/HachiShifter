@@ -252,7 +252,7 @@ public:
     // Strict OTO lookup for phonemizers: never use the one-recording/file-name fallback.
     static std::optional<UtauSampleTiming> mappedAliasTiming(
         const juce::File& directory, const juce::String& alias, float midiNote);
-    // WCSNDM 0.0803 exposes Mx1/Mx2 only on pure K2. Its other kernels
+    // WCSNDM 0.0803 exposes Mx1/Mx2 on pure K2 and PK. Its other kernels
     // either ignore Mx or mix an unfiltered L1 component back into the result.
     [[nodiscard]] static bool supportsComponentExport(const juce::File& engine,
                                                       const juce::String& effectiveFlags);

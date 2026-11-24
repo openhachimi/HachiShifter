@@ -19,6 +19,23 @@ HEADERS = {
     'backend/DiffSingerRenderer.h': 'DiffSingerRenderer',
     'backend/McpServer.h': 'McpServer',
     'backend/LiveMcpBridge.h': 'LiveMcpBridge',
+    'ProjectRecovery.h': 'ProjectRecovery',
+    'CommunityDatasetIO.h': 'CommunityDatasetIO',
+    'MaterialAnnotationSession.h': 'MaterialAnnotationSession',
+    'MaterialPronunciationCatalog.h': 'MaterialPronunciationCatalog',
+    'ProjectMaterialRegistration.h': 'ProjectMaterialRegistration',
+    'OttoMaterialIO.h': 'OttoMaterialIO',
+    'JapaneseAutoAnnotation.h': 'JapaneseAutoAnnotation',
+    'backend/MelodyneImporter.h': 'MelodyneImporter',
+    'backend/UstImporter.h': 'UstImporter',
+    'backend/UstxImporter.h': 'UstxImporter',
+    'backend/Llsm2Renderer.h': 'Llsm2Renderer',
+    'backend/Mld3Renderer.h': 'Mld3Renderer',
+    'backend/Mld5Renderer.h': 'Mld5Renderer',
+    'backend/WorldRenderer.h': 'WorldRenderer',
+    'backend/WcsNativeRenderer.h': 'WcsNativeRenderer',
+    'backend/JapanesePhonemeAsr.h': 'JapanesePhonemeAsr',
+    'backend/TifaJapaneseAligner.h': 'TifaJapaneseAligner',
 }
 
 def mask_comments(text):
@@ -81,7 +98,7 @@ def generate():
     today = date.today().isoformat()
     out = ['# 实际接口声明清单（自动生成）', '',
            f'核对日期：{today}。配套解读：[功能主入口与架构审计](AI_INTERFACE_ARCHITECTURE.md)。', '',
-           '这是源文件导航，不是承诺稳定的公共 SDK。仅枚举下列 11 个边界类的公开方法，'
+           f'下列 {len(HEADERS)} 个编辑器边界类按实际声明列出公开方法。引擎的进程和帧接口见配套架构审计。'
            '不把 private 函数、UI 回调、纯计算辅助函数或每个第三方函数算作产品接口。'
            '重载各列一行；诊断接口单独标记。源码行号为生成时位置。', '',
            '生成命令：`python tools/generate-interface-reference.py`。词法提取不是 C++ 编译器，'

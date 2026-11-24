@@ -39,6 +39,7 @@ public:
     enum class PitchScope { focusedClip, currentTrack };
 
     PianoRollComponent(ProjectModel& modelToUse, const I18n& stringsToUse);
+    void commitPendingAliasEdit() { finishInlineAliasEdit(true); }
     void setNoteDanceEnabled(bool enabled)
     {
         if (noteDance.isEnabled() == enabled) return;
@@ -106,6 +107,8 @@ public:
     void refreshFromModel();
     // Builds the same sounding spans/curves as the loudness lane, then commits once.
     int crossfadeSelectedNotes(bool curved = false);
+    [[nodiscard]] juce::Rectangle<float> diagnosticNativeCrossfadeHandle(int index=0) const
+    {return index>=0&&index<static_cast<int>(nativeFadeHits.size())?nativeFadeHits[static_cast<std::size_t>(index)].bounds:juce::Rectangle<float>{};}
     ~PianoRollComponent() override;
 
     void setPixelsPerSecond(float value);
@@ -114,6 +117,12 @@ public:
     void cancelPendingEditingForTrackChange();
     void setFocusedClip(const juce::String& clipId);
     void setFocusedTrack(const juce::String& trackId);
+    std::function<void()> onTrackFocusChanging;
+    std::function<void(const juce::String&)> onTrackFocusChanged;
+    [[nodiscard]] double viewSecondsAtPixel(int x) const { return (x-58.0)/pixelsPerSecond; }
+    [[nodiscard]] double viewMidiAtPixel(int y) const { return yToMidi(static_cast<float>(y)); }
+    [[nodiscard]] int viewPixelForMidi(double midi) const { return juce::roundToInt(midiToY(static_cast<float>(midi))); }
+    [[nodiscard]] juce::String diagnosticFocusedTrack() const { return focusedTrack; }
     void setShowNoteLabels(bool enabled);
     void setShowPhonemeInfo(bool enabled) { showPhonemeInfo=enabled; repaint(); }
     bool phonemeInformationVisible(const juce::String& id) const
@@ -135,6 +144,12 @@ public:
     // Its own switch, separate from the source-audio waveforms: off means off,
     // whatever has been rendered.
     void setShowNativeRenderedWaveforms(bool show);
+    [[nodiscard]] const NativeRenderedPeaks* diagnosticNativeRenderedPeaksForNote(const juce::String& id) const
+    {
+        for(const auto& track:snapshot.tracks)for(const auto& clip:track.clips)
+            for(const auto& note:clip.notes)if(note.id==id)return nativeRenderedPeaksFor(clip);
+        return nullptr;
+    }
     void setNativeClipWaveforms(std::shared_ptr<const std::vector<NativeRenderedWaveform>> waveforms);
     void setShowNativeWaveforms(bool show) { showNativeWaveforms = show; repaint(); }
     void setShowLyrics(bool show) { showLyrics = show; repaint(); }
@@ -626,6 +641,10 @@ public:
     void setFlagLaneFlag(const juce::String& flag);
     void setDiffSingerFlagContext(bool enabled, const juce::var& capabilities);
     void setHifisamplerFlagContext(bool enabled);
+    void setNativeWcsFlagContext(bool enabled);
+    void setReFlagResampler(const juce::File& file);
+    bool usesReFlagLane() const;
+    juce::File reFlagResampler;
     bool setDiffSingerParameterLayer(bool actual);
     [[nodiscard]] bool hasDiffSingerParameters() const;
     [[nodiscard]] juce::Rectangle<float> flagLaneLayerBounds(bool actual) const;
@@ -704,6 +723,7 @@ public:
     static constexpr float flagCurveDefault = 0.0f;
     bool diffSingerFlagContext = false;
     bool hifisamplerFlagContext = false;
+    bool nativeWcsFlagContext = false;
     juce::var diffSingerFlagCapabilities;
     // Which items the handle's menu offers.  The last handle cannot be
     // deleted -- a curve with none has nothing to say, and turning the switch
@@ -969,6 +989,7 @@ private:
     [[nodiscard]] std::optional<std::pair<juce::String,juce::String>> nativeJoinAt(juce::Point<float>) const;
     [[nodiscard]] bool clipIsVisible(const TrackData& track, const ClipData& clip) const;
     void pruneHiddenNoteSelection();
+    [[nodiscard]] const NoteHit* nativeTrimEdgeAt(juce::Point<float>, bool& left) const;
     [[nodiscard]] const NoteHit* resizableTailAt(juce::Point<float> position,
                                                  double& maximumDuration) const;
     // The split currently in effect for a note: the manual one if set,
@@ -1112,6 +1133,16 @@ private:
         const juce::String& noteId) const;
     void showTransposeDialog(const juce::String& noteId);
     void drawBarNumbers(juce::Graphics& g);
+    struct NativeFadeHit { NativeCrossfade fade; juce::String track; juce::Rectangle<float> bounds; bool incoming=true; };
+    std::map<juce::String,std::vector<NativeCrossfade>> nativeFadePlans;
+    std::vector<NativeFadeHit> nativeFadeHits;
+    std::optional<NativeFadeHit> nativeFadeDrag;
+    NativeCrossfadeSetting nativeFadePreview;
+    float nativeFadeDragY=0;
+    std::uint64_t nativeFadeRevision=0;
+    void paintNativeCrossfades(juce::Graphics&);
+    bool nativeCrossfadeMouseDown(const juce::MouseEvent&);
+    void nativeCrossfadeMenu(const NativeFadeHit&,juce::Point<int>);
     void showCustomBezierDialog(const juce::String& noteId, int anchorIndex);
     [[nodiscard]] bool pitchAnchorHasIncoming(const NoteData& note, int anchorIndex);
     // Asks for one anchor's frequency in hertz and moves it there.
@@ -1488,7 +1519,7 @@ private:
     std::optional<std::pair<juce::String,int>> connectionPointAt(juce::Point<float>) const;
     std::optional<juce::String> connectionCurveAt(juce::Point<float>) const;
     void drawConnectionPitchCurves(juce::Graphics&);
-    void clipNotePitchAgainstConnections(juce::Graphics&, const TrackData&) const;
+    void clipNotePitchAgainstConnections(juce::Graphics&, const TrackData&, const juce::String& noteId) const;
     bool connectionPitchMouseDown(const juce::MouseEvent&);
     void moveConnectionPitchPoint(const juce::MouseEvent&);
     bool connectionPitchDoubleClick(const juce::MouseEvent&);

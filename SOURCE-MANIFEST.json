@@ -1,19 +1,7 @@
 {
-  "public_version": "0.27",
-  "internal_update": 249,
-  "created_at": "2026-10-27T23:36:31.934602+08:00",
-  "repository": "openhachimi/HachiShifter",
-  "branch": "0.27",
-  "previous_published_commit": "284f49cbf83d3d5f0110356ea4ed12286cff7829",
-  "excluded": [
-    "SOURCE-MANIFEST.json",
-    "juce/engines/diffsinger/__pycache__/",
-    "juce/engines/diffsinger/pronunciation-data/pypinyin/__pycache__/",
-    "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/__pycache__/",
-    "juce/engines/diffsinger/pronunciation-data/pypinyin/seg/__pycache__/",
-    "juce/engines/diffsinger/pronunciation-data/pypinyin/style/__pycache__/"
-  ],
-  "source_file_count": 797,
+  "version": "0.28",
+  "internal_update": 302,
+  "editor_package_sha256": "69ead4ed014df5c113ef9983b2001ad98c5eaa4bb7eb5426c1b57206904e6bd1",
   "files": [
     {
       "path": ".github/ISSUE_TEMPLATE/bug-report.yml",
@@ -27,8 +15,8 @@
     },
     {
       "path": ".github/workflows/windows-build.yml",
-      "bytes": 6533,
-      "sha256": "640387c14702d4fb37d7643bce413e0e6463738921fba8490d0b7eb5da401e6d"
+      "bytes": 6812,
+      "sha256": "b2b3a825a30c677e517dbfcdf8144e4d1a82b69f2d5beb2f2c32dbfcaf456890"
     },
     {
       "path": ".gitignore",
@@ -42,18 +30,53 @@
     },
     {
       "path": "AGENTS.md",
-      "bytes": 2350,
-      "sha256": "39fef6780ab5bd81086ebc6bd32fbe7de29bd9ce685cd9c939325213ea098f2a"
+      "bytes": 2846,
+      "sha256": "dc4a8dc36b59941224d8d7cdee78a24f5106c547659e736977dcde820e77c0f8"
+    },
+    {
+      "path": "LICENSE",
+      "bytes": 2611,
+      "sha256": "6ea1e02d8b8288efcec8db0293559fc4138f970091a29572f0fb2b9286ebd1aa"
+    },
+    {
+      "path": "README.md",
+      "bytes": 7919,
+      "sha256": "7e6bccf82439f14719ee141f868b940dc7e65629172a97a252c4c6647f56b1bd"
     },
     {
       "path": "build-local.ps1",
-      "bytes": 2554,
-      "sha256": "816c3dddb11677aaf204f9f9bc4a4d4b2ca83a4ef77827b756fd5da2509a0f4b"
+      "bytes": 2603,
+      "sha256": "c20166504bb0afb7f2c5e0caa3fe0166224590817090efb95d69f71279ace2e4"
     },
     {
       "path": "build-windows-native.ps1",
-      "bytes": 3756,
-      "sha256": "4e59250bacce885facb7e14de21c858cd271d07582452170d67d79d7131221f4"
+      "bytes": 3836,
+      "sha256": "99f11fefd941af34e4efbb847488b13b19a331b84aa43ebe2845aa96b22c7c52"
+    },
+    {
+      "path": "docs/AI_API_REFERENCE.md",
+      "bytes": 137630,
+      "sha256": "6e75e594fee86de926ce56ab58418b3111295ad64300b13ac587dafc6c2f6ebb"
+    },
+    {
+      "path": "docs/AI_CODE_GUIDE.md",
+      "bytes": 118750,
+      "sha256": "639921770502b8c9bf0a28f591eba588a3184b867959b79fe24e53900fa3d20d"
+    },
+    {
+      "path": "docs/AI_INTERFACE_ARCHITECTURE.md",
+      "bytes": 108258,
+      "sha256": "f13116a00648080cbe61e74879b8e9c447e05ecf701fd6cf87002c8632d1acf1"
+    },
+    {
+      "path": "docs/AI_SOURCE_INDEX.md",
+      "bytes": 149231,
+      "sha256": "9e78b54e184d190f0f3834752f6388a4ae5227afbf6de06635413088d16ed2b3"
+    },
+    {
+      "path": "docs/SOURCE_STATUS.md",
+      "bytes": 409,
+      "sha256": "8ccb6142f401ea47198324a6bb19cd506cf71147e291ad848f20c68e4e79a023"
     },
     {
       "path": "docs/accompaniment.md",
@@ -66,34 +89,19 @@
       "sha256": "a971dbf881cd413a656dafb644da567a72e6301a52ddd345a10273803b255708"
     },
     {
-      "path": "docs/AI_API_REFERENCE.md",
-      "bytes": 112175,
-      "sha256": "64b6e90ba1dd2a935e02d9448314d5effd34577cc6c1f73bfc5349ab26f7cb90"
-    },
-    {
-      "path": "docs/AI_CODE_GUIDE.md",
-      "bytes": 102242,
-      "sha256": "dc396d3a536e64257998b109cba732e31684964505e6769a4491f1e323dbed82"
-    },
-    {
-      "path": "docs/AI_INTERFACE_ARCHITECTURE.md",
-      "bytes": 82943,
-      "sha256": "ffe2165d83f4842e67a375b08ad13a5ad28af21b9ba2cab16f9ad66511eb644c"
-    },
-    {
-      "path": "docs/AI_SOURCE_INDEX.md",
-      "bytes": 132582,
-      "sha256": "b707dad8eb36d91c7b095e9996dea8c0ecd5577f346b8a5ab5ac02416274d85a"
-    },
-    {
       "path": "docs/audio-export.md",
-      "bytes": 3879,
-      "sha256": "3435146180de90257f88ae4b02849fe53d975d31ee3371b9f950f8a121036165"
+      "bytes": 3898,
+      "sha256": "3ddfa2e4818f3116b87131b973d11164350fe96b71234a774438625f65528017"
     },
     {
       "path": "docs/chinese-cvvc.md",
       "bytes": 19206,
       "sha256": "e2ed99471f0bc25e845a2fe6b7f2971d56ccc53e2789c6b4a585ae0d0e80fa80"
+    },
+    {
+      "path": "docs/community-csv-import.md",
+      "bytes": 1396,
+      "sha256": "f1fdf2d9b04feb698643ce1a6f0ea9315d989c62ed9ffb1c7bbc622ad7f66317"
     },
     {
       "path": "docs/diffsinger-audit.md",
@@ -132,8 +140,13 @@
     },
     {
       "path": "docs/interface-audit-inventory.json",
-      "bytes": 140337,
-      "sha256": "d97f14a9fb085d4a879e897f2f61a1c3ae1d2f5fb5cd3b81adcdfa31c6fa91b8"
+      "bytes": 169763,
+      "sha256": "5f1042e9f935f5f64fa3919b6ee918ca648e713cced2aa1b0192f5e890ec01e8"
+    },
+    {
+      "path": "docs/japanese-annotation.md",
+      "bytes": 4198,
+      "sha256": "208d992a1db6c628bff25212abfbea78c38c0f53c79ea077017fefdf6d39c5cb"
     },
     {
       "path": "docs/kara2.md",
@@ -142,8 +155,8 @@
     },
     {
       "path": "docs/local-integration-20260924.md",
-      "bytes": 6840,
-      "sha256": "a532704322acd907bd47d983eb6f748b28d73b1c12843618b40968b784dea41f"
+      "bytes": 6911,
+      "sha256": "e3afd32db7aead07d4c1dec27900b93cab7247ddeaa6e488222500215b7e7d60"
     },
     {
       "path": "docs/mcp-live.md",
@@ -156,9 +169,24 @@
       "sha256": "546aac79fee3147dc8e5bb508517657cbbb99967f343bc8c38a76b7bd3c8c830"
     },
     {
+      "path": "docs/native-crossfade-handles.md",
+      "bytes": 3212,
+      "sha256": "014deda87c2bfecc4c443c695d6e6d6b3bc6cab615b9faee0764bb7a4b0593c1"
+    },
+    {
       "path": "docs/native-material-implementation.md",
-      "bytes": 18196,
-      "sha256": "c3ce3a19d7dfc17ee8436f049b85255ad71c8e6c47eab0b33a360fbde0b7ef2f"
+      "bytes": 18289,
+      "sha256": "a5abe4821842aa7cfd249546976ae3b9a4f343dc00bf6f332a2eb1a5049bf1b8"
+    },
+    {
+      "path": "docs/native-virtual-groups.md",
+      "bytes": 3638,
+      "sha256": "62e31ad56bd929428364f8159a8ec7fc4a17dde8c76c3cae026ea1dad9a56ebb"
+    },
+    {
+      "path": "docs/native-waveform-validation.md",
+      "bytes": 3865,
+      "sha256": "dbd7e25875e4d58d8c0ef2645eed0cfeb08c4ddf70bbbed9225f9cac8ba538f6"
     },
     {
       "path": "docs/nsf-hifigan-model.md",
@@ -167,8 +195,13 @@
     },
     {
       "path": "docs/otto-format.md",
-      "bytes": 16253,
-      "sha256": "e27c406069cdc2f886a245b22cc52c0e35fa50653efbba79008f6d0631b5e9d8"
+      "bytes": 16335,
+      "sha256": "a3b8627cf905d418e00d6b90e922449e9ec034edf12013f6cbe55125b6f85e45"
+    },
+    {
+      "path": "docs/packaging.md",
+      "bytes": 4252,
+      "sha256": "909c0eb7b22978f0aa6d54830b357120bde6afe91c3f728230da7f2704b2619e"
     },
     {
       "path": "docs/pitch-timeline-fix-20260921.md",
@@ -181,14 +214,24 @@
       "sha256": "7b888ca054ba5d34829f0c2e539302000baff2a389f1fa2574e3dde4b3a6d05a"
     },
     {
-      "path": "docs/SOURCE_STATUS.md",
-      "bytes": 1267,
-      "sha256": "ea3b89a344f2b1b04352ae089c6f5c396b55af4e890798f0173e1c7a5a02e374"
+      "path": "docs/tempo-change-options.md",
+      "bytes": 1116,
+      "sha256": "f2f121574670ba01a755eb6eff4385f84b022c251497a8eba7a1115d94ddff66"
     },
     {
-      "path": "docs/tempo-change-options.md",
-      "bytes": 1105,
-      "sha256": "c01a0129e0fa2ae90983ec515c70db36f4cf3b6f612010a51f0995bd58e22300"
+      "path": "docs/track-editor-view.md",
+      "bytes": 1930,
+      "sha256": "98b0d061a77e3d06824dee7addacd947d6191d2187d184e1984359c3e783ddd3"
+    },
+    {
+      "path": "docs/translation-file.md",
+      "bytes": 2492,
+      "sha256": "a79883ba622e77d86feb8481fcd311c53a790ffad89935e1aec419d659d84aba"
+    },
+    {
+      "path": "docs/tts-generator-plugin.md",
+      "bytes": 10825,
+      "sha256": "0ef433651c947bbdfbe13987c88ec4a2c74cdcf65a36261172f5a7d357eb5c8e"
     },
     {
       "path": "docs/unified-editor-design.md",
@@ -197,8 +240,8 @@
     },
     {
       "path": "docs/updates.md",
-      "bytes": 240307,
-      "sha256": "a7837354408ffc9f4d72813bb78167440ba79feb7e7d1276c236449b8033b69c"
+      "bytes": 271706,
+      "sha256": "54b2d7790cff2414a2108f4e6a8b1f1a0977acdc1ea980dc075f4c2da49ce917"
     },
     {
       "path": "docs/ust-fidelity.md",
@@ -212,8 +255,8 @@
     },
     {
       "path": "docs/utau-linear-flags.md",
-      "bytes": 4008,
-      "sha256": "03c1be2ab7bf8052c5c22a3783c8e4f2e18b54972f128b19fbf5164c3b560657"
+      "bytes": 4330,
+      "sha256": "66d6fb7c04d3d62902a6e4b192dd825f17e00891889855247ccb9cc56447739d"
     },
     {
       "path": "docs/utau-output-engine.md",
@@ -221,9 +264,44 @@
       "sha256": "47527841552c69253dc661d9ae90bbe925235b4d7f0df917d94f34f1d4b8a19b"
     },
     {
+      "path": "docs/wcsndm-cs.md",
+      "bytes": 3206,
+      "sha256": "bb18e90a39b87f792a7bf0b594e0283dd0c7ce75900f69c3bce6a5bbb0ba73ec"
+    },
+    {
       "path": "docs/wcsndm-hn.md",
       "bytes": 11975,
       "sha256": "af61a20e8585366d40926b51d1f0c82c56a1e738716be088ba0653c72871a53f"
+    },
+    {
+      "path": "docs/wcsndm-k0-native.md",
+      "bytes": 4553,
+      "sha256": "5be49a4f2155830f7f5a9d922109255ed6da9893b0e48da5ca1793f3c736cf33"
+    },
+    {
+      "path": "docs/wcsndm-k0.md",
+      "bytes": 9739,
+      "sha256": "d46aeb35a4d4f1129f043791d7824d813b631fd5078fe34011313f247c2b1861"
+    },
+    {
+      "path": "docs/wcsndm-native-flags.md",
+      "bytes": 7147,
+      "sha256": "9505a66da90638f4f872ace2541152af876fc89f2d782d0aa8cb49aca81dae07"
+    },
+    {
+      "path": "docs/wcsndm-native.md",
+      "bytes": 7478,
+      "sha256": "64d7ad79c329b0008e455bd1b73f01201726f23d81fba116c80be46faaf25d3e"
+    },
+    {
+      "path": "docs/wcsndm-pk.md",
+      "bytes": 5141,
+      "sha256": "aa91bc87eebc61c9cd89fd2a88dd2ab816bd39655c266f0c6c004cf1305c1f2e"
+    },
+    {
+      "path": "docs/wcsndm-re.md",
+      "bytes": 8959,
+      "sha256": "9a2fc8f160a2bf680ca6b02449402c2a461cd3658440a9f46d15189dcdb96e41"
     },
     {
       "path": "docs/windows-build.md",
@@ -231,44 +309,54 @@
       "sha256": "79dd0053fd808339c7f4687dcaf559fe2fa8f79b59e390688df8fc158f1c5003"
     },
     {
-      "path": "juce/assets/toolbar-icons/crop.svg",
-      "bytes": 366,
-      "sha256": "0e7e8bee314f3547ce19a1bd4cdf1476de1f5578d057296072296a8a500065b4"
+      "path": "juce/CMakeLists.txt",
+      "bytes": 25156,
+      "sha256": "8c67529c442acd9824a9af53257e8b49e17cae7b8583d41f237119f3ae77b155"
+    },
+    {
+      "path": "juce/README.md",
+      "bytes": 3374,
+      "sha256": "dd3c9303dc5fbbee675fa2362b68815769dfc38611b28eb80cabb6a1226b44b1"
     },
     {
       "path": "juce/assets/toolbar-icons/LICENSE.txt",
-      "bytes": 1073,
-      "sha256": "d5a3f948ae5cb95bfc4d2f767ef2bf6a778815b0ddb2d1c48037744cf636518e"
+      "bytes": 1094,
+      "sha256": "f2a1505b89aaa7ccda40eeb6f8a2bbe9259ec306bf8ecc02fa1f842c5c66fb68"
+    },
+    {
+      "path": "juce/assets/toolbar-icons/crop.svg",
+      "bytes": 386,
+      "sha256": "ce3e2c46f27f972a54f06230753ae333ece77f07832ec1c3196ec783af7527b8"
     },
     {
       "path": "juce/assets/toolbar-icons/line.svg",
-      "bytes": 451,
-      "sha256": "dc401218a9f80fd47b2ac3eba51b3b878ec7184555bc7b7898420dd51e51d09e"
+      "bytes": 472,
+      "sha256": "136979687e66bdc297f9d47475aee84faceafc4dcf1cd4a6cafdb498ea7c4d41"
     },
     {
       "path": "juce/assets/toolbar-icons/link.svg",
-      "bytes": 472,
-      "sha256": "214ffeeaec4d3c9b87da4ffd3b8b65f39ce6ecbce1af6f90dbbe568830d5615f"
+      "bytes": 493,
+      "sha256": "866d955879bbe8fd8a6bc1a19002563f007a11225ed48caf045c56f740f35db3"
     },
     {
       "path": "juce/assets/toolbar-icons/pencil.svg",
-      "bytes": 398,
-      "sha256": "bcf26673fe6c87a985ec327be0f3e834daa45f43767cc5316ddab202dd105736"
+      "bytes": 418,
+      "sha256": "66599303087eeddb117fbd260b24a06466925dcd5142983b90eec6edb190091c"
     },
     {
       "path": "juce/assets/toolbar-icons/pointer.svg",
-      "bytes": 535,
-      "sha256": "8fa0eac8fa3f7e029175ffbd2628cc27bde5fcdb3827a5d0f21bb7f856b46ff4"
+      "bytes": 554,
+      "sha256": "3256387fceb721be56b1868fa727a7c34da484f3662e06be687c3ad57c890537"
     },
     {
       "path": "juce/assets/toolbar-icons/tool.svg",
-      "bytes": 400,
-      "sha256": "e668da241a54daaeec62e1aff639da665ee6b38a2c103775bb8f1aaf9d256c28"
+      "bytes": 419,
+      "sha256": "2ff79547796a162f4f904b8360b2b3c4ff2d8fc2feb17d30a5f3e1246f21d591"
     },
     {
       "path": "juce/assets/toolbar-icons/vector-bezier-2.svg",
-      "bytes": 737,
-      "sha256": "57af322b36dc5122a469341b36e75026c7cb232b2c138c366ab1783bb6d8a1cc"
+      "bytes": 762,
+      "sha256": "a8edb3ba1300a8c7ca016be212dd039c4ade12d8b02fa542ff135f971be6208f"
     },
     {
       "path": "juce/cmake/windows-msvc-xwin.cmake",
@@ -279,11 +367,6 @@
       "path": "juce/cmake/windows-msys2-xwin-native.cmake",
       "bytes": 2520,
       "sha256": "72f466cfd8c2e2a5c2abea8447383920dc6896ce765f71f75d6991f64c6a0e51"
-    },
-    {
-      "path": "juce/CMakeLists.txt",
-      "bytes": 23625,
-      "sha256": "cd67bff1d889d3512f4c2d7ca6f9d9a6b751ede658b9f3e7eeb0df024eee265e"
     },
     {
       "path": "juce/engines/diffsinger/bridge.py",
@@ -307,8 +390,23 @@
     },
     {
       "path": "juce/engines/diffsinger/inference.py",
-      "bytes": 5716,
-      "sha256": "5cab2a63a49ed75809b983a8f592e5d78d8749506f8c6d54f5161949eb9eac34"
+      "bytes": 5840,
+      "sha256": "362349e20e4035bf3522cc69609ef66f7dc08fe5c2b8b1e3432815767c499eea"
+    },
+    {
+      "path": "juce/engines/diffsinger/pronunciation-data/LICENSE-cmudict.txt",
+      "bytes": 1787,
+      "sha256": "0ff649e37384a992caaf9e1098debdcc81ed96296ea23345b3eac43f12821bc5"
+    },
+    {
+      "path": "juce/engines/diffsinger/pronunciation-data/LICENSE-g2p-en.txt",
+      "bytes": 11558,
+      "sha256": "e03ba41d7fab20700769fe4118bab50d800cb74f990353a05d2f5fff1c228363"
+    },
+    {
+      "path": "juce/engines/diffsinger/pronunciation-data/LICENSE-pypinyin.txt",
+      "bytes": 1125,
+      "sha256": "1946517cf2423fa792921a8f44162d01f1f37b060ee3643dfbd397202ec72316"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/checkpoint20.npz",
@@ -317,73 +415,58 @@
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/cmudict.dict",
-      "bytes": 3618488,
-      "sha256": "81917843c7f44ce2b094ac63873c2c7a4cf802040792c455ba3ca406891c3d22"
-    },
-    {
-      "path": "juce/engines/diffsinger/pronunciation-data/LICENSE-cmudict.txt",
-      "bytes": 1754,
-      "sha256": "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a"
-    },
-    {
-      "path": "juce/engines/diffsinger/pronunciation-data/LICENSE-g2p-en.txt",
-      "bytes": 11357,
-      "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
-    },
-    {
-      "path": "juce/engines/diffsinger/pronunciation-data/LICENSE-pypinyin.txt",
-      "bytes": 1105,
-      "sha256": "1e6c90014b4912815c296ee64bb6f6280af47e6d4c5d80e86232dfc5defe764c"
+      "bytes": 3753654,
+      "sha256": "286782f036cd341701058943e0615475c8d543ff1ead5b9ddaafd095a352d66a"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/__init__.py",
-      "bytes": 1654,
-      "sha256": "d76b62b3b5b0b1a8f6f2f834e4c795d6580d9f3d2a9d4243524098217e528160"
+      "bytes": 1710,
+      "sha256": "dde73a677f5eb5f4a612df9b9ae31ee8f1c221681775344b25601af1541cd844"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/__init__.pyi",
-      "bytes": 1527,
-      "sha256": "06a56de3de53f7a4072bc91476d7a51bb104365caae1088166e12ef52660e22f"
+      "bytes": 1577,
+      "sha256": "bedde0730947a4796476e4b15080cfb35950766d9ecfa690827082555b057e7c"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/__main__.py",
-      "bytes": 118,
-      "sha256": "1c0708354996d4606d94c6e2073986d22ac803518b888fc76ddf2d4c4337b402"
+      "bytes": 124,
+      "sha256": "2703589e607b8e44af77bc2ee53750a3eb221011392fe012c9584e562562ed02"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/__pyinstaller/__init__.py",
-      "bytes": 193,
-      "sha256": "4339bfcc5b805f0714bb40c0a6c63ca1b1ae637e841fb3889b2ed19ddff482a2"
+      "bytes": 200,
+      "sha256": "21ae9451979d70b87ba933c82ab138d9c1dcc9cb118197014f0bc3a6b0dfe4d6"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/__pyinstaller/__init__.pyi",
-      "bytes": 71,
-      "sha256": "a33a6d28782c0f082725acb0ff07ab99f1457b7f9bc196e69789bee54bf48ed0"
+      "bytes": 75,
+      "sha256": "b12a51868d1bae5dae7acf95dd7d9b1669e830d65d7cf34fd90dd105d5d24483"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/__pyinstaller/hook-pypinyin.py",
-      "bytes": 280,
-      "sha256": "94717e478968c3eafd153851004874f6eea056d9428f5b248b4a15c91d68712b"
+      "bytes": 286,
+      "sha256": "c9967fb86770f1b13a925fb31e7311199ea86ec4fc94b9b8624c123e6f49ff4d"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/compat.py",
-      "bytes": 631,
-      "sha256": "a3365385089e50f7fc2116fbd9151e0414eead666be50f5364d44602f50daa06"
+      "bytes": 661,
+      "sha256": "dc505f209dba101e6305cc3d4d8d697ea685260af9d0d2e18cff6c4e7eee2e7b"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/compat.pyi",
-      "bytes": 280,
-      "sha256": "902c4e0d8db56cc0a556cdb54d7156c4171f5ec63dc5b2a8052c7a6e9b7abb9c"
+      "bytes": 294,
+      "sha256": "1f6e94fe821f48d9cd62e2194ab52d5e982cba661db784104be5af2c8e4e4f9f"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/constants.py",
-      "bytes": 4918,
-      "sha256": "2b19c791decc7ffbef1b24fc469f492f2db060c2dcb43bcfa5828afb78ccac62"
+      "bytes": 5043,
+      "sha256": "9c1105f9b715a0f5cd20c87ff800a1b3febc09bb6eb856720b0b24e2baaebb27"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/constants.pyi",
-      "bytes": 1611,
-      "sha256": "0adee30aedb402284a2489fb46795ec29f355f59442956d3eb0503fee5b5b2eb"
+      "bytes": 1689,
+      "sha256": "ccc1cc8d0330ebe54fa32c7f6b5a4919efd579acf9d3f21f22a9945a455a8f7c"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/__init__.py",
@@ -392,133 +475,133 @@
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/_tone_rule.py",
-      "bytes": 143,
-      "sha256": "e0ffda1e6b5421ce4056d6c420122b88234a2c5e0263b4da5af469f9b8aecb23"
+      "bytes": 148,
+      "sha256": "01a89a54cb22f8d77642e394bd39ef3493398b32a4c6ee4dcb6e43dd399df3b6"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/_tone_rule.pyi",
-      "bytes": 128,
-      "sha256": "87811c1174522d1bf55f4bc07dc772c7c648cdf0e1cecb9b1f2da5e8bdb73f99"
+      "bytes": 134,
+      "sha256": "1eeb4ce9f614d6c3d4910e130177ef958bedc9caaece1c8abe337732d57c8ab5"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/mmseg.py",
-      "bytes": 167,
-      "sha256": "38ab4c8035a145daf306cd440661f7d06c9c4e7da4e7b8ff1159540342085da2"
+      "bytes": 172,
+      "sha256": "32f850d830493db0f4f1bf1e47caeb541fda4b985ed6db243c2704889368e506"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/mmseg.pyi",
-      "bytes": 591,
-      "sha256": "950bd91176567aad3744c006ebf85e8b7bd77432944944feaccc4ee5ea77c801"
+      "bytes": 620,
+      "sha256": "917a803fdf1300dacd108ce6058cd104afe027569e42828cb55a5fb34ed52e74"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/neutral_tone.py",
-      "bytes": 2267,
-      "sha256": "1244b5e3b9c06588429c543e0589934a69ec15b42aec6b67f6edbb33d6c3f411"
+      "bytes": 2340,
+      "sha256": "bc500eca6c9646e9b3807ab3de5cf6003744e5b4604b50139c884a05337300dc"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/neutral_tone.pyi",
-      "bytes": 518,
-      "sha256": "c6ba84075db7e4e1c265a5ca575aaeda41f434ca75d26fec05d8418eae077aa4"
+      "bytes": 536,
+      "sha256": "4fbe94a6e851a584d73fe6d8406d2ad8576c2561cb64de958c1f6293142a2534"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/tone_convert.py",
-      "bytes": 565,
-      "sha256": "3688a246d8698c3953c97778cbeaefea66399c7850a06003a96594c95e91ccec"
+      "bytes": 594,
+      "sha256": "7318306891244d857736c0b8279a24c887e386de9c68ef304c1b48aff7a515e3"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/tone_convert.pyi",
-      "bytes": 1814,
-      "sha256": "d1571a418396476cb26fff8a8f69711abf63b5233ddfce392c2fbcf3aec031e4"
+      "bytes": 1865,
+      "sha256": "c5ea52caf00e3b86c56545e612ed82233ee49c6c84b52512491840256c026d3e"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/tone_sandhi.py",
-      "bytes": 7077,
-      "sha256": "33bd5350484ff00b9c3f4e6d73942b53de8e99ab307ab9ebe678e839d6c717c2"
+      "bytes": 7240,
+      "sha256": "8e984291bdc6c408388728daff42433404879189fed814a0abd7724f9070f843"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/tone_sandhi.pyi",
-      "bytes": 594,
-      "sha256": "d2f5295c8d56cfe6abc0974f9f102fc307205ef41024e2859eb483dc7413f66a"
+      "bytes": 615,
+      "sha256": "84cab116f3bf7ec6263eeec1853aebd475dab29314887366ab2cf3482d29469f"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/uv.py",
-      "bytes": 1334,
-      "sha256": "db18fe994d67f19ccb2a627aa53adcf8d36881a4a777e2b561a199157009f083"
+      "bytes": 1379,
+      "sha256": "3c9e09fee2d70a76ac03bfae6a7f9278062c06d73e3beb730fa04bdf1dfb9642"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/contrib/uv.pyi",
-      "bytes": 389,
-      "sha256": "e93e29c1806572f54d5c9bef1b95c4e96ebded24e4e5b828449f1ba80a43424b"
+      "bytes": 405,
+      "sha256": "be56a75fb16684f92e7b228296b88de778fef228a18af733279d6e762fd98b6c"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/converter.py",
-      "bytes": 15228,
-      "sha256": "1bbd6c9b63d033a1c05f929b94ac7002a0e4c6d226e48bdbe074250fa4a15e44"
+      "bytes": 15618,
+      "sha256": "e931444aa0d6b375e3741cf7aa34780ec03b84f57ffcdfe2b155c97e04ec1e78"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/converter.pyi",
-      "bytes": 5635,
-      "sha256": "40cd983513a797b2d06b4b1f605e6d9e2498f86f2aacda2b78feef26c45988a6"
+      "bytes": 5769,
+      "sha256": "c7f1fc34017229cced9d0b19bb1b546853ea9666e0bdfd7852593663b9507278"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/core.py",
-      "bytes": 16000,
-      "sha256": "1575e91eaabf14421447916c0a892acaa64fb86949d4e6494ea9cd3b4661a0e4"
+      "bytes": 16388,
+      "sha256": "326eeeb4bb77d4a4706a3df9701facf92e0ed8540e8bc425d91141c9c8c0a301"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/core.pyi",
-      "bytes": 3400,
-      "sha256": "1bcef54c36ff2f4ffaf8dbc336769d7e5e7bcd8a6c4e1a3120e396f33a7e5e38"
+      "bytes": 3518,
+      "sha256": "83d86fa294bfffcdb665dc18b6eb80e3e4d1eaab865f98ee2547bb94080b55b3"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/exceptions.py",
-      "bytes": 396,
-      "sha256": "baa77b9396728d76ae4975edd8ef524a4a9e02adf228ce0d7ab371e19b6aa75c"
+      "bytes": 410,
+      "sha256": "2213d038fa007aa6b765554e51e1a048be1cac4ac16531fc7d08809a08abb095"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/exceptions.pyi",
-      "bytes": 228,
-      "sha256": "0a2355fef53cd7216a512fe483234bd6857614117f5ba56bde1b457bd886ce0f"
+      "bytes": 236,
+      "sha256": "3428bb8c003dd04178c6ce9d7f5143cb9ae3e43d659859a79922aeb36541b974"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/phonetic_symbol.py",
-      "bytes": 874,
-      "sha256": "4072121012dabf2d35442d8ee4e75044624545aedb6e4adc4bada592b97f1b9a"
+      "bytes": 927,
+      "sha256": "b2f0c372ec6920b826d78fe55de7e336dda03a353921b64b61c800c3ce703c5f"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/phonetic_symbol.pyi",
-      "bytes": 136,
-      "sha256": "a9a31a1c97d3da011415c98eb3f1b3d52056731f63ddd6d1f9f6373d6054428f"
+      "bytes": 141,
+      "sha256": "32f53870ae52acd052a3149ff6c0a060e7c674ff27db145003fe809773ab2a7c"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/phrases_dict.json",
-      "bytes": 2545585,
-      "sha256": "a45ff140a6b631ca9c82127b280a2f414e0aba6bb2824a0e9d1e77fff359c665"
+      "bytes": 3071393,
+      "sha256": "8ad66a998a3112a60d06a525eb099c491e317262352e6b30adfe1a1d62d16b34"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/phrases_dict.py",
-      "bytes": 421,
-      "sha256": "3f6f39bbca68d8d1676ea463cd4620b934b03160cc5042fb9d9007b8f3a80b9e"
+      "bytes": 441,
+      "sha256": "e417474019f58e6c8aec0d5802dd0dfb5b171b051383713d02439c8363a290e2"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/phrases_dict.pyi",
-      "bytes": 94,
-      "sha256": "9a9e68169fb350ccc1a616df9a943e8a70e565daf07b1e813ffc66dbcd865f10"
+      "bytes": 97,
+      "sha256": "5851e503ceb49a93ecdb1f6501246e7da7bc11b14434b407034067225fcabd9e"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/pinyin_dict.json",
-      "bytes": 788780,
-      "sha256": "5f294c01e6c6c0a1c8e329c79335a3f8e0b27d06bf1de7a99244b765892d1e5b"
+      "bytes": 830704,
+      "sha256": "2f12e61e9ab8d0344ed1dcc644f041903688f4c356bbbd07970b42ffd6f65311"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/pinyin_dict.py",
-      "bytes": 517,
-      "sha256": "245c1f70509432b289cde1f938157cd5ff1372d1d083b577d5fab72b4dfcda08"
+      "bytes": 539,
+      "sha256": "9b95b1c9e461553ab0526bbaba02826538c3e60a12825ae253ddafda4d71d61d"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/pinyin_dict.pyi",
-      "bytes": 74,
-      "sha256": "905ab44cb10c290b940314fd53a64bdfa55a74ca5a2746d36c8b071423ec4d84"
+      "bytes": 77,
+      "sha256": "9bca17b0ec28265d6345d8a8b190aa992a6e654706305948fd0e96ba71fbec08"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/py.typed",
@@ -527,13 +610,13 @@
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/runner.py",
-      "bytes": 4598,
-      "sha256": "9c1e65c34300391daf7f9d67d62b6b8b5cfc92fcd53baf8f3c0806268e1f4452"
+      "bytes": 4742,
+      "sha256": "acd26339dd79a1eb53647a75b06ba2a8951ab6bd5185537d0c64db319809ea66"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/runner.pyi",
-      "bytes": 241,
-      "sha256": "7a8102359fe134a9a855b431002b081581dafbd18601e83c2324aee35429ba31"
+      "bytes": 253,
+      "sha256": "69bec54e0aa1a821fe7bae06109744c5e4568345c6c2cf5b8be7298bc57cca53"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/seg/__init__.py",
@@ -542,173 +625,173 @@
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/seg/mmseg.py",
-      "bytes": 4567,
-      "sha256": "d6062526432a4bf199b7058cdc3cb95068624df93d1fb9982168f68b6322d56f"
+      "bytes": 4700,
+      "sha256": "c3605b698655fc99e15886666564009b97d33d6f2c4630b48fc858e6b56baf44"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/seg/mmseg.pyi",
-      "bytes": 833,
-      "sha256": "08b980a5cd4781342ff6ccc94b03a9de78d9a0bb1d19111205fde5ff63ddda9f"
+      "bytes": 869,
+      "sha256": "994cf05063f5ebb224b88c69b45403ce48447d5b357baf9b1cb04f5bebe38157"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/seg/simpleseg.py",
-      "bytes": 1885,
-      "sha256": "875419d7ca6d8654cd185a3ef6ade1723ed667be3d98c30776fbed5789acedca"
+      "bytes": 1953,
+      "sha256": "02fb011055f45fcf122ed2bc0d278c5c2fb7a2b2d1b4244cb0ee539d258b316a"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/seg/simpleseg.pyi",
-      "bytes": 186,
-      "sha256": "b010392b5091587199697e4c7aecabf1f0555886b0d31e1e0aa154251048a1e2"
+      "bytes": 197,
+      "sha256": "ac0add6f6e4bb274317b4457a43eda486388f2d6f01b3ef3c804b10322b2de1d"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/standard.py",
-      "bytes": 4406,
-      "sha256": "ab115f304d0c54a086fa4dc42460cec6c9dbe1ae2ec81f6db2fd15988f424213"
+      "bytes": 4567,
+      "sha256": "111e0ab701a88dee4d40c8bc4cd917c8124e76fb657d815ea478170420a46f9d"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/standard.pyi",
-      "bytes": 306,
-      "sha256": "2cf2e8b9c4e3c631be8a93a21e5bfc7f2331fc088bba5e5fe3eca5e919e58a97"
+      "bytes": 324,
+      "sha256": "7c2875a21679558e8279c5acf48ca06cbfec8bdce94c384917120a7ef6d1110b"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/__init__.py",
-      "bytes": 2102,
-      "sha256": "188ff8bd75d2208eefd879a784796499cc4e5a4e63021568b69347f93691c990"
+      "bytes": 2177,
+      "sha256": "9d87ce124888957c4118b17150ffb88612e50702651a41d811eccb4540ccd9c4"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/__init__.pyi",
-      "bytes": 619,
-      "sha256": "b330d646e91a2529341477d08835fcf0296cb118012065d2a3fea127e58bdde3"
+      "bytes": 639,
+      "sha256": "8c6d0167771d9b13951a38672495158d5686a33bdc07935f1b5c02e8f4fd0963"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/_constants.py",
-      "bytes": 1532,
-      "sha256": "0e925a829e8884f61ea06a5d53c9a12984ed84ecb2a12d26fccb749eb11b9d03"
+      "bytes": 1628,
+      "sha256": "90d81639335650a8b573e99573dc4a2b2929b94062f2d0ef8bf945fd3154745f"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/_constants.pyi",
-      "bytes": 421,
-      "sha256": "9472e930e49f7f11d99332a1cd1c7868560873637e780ce0ba2fc2c98199ec54"
+      "bytes": 443,
+      "sha256": "32dd4017c6b1876b60dd3c80308c52ad4421baf1d3e176d9e949f0d0481c535e"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/_tone_convert.py",
-      "bytes": 19866,
-      "sha256": "c31261e3ab6ed74159ef5b9edaae8d5493b51b83671b79287710b4a217000c88"
+      "bytes": 20443,
+      "sha256": "663b320938eadeb5a1b5afea1340348ebf81f4ba8cc0a80b239df2a848f99d27"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/_tone_convert.pyi",
-      "bytes": 1813,
-      "sha256": "9fcdd8fa11bfc8d89f45126af4c1b256292fa47a34bef72434d0faa0c88caccb"
+      "bytes": 1864,
+      "sha256": "0a8706b8110ad945f2a267dc5db6940080a9994fe8864bba20694a5f2bdecb2d"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/_tone_rule.py",
-      "bytes": 1755,
-      "sha256": "41ee1148cfbbc76c7de057e33f4856c13f1be3e651c98c3099b2e782f59f7faa"
+      "bytes": 1813,
+      "sha256": "06f5bb9fcec10229170d54742ddf813622d8309e044b1d294111af9e22ef445b"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/_tone_rule.pyi",
-      "bytes": 128,
-      "sha256": "87811c1174522d1bf55f4bc07dc772c7c648cdf0e1cecb9b1f2da5e8bdb73f99"
+      "bytes": 134,
+      "sha256": "1eeb4ce9f614d6c3d4910e130177ef958bedc9caaece1c8abe337732d57c8ab5"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/_utils.py",
-      "bytes": 2558,
-      "sha256": "581c7dc5dd4cadaf9dba136a1c29f1310fd1396df13a6aed89039370bf177600"
+      "bytes": 2652,
+      "sha256": "8c2ea8bd3241127a8a9063e105958ac6aa807118cd8b31cf16332af04ae2453f"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/_utils.pyi",
-      "bytes": 304,
-      "sha256": "31a403bfdfce468468f69f91e4de864c056f60cf41cdd61c3125ccddc38871f5"
+      "bytes": 319,
+      "sha256": "9e71c2b99da5be4a37c6e858e67381db9dddd031c41206150c7dcb1e8a2bdfed"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/bopomofo.py",
-      "bytes": 2383,
-      "sha256": "92f96377cacf8a2d8503803eedeee7ef3db4fe73817998434fd53a1bdb97bcaa"
+      "bytes": 2457,
+      "sha256": "ecb52baf236df0c9bd54d2ef64e610ecc4e7c19c1cc859362319358f0dbafa18"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/bopomofo.pyi",
-      "bytes": 435,
-      "sha256": "4c1db946064dbeb449b1762ce474ac857c4665bd0506a80ee7621cb67356d8b4"
+      "bytes": 450,
+      "sha256": "082459a44e48ba99d0a992549646eb787c04484c3fff5439c3442a3ddc3401f4"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/braille_mainland.py",
-      "bytes": 3125,
-      "sha256": "6795856841a5afd5b0245b38ab730fcfc19070911d3b6130aadf911d1a077810"
+      "bytes": 3218,
+      "sha256": "8b1bbfe8dff38c9a423a701643768a96f3416c1d7832647f6a5c7ecd6d358031"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/braille_mainland.pyi",
-      "bytes": 543,
-      "sha256": "e99870e87f3800b445d54985cf1e6a94c0cc962f6e5c55453dec779e52d22953"
+      "bytes": 561,
+      "sha256": "da7c487156902b7eea1ab4ef4ef9f3ffac5a9399847b81098ef0fa893e0c147f"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/cyrillic.py",
-      "bytes": 2445,
-      "sha256": "fcb979838e6ce99bbcadb3dc7a5d1a5a55ddb39419efe6c8a3668f79d8ca495b"
+      "bytes": 2522,
+      "sha256": "8aab6faabafc0b175ed30ee3cf5fc17a818ade4335472a6c7ab9e1852524538d"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/cyrillic.pyi",
-      "bytes": 440,
-      "sha256": "274a62c6ccf516987ece866ecef63dffef21df001a29561402a653bb29eea873"
+      "bytes": 456,
+      "sha256": "3570fb565ed7321ecc4bdc9e0ff3a0573535edf319110911382a9d91d07d8895"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/finals.py",
-      "bytes": 1246,
-      "sha256": "b7823d46e6a00eb9c361c84f8d92ac405b32b60a63caa03ea00551f10da29679"
+      "bytes": 1286,
+      "sha256": "74f5e96d55cb5d4a82a737e977f4fe61d2dced1efbd018f406b04239afce4c3d"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/finals.pyi",
-      "bytes": 389,
-      "sha256": "4c9bc2f394c1ead14c1e2258c24284be646e729bdc47238b9843886813c476cf"
+      "bytes": 403,
+      "sha256": "f43b50372a1153abd01aadf01a293b75c66defbd33d57370e726f9d39b4c1ac1"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/gwoyeu.py",
-      "bytes": 2573,
-      "sha256": "37db64b421c0953c9768bdc1deefa5d9908301a83cb7081eef0372c7c831a27f"
+      "bytes": 2650,
+      "sha256": "5a0831fb6deaa1863954b1c8dca3d059a201784495e0319594551b2a040893f2"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/gwoyeu.pyi",
-      "bytes": 283,
-      "sha256": "8458b786b538abb43b7940322b8cef0eb2ea3f85e2e9086272f0ab0f988a0099"
+      "bytes": 293,
+      "sha256": "627f61544f688a29d623691cdefdab67e87f7a0bdfed1cc6b92d5fb81576c4a4"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/initials.py",
-      "bytes": 352,
-      "sha256": "cdecc3cd259af6407151b232c9e4c6317fc3902e1d457c365d1e036ec6adc2b9"
+      "bytes": 365,
+      "sha256": "a02c596142d73ec090a27cf79a88ec5c571dd96a8169c8bb908efb58611a7aad"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/initials.pyi",
-      "bytes": 85,
-      "sha256": "cb651ddce746db9310d459995e3d48436f1d6a7118168e5ba290adbe8649ea4c"
+      "bytes": 89,
+      "sha256": "d2eb95d32b01737219ca46d37a91cf42735e410cc1dd229c618e3036694df505"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/others.py",
-      "bytes": 712,
-      "sha256": "f413219c53e07c37b6da816b36a24c0a2ac811045571a110fd3e2d43bea1114f"
+      "bytes": 739,
+      "sha256": "87683602777514c742a3792744cee313d8d8cad17947f0a98e82829cc2bfe73b"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/others.pyi",
-      "bytes": 244,
-      "sha256": "6d859c922defbfc2d818e6958ea38390dff4b37a7fee42312681226dfa9c7ac2"
+      "bytes": 254,
+      "sha256": "f93d7fdb860d11a4f00a18cf10d89f4bce630f4cb34ab4cf71ccbf20a7776005"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/tone.py",
-      "bytes": 917,
-      "sha256": "ef352422c8497465ff7c84c1099f444c7aeada7178def00e3191819f4c13a154"
+      "bytes": 951,
+      "sha256": "4746021fcba12ddef1e983019683b13d9bc74d7720c04b21d3dacf41588820bb"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/tone.pyi",
-      "bytes": 297,
-      "sha256": "f2bd7d5bce89bb754bd26a2937f257acacb017596f087e48a091ef9757a2a6ef"
+      "bytes": 309,
+      "sha256": "7e283fd94832ee64a77a4d09cfd9bbafc0a747dcd6b2c840ab622ed74b9d1576"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/wadegiles.py",
-      "bytes": 12194,
-      "sha256": "a033cd299e39d94b0bb794261257837a4253488c56d291bc70f3f8db382bc182"
+      "bytes": 12753,
+      "sha256": "6186c0f19a2850e07e81f77df6ad645d293b1a41d422bfb70cff5e41da41a25e"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/style/wadegiles.pyi",
-      "bytes": 292,
-      "sha256": "1fd9462ac7d34e2a310f3552a2fa86f2a5f4260c6c6d631a3c624f12eab9f7e6"
+      "bytes": 304,
+      "sha256": "e34336542c019b033446314bbd288ce1f7cdb3090799a4820262f6e1956fa426"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/tools/__init__.py",
@@ -717,23 +800,23 @@
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/tools/toneconvert.py",
-      "bytes": 2417,
-      "sha256": "18379b99c67a62f39b79342aa44e1d6330efe89706b237007d1e525f4821d330"
+      "bytes": 2520,
+      "sha256": "cf163df4e0faaf0821bcb44738876d2605bdb23aa0c90d6aec8417f4f0c3776c"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/tools/toneconvert.pyi",
-      "bytes": 430,
-      "sha256": "c388473a0d9f3b9e1d76c2f52ac355f99d459f10d213edcb886f9205f7531535"
+      "bytes": 446,
+      "sha256": "bd2c1df4a8e108f2d47544b7df4a79454ae92acb83f8cccbf40311fc65f28f9d"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/utils.py",
-      "bytes": 856,
-      "sha256": "b40f891f2c0a24194b55dac75c324181facfd241771255e401c4e4dc12a676f5"
+      "bytes": 890,
+      "sha256": "d426a469eec069223130108b8d340a4ba75cd77042cd5dbc7a36c704742cc05e"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/pypinyin/utils.pyi",
-      "bytes": 241,
-      "sha256": "9bfc99a2375aaaf810c8632efec3152974b15e4781559b8fffc768d0c6d93b14"
+      "bytes": 251,
+      "sha256": "3feaf189f238864a5b5075d22e891c51dcbdaddf1cb156850a46a1433f277ee2"
     },
     {
       "path": "juce/engines/diffsinger/pronunciation-data/sources.json",
@@ -742,8 +825,8 @@
     },
     {
       "path": "juce/engines/diffsinger/pronunciation.py",
-      "bytes": 13969,
-      "sha256": "212d139d93d21b4d20073aee8313527b11ce2dfeffa2e601c1f177eea03ee7db"
+      "bytes": 14247,
+      "sha256": "e1c65501d6b0b81a99f626bf3ed0ca69c1ae592a20b4c21dc1b36193db001586"
     },
     {
       "path": "juce/engines/diffsinger/requirements.txt",
@@ -762,13 +845,8 @@
     },
     {
       "path": "juce/engines/diffsinger/variance_retake.py",
-      "bytes": 7770,
-      "sha256": "efc4041d8ca852990d62feeec3cf266197b5f7db8dddc145e27bf815cbd5d072"
-    },
-    {
-      "path": "juce/README.md",
-      "bytes": 3374,
-      "sha256": "dd3c9303dc5fbbee675fa2362b68815769dfc38611b28eb80cabb6a1226b44b1"
+      "bytes": 7921,
+      "sha256": "ed5e414530abc92b14b8508fd8e32458f316df3581cac71dd2ac4a62ab4f626f"
     },
     {
       "path": "juce/resources/icon-small.png",
@@ -779,6 +857,11 @@
       "path": "juce/resources/icon.png",
       "bytes": 993891,
       "sha256": "2eeea4a6cd222ae309aac1ba6bf8f1e9cbeab81aa80ecd1c6851bea759d21fcc"
+    },
+    {
+      "path": "juce/resources/lang/translations.tsv",
+      "bytes": 579747,
+      "sha256": "9c484caa563bb0380f9143915ff5eb44db133067e6128af70d9095d995f72950"
     },
     {
       "path": "juce/resources/note-dance/1789609568206.gif",
@@ -837,453 +920,73 @@
     },
     {
       "path": "juce/src/AccompanimentTempo.cpp",
-      "bytes": 7481,
-      "sha256": "8ca3ec073f08732517c6375fc9cef2b711e923081c7d65bb4d0b832388163db1"
+      "bytes": 7615,
+      "sha256": "15f22c8ae9ee43d545429bfa772ff7cc8442f593b0a23c10051b7b614c0ad541"
     },
     {
       "path": "juce/src/AccompanimentTempo.h",
-      "bytes": 954,
-      "sha256": "67bbe5edda33ca767dac27241fb20bec2ae3eb0e85cfb1ce3b94a1e494642767"
+      "bytes": 983,
+      "sha256": "4be335fb04b80e2a4dd500f306e296f4b4a31e2cd8b48d521de431d217a3ad6f"
     },
     {
       "path": "juce/src/AccompanimentTempoPanel.h",
-      "bytes": 3721,
-      "sha256": "36bc02314693d303d842a94982cedf09346ee83d5d1b57a3ce0457cd37e0cc6a"
+      "bytes": 3797,
+      "sha256": "24bda1320341b5ba2fa103dd257581f7ee45a9cf0e76c339b8b96eb5112f293e"
     },
     {
       "path": "juce/src/AdvancedEnvelopePanel.h",
-      "bytes": 53907,
-      "sha256": "3a64b668f92bcfcfeafa9c013523b54de970f316474ca2f38d544452b22c9212"
+      "bytes": 53916,
+      "sha256": "89a83c6825f953ef2b5327d0f6abc626a0e426604f12c45e202f5885bea840a5"
     },
     {
       "path": "juce/src/AssetManagerComponent.cpp",
-      "bytes": 92342,
-      "sha256": "5931e029bd2665e7acb7b77db789e33e20d6f5f6f2772eb8f98d85fed590a779"
+      "bytes": 97182,
+      "sha256": "5c834cd79da7b411db595c3198625307b0ae5f32d3ba28984901b5e744df90bf"
     },
     {
       "path": "juce/src/AssetManagerComponent.h",
-      "bytes": 15596,
-      "sha256": "4149b0722625c0679c941cbfe75a90931df7e75f52a9b8e66dacd054366a9c82"
+      "bytes": 16167,
+      "sha256": "aed28f15d31ed327788b34a4fd9c60b1320b4e86c5936a675cd5f275d9e7aebf"
     },
     {
       "path": "juce/src/AudioEngine.cpp",
-      "bytes": 225797,
-      "sha256": "e1294019bef2ba3dd82f8993f64d79845513f190b38426da745bb7c6732d0d22"
+      "bytes": 266565,
+      "sha256": "67fd1e92e7abd957aee1b2547344e8560fbfb8bc867b3e849c26ae96fec6630f"
     },
     {
       "path": "juce/src/AudioEngine.h",
-      "bytes": 22756,
-      "sha256": "c7a41fe5971818674b492a2aefc651389fb33eedbbf832c20dbf61d702e0a61f"
-    },
-    {
-      "path": "juce/src/backend/AdvancedEnvelope.h",
-      "bytes": 7358,
-      "sha256": "f243f1d80df9a3610761f6244b09482f1174d53e0ce41ff1bfc6449eae351c2e"
-    },
-    {
-      "path": "juce/src/backend/AmplitudeEnvelopeCurve.h",
-      "bytes": 2378,
-      "sha256": "779874b68f85d0b919633318cc19a8be7416c34169eac27c727daa32bd9d09d5"
-    },
-    {
-      "path": "juce/src/backend/AnalysisService.cpp",
-      "bytes": 20096,
-      "sha256": "fa8647a5f7286208d5422ce43651ddcfce9d4d01361313be7e108f398eb6c0ab"
-    },
-    {
-      "path": "juce/src/backend/AnalysisService.h",
-      "bytes": 2709,
-      "sha256": "eede18e10cb041c3ef7014ab8ef87c831f25aae90b45859c01bf4c441b7b4856"
-    },
-    {
-      "path": "juce/src/backend/AudioFileReader.cpp",
-      "bytes": 3778,
-      "sha256": "4a8442dabe59a3a30b04cd518938ff35b07e758060b1f9464f8588149694e81d"
-    },
-    {
-      "path": "juce/src/backend/AudioFileReader.h",
-      "bytes": 261,
-      "sha256": "c96886af354f0b4a1383511b0eca10506cac39716a32b1ca68f1623f75e47ccd"
-    },
-    {
-      "path": "juce/src/backend/ChineseCvvcPhonemizer.h",
-      "bytes": 25586,
-      "sha256": "8355c3517f0046f4260a20f72029ed00fabdf467b4a135b6b48433bb1ea63703"
-    },
-    {
-      "path": "juce/src/backend/CvvcEnvelope.h",
-      "bytes": 7526,
-      "sha256": "4aee01a05f284a902e8851003046f34a26ac6f5e7673af98b73624160b2c2f71"
-    },
-    {
-      "path": "juce/src/backend/CvvcPhonemeCache.h",
-      "bytes": 3709,
-      "sha256": "1c0e664b9efe8121c6290c74d95d73732c573661c69722fbf96aba4a874d1b2c"
-    },
-    {
-      "path": "juce/src/backend/CvvcTiming.h",
-      "bytes": 2242,
-      "sha256": "ecf01cbec58985883a1531f38649fa3450f6a473f151eda3351a3d71bcae8f35"
-    },
-    {
-      "path": "juce/src/backend/DiffSingerOptions.h",
-      "bytes": 2573,
-      "sha256": "3a32adda447c03ce14bcbfd7ce0a52b6cd31c58ceed5ef55e57410fca4ca4924"
-    },
-    {
-      "path": "juce/src/backend/DiffSingerProjectCache.h",
-      "bytes": 9789,
-      "sha256": "643f115a28169e07699a4ac9232144b6b6ebfe521fd3d45c605755395012d07d"
-    },
-    {
-      "path": "juce/src/backend/DiffSingerRenderer.cpp",
-      "bytes": 17908,
-      "sha256": "02fefc855b07e650fe18a54bb6e336d730ba5f43f4ec7f655e0fceebd3eb5db4"
-    },
-    {
-      "path": "juce/src/backend/DiffSingerRenderer.h",
-      "bytes": 955,
-      "sha256": "2739ac254462ea02b6b7ef0a49005524b6a49221800f6f0f0401f869603959b7"
-    },
-    {
-      "path": "juce/src/backend/DiffSingerTiming.h",
-      "bytes": 897,
-      "sha256": "635f38e49cc44153b7e91723aca2fa956288f4d366a65e1ed26516bc9b9a8149"
-    },
-    {
-      "path": "juce/src/backend/FcpeAnalyzer.cpp",
-      "bytes": 17165,
-      "sha256": "4b046ccb742e1c4e15bb277e56e6e1b02f1ac58fcdb533850552415b064e1b6d"
-    },
-    {
-      "path": "juce/src/backend/FcpeAnalyzer.h",
-      "bytes": 742,
-      "sha256": "033c35cdb617d9b01cee190dce5ba61aa8aea8cf01a81614d88d0f38ddd36788"
-    },
-    {
-      "path": "juce/src/backend/GameAnalyzer.cpp",
-      "bytes": 31991,
-      "sha256": "507a53994c83f77430614d23a89972a51cb74a2214b896fe7b95fe08c2ccc3a2"
-    },
-    {
-      "path": "juce/src/backend/GameAnalyzer.h",
-      "bytes": 922,
-      "sha256": "6c054c2f4747b7b3841c97944e20332f6b694f5a164e564b2259244c51a520bd"
-    },
-    {
-      "path": "juce/src/backend/HifisamplerDsp.inc",
-      "bytes": 36121,
-      "sha256": "38e5288c8025e055ca2cd59db803026e0818577b5cfbe232a29cea056f7c2640"
-    },
-    {
-      "path": "juce/src/backend/HifisamplerFlags.h",
-      "bytes": 5672,
-      "sha256": "7733b01317eae90f5f4c75dbd855a1531e3fb94b226511f3a8c5979a43769e15"
-    },
-    {
-      "path": "juce/src/backend/HifisamplerSmoke.inc",
-      "bytes": 21357,
-      "sha256": "06da7a9c1181b3ad21058ef982e746852545fe3b594ae45287e91e1631b2b770"
-    },
-    {
-      "path": "juce/src/backend/HiFiShifterMelSmoke.inc",
-      "bytes": 4934,
-      "sha256": "6e2bbeafc3d19ef823004f5355f5f002ca6c5b86dcf8734f7dfd8af91533f39a"
-    },
-    {
-      "path": "juce/src/backend/HnsepDiskCache.inc",
-      "bytes": 4913,
-      "sha256": "b2d7fe3c2788b84a3959320df036d092eb484b3318f95c58f5bcfae0c7644864"
-    },
-    {
-      "path": "juce/src/backend/LegacyTextCodec.h",
-      "bytes": 10567,
-      "sha256": "0962ea9bec930a45a0c2ff378d21a4be9f38c508c4553ace88c807de15f50706"
-    },
-    {
-      "path": "juce/src/backend/LiveMcpBridge.cpp",
-      "bytes": 8564,
-      "sha256": "9e402fc2d4864b42d607ea05064b70bf6fe38b84f90708e3a70578a9eb611728"
-    },
-    {
-      "path": "juce/src/backend/LiveMcpBridge.h",
-      "bytes": 882,
-      "sha256": "87b38f477e61e577abd30fa05af7e906a60a4ff2ae72d8413f1de6fda3eee342"
-    },
-    {
-      "path": "juce/src/backend/Llsm2Renderer.cpp",
-      "bytes": 19428,
-      "sha256": "f115e4fcceb808ce2717a8958a9f8c1add3ca2314e7e5df0f1c0c213e547ff16"
-    },
-    {
-      "path": "juce/src/backend/Llsm2Renderer.h",
-      "bytes": 903,
-      "sha256": "d3a54b15265aee8dc8a359defa2cf445636b7b73e90556117e04e81ac59168d1"
-    },
-    {
-      "path": "juce/src/backend/McpServer.cpp",
-      "bytes": 124824,
-      "sha256": "8e6f384740c7099bd0a42dcd4f699235cbefb7c5fb485d2c483bcb2b7049243a"
-    },
-    {
-      "path": "juce/src/backend/McpServer.h",
-      "bytes": 3682,
-      "sha256": "2fa51d434798a7ada3d7a19a82dea607578097bf856b52ddd792c0af9c4bac8e"
-    },
-    {
-      "path": "juce/src/backend/MelodyneImporter.cpp",
-      "bytes": 56372,
-      "sha256": "68111de999794acdd331c071b3d13aa78392517ac98976f3a057bb6fd506c49a"
-    },
-    {
-      "path": "juce/src/backend/MelodyneImporter.h",
-      "bytes": 1480,
-      "sha256": "fbf8f21e895b09088c7b8228f69afd12c9deb606fc40042d245fe38b36c40f68"
-    },
-    {
-      "path": "juce/src/backend/MelodyneProvider.cpp",
-      "bytes": 5112,
-      "sha256": "a51272337115dda33acf51034f0ab6392d48b8e0b1b00aec3d5f205a3c19c298"
-    },
-    {
-      "path": "juce/src/backend/MelodyneProvider.h",
-      "bytes": 1853,
-      "sha256": "215eb3cb5eff68c4c743dc68dbb1260331f1432fa5ab766238c97c7e73e2e1ed"
-    },
-    {
-      "path": "juce/src/backend/MixedEnvelopeIO.h",
-      "bytes": 2631,
-      "sha256": "ebc4043f61efd5cdbc302f21520846019a666afa5afb72e65c347d33676065ba"
-    },
-    {
-      "path": "juce/src/backend/Mld3Renderer.cpp",
-      "bytes": 14028,
-      "sha256": "52b69847e6e0c2ce13bcf8d69bf7d20225b96e33159255c96a63740730b56dd7"
-    },
-    {
-      "path": "juce/src/backend/Mld3Renderer.h",
-      "bytes": 1428,
-      "sha256": "ec5a67fdd777aad66d26ec5d8deb354cb09141d2775177f2aa4c9d75ddd4f6f9"
-    },
-    {
-      "path": "juce/src/backend/Mld5Renderer.cpp",
-      "bytes": 42206,
-      "sha256": "3140321e7ba26918445609c591fb917634344a50f696098f0f26fb722dc458c4"
-    },
-    {
-      "path": "juce/src/backend/Mld5Renderer.h",
-      "bytes": 1633,
-      "sha256": "4ef66291195e4125add342565825d35f4edb322695e51b090238831b599c6edf"
-    },
-    {
-      "path": "juce/src/backend/NativeAnalyzer.cpp",
-      "bytes": 23633,
-      "sha256": "941a0dd25427b2bbebdb231baf39093e90d1a8dd0d0339a8d9d2e8a87bb20223"
-    },
-    {
-      "path": "juce/src/backend/NativeAnalyzer.h",
-      "bytes": 1630,
-      "sha256": "bc7789a26210cbd88063c176d7ca3436bc6f0666125998e2c90654d1c36cb05b"
-    },
-    {
-      "path": "juce/src/backend/NativeEnvelope.h",
-      "bytes": 6657,
-      "sha256": "e70a60f79a4d0e74b29d18da9cc014e50f51bd91819b89a6feb1d7d432bd4e5c"
-    },
-    {
-      "path": "juce/src/backend/NativeExpression.h",
-      "bytes": 6788,
-      "sha256": "68baa80267ae1fffa53a144cd60a1087369806d9575b053f96a1187e120aa878"
-    },
-    {
-      "path": "juce/src/backend/NativeNoiseSmoke.inc",
-      "bytes": 11417,
-      "sha256": "1798f086bde2421c1b98ce088f354a7151e8cfb7fb97f19a69b4fe1351f6f80b"
-    },
-    {
-      "path": "juce/src/backend/NsfHifiganRenderer.cpp",
-      "bytes": 107597,
-      "sha256": "b701427d64e132da021bbe8b612adb214d451d0ac06459db4c54f00113b441d1"
-    },
-    {
-      "path": "juce/src/backend/NsfHifiganRenderer.h",
-      "bytes": 9029,
-      "sha256": "41f75dd64776a35c70223ed11652ee22303cfce9d8d62853feecd731cc091721"
-    },
-    {
-      "path": "juce/src/backend/NsfPitchTransitionsSmoke.inc",
-      "bytes": 3751,
-      "sha256": "f8848ce31b8b4bce2b8e2f287120c1a50ae89a342583b20ce1de4812a82f754e"
-    },
-    {
-      "path": "juce/src/backend/NsfRenderChunkCache.h",
-      "bytes": 2201,
-      "sha256": "4484e6ddcbf6d4849a196d897898707479e55f57ce7c5107dc6fb7096ac6e1b4"
-    },
-    {
-      "path": "juce/src/backend/OrtExecution.cpp",
-      "bytes": 2966,
-      "sha256": "cab00ddffd715419d48357b7ef2d8a6173beb9dcbe719d49eacc3818fc1cca14"
-    },
-    {
-      "path": "juce/src/backend/OrtExecution.h",
-      "bytes": 938,
-      "sha256": "03bfaa81d2d4e950eff18d6beb80e93c8646ff9a4aa0fc8aea228675ec8daa29"
-    },
-    {
-      "path": "juce/src/backend/OtoAudioAnalysis.cpp",
-      "bytes": 10630,
-      "sha256": "403ad26d39732ed8941d6a029f7abfddc73f9c45b2fed50f24f197e9faa3a4f8"
-    },
-    {
-      "path": "juce/src/backend/OtoAudioAnalysis.h",
-      "bytes": 1156,
-      "sha256": "8078e0e975d37a62323f49cc8491e463dd3e0cb26644b331dbf76a6c87cc8bdc"
-    },
-    {
-      "path": "juce/src/backend/PlaybackRenderPriority.h",
-      "bytes": 1864,
-      "sha256": "4988da2f93999a5d1bf68312989d6aeb07ef0186958d1263efab8a9c0c59c6ba"
-    },
-    {
-      "path": "juce/src/backend/PlaybackRenderQueue.h",
-      "bytes": 6235,
-      "sha256": "9cbc2a75ad1b5603c788ddff68c50bf4ec48d1af68e7fe12f3b7f87006da658e"
-    },
-    {
-      "path": "juce/src/backend/RenderService.cpp",
-      "bytes": 56552,
-      "sha256": "7f4e6513603dea2429db48fa6315d024022ad12181542c4298b538ef6976f1a8"
-    },
-    {
-      "path": "juce/src/backend/RenderService.h",
-      "bytes": 4832,
-      "sha256": "9e630f5b31ccc26335d137c130656e18ab8dfb07bac2b63f41910b71689d8d67"
-    },
-    {
-      "path": "juce/src/backend/SourceBreathiness.h",
-      "bytes": 8055,
-      "sha256": "ef077143ba0eb67c63fd416d403ad05a9f9db7e8ab4664e921cfd0456c60809c"
-    },
-    {
-      "path": "juce/src/backend/SourceVoicing.h",
-      "bytes": 5082,
-      "sha256": "4038c84d972a1a0bc5ef48ad437046cf257ba3ddeb8556b237d3dad51cdae6ea"
-    },
-    {
-      "path": "juce/src/backend/TailFadeSettings.h",
-      "bytes": 5834,
-      "sha256": "a7bfe56cea06a708773c6ecbe46bbff7ff18b33a437a31e5959b1a8e131ec363"
-    },
-    {
-      "path": "juce/src/backend/UstExchange.h",
-      "bytes": 17772,
-      "sha256": "b1c2f162f62772bb2f651ded8b55c685ff7afa71811d1268003dc6603586c4e6"
-    },
-    {
-      "path": "juce/src/backend/UstImporter.cpp",
-      "bytes": 16304,
-      "sha256": "95f37951e7b655eaf4d1955c7f756333b4cf9b107c05ffd120444ff675f045c1"
-    },
-    {
-      "path": "juce/src/backend/UstImporter.h",
-      "bytes": 6821,
-      "sha256": "0f4a1cca4f2e11f6c625024dc64788fd073b7e351f970b6c20774584284ca01e"
-    },
-    {
-      "path": "juce/src/backend/UstText.h",
-      "bytes": 3016,
-      "sha256": "fcdc064d0a422b56ead3a0aeb6d6a0de54e6f80f020491524c5f05a3d6e50452"
-    },
-    {
-      "path": "juce/src/backend/UstxImporter.cpp",
-      "bytes": 26888,
-      "sha256": "2080c37b6e1fd3af7d7a1ed8f7d6e05f76c6899d2b00d1d90d1a842d061ace1d"
-    },
-    {
-      "path": "juce/src/backend/UstxImporter.h",
-      "bytes": 1105,
-      "sha256": "74c1c1a6ba58d3ef0eb163b8471728da2550bd7d420794d428cdb50717de1ac9"
-    },
-    {
-      "path": "juce/src/backend/UtauMixEnvelope.h",
-      "bytes": 2917,
-      "sha256": "10155ec2208b53857d0081cd6057d7494e6c1145a7d5bde3b8343391690c1a0f"
-    },
-    {
-      "path": "juce/src/backend/UtauOtoOverride.h",
-      "bytes": 1912,
-      "sha256": "60cae7ae73f3c1821b47483f72e9a6b4d0b30a8949a0ad72003b910710fbb04c"
-    },
-    {
-      "path": "juce/src/backend/UtauPitchTimeline.h",
-      "bytes": 4998,
-      "sha256": "cc667b9d310d383ddcfa5fd9a55c116b6a249140be066e2852c699f6b2e048e7"
-    },
-    {
-      "path": "juce/src/backend/UtauRenderer.cpp",
-      "bytes": 138483,
-      "sha256": "c646f4f07240cc7f101d5ce3f9452e8f544b5da01cda22e646de98688506e3dd"
-    },
-    {
-      "path": "juce/src/backend/UtauRenderer.h",
-      "bytes": 22395,
-      "sha256": "005cd1ee33aa71a3f6c682dc487ce70e78be1d2300d0d0c7da8f5f3197392ea8"
-    },
-    {
-      "path": "juce/src/backend/WcsNonLoopFeatures.cpp",
-      "bytes": 17858,
-      "sha256": "22f2dfe5443254e638de3b3e475cc2833671cec451c1ba8b5896d8a53e388065"
-    },
-    {
-      "path": "juce/src/backend/WcsNonLoopFeatures.h",
-      "bytes": 1407,
-      "sha256": "81774d631bc7fb41442bcb3aae79577e7ac8b1021bcf4432af34e37aaa267002"
-    },
-    {
-      "path": "juce/src/backend/WcsNonLoopSmoke.inc",
-      "bytes": 14206,
-      "sha256": "26a963209c1a864fb980dffe17be4f9251e26617205417b6312d53303618bad2"
-    },
-    {
-      "path": "juce/src/backend/WorldRenderer.cpp",
-      "bytes": 13055,
-      "sha256": "4ec0b920805ac845b663c73983998c6086743e5529847f035dfc840e1f9666e4"
-    },
-    {
-      "path": "juce/src/backend/WorldRenderer.h",
-      "bytes": 704,
-      "sha256": "41a34859726d69c9dd0ee25c79c4ae20fbfd40a894be74a5372c06eecadc551c"
+      "bytes": 24520,
+      "sha256": "8fab64a8fe2698810acd1aa188023bb2baabec68aa51b7cfbe87b56932b693c8"
     },
     {
       "path": "juce/src/ClipParts.h",
-      "bytes": 8467,
-      "sha256": "b60d1b8e6c4397bd54107afcfe096ef249d3798a946c975d245d0047fb797456"
-    },
-    {
-      "path": "juce/src/CommunityDatasetImportDialog.cpp",
-      "bytes": 32644,
-      "sha256": "adf60d21221c20f105c96cddfae177fa9b15e0685eded57759440087db7364c5"
-    },
-    {
-      "path": "juce/src/CommunityDatasetImportDialog.h",
-      "bytes": 3017,
-      "sha256": "91cf9db4529fc757c25bf82649f69c081972d58b8b6264c0bba56c1445a7b9ed"
+      "bytes": 8624,
+      "sha256": "96c83b9d9ee2ab64167d87520e586e2ef329340cb8627e9df326808bdec1d133"
     },
     {
       "path": "juce/src/CommunityDatasetIO.cpp",
-      "bytes": 26732,
-      "sha256": "27b47c6c25137ea63a8d78aafea9f38a770f4816f4191f92aec2509e9a12509c"
+      "bytes": 27173,
+      "sha256": "33d7c6fa7953a04702dc317b7726302e50106ffd009bf14adb6301458a1df2d7"
     },
     {
       "path": "juce/src/CommunityDatasetIO.h",
-      "bytes": 4490,
-      "sha256": "fdd59516cde3c8dd9c7dbfe81a735ea639821dde1dbdf73b351111b351d42a65"
+      "bytes": 4597,
+      "sha256": "1def66e19b28a08c1dfdc439aac6da43c103895fe6fce74ce5d2101c7877774d"
+    },
+    {
+      "path": "juce/src/CommunityDatasetImportDialog.cpp",
+      "bytes": 33109,
+      "sha256": "0e223ac26a414693afded1b69354206361d5bbcf38f26a8b64e3bb0dc1b68e1e"
+    },
+    {
+      "path": "juce/src/CommunityDatasetImportDialog.h",
+      "bytes": 3079,
+      "sha256": "e21088b836c3697d4d64194a1d2ee9567ae0dae3571ab9e2348ae619fa4f83ac"
     },
     {
       "path": "juce/src/DecibelGainDialog.h",
-      "bytes": 2049,
-      "sha256": "cbb66a8cf0d3c4f14f6001a5941f8e5696e9d3f5be6836748dfe012e2dc563e7"
+      "bytes": 2096,
+      "sha256": "2a228c73de5f05acb4fc365ae78e27919f9cbff711b6b5f07eda41f736d894a5"
     },
     {
       "path": "juce/src/DiffSingerParameterCurves.h",
@@ -1312,8 +1015,8 @@
     },
     {
       "path": "juce/src/DiffSingerPronunciationEditor.h",
-      "bytes": 7504,
-      "sha256": "edac3497de6282c79cd01b90dab1abef1be7b638e29cb0962ffb829b4b56fab5"
+      "bytes": 7637,
+      "sha256": "536bf8cf739c92585671b45aad7c688a77655090f8d3642371001f426d3816b7"
     },
     {
       "path": "juce/src/DiffSingerRequest.h",
@@ -1327,13 +1030,13 @@
     },
     {
       "path": "juce/src/Hamood.cpp",
-      "bytes": 27377,
-      "sha256": "d359b45b8f9eaa677b348d9a7bc96625913889cb11b86cd3bbb7a42945425f8f"
+      "bytes": 27835,
+      "sha256": "9411dcf5269e8f07c7d87e7df2612c8b94af5bfa6d25a247f1b84d1bf21cf738"
     },
     {
       "path": "juce/src/Hamood.h",
-      "bytes": 2265,
-      "sha256": "469e540f2d4c27c0ea144dacc5b48f3b6106983441dde72f67e4d06a7763a169"
+      "bytes": 2329,
+      "sha256": "0b5dd0b0b5fe36e8f24d0357ed0402d60ffb0f3792ac71da78d1a20560b5574c"
     },
     {
       "path": "juce/src/HamoodAudio.h",
@@ -1342,103 +1045,153 @@
     },
     {
       "path": "juce/src/HamoodProject.h",
-      "bytes": 10912,
-      "sha256": "10f112f6de55de284aa1a178b7cc46dc936ebf3018513eb79cbbc21d51efea3d"
+      "bytes": 11063,
+      "sha256": "74d72e7fe03e5480fc3e697ce677fb42c1d7a8e0948deb164b504a002866ecda"
     },
     {
       "path": "juce/src/HamoodTimelinePanel.h",
-      "bytes": 10801,
-      "sha256": "9bbb0c5e4bdaea106e05d8293f38aecf879620069757a8b005000c8d3b984c44"
+      "bytes": 10892,
+      "sha256": "d8f1847f8652ef63aa3c3eb33b4e2810803af03a60e44fc1e83a5632886c4a91"
     },
     {
       "path": "juce/src/I18n.cpp",
-      "bytes": 229921,
-      "sha256": "42b90f0beb836a32fea3f31e28826bb84a086bc4f41a65600445999d073fa67a"
+      "bytes": 12664,
+      "sha256": "eff505e3da9c8b34d2acdb4896bd3c4b59699b49d853f7c1c53a1db387afad4f"
     },
     {
       "path": "juce/src/I18n.h",
-      "bytes": 683,
-      "sha256": "478e48abd8ec8e49e021fe0208c8c71d47e2f51185b5eb2dfea6b2ecf5c32493"
+      "bytes": 2386,
+      "sha256": "e040738895e5ba9623e81cfe6ca727c75d1c82048e47ced7983ca7582e2eff9e"
+    },
+    {
+      "path": "juce/src/JapaneseAnnotationBatch.cpp",
+      "bytes": 8347,
+      "sha256": "71d4c60241820e6aa4163ea04142c5107bc284f8c19d3031891c847fee43946a"
+    },
+    {
+      "path": "juce/src/JapaneseAnnotationBatch.h",
+      "bytes": 1845,
+      "sha256": "ad38ffec48a714bd450e9d38d7f79ef56c9ad3b0919d7825b5abb047bc49fd0e"
+    },
+    {
+      "path": "juce/src/JapaneseAutoAnnotation.cpp",
+      "bytes": 15436,
+      "sha256": "0048c484dbc84e2c1aa39a6f0fdfdbd1b3aab9d866fd8af74b098e04a75e2e5a"
+    },
+    {
+      "path": "juce/src/JapaneseAutoAnnotation.h",
+      "bytes": 2926,
+      "sha256": "895ec1e8e8bbd380cddffdf0bee87bd665d683a08ebad7f7164d92a7002840cc"
+    },
+    {
+      "path": "juce/src/JapaneseAutoAnnotationDialog.cpp",
+      "bytes": 25355,
+      "sha256": "4c4447299d12013e482b42d73796a20796cfb53f2bd5cecf1f51e3b9fb420429"
+    },
+    {
+      "path": "juce/src/JapaneseAutoAnnotationDialog.h",
+      "bytes": 2617,
+      "sha256": "767efd55c2b7d84085ed3fe4f3970ac98aa1d819bc687cd7df97bb4fbdf5511e"
     },
     {
       "path": "juce/src/JoinedVibrato.h",
-      "bytes": 3331,
-      "sha256": "7dc4f5d3ddcae1f23a869892ebfb02060b53cbddc089a779ba045c96e1d1280c"
+      "bytes": 3401,
+      "sha256": "447c7c365ba5f12c1706d803f4c62c1ca67a7bf717cdec2288f31d5811341887"
     },
     {
       "path": "juce/src/JoinedVibratoBake.h",
-      "bytes": 7382,
-      "sha256": "3b72a0890ab438322dbe1d969887a14d30fff97d04f94ce959acacff1f1d66ee"
+      "bytes": 7511,
+      "sha256": "10ac1814927371644aba19461bb465199ed0851008fb7aa2795e3fc3199706bd"
+    },
+    {
+      "path": "juce/src/LegacyNativeSourceUsage.h",
+      "bytes": 5542,
+      "sha256": "8af56c418c2b7777ebc3359e7a1783b7b7fe97e022b55ccfe43128e00f86ea18"
     },
     {
       "path": "juce/src/Main.cpp",
-      "bytes": 1223586,
-      "sha256": "45027db301ae2a96c6bd1a780e1b1f46dc00f3827c83f3eac3f6c92c7d14ca71"
+      "bytes": 1235615,
+      "sha256": "a7090c138217760aac33c363dda44f8206f19d91e53001e0f8382e9cdbb673b0"
     },
     {
       "path": "juce/src/MainCommunityDatasetImport.cpp",
-      "bytes": 15257,
-      "sha256": "bd3b0bad5664e028ba8879c39eb7b00ce1518e4950407bdea4b768a9dd76771b"
+      "bytes": 16091,
+      "sha256": "261fcadc29daec53b419491fc29692723c232c3b8777404a5e363b73064fdb44"
     },
     {
       "path": "juce/src/MainComponent.cpp",
-      "bytes": 355240,
-      "sha256": "602f81578ed38e85bee41be809e19d25fb38161f45d1ab44c10cbd97f8aafe52"
+      "bytes": 366419,
+      "sha256": "559727a364c43382a3ca7c559f33b3e814967db713bf6c17e88d08b28b379346"
     },
     {
       "path": "juce/src/MainComponent.h",
-      "bytes": 50621,
-      "sha256": "2d2626896e4781584b462bf18ab4a4a30b739f7121f2d85459e869aa0359b936"
+      "bytes": 52878,
+      "sha256": "e9122cf8db0cd3dfc85a9d9938bc379d15347044a92fb7293b1736be8b2cb4f5"
     },
     {
       "path": "juce/src/MainComponentDiffSinger.cpp",
-      "bytes": 39073,
-      "sha256": "ec548081be146ccc4c7bb57453052886ae06f71af5a6462362febd4e9fa1e3bb"
+      "bytes": 39039,
+      "sha256": "3ee4643ab4d22c26859d59670950726674e8000d42e633264d1db8381271e51c"
     },
     {
       "path": "juce/src/MainComponentHamood.cpp",
-      "bytes": 34318,
-      "sha256": "175e7d14be0407fde2209464bb938101aee6b2c3464c7aae1ef636c4c60bfd83"
+      "bytes": 37330,
+      "sha256": "b976f36e5811ad45a09a3aec9de6ab95d74c965bb6570031254d9869a03cce54"
     },
     {
       "path": "juce/src/MainComponentMcp.cpp",
-      "bytes": 59224,
-      "sha256": "6358a828ec8693b5b42d919714121109bd222127d2d8dab48443f5a78ba5a195"
+      "bytes": 59268,
+      "sha256": "99d1aab3e4c27a0e7f75f2b806a6245fade93fc1b92087833a79ec0082390d1c"
+    },
+    {
+      "path": "juce/src/MainJapaneseAutoAnnotation.cpp",
+      "bytes": 16687,
+      "sha256": "69c42dc14fc9e391d605a3d5abfa4cab30ddcfc5acfef3f51d0ffa9e55980ad5"
     },
     {
       "path": "juce/src/MainProjectMaterialRegistration.cpp",
-      "bytes": 13689,
-      "sha256": "d08f04c0b1f29d30ee3c7f74daeb1e75cd690418c2a74c9cd671d5eef6fd6323"
+      "bytes": 13883,
+      "sha256": "b80d64a1bf3aa3d8f507edc34103100beb5343783387ff04812f1f2e4156b9af"
+    },
+    {
+      "path": "juce/src/MainTrackEditorView.cpp",
+      "bytes": 2830,
+      "sha256": "5e420c8204563e72821af241c4bbf376855c8196935cc768e6e59a7fe7f60a14"
     },
     {
       "path": "juce/src/MaterialAnnotationEditor.cpp",
-      "bytes": 36282,
-      "sha256": "be55dd7251ae312ac4b70032a7767b44c5328ba5e45e98bc7db42a3832a741ea"
+      "bytes": 37310,
+      "sha256": "9bb2de3cf14e22a13766e27a2c0242e6ae8adea80a4b2281fee33295733314ff"
     },
     {
       "path": "juce/src/MaterialAnnotationEditor.h",
-      "bytes": 3587,
-      "sha256": "67762ebb6cc235d4e315e9754d706f52d98e8688e739994c144e42d53348ccd2"
+      "bytes": 3763,
+      "sha256": "aa99997f4ca6c706c2d8f72684e18aaa9aab9104a255fb62fd0a7277117f5741"
     },
     {
       "path": "juce/src/MaterialAnnotationSession.cpp",
-      "bytes": 38742,
-      "sha256": "34a8102d9ac8f78313308a1cf7454d112358d89899cc6368ed19d92533f642aa"
+      "bytes": 39431,
+      "sha256": "6205d266ffe6066f39f72ca1a9a2b81de8f13793e50dbcaf41e96b928eff1594"
     },
     {
       "path": "juce/src/MaterialAnnotationSession.h",
-      "bytes": 6637,
-      "sha256": "2f5868a3bd54ff56c7c022aa4dcc3a3b95239b82a8bd9c1cf70ca427d5618d3a"
+      "bytes": 6740,
+      "sha256": "f0259cc27e6e9ae7d0f55edf55375e30eb465df686de08fe8730feb6ebe4e785"
     },
     {
       "path": "juce/src/MaterialPronunciationCatalog.cpp",
-      "bytes": 11290,
-      "sha256": "37aae4188c1b821da14c34b51ad14bd0d897faaad04005256b50e43d262eff86"
+      "bytes": 11523,
+      "sha256": "ea4e7925a79886f6eae6dcac866c0d00592ac719fe55a3d6e1a89ba919eec21e"
     },
     {
       "path": "juce/src/MaterialPronunciationCatalog.h",
-      "bytes": 2234,
-      "sha256": "75d4ba0f4aafd97b571d86175918d65d99046b4828ff2dbcd8f2329db5624640"
+      "bytes": 2280,
+      "sha256": "339f478264d7f446467a75bd5425b8bc828095aac96e38e38c6d604736d9a0c6"
+    },
+    {
+      "path": "juce/src/Mld5ContinuousSource.h",
+      "bytes": 16184,
+      "sha256": "7e77dac278a4823024b9b68287ddb172e42f51e196d2ea8ff0e4d9b22039c382"
     },
     {
       "path": "juce/src/ModelessWindows.h",
@@ -1476,9 +1229,19 @@
       "sha256": "6fc46db2983d27cf6f0272f77f792bcfe4823f28f5c1003df12c7cbcfd18ea1c"
     },
     {
+      "path": "juce/src/NativeCrossfade.h",
+      "bytes": 5464,
+      "sha256": "6fa09875b58af07fc5f44e301f1446f5f20a3880b1394082fc5ba71b1934d716"
+    },
+    {
+      "path": "juce/src/NativeFadeCurve.h",
+      "bytes": 468,
+      "sha256": "de0e274ffb6cd52abfb309d47bb5d59aceaa414dd146e2e4562bb908796d5662"
+    },
+    {
       "path": "juce/src/NativeNoteJoin.h",
-      "bytes": 10012,
-      "sha256": "afc1eef74b749b0af8a0370ae64af6a1860c77979d54ceb7df45bb29dcfe0a08"
+      "bytes": 10138,
+      "sha256": "e6d65fcb876982593c3751c5c559355c7fb44b96e6115a43262258e4e74931b5"
     },
     {
       "path": "juce/src/NativeNoteTiming.h",
@@ -1487,23 +1250,23 @@
     },
     {
       "path": "juce/src/NativePitchIdentity.h",
-      "bytes": 1901,
-      "sha256": "0dad7fed65647eb77204589918a02b2d8b29e9cf5813511003d99ccaff99794d"
+      "bytes": 1940,
+      "sha256": "be58044d7ef88b4dc119cadf51fda932e23277cde1ce6eda05fbee2fdc66dc83"
     },
     {
       "path": "juce/src/NativePitchVoicingDisplay.cpp",
-      "bytes": 14265,
-      "sha256": "7d7ad5276e8000fe2326565ef3452b736bbcc792a3b6f78324620746c0c01cdf"
+      "bytes": 14575,
+      "sha256": "788057e0881a5e6b5356489d6921c72b7180bb36cbeea474c0d4221d56f354be"
     },
     {
       "path": "juce/src/NativePitchVoicingDisplay.h",
-      "bytes": 2646,
-      "sha256": "c1fcdd4a0ca416d99c1542f041b90de33b2dba4b56c199aaec8e95201355acf7"
+      "bytes": 2699,
+      "sha256": "091f5dd0ac956ed60970236acdd0cc433a45669e0c8bbe9bf9e4b9054a005833"
     },
     {
       "path": "juce/src/NativeSharedEnvelope.h",
-      "bytes": 5639,
-      "sha256": "198c52c99438e36d5e9cc178991d7816ed500beb576fd55e7e8100dff270cec9"
+      "bytes": 5752,
+      "sha256": "5740a20e775c19c1b8277242e599dee12f0b200440c045170e99a7118190a52f"
     },
     {
       "path": "juce/src/NativeSourceTimeMap.h",
@@ -1511,9 +1274,14 @@
       "sha256": "c5556ce3849c9b117b7f9bd6128f8bed37d933ce63539d4eba4c91c2df926056"
     },
     {
+      "path": "juce/src/NativeTrimEdges.h",
+      "bytes": 3958,
+      "sha256": "46836216179a5e89765ef670c64d127308fcd2c83bc80d6e24a45fc18638e049"
+    },
+    {
       "path": "juce/src/NativeTrimSource.h",
-      "bytes": 10247,
-      "sha256": "db028ae2ac5964a072e37126d1e710f4cd1908c025a8dcac8d96aedaabc5fe59"
+      "bytes": 10436,
+      "sha256": "9089726d2813fa80ba2bbaebe672e1be03129851145253aca383806d124abea8"
     },
     {
       "path": "juce/src/NativeUnpitchedRegions.h",
@@ -1521,59 +1289,69 @@
       "sha256": "8e88184cc0f16369bf9744ba25aa57a238b34205b9c0e9123216f2a6bccb0fd3"
     },
     {
+      "path": "juce/src/NativeVirtualConnectionPlan.h",
+      "bytes": 18373,
+      "sha256": "37a8a0ae74d7ae2adaf33de43d46e4b4786cc37f9c895fdea45ba102b26502bc"
+    },
+    {
+      "path": "juce/src/NativeVirtualPitchLine.h",
+      "bytes": 4759,
+      "sha256": "1e5b0765eba2ccd26a976d8946c604c5a4fa99d1767e9395a1ed62f331a7ea0a"
+    },
+    {
       "path": "juce/src/NoteDanceAnimation.h",
-      "bytes": 2418,
-      "sha256": "02a7a616edb556bd64cd6f029dced8dde273f119f3f83201315b998e17a06ad2"
+      "bytes": 2483,
+      "sha256": "190dcfa3add69b03d4a57f53053baed5310a96c09b2e6a6756887e9f5eb7a3e2"
     },
     {
       "path": "juce/src/OtoRegionGuides.h",
-      "bytes": 1759,
-      "sha256": "42674e976144bbc3ede9cbd642c8f5ca8df3f4de15dd41cf77c8414471b9b3eb"
+      "bytes": 1805,
+      "sha256": "4c42cb162276af617b22ad932d7212c981dab4c3f2bc813fad0a8857b2addc3d"
     },
     {
       "path": "juce/src/OtoWaveformEditorComponent.cpp",
-      "bytes": 151267,
-      "sha256": "6806dc92fcc5c23191ff1790119e67cfe48d4052606cfa672e1fe22af5d935bd"
+      "bytes": 155210,
+      "sha256": "143be239d181e62bd433fbe8d25a5fe45ae8848c373dc9c437e936e5b8bdb973"
     },
     {
       "path": "juce/src/OtoWaveformEditorComponent.h",
-      "bytes": 31850,
-      "sha256": "f0c4d394157f87cb14ba71a643dd7c5c87b1a163472c95b95ab1a3a5e1b8bd3d"
+      "bytes": 31989,
+      "sha256": "9f0d15416a8f5fccb0c0e8dc8c92a38cf205594f1221a01449b05010b125b987"
     },
     {
       "path": "juce/src/OttoMaterialIO.cpp",
-      "bytes": 41541,
-      "sha256": "4c06cda82df289c70d67256ecb0f449a459a59c30f3c7d969dc72d41d4bdbdc4"
+      "bytes": 42736,
+      "sha256": "264cec9cb08e9d1eb95a7bed67977d47d117558de493c2a81207d7315a14d6b5"
     },
     {
       "path": "juce/src/OttoMaterialIO.h",
-      "bytes": 3351,
-      "sha256": "d0a0c233f388c7de91a91a988fec6554cc2bd010a5c12b2cd2ea1ebea3a33403"
+      "bytes": 3450,
+      "sha256": "41b57e0e8eef84015b3bddf31125b5d59b79ec718a0992e72ec2bbcf7a0f20ba"
     },
     {
       "path": "juce/src/OttoMaterialMigration.cpp",
-      "bytes": 29216,
-      "sha256": "07b153244080029bfe0ecab352ded81fd7238cc2b8a3a334bf99184d5a04c3f7"
+      "bytes": 29794,
+      "sha256": "80de6229b7b4a3323819f579ea3149c25e88564dea943606b6c9310cff3e061d"
     },
     {
       "path": "juce/src/OttoMaterialMigration.h",
-      "bytes": 2402,
-      "sha256": "65b040f3d0f4c9abaad64089c5766e0ca749ef5f32655a2b9f97801df924e914"
+      "bytes": 2447,
+      "sha256": "5dfc8174d9b9b0278b3b4dfd451dd58b123b06aa6462c4ccc18550fb30da46b7"
     },
     {
       "path": "juce/src/PanValueDialog.h",
-      "bytes": 1590,
-      "sha256": "a9267edd5b9eab2cbd380cd7832bfe9e3b40dc9e2d65be25171db7cd9239be69"
+      "bytes": 1633,
+      "sha256": "e2d3f57678bc84d4066d5bc2c754e3ad1613bd229226e359c71c239eed575175"
     },
     {
       "path": "juce/src/PianoRollComponent.cpp",
-      "bytes": 623127,
-      "sha256": "fb30c83b222d59b042388d3f5c996c948b9ecbb55c3ae6a4db1f766b209e01fc"
+      "bytes": 632207,
+      "sha256": "d991b03c97f8e088752eb47ff64ad2bbe6503683b9b249a3726845a1a5a70f8d"
     },
     {
       "path": "juce/src/PianoRollComponent.h",
-      "bytes": 89601,
-      "sha256": "43d5ec1695a900a0898fec98c0591678ee28f9ed82c65af6f54878122789fd97"
+      "bytes": 91686,
+      "sha256": "9f94caede4b7b5b78142d76476b12e85d069609f8c10f9bf5e5d60c4a0c176b0"
     },
     {
       "path": "juce/src/PianoRollCvvcEnvelope.h",
@@ -1586,99 +1364,104 @@
       "sha256": "311288f2c2f1f12eb67094c7741ff52a21014a73b1c56c02836de4aec3b1b360"
     },
     {
+      "path": "juce/src/PianoRollNativeCrossfade.h",
+      "bytes": 5603,
+      "sha256": "8f00e9386427cd6a56285abe13288f8aa6e2f14ea6f83f47fe5bd205676d4136"
+    },
+    {
       "path": "juce/src/PianoRollPointGroup.h",
-      "bytes": 19059,
-      "sha256": "4deb598701af256bd6a87079a822204227f8e1faa78f1cba8e6d011c31c68187"
+      "bytes": 19175,
+      "sha256": "fef3b2ce832e72a84686acd543e728710124a042ea54040c3d131eca4a61391b"
     },
     {
       "path": "juce/src/Pinyin.cpp",
-      "bytes": 1184,
-      "sha256": "13676e6e32bf67a4a7495fb189e758f34fabf9b82407666ef76121f177cba5bb"
+      "bytes": 1230,
+      "sha256": "88916b7c4222ac83865c2f79ff739f187dd13bd815fc22d4a31a3d1da0b7de52"
     },
     {
       "path": "juce/src/Pinyin.h",
-      "bytes": 759,
-      "sha256": "3cf021d36e16aa1ccac7adce8871326358bd78d6ac10e943c5768dc9819ff8bc"
+      "bytes": 777,
+      "sha256": "f177ba284a50ae862372ec951e54ab89fc5f15375f3e056f2e2b22308b685392"
     },
     {
       "path": "juce/src/PinyinTable.inc",
-      "bytes": 367401,
-      "sha256": "3f46aa809025f11ce2c352606668f29f1c4d528c5a1e53a37bc74c9d81dbca35"
+      "bytes": 370110,
+      "sha256": "7016e8ef37165b5233ab75317dbed07174b6bff06697b061f1465076af7dc093"
     },
     {
       "path": "juce/src/PointGroupEdit.h",
-      "bytes": 1856,
-      "sha256": "bbd93a85e63e1e3cb069c24a2a83eb53339eb5638a618a68236d710a81a8941d"
+      "bytes": 1892,
+      "sha256": "e2ac548d5e5a2da932b24553666a08681498f5c4de4ecfd88186da6dae867464"
     },
     {
       "path": "juce/src/ProjectFileIO.h",
-      "bytes": 3442,
-      "sha256": "5881922f0bd6abb71c690d67584f6c74ac3e8b9622d982f0d278c115bea271fd"
+      "bytes": 3509,
+      "sha256": "b893a0713f41c4d46c18f9841e14e791cf08142b41e3d1177580d1ef95a796c2"
     },
     {
       "path": "juce/src/ProjectMaterialRegistration.cpp",
-      "bytes": 34939,
-      "sha256": "f91aa5e56e239f703d639df116e86138fa35bffd2667fec3754846ce2b85983d"
+      "bytes": 35559,
+      "sha256": "3d047862a2b15e99b4b5faff93a3a48be24e9290d61114952364caed5bf2c9e0"
     },
     {
       "path": "juce/src/ProjectMaterialRegistration.h",
-      "bytes": 5709,
-      "sha256": "9c1ca489a5e4ecdfb415d963e0a8d3500070c24530dd1b0a3bdbfa6e4311c852"
+      "bytes": 5829,
+      "sha256": "569a1202428962d182096b3ab76665291e5dcc8287bc5f907403d99169be9efc"
     },
     {
       "path": "juce/src/ProjectMaterialRegistrationFacts.cpp",
-      "bytes": 12738,
-      "sha256": "2be7f14315ce94e0641a8e93af8cf5a6fa125842d1fea8db79f3647216054726"
+      "bytes": 12945,
+      "sha256": "b12d5052c062e392a0fefd8e276a07eb9cb55ad1a296ecc75c548d5e9581c8e4"
     },
     {
       "path": "juce/src/ProjectMaterialRegistrationFacts.h",
-      "bytes": 1349,
-      "sha256": "4d313fdd4f500555c733928e53a1307aa1d8afa072480b05e317e37d9516ffab"
+      "bytes": 1378,
+      "sha256": "401f15092b05879faf915d1e70821102559b608bfed3ab18819857b7b4ae34ec"
     },
     {
       "path": "juce/src/ProjectMaterialRegistrationModel.inc",
-      "bytes": 13856,
-      "sha256": "7bf7940da59294eb9175e397c9a598639ea25a56a1c5ab994d7642f2c28fc4a5"
+      "bytes": 14109,
+      "sha256": "1b062308f53132034a1966d1bdbd1dd45d74fb5e1a707840033150f06ede3c9b"
     },
     {
       "path": "juce/src/ProjectMaterialRegistrationTypes.h",
-      "bytes": 1199,
-      "sha256": "5b03ac184f7272e21afa93c948fb4c808d8374308bb37e977f0e722a9ba3a872"
+      "bytes": 1231,
+      "sha256": "3f9ee88278809566864e71427b2a805d7fc70de16a555b3ad6b09c3819b5dc86"
     },
     {
       "path": "juce/src/ProjectModel.cpp",
-      "bytes": 657010,
-      "sha256": "c389d6d2dff7463159a80be3caaa6d435fce6ad24f9d0c7110db1ce671d3b6aa"
+      "bytes": 680511,
+      "sha256": "19f9fef25e816091529a3d15817cb4846cf87c3ee961eec163772844647eb348"
     },
     {
       "path": "juce/src/ProjectModel.h",
-      "bytes": 92556,
-      "sha256": "2a2832cb67fabb208e0af45445839841193aeeee9b4e827dc8e29ff6f61e3633"
+      "bytes": 96376,
+      "sha256": "6d0b261b4447f263b1f6d9143d13ac51efcacd25ff1cefae784e06571f891fad"
     },
     {
       "path": "juce/src/ProjectRecovery.h",
-      "bytes": 5017,
-      "sha256": "6f912b3cb3d711ff0045cafe65149a0429ce6a96ec1c130c57e0efa7255cb361"
+      "bytes": 5130,
+      "sha256": "46daa1e521b12e0423577aeb08797242be33b86a93a85adcb544be9d1c288757"
     },
     {
       "path": "juce/src/PronunciationCandidateBox.cpp",
-      "bytes": 9664,
-      "sha256": "4f29b5a9a6f615a68565b59fbc6281afa970efb380dd1e5542dbe9395e7fe0f6"
+      "bytes": 9797,
+      "sha256": "5c429a72988f8e4842d6c380cd2b4dad73263ae21643c6d30526a17bd9fc1e2c"
     },
     {
       "path": "juce/src/PronunciationCandidateBox.h",
-      "bytes": 2539,
-      "sha256": "c9c0c445b0298e7529192437b7e74a770e27a724333fdf101d6a9eeb069aaea5"
+      "bytes": 2603,
+      "sha256": "30a850d7e5906054a2a38e46b9352cd24c640468a955b74172791e34d6378e7b"
     },
     {
       "path": "juce/src/PronunciationTiming.cpp",
-      "bytes": 17749,
-      "sha256": "1e77b6a963fc89d8c4314845c77df53a760d81a067765df76d0fca7b729a4bf0"
+      "bytes": 18095,
+      "sha256": "30df5b0401f24fafc85dfa5b78d317077fec943401330b7deafa50091b218d57"
     },
     {
       "path": "juce/src/PronunciationTiming.h",
-      "bytes": 2606,
-      "sha256": "d4b220ff2f20de13790a8ba8c66ad4fdfcb10441cedb67ca01903b041ab335d5"
+      "bytes": 2656,
+      "sha256": "fa8f5070d5ccf769ef6dd7ef42041dec2763629f2e2b273a552de6ae38817508"
     },
     {
       "path": "juce/src/RenderedWaveformPeaks.h",
@@ -1687,23 +1470,23 @@
     },
     {
       "path": "juce/src/SampleSettings.cpp",
-      "bytes": 94263,
-      "sha256": "b965536042d77989a349834f50d5488e17a460c555a30546e06796010e0cbfc3"
+      "bytes": 95534,
+      "sha256": "8334397145101bc75e66a7072d83ba707d118a48ef1b46013e3e680c97bdb6cc"
     },
     {
       "path": "juce/src/SampleSettings.h",
-      "bytes": 14109,
-      "sha256": "54dccb8255df217b611d9cce41377b3e8932497fde3d6cb0d37a2f4bb71251e9"
+      "bytes": 14582,
+      "sha256": "e156640e6bcbd78b30119c25b4113669687453fcf859e0962cac8b934c0fd52c"
     },
     {
       "path": "juce/src/SettingsComponent.cpp",
-      "bytes": 33070,
-      "sha256": "57f9d65252f26a26bc98663bcca643ce98beb473c08565c4d0a9d8e4f5608eea"
+      "bytes": 36014,
+      "sha256": "0b3137f02498733ffccc800e5de13799a516be3c2068da7af3f6dc938230fbdf"
     },
     {
       "path": "juce/src/SettingsComponent.h",
-      "bytes": 4702,
-      "sha256": "8f75a0d848b1b36486f4c47c2d6e4839f940052feb4bbe10c59c0b41ca5216ee"
+      "bytes": 4840,
+      "sha256": "bad8c14a55d488466a8aef39c1a7cb0ba0acdb95d75de3fa0bb665f8e409edb0"
     },
     {
       "path": "juce/src/SourceWaveformPreview.h",
@@ -1721,19 +1504,549 @@
       "sha256": "b2b4ace66ed7c4b78d8cb7831cf6884bf6482d3756f9f7c2619e174599484908"
     },
     {
+      "path": "juce/src/Theme.cpp",
+      "bytes": 28780,
+      "sha256": "9242222d2f71eec3da4251d7bd55a12f5d064c4af79f58c39762a1016479c6da"
+    },
+    {
+      "path": "juce/src/Theme.h",
+      "bytes": 3182,
+      "sha256": "abf186c974083388ea14cf059b7711946bf0a98de1e4bc1a95f80b42c8d5aece"
+    },
+    {
+      "path": "juce/src/TimelineComponent.cpp",
+      "bytes": 64008,
+      "sha256": "1aeae38eba6062763ffc17668df58919440b86d7c873119ad02a098df708829d"
+    },
+    {
+      "path": "juce/src/TimelineComponent.h",
+      "bytes": 9433,
+      "sha256": "a6fec7c8c522be87a5061e0e9304a86ad9f11cf2df335ba8cfd72102934d1280"
+    },
+    {
+      "path": "juce/src/TimelineGainEnvelope.h",
+      "bytes": 9620,
+      "sha256": "667cf5427a6eda41b20f3eac29856b4bc16c8e78cbfa8ff380f2f917a6ec2e43"
+    },
+    {
+      "path": "juce/src/TrackGainEnvelope.h",
+      "bytes": 5026,
+      "sha256": "e74201bac19f842c2fa4ba5eaadbdf465bc2f019fadb4434207735991df47af9"
+    },
+    {
+      "path": "juce/src/TrackListComponent.cpp",
+      "bytes": 27265,
+      "sha256": "5a6201a604124b729e6c17f99c7ad985f654c43fa8633735d28b00d13a7229b1"
+    },
+    {
+      "path": "juce/src/TrackListComponent.h",
+      "bytes": 6615,
+      "sha256": "a057ce53cc5a5662e19321c24165fbd6575f908d45f95d754921ce496fe18a62"
+    },
+    {
+      "path": "juce/src/TtsGeneratorPlugin.cpp",
+      "bytes": 6299,
+      "sha256": "de1449def662aaffcccc00b6c6ba88b302adb9f5f436de46b0d50bdd62d1bd8e"
+    },
+    {
+      "path": "juce/src/TtsGeneratorPlugin.h",
+      "bytes": 1307,
+      "sha256": "372c64820e7df49e032fa0cd4312d35a1c706a24e0bd28275bbda8d0f77e8864"
+    },
+    {
+      "path": "juce/src/UtauOutputEnginePanel.h",
+      "bytes": 4566,
+      "sha256": "62f9b0881ad8932d7b89b0608c77d28615482f3804b79f08b94f17a46f9bd910"
+    },
+    {
+      "path": "juce/src/UtauPointCurve.h",
+      "bytes": 3971,
+      "sha256": "78470b70024f9bd1e0e989226b79edc53b5cb157c8e827729698842fd842c261"
+    },
+    {
+      "path": "juce/src/VoicebankSettingsComponent.cpp",
+      "bytes": 32581,
+      "sha256": "4f688b309a18b64fda057fdcbb122be0afa1ced2b04d00bf59904e214e6e34d1"
+    },
+    {
+      "path": "juce/src/VoicebankSettingsComponent.h",
+      "bytes": 5711,
+      "sha256": "38b88d7a331e05be301cf1a3c8a107b90bd70cec7813528430086fb648eddd65"
+    },
+    {
+      "path": "juce/src/WavExportOptions.h",
+      "bytes": 908,
+      "sha256": "8393b55933f5312691848f5554256eea124525d21884064fbe0d25af6a0debd7"
+    },
+    {
+      "path": "juce/src/ZoomScrollBar.h",
+      "bytes": 5582,
+      "sha256": "dced7ebbde36d1c3cbdbc40453bfd3029d391f00e6e3bc027427a291534f240f"
+    },
+    {
+      "path": "juce/src/backend/AdvancedEnvelope.h",
+      "bytes": 7358,
+      "sha256": "f243f1d80df9a3610761f6244b09482f1174d53e0ce41ff1bfc6449eae351c2e"
+    },
+    {
+      "path": "juce/src/backend/AmplitudeEnvelopeCurve.h",
+      "bytes": 2378,
+      "sha256": "779874b68f85d0b919633318cc19a8be7416c34169eac27c727daa32bd9d09d5"
+    },
+    {
+      "path": "juce/src/backend/AnalysisService.cpp",
+      "bytes": 20096,
+      "sha256": "fa8647a5f7286208d5422ce43651ddcfce9d4d01361313be7e108f398eb6c0ab"
+    },
+    {
+      "path": "juce/src/backend/AnalysisService.h",
+      "bytes": 2709,
+      "sha256": "eede18e10cb041c3ef7014ab8ef87c831f25aae90b45859c01bf4c441b7b4856"
+    },
+    {
+      "path": "juce/src/backend/AnnotationOrtCancellation.h",
+      "bytes": 1005,
+      "sha256": "edb2820393676a892576e1c2dc453af5ad6a7c3a0700dce20a641dfa7070fe04"
+    },
+    {
+      "path": "juce/src/backend/AudioFileReader.cpp",
+      "bytes": 3778,
+      "sha256": "4a8442dabe59a3a30b04cd518938ff35b07e758060b1f9464f8588149694e81d"
+    },
+    {
+      "path": "juce/src/backend/AudioFileReader.h",
+      "bytes": 261,
+      "sha256": "c96886af354f0b4a1383511b0eca10506cac39716a32b1ca68f1623f75e47ccd"
+    },
+    {
+      "path": "juce/src/backend/ChineseCvvcPhonemizer.h",
+      "bytes": 25586,
+      "sha256": "8355c3517f0046f4260a20f72029ed00fabdf467b4a135b6b48433bb1ea63703"
+    },
+    {
+      "path": "juce/src/backend/CvvcEnvelope.h",
+      "bytes": 7669,
+      "sha256": "e05aa5129add82765206c4f7c21821fe79b53361b904d536504acc3edec53304"
+    },
+    {
+      "path": "juce/src/backend/CvvcPhonemeCache.h",
+      "bytes": 3782,
+      "sha256": "265e086cdd5d7c397d3533bfa22f0e45d5683d47e271546b00ee1e253150f16d"
+    },
+    {
+      "path": "juce/src/backend/CvvcTiming.h",
+      "bytes": 2242,
+      "sha256": "ecf01cbec58985883a1531f38649fa3450f6a473f151eda3351a3d71bcae8f35"
+    },
+    {
+      "path": "juce/src/backend/DiffSingerOptions.h",
+      "bytes": 2573,
+      "sha256": "3a32adda447c03ce14bcbfd7ce0a52b6cd31c58ceed5ef55e57410fca4ca4924"
+    },
+    {
+      "path": "juce/src/backend/DiffSingerProjectCache.h",
+      "bytes": 9789,
+      "sha256": "643f115a28169e07699a4ac9232144b6b6ebfe521fd3d45c605755395012d07d"
+    },
+    {
+      "path": "juce/src/backend/DiffSingerRenderer.cpp",
+      "bytes": 17908,
+      "sha256": "02fefc855b07e650fe18a54bb6e336d730ba5f43f4ec7f655e0fceebd3eb5db4"
+    },
+    {
+      "path": "juce/src/backend/DiffSingerRenderer.h",
+      "bytes": 955,
+      "sha256": "2739ac254462ea02b6b7ef0a49005524b6a49221800f6f0f0401f869603959b7"
+    },
+    {
+      "path": "juce/src/backend/DiffSingerTiming.h",
+      "bytes": 923,
+      "sha256": "b213bc8e7ef0c275fd16c1d9943141e3b7bcbb964997886f7e551a5cdf7b19d3"
+    },
+    {
+      "path": "juce/src/backend/FcpeAnalyzer.cpp",
+      "bytes": 17165,
+      "sha256": "4b046ccb742e1c4e15bb277e56e6e1b02f1ac58fcdb533850552415b064e1b6d"
+    },
+    {
+      "path": "juce/src/backend/FcpeAnalyzer.h",
+      "bytes": 742,
+      "sha256": "033c35cdb617d9b01cee190dce5ba61aa8aea8cf01a81614d88d0f38ddd36788"
+    },
+    {
+      "path": "juce/src/backend/GameAnalyzer.cpp",
+      "bytes": 31991,
+      "sha256": "507a53994c83f77430614d23a89972a51cb74a2214b896fe7b95fe08c2ccc3a2"
+    },
+    {
+      "path": "juce/src/backend/GameAnalyzer.h",
+      "bytes": 922,
+      "sha256": "6c054c2f4747b7b3841c97944e20332f6b694f5a164e564b2259244c51a520bd"
+    },
+    {
+      "path": "juce/src/backend/HiFiShifterMelSmoke.inc",
+      "bytes": 4934,
+      "sha256": "6e2bbeafc3d19ef823004f5355f5f002ca6c5b86dcf8734f7dfd8af91533f39a"
+    },
+    {
+      "path": "juce/src/backend/HifisamplerDsp.inc",
+      "bytes": 36121,
+      "sha256": "38e5288c8025e055ca2cd59db803026e0818577b5cfbe232a29cea056f7c2640"
+    },
+    {
+      "path": "juce/src/backend/HifisamplerFlags.h",
+      "bytes": 5672,
+      "sha256": "7733b01317eae90f5f4c75dbd855a1531e3fb94b226511f3a8c5979a43769e15"
+    },
+    {
+      "path": "juce/src/backend/HifisamplerSmoke.inc",
+      "bytes": 21357,
+      "sha256": "06da7a9c1181b3ad21058ef982e746852545fe3b594ae45287e91e1631b2b770"
+    },
+    {
+      "path": "juce/src/backend/HnsepDiskCache.inc",
+      "bytes": 5010,
+      "sha256": "8fb9bd1c60c8d4aa295e09a4824a11095ecaadf5c43e34ba98d4d7cedad9227e"
+    },
+    {
+      "path": "juce/src/backend/JapaneseAnnotationAudio.cpp",
+      "bytes": 6134,
+      "sha256": "aa1e1252baa3e7ea05e7a2cf2aba370b0edc016740dcf554a25e74d45cf09fa4"
+    },
+    {
+      "path": "juce/src/backend/JapaneseAnnotationAudio.h",
+      "bytes": 853,
+      "sha256": "4580ceb1d4f08a778e6f565024d9b391bab4d79f3491b572f5d6f87879bf28fe"
+    },
+    {
+      "path": "juce/src/backend/JapaneseNoteAsr.h",
+      "bytes": 815,
+      "sha256": "87e3653a64a3340dfc47294e0a3488594c6ca0cc3f35f2a273f13192f1da49be"
+    },
+    {
+      "path": "juce/src/backend/JapanesePhonemeAsr.cpp",
+      "bytes": 8061,
+      "sha256": "7504586be183ee6a9eb2148f7002fca40e66e8cb51a370eb657a2ab11a99a20e"
+    },
+    {
+      "path": "juce/src/backend/JapanesePhonemeAsr.h",
+      "bytes": 594,
+      "sha256": "19202b0ed1639281a93e7d0dbd41b86d536213a92b7ff0e274b9a701794effc1"
+    },
+    {
+      "path": "juce/src/backend/LegacyTextCodec.h",
+      "bytes": 10709,
+      "sha256": "282af2ef0c846665dc73d8db719e79b353be5a04481fb945d6ab9c0d8c900034"
+    },
+    {
+      "path": "juce/src/backend/LiveMcpBridge.cpp",
+      "bytes": 8564,
+      "sha256": "9e402fc2d4864b42d607ea05064b70bf6fe38b84f90708e3a70578a9eb611728"
+    },
+    {
+      "path": "juce/src/backend/LiveMcpBridge.h",
+      "bytes": 909,
+      "sha256": "b0792371ca278f9f21b0ff8131b315ab0c08cc1debb4115b2cd7cfd5286e8336"
+    },
+    {
+      "path": "juce/src/backend/Llsm2Renderer.cpp",
+      "bytes": 19428,
+      "sha256": "f115e4fcceb808ce2717a8958a9f8c1add3ca2314e7e5df0f1c0c213e547ff16"
+    },
+    {
+      "path": "juce/src/backend/Llsm2Renderer.h",
+      "bytes": 903,
+      "sha256": "d3a54b15265aee8dc8a359defa2cf445636b7b73e90556117e04e81ac59168d1"
+    },
+    {
+      "path": "juce/src/backend/McpServer.cpp",
+      "bytes": 125601,
+      "sha256": "5f62a4213cec19b8b4ab832eac09e5ceb010daf670ee0210d4865c167cbdcfd2"
+    },
+    {
+      "path": "juce/src/backend/McpServer.h",
+      "bytes": 3707,
+      "sha256": "64bdaf373f44473ecaed3a07ca83471c48373087888464df50ffd2d5062ce5a2"
+    },
+    {
+      "path": "juce/src/backend/MelodyneImporter.cpp",
+      "bytes": 58570,
+      "sha256": "4007108c387de6fffedbdc939209d5eab36bd38961cf78b02f2352a2df6c4352"
+    },
+    {
+      "path": "juce/src/backend/MelodyneImporter.h",
+      "bytes": 2539,
+      "sha256": "c3d5baf9b883aebf42f931a3a6f8a36d08e0e524e1220f242931875edcd360a1"
+    },
+    {
+      "path": "juce/src/backend/MelodyneProvider.cpp",
+      "bytes": 5112,
+      "sha256": "a51272337115dda33acf51034f0ab6392d48b8e0b1b00aec3d5f205a3c19c298"
+    },
+    {
+      "path": "juce/src/backend/MelodyneProvider.h",
+      "bytes": 1853,
+      "sha256": "215eb3cb5eff68c4c743dc68dbb1260331f1432fa5ab766238c97c7e73e2e1ed"
+    },
+    {
+      "path": "juce/src/backend/MixedEnvelopeIO.h",
+      "bytes": 2681,
+      "sha256": "bc39a0525127f2571911e74fdde9217eac28d326641f18511ecab37766990cd7"
+    },
+    {
+      "path": "juce/src/backend/Mld3Renderer.cpp",
+      "bytes": 14028,
+      "sha256": "52b69847e6e0c2ce13bcf8d69bf7d20225b96e33159255c96a63740730b56dd7"
+    },
+    {
+      "path": "juce/src/backend/Mld3Renderer.h",
+      "bytes": 1428,
+      "sha256": "ec5a67fdd777aad66d26ec5d8deb354cb09141d2775177f2aa4c9d75ddd4f6f9"
+    },
+    {
+      "path": "juce/src/backend/Mld5NativeControl.h",
+      "bytes": 14874,
+      "sha256": "0013b60b6d27de59442ad0525d21d01e7896a43cd6aa5c1070b46931ed391ca6"
+    },
+    {
+      "path": "juce/src/backend/Mld5Renderer.cpp",
+      "bytes": 17019,
+      "sha256": "56e2e532b7f3fcd45bc956e659d8c86feef950c65fe6d7927c6aafa61d672319"
+    },
+    {
+      "path": "juce/src/backend/Mld5Renderer.h",
+      "bytes": 2357,
+      "sha256": "08e6cb863fa1a48db61805b34ddcd233999d4e439d0c51351715674b64c393e7"
+    },
+    {
+      "path": "juce/src/backend/Mld5SourcePitchRecovery.h",
+      "bytes": 12813,
+      "sha256": "5a8304249b9d13bfb1c764418fffd6f80943ee8d47b32738c8efed8d43582aa7"
+    },
+    {
+      "path": "juce/src/backend/NativeAnalyzer.cpp",
+      "bytes": 23633,
+      "sha256": "941a0dd25427b2bbebdb231baf39093e90d1a8dd0d0339a8d9d2e8a87bb20223"
+    },
+    {
+      "path": "juce/src/backend/NativeAnalyzer.h",
+      "bytes": 1630,
+      "sha256": "bc7789a26210cbd88063c176d7ca3436bc6f0666125998e2c90654d1c36cb05b"
+    },
+    {
+      "path": "juce/src/backend/NativeEnvelope.h",
+      "bytes": 6752,
+      "sha256": "c46daf07132eac73aeb39744a5180c12bba1f00c47967a9fa6f90be1be7ae68e"
+    },
+    {
+      "path": "juce/src/backend/NativeExpression.h",
+      "bytes": 7069,
+      "sha256": "a496840512f1c7c14846733bf914943a339bc7e9bc31c51fd3139754295ced45"
+    },
+    {
+      "path": "juce/src/backend/NativeNoiseSmoke.inc",
+      "bytes": 11417,
+      "sha256": "1798f086bde2421c1b98ce088f354a7151e8cfb7fb97f19a69b4fe1351f6f80b"
+    },
+    {
+      "path": "juce/src/backend/NsfHifiganRenderer.cpp",
+      "bytes": 115476,
+      "sha256": "6b2bbabc962958c5283c18b4f811307327081aed58c02da64b84ee1bb421a362"
+    },
+    {
+      "path": "juce/src/backend/NsfHifiganRenderer.h",
+      "bytes": 10015,
+      "sha256": "eac0ef4d986a44555afde4d67f188ee3cdf010274e2511be751fe23848897ab0"
+    },
+    {
+      "path": "juce/src/backend/NsfPitchTransitionsSmoke.inc",
+      "bytes": 3751,
+      "sha256": "f8848ce31b8b4bce2b8e2f287120c1a50ae89a342583b20ce1de4812a82f754e"
+    },
+    {
+      "path": "juce/src/backend/NsfRenderChunkCache.h",
+      "bytes": 2262,
+      "sha256": "d734cfbc5161ed95823f5a8d3689308d3a18cb84c0522d083c1440c2f3aaea2f"
+    },
+    {
+      "path": "juce/src/backend/OrtExecution.cpp",
+      "bytes": 2966,
+      "sha256": "cab00ddffd715419d48357b7ef2d8a6173beb9dcbe719d49eacc3818fc1cca14"
+    },
+    {
+      "path": "juce/src/backend/OrtExecution.h",
+      "bytes": 938,
+      "sha256": "03bfaa81d2d4e950eff18d6beb80e93c8646ff9a4aa0fc8aea228675ec8daa29"
+    },
+    {
+      "path": "juce/src/backend/OtoAudioAnalysis.cpp",
+      "bytes": 10630,
+      "sha256": "403ad26d39732ed8941d6a029f7abfddc73f9c45b2fed50f24f197e9faa3a4f8"
+    },
+    {
+      "path": "juce/src/backend/OtoAudioAnalysis.h",
+      "bytes": 1156,
+      "sha256": "8078e0e975d37a62323f49cc8491e463dd3e0cb26644b331dbf76a6c87cc8bdc"
+    },
+    {
+      "path": "juce/src/backend/PlaybackRenderPriority.h",
+      "bytes": 1918,
+      "sha256": "a41c5a4aec28203d9a89a2fd1ec8dd005530eccce73dda2bdac249fde20965ba"
+    },
+    {
+      "path": "juce/src/backend/PlaybackRenderQueue.h",
+      "bytes": 6235,
+      "sha256": "9cbc2a75ad1b5603c788ddff68c50bf4ec48d1af68e7fe12f3b7f87006da658e"
+    },
+    {
+      "path": "juce/src/backend/RenderService.cpp",
+      "bytes": 62702,
+      "sha256": "fa28b3912bb265996ab6694da708d138a62fbc1eeb3a36e9c7e88af2a93c4e6d"
+    },
+    {
+      "path": "juce/src/backend/RenderService.h",
+      "bytes": 5927,
+      "sha256": "159bea140dc4b8d216b0321cd110d514d0b889a0578ad452d8693d37e6e7eaa7"
+    },
+    {
+      "path": "juce/src/backend/SourceBreathiness.h",
+      "bytes": 8195,
+      "sha256": "b4ee9227a59c1c2b389b65d4cbe417e691d5061957475f069bde3b311961adc9"
+    },
+    {
+      "path": "juce/src/backend/SourceVoicing.h",
+      "bytes": 5082,
+      "sha256": "4038c84d972a1a0bc5ef48ad437046cf257ba3ddeb8556b237d3dad51cdae6ea"
+    },
+    {
+      "path": "juce/src/backend/TailFadeSettings.h",
+      "bytes": 5834,
+      "sha256": "a7bfe56cea06a708773c6ecbe46bbff7ff18b33a437a31e5959b1a8e131ec363"
+    },
+    {
+      "path": "juce/src/backend/TifaJapaneseAligner.cpp",
+      "bytes": 19710,
+      "sha256": "06b115be65f09ab1fb8a453203ca34c390d313a744615640187198d6d6862649"
+    },
+    {
+      "path": "juce/src/backend/TifaJapaneseAligner.h",
+      "bytes": 869,
+      "sha256": "fbda8879c6218d7f8207e7494e980cb87062ea6972f9e9c7dd077ebe529b5e11"
+    },
+    {
+      "path": "juce/src/backend/UstExchange.h",
+      "bytes": 17975,
+      "sha256": "57f73d7c59ed087ecec9f282288104ea6592e2ec0900aa7a8303eb55e299d8e1"
+    },
+    {
+      "path": "juce/src/backend/UstImporter.cpp",
+      "bytes": 16711,
+      "sha256": "b8735ffffd6d5178e714f7351e066fe5f327e5f5152e585239cd68cef8a60a0e"
+    },
+    {
+      "path": "juce/src/backend/UstImporter.h",
+      "bytes": 6974,
+      "sha256": "d4f2edecfc21a89ee0fe92b7a40f39ee86668ff6e146549931d8c6da24059a23"
+    },
+    {
+      "path": "juce/src/backend/UstText.h",
+      "bytes": 3016,
+      "sha256": "fcdc064d0a422b56ead3a0aeb6d6a0de54e6f80f020491524c5f05a3d6e50452"
+    },
+    {
+      "path": "juce/src/backend/UstxImporter.cpp",
+      "bytes": 27384,
+      "sha256": "914f4079e8b475eec7fd220d28d5d3a8eec9810f156dee18bdec377032167600"
+    },
+    {
+      "path": "juce/src/backend/UstxImporter.h",
+      "bytes": 1130,
+      "sha256": "2f7970ea4530be3cf7296a9e54c53739984d0a3f92df15b6d3028f1eb2528ca3"
+    },
+    {
+      "path": "juce/src/backend/UtauMixEnvelope.h",
+      "bytes": 2986,
+      "sha256": "44b106eb037e8ef62b8374f6fb5faf4d428eb76f3ca8c471175ae6c1d8df7f86"
+    },
+    {
+      "path": "juce/src/backend/UtauOtoOverride.h",
+      "bytes": 1912,
+      "sha256": "60cae7ae73f3c1821b47483f72e9a6b4d0b30a8949a0ad72003b910710fbb04c"
+    },
+    {
+      "path": "juce/src/backend/UtauPitchTimeline.h",
+      "bytes": 4998,
+      "sha256": "cc667b9d310d383ddcfa5fd9a55c116b6a249140be066e2852c699f6b2e048e7"
+    },
+    {
+      "path": "juce/src/backend/UtauRenderer.cpp",
+      "bytes": 146786,
+      "sha256": "69c2d12dd1815712216e6bedbf8752b1b75e10f5de7461174158f45e8488e765"
+    },
+    {
+      "path": "juce/src/backend/UtauRenderer.h",
+      "bytes": 22397,
+      "sha256": "71c9df52753f7fd49b4eedbc87de01bc7d2d5d676b17b7d8bc53d38cabec30f2"
+    },
+    {
+      "path": "juce/src/backend/WcsK0Compatibility.h",
+      "bytes": 3883,
+      "sha256": "e1a134f7de18993fca896135cf5f0c5598dc771a8d4ad24142d25c4ef559456a"
+    },
+    {
+      "path": "juce/src/backend/WcsNativeFlags.h",
+      "bytes": 1824,
+      "sha256": "0d319f041b1e0cd67115ecdcb073757b0bd3e433957b736a2f282144919e38d6"
+    },
+    {
+      "path": "juce/src/backend/WcsNativeRenderer.cpp",
+      "bytes": 18674,
+      "sha256": "69926abdc7d24f019de5a9205d44c6b81943b2bf56c9741a31fe06495cab7aa6"
+    },
+    {
+      "path": "juce/src/backend/WcsNativeRenderer.h",
+      "bytes": 603,
+      "sha256": "131d692af6a0c1440f180d33989d800389e8206c5c9c3e9741b662b932a6ca61"
+    },
+    {
+      "path": "juce/src/backend/WcsNonLoopFeatures.cpp",
+      "bytes": 18216,
+      "sha256": "a699b8134e3a1f5f277f2e7ffb6119321fed0dfe6562a3fa0ac095ca45e2afdb"
+    },
+    {
+      "path": "juce/src/backend/WcsNonLoopFeatures.h",
+      "bytes": 1447,
+      "sha256": "218e0c80a738d36329fd04d3b57ae317428d91950463b3590bba28622981cd01"
+    },
+    {
+      "path": "juce/src/backend/WcsNonLoopSmoke.inc",
+      "bytes": 14403,
+      "sha256": "7a4415f9f9ec2a23fe600e1d96d6593618769d7177557aae7bee3d9261fb4999"
+    },
+    {
+      "path": "juce/src/backend/WorldRenderer.cpp",
+      "bytes": 22544,
+      "sha256": "f4c36d15dad5e710affe875ad69e3ba0787acf8a10adb80ff13063634fd52fb2"
+    },
+    {
+      "path": "juce/src/backend/WorldRenderer.h",
+      "bytes": 1275,
+      "sha256": "ea3f383fa2114f4f71881403ca5bdeb2ffe10e3289c2f71146e3aa0aa741b384"
+    },
+    {
       "path": "juce/src/tests/AccompanimentSmoke.h",
       "bytes": 9778,
       "sha256": "77b1bc8ca57c7de6350abaf1fd3b94931b2f2fae80ddbfa5a28fc4fa08149c29"
     },
     {
       "path": "juce/src/tests/AccompanimentTempoSmoke.h",
-      "bytes": 11987,
-      "sha256": "491b566641baeb86721728a16df1dbe9f0a2268a30e2248fc2250fa5571247d2"
+      "bytes": 12168,
+      "sha256": "22505f891c4e88305ad893c96ae988f23e667b40f87aa8bbd3aa10531f02adec"
     },
     {
       "path": "juce/src/tests/AdjacentPronunciationSmoke.h",
-      "bytes": 16531,
-      "sha256": "0f221bfa4417a429420b01d16a506ce3285dac1a316a828db414cd9caac40361"
+      "bytes": 16733,
+      "sha256": "167887aa296b4bee1e650b35a25258f32a1e6104e147bd918ab362b0bd477c2f"
     },
     {
       "path": "juce/src/tests/AdvancedEnvelopePanelSmoke.h",
@@ -1747,8 +2060,8 @@
     },
     {
       "path": "juce/src/tests/AssetAudioSmoke.h",
-      "bytes": 5993,
-      "sha256": "a92e2e3d4d46e1fbddfe768f2014951154d641f4d6c2983f14d9023d706b2dea"
+      "bytes": 6105,
+      "sha256": "67140b737918321561de7d74ab152e5e60cd0a85911c09e3925b382e2f45c1c4"
     },
     {
       "path": "juce/src/tests/AssetContextSmoke.h",
@@ -1757,8 +2070,8 @@
     },
     {
       "path": "juce/src/tests/AutoCrossfadeSmoke.h",
-      "bytes": 9231,
-      "sha256": "d0941b68b63bae552e6fd9eb4918d61d2b7440f8ddd31f4fe4c287134c226fc8"
+      "bytes": 9359,
+      "sha256": "59a6c97fb136b7f6032ea6d036fd5a9788242d4586515f0231594a8f81f5f283"
     },
     {
       "path": "juce/src/tests/ChineseCvvcSmoke.h",
@@ -1772,13 +2085,13 @@
     },
     {
       "path": "juce/src/tests/ClassicNoteScopeSmoke.h",
-      "bytes": 8661,
-      "sha256": "e90b4e99e0b07f65146befd004eecfac565e0c6e9892de505af78a273180d248"
+      "bytes": 8786,
+      "sha256": "c8e8fa98344c5bb7a75aec97f7a117b6c840826978efec4119e14b3178441a93"
     },
     {
       "path": "juce/src/tests/ClipEditorScopeSmoke.h",
-      "bytes": 13007,
-      "sha256": "6a2a692f2412303f05da10f65e479b7440dc6d859eec0fcce4b52b2d72146958"
+      "bytes": 13174,
+      "sha256": "b9f4624c9ee72d00ee636bb0c34338d63b17aead1233921a36c855326ba6fe80"
     },
     {
       "path": "juce/src/tests/ClipGainKnobSmoke.h",
@@ -1787,13 +2100,13 @@
     },
     {
       "path": "juce/src/tests/ClipLengthSmoke.h",
-      "bytes": 11656,
-      "sha256": "4e555e71cbd4f9e1df9d3a4f0c88311ceeac31f6d30da6fea9225130bdb61d47"
+      "bytes": 11818,
+      "sha256": "4b6f5303686da143ed2b0a4b431ce52d9d19a1dce1b8f8de6f0b0991eab0e391"
     },
     {
       "path": "juce/src/tests/ClipMergeSmoke.h",
-      "bytes": 9226,
-      "sha256": "27490182d06ba715c860c5f67600efb5a5c315d52b0442aaa4594364945f52ca"
+      "bytes": 9339,
+      "sha256": "4ce88a198ce75d702d8590dccb9287be9217321ba643449bd4c1d45f01722b1b"
     },
     {
       "path": "juce/src/tests/ClipSplitSmoke.h",
@@ -1802,33 +2115,33 @@
     },
     {
       "path": "juce/src/tests/ClipTrimSmoke.h",
-      "bytes": 10871,
-      "sha256": "32d60c1c8b47a4fb56a62f4e61912d861e14da6cad17defeed4f4865afef8bbf"
+      "bytes": 11027,
+      "sha256": "73035cfbd858caa5cc87aa1260e403fe9b2cd17b779ca5c5319b29bed81e9e1a"
     },
     {
       "path": "juce/src/tests/CommunityDatasetImportGuiSmoke.h",
-      "bytes": 17690,
-      "sha256": "626b6243b1a5992002de69b3e072bfd28c7b93cd5b8f857b18057252d8cb97fc"
+      "bytes": 17941,
+      "sha256": "ab15a1cfc6df543b4431d6103e0383075eebfc829e1ffa82e195479c1e805eb7"
     },
     {
       "path": "juce/src/tests/CommunityDatasetMenuSmoke.h",
-      "bytes": 3938,
-      "sha256": "790f83a0446f61153d0a1a1ff49da8a93866d32062d3c3ccde73b60b07042507"
+      "bytes": 3996,
+      "sha256": "f6265209cf0f3c27eb3ee7ead7b3d1cde1305fac3e6d537e525521ee66693582"
     },
     {
       "path": "juce/src/tests/CommunityDatasetSmoke.h",
-      "bytes": 24681,
-      "sha256": "630c058b262e615390745a6b508313fc4af6d4071e1d11c4f44788d248e75616"
+      "bytes": 24991,
+      "sha256": "201939f9dd0e596ddc1a91b39b5e1690f283e0c3a107abc51de7c8e7cc22c593"
     },
     {
       "path": "juce/src/tests/ComponentExportSmoke.h",
-      "bytes": 11388,
-      "sha256": "f0652a2c6b2dccedf845fc5ed05bd8ca07b324eda1187e306b885391d1c0f516"
+      "bytes": 11727,
+      "sha256": "f03b280cdd46a13d6f114ca865eb1feb73049152dd6f75136099cc639f311424"
     },
     {
       "path": "juce/src/tests/ConnectionPitchUiSmoke.h",
-      "bytes": 13043,
-      "sha256": "8a38d61cf3d364def6786f39107b1f93f10f4204bc7abb5a73d6bb40ed658a37"
+      "bytes": 13172,
+      "sha256": "1af517f180f902207c0dbcc0ce23a7b931b221b6badb005acfd6a321ecd6ba8b"
     },
     {
       "path": "juce/src/tests/ContinuousFlagSmoke.h",
@@ -1837,8 +2150,8 @@
     },
     {
       "path": "juce/src/tests/CrossRegionEditingSmoke.h",
-      "bytes": 6315,
-      "sha256": "41afcaf80cf0073f23bdb5544dacbd79c21081948baa33bd18ae432c310dd3f4"
+      "bytes": 6357,
+      "sha256": "e4e348932cb1380300877e100cb79083bfb85360f4a20066d8651c1937513128"
     },
     {
       "path": "juce/src/tests/CvvcAdvancedEnvelopeSmoke.inc",
@@ -1852,18 +2165,18 @@
     },
     {
       "path": "juce/src/tests/CvvcConsonantDragSmoke.h",
-      "bytes": 5847,
-      "sha256": "94084351bf1cbb0a41397654b3eba251d5301a5d1dab6833d46328cc5456f912"
+      "bytes": 5942,
+      "sha256": "75fade33395f0bd2c781a11097b3a688c2358a769d552fe10eebf648e314212c"
     },
     {
       "path": "juce/src/tests/CvvcEnvelopeSmoke.h",
-      "bytes": 34693,
-      "sha256": "79534b46b07512ab57d5066649420af03df435cfc39f0a8a169b72a392e148eb"
+      "bytes": 35144,
+      "sha256": "29b70d3b4c6c032acf45b6cae47a02ca6bc701030e0a98382566355b980eb605"
     },
     {
       "path": "juce/src/tests/CvvcLayoutCacheSmoke.h",
-      "bytes": 3666,
-      "sha256": "24e9c4c113fdf1dbfb483d81781d58400a34c9cf227a2c0c862258a1f1a764e4"
+      "bytes": 3725,
+      "sha256": "e9a8cc980b426a2f1c3960c5ae19a8434f1683f5833ffc6734222592f69a5b57"
     },
     {
       "path": "juce/src/tests/CvvcLegacyEnvelopeSmoke.h",
@@ -1877,13 +2190,13 @@
     },
     {
       "path": "juce/src/tests/CvvcPitchProjectSmoke.h",
-      "bytes": 9990,
-      "sha256": "967b3e5c343885f042fde30b74a447008493acbfab243cb47f4c350388798b81"
+      "bytes": 10127,
+      "sha256": "c486d89264c649e362d5ca795b12bff93595c0a2bb1f4ee44c9aba2d63137c9b"
     },
     {
       "path": "juce/src/tests/DecibelInputSmoke.h",
-      "bytes": 7891,
-      "sha256": "c5d951514242913997b93f96e783dda6ba32af6abc6a1b5ca6fed8e76a1c95e6"
+      "bytes": 8000,
+      "sha256": "d9ede6402927803675b48a991d23ec3abc4cac8d662c4bd871acb72ccb3cdede"
     },
     {
       "path": "juce/src/tests/DiffSingerCacheSmoke.h",
@@ -1892,8 +2205,8 @@
     },
     {
       "path": "juce/src/tests/DiffSingerConsonantSmoke.h",
-      "bytes": 11634,
-      "sha256": "0cbabaa02d0fb517c9dd050a5417eba01be6ad1a316c9d3bc1777434afe04677"
+      "bytes": 11798,
+      "sha256": "068072edc5f462473fd0ece96073b8a8c9f6382e1709225b7869e29bb073a53a"
     },
     {
       "path": "juce/src/tests/DiffSingerExpressionsSmoke.h",
@@ -1902,8 +2215,8 @@
     },
     {
       "path": "juce/src/tests/DiffSingerHistoryPlaybackSmoke.h",
-      "bytes": 7233,
-      "sha256": "26c5a5f2715200edb7b8a9195096dd43f3e03082f40540aa6715c7ec0b46916e"
+      "bytes": 7317,
+      "sha256": "3f4b9a8ed42b816d4bc59916119f9d27b34e5a70485c07d93d9b8dda274e4bfc"
     },
     {
       "path": "juce/src/tests/DiffSingerInferenceSmoke.h",
@@ -1962,33 +2275,33 @@
     },
     {
       "path": "juce/src/tests/EmptyLyricPianoSmoke.h",
-      "bytes": 8812,
-      "sha256": "376369eae5228de0fbceaaee54ad29ced5f5cda88c271408a86f8b9c34e092be"
+      "bytes": 8981,
+      "sha256": "a34484f286a42f82aac20ab7a850796588e6b6bf3964a3175112014cf9bbe147"
     },
     {
       "path": "juce/src/tests/EmptyTuningClipSmoke.h",
-      "bytes": 6956,
-      "sha256": "becdec352427debebe9b4fcbe665d96d8d61ae4b509443b8885991cb7812f535"
+      "bytes": 7039,
+      "sha256": "02e84f0fd07e4c2172cfcdd0651ffa054f2e4176ae8bdc519052ec49e21f2673"
     },
     {
       "path": "juce/src/tests/EngineViewCapabilitiesSmoke.h",
-      "bytes": 7970,
-      "sha256": "8416ed2494b19cd7c60162b5b710f4c4e3cf8ea082b776bccbd82d1b7df2c08c"
+      "bytes": 18192,
+      "sha256": "bc4ad45b66ff1f29b198011209d379404c3a6a998f8e620d0f79ab3d66684ec8"
     },
     {
       "path": "juce/src/tests/EnvelopePointSelectionSmoke.h",
-      "bytes": 8061,
-      "sha256": "82f8d5b947d2adc43879c9e4e2636f1e75241f05aa99813197f4072171eaf3b5"
+      "bytes": 8149,
+      "sha256": "0882400dd90704f2d29f68e3314eeacdc9643d2ded717b15c185d9a5621e5227"
     },
     {
       "path": "juce/src/tests/ForcedPortamentoAudioSmoke.h",
-      "bytes": 22713,
-      "sha256": "b76306a57bcd9f9ea87b2944567549a7b2e4a4b410330a2188bdf978e46f75f3"
+      "bytes": 22992,
+      "sha256": "ba6def57c9201b1bdfb4cfc1303cdbc9a2a20a36d98d4095b6a16d27c677b43e"
     },
     {
       "path": "juce/src/tests/ForcedPortamentoSmoke.h",
-      "bytes": 24256,
-      "sha256": "cbb145f9c2ca8feb9a3b133171ee2d3627375392231559460983e9f24fea88b2"
+      "bytes": 24466,
+      "sha256": "42558598dfd693af5caf412ac23c091d420f12907b7b05d78b42cf5b224ca6cb"
     },
     {
       "path": "juce/src/tests/GameDefaultsSmoke.h",
@@ -1997,13 +2310,13 @@
     },
     {
       "path": "juce/src/tests/GraphPitchEditBatchSmoke.h",
-      "bytes": 14413,
-      "sha256": "2bae787ed014a1eae6ce544d0fcd6889077675784eea726e7465523c7c6527c8"
+      "bytes": 14546,
+      "sha256": "bdd09d3cc89b8e0e4da77ab424bc58556f50af7addd1eec7941e44f56c1a96d7"
     },
     {
       "path": "juce/src/tests/HamoodPersistenceSmoke.h",
-      "bytes": 7455,
-      "sha256": "fd2b82960db4c43587e6e13186e4a863dcea989df9777b5b2aa0ca4b3d2da14d"
+      "bytes": 7507,
+      "sha256": "b69bdabbdf9eb4317e2b3fe1ecde691961cf6964d0e4e1ecd358307d24b6d78e"
     },
     {
       "path": "juce/src/tests/HamoodUtauSmoke.h",
@@ -2012,18 +2325,18 @@
     },
     {
       "path": "juce/src/tests/HifisamplerEnvelopeSmoke.h",
-      "bytes": 10477,
-      "sha256": "592f86fb7ed4f88fba3e34ec7da9519818457bf7c60c484d74aedeabd68f34a5"
+      "bytes": 10636,
+      "sha256": "2c2e070c13bff83997cc090d412d572908c4679c0686c3d753eea126df92cd23"
     },
     {
       "path": "juce/src/tests/HostPitchProjectionSmoke.h",
-      "bytes": 21925,
-      "sha256": "214a580b6590b742ad922039a565ec3766e75be3009bcf2a4ca36f3e664cbecb"
+      "bytes": 28163,
+      "sha256": "0b137e7821ec90f05c9e19cd4eec02c81d348b676c647d0bc665560661815cee"
     },
     {
       "path": "juce/src/tests/IndependentZoomSmoke.h",
-      "bytes": 4219,
-      "sha256": "3b063afe9d31c41b162e2ff6a87d84ccb74213db05b6254a595e9ea9a9f3aa53"
+      "bytes": 4304,
+      "sha256": "44a5b361cadb90175acb21f671f71d51f207237020e2088e8add00463157540e"
     },
     {
       "path": "juce/src/tests/IntegratedSmoke.h",
@@ -2031,59 +2344,94 @@
       "sha256": "35ffb568221b8a0b4f59075c6ec256ed40101b6c00de8e38d1732b463c084435"
     },
     {
+      "path": "juce/src/tests/JapaneseAnnotationSafetySmoke.h",
+      "bytes": 6479,
+      "sha256": "98b26455db27130a74734863bf7dec95084f5e2470d03f4150bfb5424e6c2828"
+    },
+    {
+      "path": "juce/src/tests/JapaneseInferenceDialogSmoke.h",
+      "bytes": 12206,
+      "sha256": "2af91c0345d585bdb4228e148652695e02bfb85e1bdb7116923e4b6b8ba710a4"
+    },
+    {
+      "path": "juce/src/tests/JapaneseInferenceModeSmoke.h",
+      "bytes": 7801,
+      "sha256": "e10c72dcfd00c555205b9b44d48092763270853a1355bd124b7b58ffee5235be"
+    },
+    {
       "path": "juce/src/tests/JoinedVibratoBakeSmoke.h",
-      "bytes": 8485,
-      "sha256": "c1f954c577bd49671f37b5c7b49828b0379c7204d4e665d3e7b9ed75e74e9718"
+      "bytes": 8579,
+      "sha256": "7c86e11f89dabca62e60077d6784a757660ccbc06b1fa5317315c02a45e9adc3"
+    },
+    {
+      "path": "juce/src/tests/LegacyNativeSourceUsageSmoke.h",
+      "bytes": 10074,
+      "sha256": "b5bc463f1e072f9c51a93db4d3dbccfcdfa42c2fe7b9e08836e129875e688047"
+    },
+    {
+      "path": "juce/src/tests/LocalCommunityHostSmoke.h",
+      "bytes": 7043,
+      "sha256": "4ec38ed06108f1442a580daa1a2542788a7b3bf31e04a72fdf7d65d3bfc23492"
+    },
+    {
+      "path": "juce/src/tests/LocalJapaneseHostSmoke.h",
+      "bytes": 11854,
+      "sha256": "0a397e1824e4b92ce75ea7bc367731429d884064eb237178da6c7f8e1312f983"
     },
     {
       "path": "juce/src/tests/LocalMaterialScopeSmoke.h",
-      "bytes": 9275,
-      "sha256": "9a4f003ab0bfefcf37e29992c96d36781304d61f0a7a5537b64d083617f61fcc"
+      "bytes": 9412,
+      "sha256": "91e5084783706e245ad58f0c5e25bce60b09a3278518486252efd69cdd273b68"
+    },
+    {
+      "path": "juce/src/tests/MainFileOnlyTranslationUiSmoke.h",
+      "bytes": 4358,
+      "sha256": "d75ffd4045199058e283b51b4515fb7ceedc80615847793f8009dd6e97caac42"
     },
     {
       "path": "juce/src/tests/MainMaterialVariantHandoffSmoke.h",
-      "bytes": 21925,
-      "sha256": "3c3d160c9663740f1d237b9ed88c99baca68c1f6a5b7d56d87258e5b6203e488"
+      "bytes": 22183,
+      "sha256": "167a3d9c89e16dcfcf3bbf33587566985fc0ce10df81981c5d04fa814e67d489"
     },
     {
       "path": "juce/src/tests/MainProjectRegistrationUiSmoke.h",
-      "bytes": 10752,
-      "sha256": "07542980606853439fa534716737d454580ef6ec963fee9422fb370fe4f5d55a"
+      "bytes": 10856,
+      "sha256": "75cfed6e464f2f9a7c77b02e9aa42a43fe1f9bc4ad593069e2cba35c6587a9b3"
     },
     {
       "path": "juce/src/tests/MainSourceReplacementUiSmoke.h",
-      "bytes": 27376,
-      "sha256": "091d48e2c502952eb1c150cdb05da85f651dc9ffd6a814b2bcc0d88908d60e6b"
+      "bytes": 27662,
+      "sha256": "5bb7b11599760967869cc6d46c349e7c9936f6d4b52a16bb3ff4645bed6bba82"
     },
     {
       "path": "juce/src/tests/MaterialAnnotationSmoke.h",
-      "bytes": 6763,
-      "sha256": "6f01d2848516e6d9583fecabc1303eebae3da062e7b866070989aa019d995fc4"
+      "bytes": 6864,
+      "sha256": "e0d64d638758119462365fb37ca11abbed4378be757680c9cf8c351ccd6618ac"
     },
     {
       "path": "juce/src/tests/MaterialAssetTreeSmoke.h",
-      "bytes": 5759,
-      "sha256": "f1f549a1e90b227491329ed6f0d6833cb420d569a338d6b2a65db01bc3a20c1e"
+      "bytes": 5851,
+      "sha256": "afa029eaac6364f682ba8785a6d735d9c79c123c13efe704c5861efa0a8e6128"
     },
     {
       "path": "juce/src/tests/MaterialBindingSmoke.h",
-      "bytes": 15262,
-      "sha256": "06b7f18e8ee54c45e863d63a272aa892a81f47f04e1c32bedc08668e901ecf7e"
+      "bytes": 15505,
+      "sha256": "6093d5cf7665726120369c1670755c29d50a971027fe02a61915ecc6aacd38e9"
     },
     {
       "path": "juce/src/tests/MaterialFormatAutoSmoke.h",
-      "bytes": 13709,
-      "sha256": "44a04d908f7cef1abeaaff2904dde603e3f0e93f300129a4e3a08a9627c5b5e2"
+      "bytes": 13889,
+      "sha256": "21afef0e730a6814a17098358f0e21e586c2276683372525e9fad185822545f1"
     },
     {
       "path": "juce/src/tests/MaterialInsertionSmoke.h",
-      "bytes": 15081,
-      "sha256": "4f27fd672845600fd97cc234efc84642434b9280b451fccfc55a4da06cb3b816"
+      "bytes": 15292,
+      "sha256": "443c68cab5fb1100de973305ff4c48e81f5550119f9fd355e70b10dd1c108160"
     },
     {
       "path": "juce/src/tests/MaterialPronunciationCatalogSmoke.h",
-      "bytes": 9976,
-      "sha256": "e4a58676e444fd6c2c40820fa9b91be7cb2c52d5dbe7386dc25498fcb8c40bf4"
+      "bytes": 10146,
+      "sha256": "6add75327f902e91664f7ef60803504f61afbe9d0be5533ad58b3fa7243dca1c"
     },
     {
       "path": "juce/src/tests/MaterialRootRegistrationSmoke.h",
@@ -2092,28 +2440,63 @@
     },
     {
       "path": "juce/src/tests/MaterialSourceReplacementSmoke.h",
-      "bytes": 24937,
-      "sha256": "555c9d318e75d2020daa4c8090bc3ddad3e10ae1b670365321d5d13ba351bf96"
+      "bytes": 25151,
+      "sha256": "2d8a2161fcdd92613171df08072134bf7a34eef43d2bc9437ca5d40038358762"
     },
     {
       "path": "juce/src/tests/MaterialTopologyAudioSmoke.h",
-      "bytes": 14433,
-      "sha256": "775706f060a0b703b116b4211978dca57e161599c63bd0d572d45339e96c0427"
+      "bytes": 14634,
+      "sha256": "13e6a50c9ea9abae9c4180f83003eb67cec0870f8f328ba7786198ecfe147927"
     },
     {
       "path": "juce/src/tests/MaterialTopologySmoke.h",
-      "bytes": 20274,
-      "sha256": "8e63ab1457f05e1ced953d8cbe59b4279f87add4d1353e80771ac367e1949822"
+      "bytes": 20452,
+      "sha256": "80a76d669b794a771742a3e318ff4a7b62397e7d41ab7389e03219316b1ed6d8"
     },
     {
       "path": "juce/src/tests/MaterialVariantSmoke.h",
-      "bytes": 9411,
-      "sha256": "c3d7b854f50919b058a3030508fa61d03a1a2c7d17eb2c62e4d8c7a52253c265"
+      "bytes": 9566,
+      "sha256": "01243fb66364518e28e57b0d21dd33dfae3af5b05a8253bc91c952ef49100b4b"
+    },
+    {
+      "path": "juce/src/tests/MelodyneTimingSmoke.h",
+      "bytes": 6787,
+      "sha256": "acac2677677f03c0c8feae310f6ef3cfdb29313f3293c29e3be1eec58568e395"
     },
     {
       "path": "juce/src/tests/MidiExportScopeSmoke.h",
-      "bytes": 14038,
-      "sha256": "3110c7c4eedd02830f711e8dac6830b11394216733a273ec46fd089063f395b3"
+      "bytes": 14228,
+      "sha256": "60af4175d8ada5f8b315e0a3659a5ca7d0e5f3ca8e414132e5d002a2b4c03e66"
+    },
+    {
+      "path": "juce/src/tests/Mld5ContinuousAudioSmoke.h",
+      "bytes": 10911,
+      "sha256": "bc3f6628fba739099b8bafa62b8939e82fe38f151d5d09f42139a375f74d1d6d"
+    },
+    {
+      "path": "juce/src/tests/Mld5ContinuousSourcePlanSmoke.h",
+      "bytes": 9761,
+      "sha256": "b90a6d4e870a9fdc686e05d3b9d113dc1b848ea744b8fc86461bb5198a913f74"
+    },
+    {
+      "path": "juce/src/tests/Mld5FalseUvAudioSmoke.h",
+      "bytes": 3963,
+      "sha256": "5ea2fb46d413ddcf190f5b3c03ba0ed1586618763bd48fdb7572798525e804c0"
+    },
+    {
+      "path": "juce/src/tests/Mld5PickerSmoke.h",
+      "bytes": 2651,
+      "sha256": "911026a02d09d0ca6a1ad2fd20b4247e30d00bb8a83ecdbb160158ff980ba967"
+    },
+    {
+      "path": "juce/src/tests/Mld5RecoveredSmoke.h",
+      "bytes": 9163,
+      "sha256": "ba421092e5ce11ba28202146bac172d4044b53f97db4084dab3e067b12766524"
+    },
+    {
+      "path": "juce/src/tests/Mld5RenderOrderUiSmoke.h",
+      "bytes": 8051,
+      "sha256": "02309e4f82a639f5199bff34d1d2f62f3cfca66804857c32f34cc9dd93c7c54f"
     },
     {
       "path": "juce/src/tests/ModelessOtoSmoke.h",
@@ -2122,13 +2505,13 @@
     },
     {
       "path": "juce/src/tests/MouToJieSmoke.h",
-      "bytes": 9002,
-      "sha256": "a9e99bb5000fbeb78c6c0e375a6fc37d0e22c5d819275706ad71aaf408ac7eae"
+      "bytes": 9130,
+      "sha256": "2c497b5583524acc857dcf47382d03be57b4a8120630d04c3e55e0c8d6d9f0f7"
     },
     {
       "path": "juce/src/tests/NamedVowelSmoke.h",
-      "bytes": 13379,
-      "sha256": "de6fe88310dba78f21dc5bc514fe594c14fe6c10da04152083f1407c241c24fd"
+      "bytes": 13535,
+      "sha256": "0db1d2a323270861e3715e4da74aeaf568e94d723c2384030b72aa4ab253638b"
     },
     {
       "path": "juce/src/tests/NativeAudioDisconnectSmoke.h",
@@ -2152,8 +2535,8 @@
     },
     {
       "path": "juce/src/tests/NativeAudioTrimSmoke.h",
-      "bytes": 15966,
-      "sha256": "6ea81d04e223edfb01a3ec02e8c7076fa751f7ed4b3697cbb59984e3f31a3c63"
+      "bytes": 16558,
+      "sha256": "94572aaf90c12a282d46b12836c7a526a02d7aa20e4219b844c2f5fd540d1f9a"
     },
     {
       "path": "juce/src/tests/NativeBatchFlattenSmoke.h",
@@ -2162,38 +2545,43 @@
     },
     {
       "path": "juce/src/tests/NativeBoundaryStretchSmoke.h",
-      "bytes": 9530,
-      "sha256": "693ed3cf85f8f375a4a887d4641c2f6b6262df438e5f7f560832830faed08693"
+      "bytes": 9624,
+      "sha256": "cf8af8f2579ad756c4b2cc84ccd39bd216ad0d90ae042a8d84ca0a3382636e17"
     },
     {
       "path": "juce/src/tests/NativeConnectionGraphSmoke.h",
-      "bytes": 13092,
-      "sha256": "ee9f245e37bd8b972fcf57b2812fa53a6800166e4567dd1810db923301560bc6"
+      "bytes": 13275,
+      "sha256": "47f085b269066b96f248a610cb26ecc98b8ef816f47f6cef670c855d4ce21705"
     },
     {
       "path": "juce/src/tests/NativeConsonantDisplaySmoke.h",
-      "bytes": 9942,
-      "sha256": "a2cabd6d2ec4c8e6c314a16ec81c92370794ad40293b8c7beac9e20649d0f326"
+      "bytes": 10099,
+      "sha256": "2c2c5dc290eb0ce6d3708ecf376eb0f8808ecec44e8f14a564c9449e9b3f07cb"
+    },
+    {
+      "path": "juce/src/tests/NativeCrossfadeHandleSmoke.h",
+      "bytes": 13669,
+      "sha256": "4a40319b72ea0f17a7fb403062bf99f1c6887b048308202ccb3cc0542d30e47d"
     },
     {
       "path": "juce/src/tests/NativeEnvelopeSmoke.h",
-      "bytes": 15412,
-      "sha256": "250dd9cffbf8cf8478e103aa7813803fed297b558b72ab48915518235394c2a9"
+      "bytes": 15525,
+      "sha256": "22dcd3c8859f830c40cbc8a4e86dc42c2fb4ad6e75e7dcfb7220ae0983bd7fd1"
     },
     {
       "path": "juce/src/tests/NativeGapStretchSmoke.h",
-      "bytes": 7828,
-      "sha256": "0ada8026b0ac461e71aaaa23a815fb8720721af0d4af37d29e00d6e3fc1d501e"
+      "bytes": 7928,
+      "sha256": "d57cba4e0e6cd7a4e0de06a2b0e6e67f2c9604ad2427668acafc613c8c3d415c"
     },
     {
       "path": "juce/src/tests/NativeImportPerformanceSmoke.h",
-      "bytes": 6727,
-      "sha256": "6da712f4a4d694e6ba116dcecc012ae39854c77f4ba934e4ec33d04ab27349a7"
+      "bytes": 6842,
+      "sha256": "9468f36d100f1cd16559e70318d2ad420a704dfe9277fc2b11cdb151ee6eed0b"
     },
     {
       "path": "juce/src/tests/NativeIncrementalRenderSmoke.h",
-      "bytes": 9138,
-      "sha256": "9baaef17e0eca36b674ab9a60b1ce22c6505c76684d1c61f01a7fdc275cf4f19"
+      "bytes": 9279,
+      "sha256": "a7822d979f01b70da055f72402581f9eb8d9e69e00ae10e04d229c7465c20428"
     },
     {
       "path": "juce/src/tests/NativeInitialPitchSmoke.h",
@@ -2202,8 +2590,8 @@
     },
     {
       "path": "juce/src/tests/NativeLinkedEnvelopeSmoke.h",
-      "bytes": 12153,
-      "sha256": "e52bf660f226e9ec7b5503261e5ad56d6ce69ec45e7829ea3cfb82a13a921af4"
+      "bytes": 12332,
+      "sha256": "093f77ba64aabbd74a934f1b3084ea7de9f6504a95d41a4fba9f7f4c597391b7"
     },
     {
       "path": "juce/src/tests/NativeLinkedPitchSmoke.h",
@@ -2217,8 +2605,8 @@
     },
     {
       "path": "juce/src/tests/NativeNoiseOptionSmoke.h",
-      "bytes": 7329,
-      "sha256": "afb1a2a8f11efb0bec9c8d21ad364364b5e2b3ae1b9d22d9fff930fd8e2ebe8a"
+      "bytes": 7439,
+      "sha256": "0dd8c47cc06f07631afd79107f3c7db018f4c43c3668debab05c87f49a5e30c0"
     },
     {
       "path": "juce/src/tests/NativeNoteCopyPasteSmoke.h",
@@ -2227,8 +2615,8 @@
     },
     {
       "path": "juce/src/tests/NativeNoteJoinSmoke.h",
-      "bytes": 13851,
-      "sha256": "6ec6fe9fb88dcf1e05c48f314b0459a0926973e7a2f062349c654154e036a357"
+      "bytes": 13984,
+      "sha256": "8a7199a4ee20bf9793412af06fcd923ebb20734521c48d5412e30f9a3ade02d3"
     },
     {
       "path": "juce/src/tests/NativeNoteMoveSmoke.h",
@@ -2237,23 +2625,28 @@
     },
     {
       "path": "juce/src/tests/NativeNsfCompatibilitySmoke.h",
-      "bytes": 9076,
-      "sha256": "82d0d9364819f5c1547d9298f2e4494669fd2fbc34833d1a2aac1da55ec7d845"
+      "bytes": 9210,
+      "sha256": "36f5a81973b1c479cef8638f9b024910ed0e9ce1bd9b77d1aca7735f824a3a71"
     },
     {
       "path": "juce/src/tests/NativePitchVisibilitySmoke.h",
-      "bytes": 13909,
-      "sha256": "26f6d5cf117a51e5ab664d6db10c2a9305e0afb6571baef3d38bc7257763e095"
+      "bytes": 14127,
+      "sha256": "3386d862509a986f141493507742a81344972a87e4cddc4a53bab2ddf2c8c134"
     },
     {
       "path": "juce/src/tests/NativePointFirstSmoke.h",
-      "bytes": 9005,
-      "sha256": "adba6a828b135e142816e6cba449dcb4cee77815b5330042fb0ac0c4778354f7"
+      "bytes": 9136,
+      "sha256": "85a98758f71d58225de9f62c6952ad01b586f5207e148e61ec0bac5c1191bcec"
+    },
+    {
+      "path": "juce/src/tests/NativeRenderedWaveformSmoke.cpp",
+      "bytes": 22316,
+      "sha256": "d9d6b828258ad0bdaea7467551cb85fb349a69a348e9d811272dc92891a3a340"
     },
     {
       "path": "juce/src/tests/NativeRenderedWaveformSmoke.h",
-      "bytes": 16115,
-      "sha256": "d4b45dd05f7175a83ae14ff58aba095f68c2c6d2c3061b11bba24a46db349ede"
+      "bytes": 101,
+      "sha256": "265fb49e253fd5efbd91eb558474a26b6ac476d3b3a2170782c67cc1b486befb"
     },
     {
       "path": "juce/src/tests/NativeShutdownSmoke.h",
@@ -2276,9 +2669,14 @@
       "sha256": "b1d11e3e147c6baa14b580249869a8dee40c1430ec0d775cc40735c3dcefbb52"
     },
     {
+      "path": "juce/src/tests/NativeTrimEdgesSmoke.h",
+      "bytes": 8263,
+      "sha256": "136167287f57b6e0d6f23bae4ad241720b1cca7b3d2d08850cacd6bb3c71e598"
+    },
+    {
       "path": "juce/src/tests/NativeTrimExpandSmoke.h",
-      "bytes": 11611,
-      "sha256": "1d46e4c00abf5fa14a70edfd9051544af5e81cfed57b0e36b2c1a3d20b22e66e"
+      "bytes": 11730,
+      "sha256": "ad69afb2901c90dcae30ae817486eb2ab6015e971c5f0cf064586b22e87690a3"
     },
     {
       "path": "juce/src/tests/NativeUnpitchedRegionsSmoke.h",
@@ -2287,8 +2685,18 @@
     },
     {
       "path": "juce/src/tests/NativeVibratoSmoke.h",
-      "bytes": 29250,
-      "sha256": "ef691596b4962f20ca44386c208fcda5dd31e88019fc4fd7a7571d1bac7340b0"
+      "bytes": 29636,
+      "sha256": "0f89678e3c87eac2b2e4602216086961caf13ce29cf8fa0cf6f65490fbd41638"
+    },
+    {
+      "path": "juce/src/tests/NativeVirtualGroupSmoke.cpp",
+      "bytes": 15323,
+      "sha256": "afc106cfddcb95b6dd7c6342767f14c946e273bfe3f8b23b635b55c10708843e"
+    },
+    {
+      "path": "juce/src/tests/NativeVirtualGroupSmoke.h",
+      "bytes": 121,
+      "sha256": "cce1701e6de520baba30626e0def468046000a63600f3be02338b425e2be1a26"
     },
     {
       "path": "juce/src/tests/NativeWaveformPreviewSmoke.h",
@@ -2297,33 +2705,33 @@
     },
     {
       "path": "juce/src/tests/NativeWorkflowE2ESmoke.h",
-      "bytes": 30495,
-      "sha256": "7459afa10f443a338124e1e397bd4f7abd531915e920b44e6234230f34c722f0"
+      "bytes": 30926,
+      "sha256": "b4e0962ad8956925c09b6b085ec86de8d157adf49f601de0b7f38b524ee98d83"
     },
     {
       "path": "juce/src/tests/NormalDisplaySmoke.h",
-      "bytes": 12468,
-      "sha256": "7999545d52afd749a06f4f03c489ad91767a23cab08c2ad7b1dfde28406ebf0e"
+      "bytes": 12602,
+      "sha256": "e3cd761ae86344515cd7a6c2e783db98a1433dbe5ecb9b71358502edd40528e1"
     },
     {
       "path": "juce/src/tests/NoteDancePreview.h",
-      "bytes": 2221,
-      "sha256": "fb7af82706cc9705e4eacf1d0eb7eb3851f056173d9ee9bfcbec2ef4a178ab95"
+      "bytes": 2270,
+      "sha256": "ba1741493552697bd9084ba39ef87dc458015e07f2c0bdc1f4d21cb53dd319ee"
     },
     {
       "path": "juce/src/tests/NoteHintsSmoke.h",
-      "bytes": 11197,
-      "sha256": "457b335a374025715277ad741b00b269820d0c636a8730783591c6272cb3e2dd"
+      "bytes": 11307,
+      "sha256": "b878992a00a9f6630c32337e3ec26c7b48ec761939f0f58c066bad75e86e80ef"
     },
     {
       "path": "juce/src/tests/NoteMaterialLocalOverrideSmoke.h",
-      "bytes": 25868,
-      "sha256": "8a70c2244e3299120877eb28051fdc5fef91d8af9ccacf92d20b591a97a57538"
+      "bytes": 26114,
+      "sha256": "c51015bc291bbc2f5740820035ef585f682afad1a4ea712b680cb1750ba8d563"
     },
     {
       "path": "juce/src/tests/NsfNativeExpressionSmoke.h",
-      "bytes": 14460,
-      "sha256": "baed94226f61a98da97359075b07ae604b85c1fbb42c155cfe6084700c978a20"
+      "bytes": 14660,
+      "sha256": "bae347329884cb607e80d3c7377c2001a9564c5417d6cffa0652b9119ee940ff"
     },
     {
       "path": "juce/src/tests/NsfPickerSmoke.h",
@@ -2342,8 +2750,8 @@
     },
     {
       "path": "juce/src/tests/OtoAudioSmoke.h",
-      "bytes": 13435,
-      "sha256": "a828bd2353e72fc5f2ba10bf2eea5fd28437b87918c8b910433bde666560a93c"
+      "bytes": 13636,
+      "sha256": "3575db871ad314e5543cf80a4fe32cb7ef44e6648767c597e3cf412c1d442e7e"
     },
     {
       "path": "juce/src/tests/OtoContinuitySmoke.h",
@@ -2352,23 +2760,23 @@
     },
     {
       "path": "juce/src/tests/OtoOverlapSmoke.h",
-      "bytes": 6490,
-      "sha256": "2be2f903ecd99645f22af81b186284351c1cc2170db50c0836b7485927eaf686"
+      "bytes": 6602,
+      "sha256": "f244b28d45ddeb3219e9474e09f83d3b76248dd7826b0fda9ab8d875950c90e5"
     },
     {
       "path": "juce/src/tests/OtoProvenanceSmoke.h",
-      "bytes": 10284,
-      "sha256": "7513140132b44adfeba8692d75cd8c048d606dd3532a193079dcd0f837e25e34"
+      "bytes": 10400,
+      "sha256": "1adc46c63d54b506ae0db8b3a33d38956a2bfd9b79ae3ec4a4a842de069a1251"
     },
     {
       "path": "juce/src/tests/OtoSpectrumSmoke.h",
-      "bytes": 14925,
-      "sha256": "0a7ec96ac89010b38e2146fbe4b0dac051080cce0a28ef0a3899cdbc966b60e3"
+      "bytes": 15159,
+      "sha256": "bc0608f78dd5e9996d0676582e648c2d8a0f1a983ba718093a92be11892280c8"
     },
     {
       "path": "juce/src/tests/OttoMaterialSmoke.h",
-      "bytes": 17109,
-      "sha256": "6b0cf0e8d415ca8e5d4a276a8ff3ebcaf9c4312077be358b00ae1bf113c3d4e1"
+      "bytes": 17362,
+      "sha256": "d5051abd410b720c8d48f488394c53f0b99d88d00fea0520cbe742bc40e7a2a7"
     },
     {
       "path": "juce/src/tests/OutputEngineSmoke.h",
@@ -2377,33 +2785,33 @@
     },
     {
       "path": "juce/src/tests/OverlapSelectorSmoke.h",
-      "bytes": 13502,
-      "sha256": "9517b176a3d15804dc4d27f6ce1506348e157bd3bfd3b9c9e53ecc76ecceaee1"
+      "bytes": 13667,
+      "sha256": "9836be3ff42d6724d8b22d39e91c672e324b89d5c70ae57c118809ed2e4fa14e"
     },
     {
       "path": "juce/src/tests/PianoTransportSmoke.h",
-      "bytes": 10216,
-      "sha256": "5fdad0cbf1fd595ea2e00c054ca8e1a0094af2547ba30b07c19d460a69a4b1d0"
+      "bytes": 10386,
+      "sha256": "2dfe90002f0774972e7c9a8a2c4dd4382c29afc0643f747b788dd9657b231efa"
     },
     {
       "path": "juce/src/tests/PitchPointSelectionSmoke.h",
-      "bytes": 7039,
-      "sha256": "b8ea2566e2c0fa39261dd05d943f9b6068d379836f7fadc7b4df25b28d3f0745"
+      "bytes": 7139,
+      "sha256": "91f504b8712de7efd681658d879ba3cec8cbc45752755cf288b55b2a7b484dbc"
     },
     {
       "path": "juce/src/tests/PlaybackRenderSmoke.h",
-      "bytes": 13336,
-      "sha256": "9834e442a54bd5f49402ee0344dd68f836eb2709462265959ffb1d5a96215ee4"
+      "bytes": 13528,
+      "sha256": "d7161bdc6a1a99fd915b99608e80a0b6b35336969faeced7c2b1a0b443ffeb27"
     },
     {
       "path": "juce/src/tests/PointFirstPitchSmoke.h",
-      "bytes": 4823,
-      "sha256": "07ecb14fb45fc84f0bf3e0f42fd7b7bdd427e997087af68e34c4667c1be50a0a"
+      "bytes": 4897,
+      "sha256": "f203bccd9e2a995e7652f826c7c114f8eebb0afd0381e6b75884014be5df575c"
     },
     {
       "path": "juce/src/tests/PointGroupSmoke.h",
-      "bytes": 11647,
-      "sha256": "4a68362a30e5f91814f953a3e9e1c27c1b1f5c9a12b5ac02825c3ac3214cbca6"
+      "bytes": 11757,
+      "sha256": "80f982e67b6035cf9995027d713effcbf71f49e49033a2bc2c402f781fe38b0e"
     },
     {
       "path": "juce/src/tests/ProjectMaterialMemorySmoke.h",
@@ -2412,28 +2820,28 @@
     },
     {
       "path": "juce/src/tests/ProjectMaterialRegistrationEvidenceAudit.h",
-      "bytes": 7948,
-      "sha256": "8fbafd938abc68a73a3688a4c76a4b17a01d9d5a34b7327364cd7a29eabfe6f7"
+      "bytes": 8050,
+      "sha256": "adf5dc9e1bf3f5a2f3d8a31beb18ec16a9837b5ab240a6ac6f3c333ae6cac81b"
     },
     {
       "path": "juce/src/tests/ProjectMaterialRegistrationFactsSmoke.h",
-      "bytes": 9648,
-      "sha256": "25b9fd409e4a5598b9df21da783a0f092864379d4864d095fed5f6c6b72613af"
+      "bytes": 9772,
+      "sha256": "85a6a209d0cd624c7d0c32cab86cda6f865019af04f646cb2f4a0b204541f948"
     },
     {
       "path": "juce/src/tests/ProjectMaterialRegistrationModelSmoke.h",
-      "bytes": 13968,
-      "sha256": "913e4f0abe0a8692603b167f694cc2ec856cbc8e5a3491ad741c0c7edbad8cae"
+      "bytes": 14152,
+      "sha256": "232f055049883c9b31320c64b0cf80e8058b1e43512716ce81da89aa7b5d859e"
     },
     {
       "path": "juce/src/tests/ProjectMaterialRegistrationSmoke.h",
-      "bytes": 17943,
-      "sha256": "058b36ffd76ae4797771184b5fdb36633a54d772542236a6e1954139c95474b6"
+      "bytes": 18194,
+      "sha256": "c5abe5126627a9215f5a7a31a8cf82fceb121e7d4e5b1f5369c27c59969ac9c6"
     },
     {
       "path": "juce/src/tests/ProjectSafetySmoke.h",
-      "bytes": 13451,
-      "sha256": "2c404f3333d4173eb0fef143bab9c6f29adebe39cd70bd2b0aff0db09585f7f7"
+      "bytes": 18628,
+      "sha256": "cdd0d33d0ac122548a82c56fea2a6fec986c3a17617e62e1da7274ff32ffea08"
     },
     {
       "path": "juce/src/tests/ProjectVoicebankAssetsSmoke.h",
@@ -2442,38 +2850,38 @@
     },
     {
       "path": "juce/src/tests/PronunciationTimingSmoke.h",
-      "bytes": 19220,
-      "sha256": "cff4e794b3ea08a3e5eb5e6935556dfb487a618f51704a3209d78a7878630b34"
+      "bytes": 19441,
+      "sha256": "7ed1524a40960176c4a88e0449d3819caf075d0a8507732e020a4904d69b981e"
     },
     {
       "path": "juce/src/tests/RegisteredProjectAudioSmoke.h",
-      "bytes": 410,
-      "sha256": "3edd985d4c076f4d3ed09a36736e84038b1c6e5a281c9d849612b12a1d98a096"
+      "bytes": 422,
+      "sha256": "3d80313873faa704dd0bbdc747510bd0b478154e17955900a24c578496cfe174"
     },
     {
       "path": "juce/src/tests/ScrollZoomSmoke.h",
-      "bytes": 9175,
-      "sha256": "5dc9661806041012a53d486d3748dd244571735098f463854800b4288ccaa61a"
+      "bytes": 9343,
+      "sha256": "a1b89b4e17175a850f708b8b57b7a2855157e4a6b260368f185f3b0f2f8c385a"
     },
     {
       "path": "juce/src/tests/SingleEntryUiSmoke.h",
-      "bytes": 13868,
-      "sha256": "8b59a031c3a44ab9557cecef8e0d1c77627f6d0bfb0be12489dc65f185e1cffe"
+      "bytes": 14043,
+      "sha256": "3a5d6b556bcaca12934683c092889203f81383b69bc47d7f4520af582d4beac9"
     },
     {
       "path": "juce/src/tests/SourceBreathinessSmoke.h",
-      "bytes": 8245,
-      "sha256": "d4ac2b756e8bb157ece3505bd2fe5b1678f5461a4725b8f0e2fbb114ff4b9b5d"
+      "bytes": 8358,
+      "sha256": "5a694c230d658fa9e7620728bec766634ac003b049c8e57a8bf28dd204c0d655"
     },
     {
       "path": "juce/src/tests/TeioProjectMaterialRegistrationAudioGate.h",
-      "bytes": 16970,
-      "sha256": "ddb61122a68a71364c96ced89f9d05bda3bade6667a7c0f9d163d7ec605c6250"
+      "bytes": 17210,
+      "sha256": "ea39b260daefd4f4bb8842f325331781924aae0b6afef45571d6375eb89f7687"
     },
     {
       "path": "juce/src/tests/TempoChangeSmoke.h",
-      "bytes": 8500,
-      "sha256": "3957c6f2df976172e3ac16b9cb5fb2574b1c23ff2b6c3e737f181219b94356af"
+      "bytes": 8683,
+      "sha256": "0c9d6bf4b4c2691ce79534826cb9448964d3701b1d3f9397109d221c9644d8be"
     },
     {
       "path": "juce/src/tests/TimelineNotePreviewSmoke.h",
@@ -2492,88 +2900,118 @@
     },
     {
       "path": "juce/src/tests/TrackEditingInterfacesUiSmoke.h",
-      "bytes": 23558,
-      "sha256": "56a1c2156d592aa5e788b6c8bbec379d42a439936cb509eb31b5b20d9b759ba9"
+      "bytes": 23668,
+      "sha256": "0024a981a13ab633ea7374c34bf93ab419a897f1b249dec1522156ea2979bb64"
+    },
+    {
+      "path": "juce/src/tests/TrackEditorViewSmoke.cpp",
+      "bytes": 9313,
+      "sha256": "f7ae2e03def5ad3fb5b115ec01389dca7c78a5a80b5c261cd71861b273b144ff"
     },
     {
       "path": "juce/src/tests/TrackGainEnvelopeSmoke.h",
-      "bytes": 16003,
-      "sha256": "0365bde3bef0914b13a0314c4e60319fd3eb1bd96a92d071b645966ccdff5014"
+      "bytes": 16175,
+      "sha256": "adc146bd58bd54f9780c0d1c3abd5aff1e4cd1f43904345b94563bae2097df42"
     },
     {
       "path": "juce/src/tests/TrackPitchScopeSmoke.h",
-      "bytes": 25061,
-      "sha256": "d742390d2ffce1ad5987c4557b106b9d1d3c05eee42a0363e273b71803147fa5"
+      "bytes": 25343,
+      "sha256": "c87db35b4e16f7d3dfb29e7c7c54e8ff503f19699c4f29712789d75084407133"
     },
     {
       "path": "juce/src/tests/TrackReorderSmoke.h",
-      "bytes": 6183,
-      "sha256": "0c7e384b3ce3eae1b95fbec1bfa33e6e87c99aa099076a700666b0e8eabe268c"
+      "bytes": 6274,
+      "sha256": "df6536a931b071d841fe4797b00fb9e551ee3ec5fd10e94b5f7a4231eb95f4ca"
     },
     {
       "path": "juce/src/tests/TrackTypeSmoke.h",
-      "bytes": 15166,
-      "sha256": "da331d1f546393f24e09cbcd1a7a00ade5bf8ebbf0a5a59e37aabee0873fc510"
+      "bytes": 15305,
+      "sha256": "565d3905dc83b0baa728869bfca769f127b59c35dc11ab27ad10353cbfbec824"
+    },
+    {
+      "path": "juce/src/tests/TranslationFileSmoke.h",
+      "bytes": 5573,
+      "sha256": "4be6e444365e146fa27165a54eaeb4e3dd67dd1a78857e0dacd81747033b9431"
+    },
+    {
+      "path": "juce/src/tests/TtsMaterialImportSmoke.h",
+      "bytes": 5740,
+      "sha256": "fa8b11b6816809929766ac9b17b22e0692fd7bfd264c7c5f217884f5ee36a5b7"
+    },
+    {
+      "path": "juce/src/tests/TtsPluginSmoke.cpp",
+      "bytes": 3050,
+      "sha256": "8e9ed94e844e275398e408e741d73fc5073505fcce2406de8724054287713432"
+    },
+    {
+      "path": "juce/src/tests/TtsPluginSmoke.h",
+      "bytes": 131,
+      "sha256": "5c99c16f2aeed969ad68dc30b0345e3e808e003f15d077c2c421ee7cc7acbe54"
     },
     {
       "path": "juce/src/tests/UnifiedDrawActionSmoke.h",
-      "bytes": 12745,
-      "sha256": "3008123322ae42b91c81af2247581f6e7cbc4b33810845cf54214874e400374b"
+      "bytes": 12914,
+      "sha256": "029b69fdc160af43070914f3e92a5f37d7fb1279b312f93fb79dfa79c22faaca"
     },
     {
       "path": "juce/src/tests/UnifiedMaterialEditorSmoke.h",
-      "bytes": 32126,
-      "sha256": "b1f315427d099ae27b6a879ce221a84ebf7b931d4565f61071d109a497abc978"
+      "bytes": 32640,
+      "sha256": "827fc35e9bd87f30c7aefea0f75a532759afa75a5f6ab6c1426f8e4aa7f81037"
+    },
+    {
+      "path": "juce/src/tests/UnsavedProjectSmoke.h",
+      "bytes": 9062,
+      "sha256": "6433e528d07ac5bfa24e482e6ad84e0225e19a543d267faf0078c0918837cb80"
     },
     {
       "path": "juce/src/tests/UstFidelitySmoke.h",
-      "bytes": 13452,
-      "sha256": "2d1e8247b029cb2df90ae278226455b205cb0be1395bff1e52214b7feb924350"
+      "bytes": 13544,
+      "sha256": "7c402362cb296b68dc45ed0aa3e5187017c2fa4250318a04a7d682f5c0b5194d"
     },
     {
       "path": "juce/src/tests/UstxImporterSmoke.h",
-      "bytes": 12854,
-      "sha256": "4f20d11e185d0244c5e8a1ad37a41f632742dd29d2d4ff73beabc181217b4ca4"
+      "bytes": 13074,
+      "sha256": "a54daff1c3d5d3a3ff99378b826129a15f7ac903e1470f02158b0596602913a7"
     },
     {
       "path": "juce/src/tests/UtauEnvelopeDefaultsSmoke.h",
-      "bytes": 3203,
-      "sha256": "24886ac99ba8b74f73451de5a3e4722c518e65a1a7f0d58857aaf616550badcf"
+      "bytes": 3249,
+      "sha256": "524fa877f8789692f6bc672303e6151947d7049a850f3f219ce4884b35d49c05"
     },
     {
       "path": "juce/src/tests/UtauOverlapPitchSmoke.h",
-      "bytes": 12993,
-      "sha256": "575a01195fb905f2a01d0bd1e07091d2939062a733f7369aad2985d9b16c050e"
+      "bytes": 13145,
+      "sha256": "f77dc69c4fd35be918eb7c71cc69dff8207c5d6338d302ae75d2ac2c181ece9c"
     },
     {
       "path": "juce/src/tests/UtauSelectionScopeSmoke.h",
-      "bytes": 11274,
-      "sha256": "5cd3ad20938c8962cf1f92836dd82974a726bc46ad7df7168797d2c6de235bac"
+      "bytes": 11431,
+      "sha256": "69126ddccef2a66ccf9b352cfb8f9b57639b1956e329802a6e9e9871a101d19f"
     },
     {
       "path": "juce/src/tests/UtauSourceEditorSmoke.h",
-      "bytes": 4288,
-      "sha256": "e358f763675109e88e49c1ca501a77208a38410beab2c5fd329904dc3ada89b5"
+      "bytes": 4353,
+      "sha256": "39c189e23dd26919430c5aef3cdb3aeccc8111b3793fd6115374f53b28563b76"
     },
     {
       "path": "juce/src/tests/VariantAssetUiSmoke.h",
-      "bytes": 12438,
-      "sha256": "ace5b752ed00e03b9512428e32656f05d8d1c254c23b595c70c2a4cc496978ca"
+      "bytes": 12620,
+      "sha256": "799d92f8aa47fb1ff675a5333d3d4ecceb6812177c62ea1afae59dd1adb93417"
     },
     {
       "path": "juce/src/tests/VoicebankFamilySmoke.h",
-      "bytes": 14479,
-      "sha256": "336e3c9642c078ade38bc5a41d70742b54a592bc706a3cb5d3f573734f4ee381"
+      "bytes": 14661,
+      "sha256": "dee4cdee41fc285d947c1e4cce57bcd570f8298e37b837d98ca5a19202637b24"
     },
     {
       "path": "juce/src/tests/VoicebankImportSmoke.h",
-      "bytes": 2466,
-      "sha256": "f139e20bb62bbf568de12a482e760a898bed1b0256664e41b0d23d4c80ea8a9d"
+      "bytes": 2510,
+      "sha256": "18158ff47e17b681847298b195621061314d8b60d38dd7c8982fd317f3eacb86"
     },
     {
       "path": "juce/src/tests/VoicebankSelectionSmoke.h",
-      "bytes": 3540,
-      "sha256": "8792365e5d4da9a443474cdb80f2b14bea1612b382d76c1f452f9d4cab085048"
+      "bytes": 3602,
+      "sha256": "0b0034836c5a6d06e8159529c3c0044338f9de0c4957d17c14155b8f03be54af"
     },
     {
       "path": "juce/src/tests/VowelStretchAlignmentSmoke.h",
@@ -2582,8 +3020,8 @@
     },
     {
       "path": "juce/src/tests/VowelTimingAudioSmoke.h",
-      "bytes": 31220,
-      "sha256": "ed7c0fe710b3e9f518cbec5de1c6cda13524e02660343c674566b104c0b381f5"
+      "bytes": 31644,
+      "sha256": "a68113d3e70dd0e1b80b4ca0f1a952f7213ed8239f83d5135ba267ed27884e21"
     },
     {
       "path": "juce/src/tests/WavExportSmoke.h",
@@ -2591,79 +3029,19 @@
       "sha256": "47ffdc8d9b8123eca8e112852f64e5c15b42dc7ca256f14eeccefe2dc6b9bd8c"
     },
     {
-      "path": "juce/src/Theme.cpp",
-      "bytes": 28780,
-      "sha256": "9242222d2f71eec3da4251d7bd55a12f5d064c4af79f58c39762a1016479c6da"
+      "path": "juce/src/tests/WcsNativeSmoke.cpp",
+      "bytes": 40923,
+      "sha256": "31f27dec348a9ffd1e0a4782746b65bc7f705ffffa355d0dae8a3058fad4b316"
     },
     {
-      "path": "juce/src/Theme.h",
-      "bytes": 3182,
-      "sha256": "abf186c974083388ea14cf059b7711946bf0a98de1e4bc1a95f80b42c8d5aece"
-    },
-    {
-      "path": "juce/src/TimelineComponent.cpp",
-      "bytes": 63780,
-      "sha256": "386c0e06f6bba22b32a4629ee2729e613ba200cef0115d14806367016fcdc145"
-    },
-    {
-      "path": "juce/src/TimelineComponent.h",
-      "bytes": 9100,
-      "sha256": "721f1fa246e04e61b4a699a980c36164fb2bc3486b7721b7555391df930ad92c"
-    },
-    {
-      "path": "juce/src/TimelineGainEnvelope.h",
-      "bytes": 9620,
-      "sha256": "667cf5427a6eda41b20f3eac29856b4bc16c8e78cbfa8ff380f2f917a6ec2e43"
-    },
-    {
-      "path": "juce/src/TrackGainEnvelope.h",
-      "bytes": 4928,
-      "sha256": "bf616e4a365948e7fd63d2eb5ad24acdbe698834fd771bcdde109b0fa2df3628"
-    },
-    {
-      "path": "juce/src/TrackListComponent.cpp",
-      "bytes": 27229,
-      "sha256": "b80a3f0889962a56e68c0792a77ebe533b431dd52a7fd178faf285757eeb1dfa"
-    },
-    {
-      "path": "juce/src/TrackListComponent.h",
-      "bytes": 6615,
-      "sha256": "a057ce53cc5a5662e19321c24165fbd6575f908d45f95d754921ce496fe18a62"
-    },
-    {
-      "path": "juce/src/UtauOutputEnginePanel.h",
-      "bytes": 4566,
-      "sha256": "62f9b0881ad8932d7b89b0608c77d28615482f3804b79f08b94f17a46f9bd910"
-    },
-    {
-      "path": "juce/src/UtauPointCurve.h",
-      "bytes": 3891,
-      "sha256": "07065c5065014fcdbf49dcb877d59f8ee847094c1221436e18326d364baab6be"
-    },
-    {
-      "path": "juce/src/VoicebankSettingsComponent.cpp",
-      "bytes": 32581,
-      "sha256": "4f688b309a18b64fda057fdcbb122be0afa1ced2b04d00bf59904e214e6e34d1"
-    },
-    {
-      "path": "juce/src/VoicebankSettingsComponent.h",
-      "bytes": 5711,
-      "sha256": "38b88d7a331e05be301cf1a3c8a107b90bd70cec7813528430086fb648eddd65"
-    },
-    {
-      "path": "juce/src/WavExportOptions.h",
-      "bytes": 908,
-      "sha256": "8393b55933f5312691848f5554256eea124525d21884064fbe0d25af6a0debd7"
-    },
-    {
-      "path": "juce/src/ZoomScrollBar.h",
-      "bytes": 5582,
-      "sha256": "dced7ebbde36d1c3cbdbc40453bfd3029d391f00e6e3bc027427a291534f240f"
+      "path": "juce/src/tests/WcsNativeSmoke.h",
+      "bytes": 159,
+      "sha256": "d33460feefb5703d6383bf1eab240e55c28ea08a33abd8519f3259fcf69f4f2b"
     },
     {
       "path": "juce/tests/advanced_envelope_live.py",
-      "bytes": 3692,
-      "sha256": "c2821c26679a28145adec6096068eb84273a41dfb9a8d7340a2cbc68de13369b"
+      "bytes": 3721,
+      "sha256": "96b9feb7d26c6aa31d0f0a07d5d658424430acf10e83d6d3e380d766ce688692"
     },
     {
       "path": "juce/tests/advanced_envelope_settings_live.py",
@@ -2687,33 +3065,33 @@
     },
     {
       "path": "juce/tests/diffsinger_parameters.py",
-      "bytes": 4767,
-      "sha256": "5bff2233fe6dce9f3dabd099366d0ad081f4a13d9c9e0a913b5c0d9dc7de6b43"
+      "bytes": 4836,
+      "sha256": "210bdaafa3b6aea88bddddaa9d0df3090e623df55d31b9507c24c51f7e8774da"
     },
     {
       "path": "juce/tests/diffsinger_pronunciation_retake.py",
-      "bytes": 5520,
-      "sha256": "6544d1640096bbfb0302fc73437491f394c0bee536bdd4290145c5e8df1e1b5e"
+      "bytes": 5613,
+      "sha256": "05c62049c1b546277975855f53f3704ecfe0f3a6f8b1f24251fe19bae6956900"
     },
     {
       "path": "juce/tests/diffsinger_runtime.py",
-      "bytes": 9813,
-      "sha256": "01d72bed123d0146b161a4f6796811174766b39dae7c0bf0499d994709ae43fc"
+      "bytes": 9993,
+      "sha256": "2bce16caf900ca52d15760fc8dc1def5debaa994d2fa25607b8932b05acc0f74"
     },
     {
       "path": "juce/tests/diffsinger_selection_overlap.py",
-      "bytes": 7715,
-      "sha256": "3a2a4a96044bdf62f73a874b010b82bae433ee213628618ea12a8b587057fe0b"
+      "bytes": 7848,
+      "sha256": "9640382dd6ffc24d1d076d04dfa3997b745b6eed1a59d60d11a9eb68b8730724"
     },
     {
       "path": "juce/tests/diffsinger_smoke.py",
-      "bytes": 3904,
-      "sha256": "8eddd0e74c79a690b87df48097dac890b2d722131947259a4c9d118952e58cde"
+      "bytes": 3986,
+      "sha256": "9e2e544bb7281f70fba0c8effbf2dfc63f2f829ce3c9622c6650927656d1dbf8"
     },
     {
       "path": "juce/tests/diffsinger_timing.py",
-      "bytes": 5058,
-      "sha256": "3fc0aec06f24965ba34b2f6cca6486628a2f01599e367f8afc0339b5b58bc53b"
+      "bytes": 5155,
+      "sha256": "5eadd0df4033ad58a5e1625eb210c5c00fa99724f18b4a8051a9be36cf8613c3"
     },
     {
       "path": "juce/tests/diffsinger_variance_retake.py",
@@ -2762,8 +3140,8 @@
     },
     {
       "path": "juce/tests/hamood_context_live.py",
-      "bytes": 4784,
-      "sha256": "02319e5d4f97acc66c4ea008cb964a9a7ead6c00b7ca326595f3cb4350d4a678"
+      "bytes": 4819,
+      "sha256": "ff25c48ce785888c96eb79ba87cb31634e5fbb560b231ec3f36d1f9e2b845a4b"
     },
     {
       "path": "juce/tests/hamood_live_smoke.py",
@@ -2772,8 +3150,18 @@
     },
     {
       "path": "juce/tests/hifisampler_curve_smoke.py",
-      "bytes": 8317,
-      "sha256": "ae340d9b1abcfb4923c76ae31e67b83cdd9703e01b90154d97b2e4627a2cd00f"
+      "bytes": 8482,
+      "sha256": "772f699126c9009ea6a48c15db10488bcb57d9b5e2148c7bc46c6327975aaeaa"
+    },
+    {
+      "path": "juce/tests/k0_project_compatibility.py",
+      "bytes": 7028,
+      "sha256": "8d5bfb8eaf75333ecf7f52dbe67b212c09548b7b31a13cea56cce303df41b952"
+    },
+    {
+      "path": "juce/tests/k0_wcs_compatibility.py",
+      "bytes": 7043,
+      "sha256": "88dac4bc4940974a64089cb4bb29c74cf382d7e14208a020b513708c6091aed0"
     },
     {
       "path": "juce/tests/mcp_live_smoke.py",
@@ -2789,6 +3177,11 @@
       "path": "juce/tests/melodyne_import_smoke.py",
       "bytes": 5907,
       "sha256": "b5042978d63fa03389a89c3832f39e1d166870000591beb7f2fddd0283443458"
+    },
+    {
+      "path": "juce/tests/melodyne_timing_smoke.py",
+      "bytes": 6545,
+      "sha256": "faa2179ab0c2204e2e0fa13978637e49b4d0a41b79e6fe6b6533b6fb06c4fd45"
     },
     {
       "path": "juce/tests/mou_mixed_counts_smoke.py",
@@ -2822,13 +3215,13 @@
     },
     {
       "path": "juce/tests/priority_resampler_probe.cs",
-      "bytes": 611,
-      "sha256": "5fa0cea1c163dab0e40640ba24a752f65b39cb8633ddd7afa8f322ade8217465"
+      "bytes": 628,
+      "sha256": "1c9b4288262d98fe68a8183fd2e957eed0057e7de09b288918465751e7cca909"
     },
     {
       "path": "juce/tests/project_safety_live.py",
-      "bytes": 4685,
-      "sha256": "a15c164c94349ca1dc6e7f157110a51c405fb0262b8b6203b89f7a4c7355cad8"
+      "bytes": 4743,
+      "sha256": "71c3bc1802b62036ab6efaeab9a2c8118938a1fe2aa108b69c9cc287fa8e6f26"
     },
     {
       "path": "juce/tests/region_flag_smoke.py",
@@ -2837,8 +3230,8 @@
     },
     {
       "path": "juce/tests/resampler_probe.cs",
-      "bytes": 314,
-      "sha256": "84d68c4cacfe2b5e77c5aa61fc61413e88fd443c4575cb79b59b08a5d51113b2"
+      "bytes": 324,
+      "sha256": "877af5c3189de727b07950ce04007896aae88c8c57afd696d40c3703f9375243"
     },
     {
       "path": "juce/tests/rest_lyric_smoke.py",
@@ -2852,8 +3245,8 @@
     },
     {
       "path": "juce/tests/ust_fidelity_live.py",
-      "bytes": 4054,
-      "sha256": "ac8f95f46a18fdc76ac19738a8f300daaa8e1b342e3ce8a98a1246cafb2db11f"
+      "bytes": 4096,
+      "sha256": "31c93079cb807ac91b690f6d59bc2d6f4bbe05c47159102296aa139ad3cd145d"
     },
     {
       "path": "juce/tests/utau4_mode_smoke.py",
@@ -2861,9 +3254,19 @@
       "sha256": "98007038258cbcb603e0e7aefe6e2b58ce6352183eb0f0e37ea83f91528f8a32"
     },
     {
+      "path": "juce/tests/wcs_k0_capture.cpp",
+      "bytes": 1652,
+      "sha256": "ee5bf4a18f217760b846efca2b3d381c19b33ac865e360dd29df9d7b2392be6a"
+    },
+    {
       "path": "juce/third_party/ciglet/.gitignore",
       "bytes": 39,
       "sha256": "8d13b7e80dcb3b1f53ac7126888c3756d1786cc62b21f84d0eaa84adb6cbcf34"
+    },
+    {
+      "path": "juce/third_party/ciglet/CMakeLists.txt",
+      "bytes": 152,
+      "sha256": "506ff7fa772cabfa99752b956f6d44edf3b224a0f09035036a41e0ae975ddaf8"
     },
     {
       "path": "juce/third_party/ciglet/ciglet.c",
@@ -2874,11 +3277,6 @@
       "path": "juce/third_party/ciglet/ciglet.h",
       "bytes": 42873,
       "sha256": "8c9a94f0edabbad8489a99313d03fbeb092b1aba15fb50df461ca2d48cf49b67"
-    },
-    {
-      "path": "juce/third_party/ciglet/CMakeLists.txt",
-      "bytes": 152,
-      "sha256": "506ff7fa772cabfa99752b956f6d44edf3b224a0f09035036a41e0ae975ddaf8"
     },
     {
       "path": "juce/third_party/ciglet/external/fastapprox-all.h",
@@ -2906,14 +3304,29 @@
       "sha256": "ea2c060e8bdcb12f1a10e5bf5470e2e534e049ed1d6a5c6138cf81b1baaf5e29"
     },
     {
-      "path": "juce/third_party/libllsm2/buffer.h",
-      "bytes": 10718,
-      "sha256": "44bc4277d3f01820a3b9a92dc3a190a3e72937bcbf11e7508b3f6d5f38707f00"
-    },
-    {
       "path": "juce/third_party/libllsm2/CMakeLists.txt",
       "bytes": 302,
       "sha256": "362d93758b43f2956e5b3da63c5d6bdc6cb2247735a5893c5f6e01a7739569e2"
+    },
+    {
+      "path": "juce/third_party/libllsm2/LICENSE",
+      "bytes": 35821,
+      "sha256": "0b383d5a63da644f628d99c33976ea6487ed89aaa59f0b3257992deac1171e6b"
+    },
+    {
+      "path": "juce/third_party/libllsm2/NOTE",
+      "bytes": 1303,
+      "sha256": "efbaea326dc5d236707548a554bf61de47a29450e9568d66fc27de3d9ae7ece9"
+    },
+    {
+      "path": "juce/third_party/libllsm2/README.md",
+      "bytes": 10746,
+      "sha256": "134d5d9250c9dbfcb2c4ebbd98ded4ae4246c24b3e3a338637f6e420a82aeec1"
+    },
+    {
+      "path": "juce/third_party/libllsm2/buffer.h",
+      "bytes": 10718,
+      "sha256": "44bc4277d3f01820a3b9a92dc3a190a3e72937bcbf11e7508b3f6d5f38707f00"
     },
     {
       "path": "juce/third_party/libllsm2/coder.c",
@@ -2961,11 +3374,6 @@
       "sha256": "fa0652a69d700bd204d4428072c382e2c9dbb167a3c40e09c93d8b69cf201e5f"
     },
     {
-      "path": "juce/third_party/libllsm2/LICENSE",
-      "bytes": 35821,
-      "sha256": "0b383d5a63da644f628d99c33976ea6487ed89aaa59f0b3257992deac1171e6b"
-    },
-    {
       "path": "juce/third_party/libllsm2/llsm.h",
       "bytes": 16433,
       "sha256": "634bcc4abea64503f877d6be07e538fe48815a25fa7cace4a5cfd8d8b56f44e4"
@@ -2991,14 +3399,184 @@
       "sha256": "0ea3ff9559a02afd5026b149ad67ffaf2eceb5f872fa2033aa06cd0de39633b9"
     },
     {
-      "path": "juce/third_party/libllsm2/NOTE",
-      "bytes": 1303,
-      "sha256": "efbaea326dc5d236707548a554bf61de47a29450e9568d66fc27de3d9ae7ece9"
+      "path": "juce/third_party/mld5-re/CMakeLists.txt",
+      "bytes": 1130,
+      "sha256": "f70d1fcdd2089fbd8883add6ce85e17364fbaa6a4d2e215fb6360934d08c51e7"
     },
     {
-      "path": "juce/third_party/libllsm2/README.md",
-      "bytes": 10746,
-      "sha256": "134d5d9250c9dbfcb2c4ebbd98ded4ae4246c24b3e3a338637f6e420a82aeec1"
+      "path": "juce/third_party/mld5-re/HACHI-ADAPTER.md",
+      "bytes": 6388,
+      "sha256": "16a5f27f413e19555c1a5e9c1f57707df87efe3a3947213a84d8070a774e2b07"
+    },
+    {
+      "path": "juce/third_party/mld5-re/HACHISHIFTER_INTEGRATION.md",
+      "bytes": 8623,
+      "sha256": "c9b3bd3702f32016083612967567b91539ddbb4a2f5588e5c2647a1f490fe4fd"
+    },
+    {
+      "path": "juce/third_party/mld5-re/RESULTS.md",
+      "bytes": 5501,
+      "sha256": "92a414d891302c78aee83153f95dae151d57fdac8660ccc28c1be218595a99ee"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/cached_control.cpp",
+      "bytes": 7204,
+      "sha256": "23485311607d32036448b3789dc8e58c1f258671bac049b227e5076a997bd1b9"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/cached_control.hpp",
+      "bytes": 1828,
+      "sha256": "03fd8f9fa883c6cdade125629a3e3a6eebf371993bd98ee020e540f8beee5aea"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/component_reconstruction.cpp",
+      "bytes": 6613,
+      "sha256": "bad28d13a047cca5cea9e6cc6adbde710224a2f01c8c9d7b8bbccd1651fd385b"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/component_reconstruction.hpp",
+      "bytes": 2738,
+      "sha256": "fcaeff59e38cee85355a6c09ddd2d4cb38433a815045a4816018263392660012"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/frame_transform.cpp",
+      "bytes": 6606,
+      "sha256": "114c049e8ad6a7036fdf0c944b08e481263d25ea1ff0f8a8f7433d25c68b953b"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/frame_transform.hpp",
+      "bytes": 2424,
+      "sha256": "13ba2144f5d5bed9154d09c93af81f693da27c78dc9ff62a4c8d146a67a56435"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/output_gain_control.cpp",
+      "bytes": 9790,
+      "sha256": "ea8aba6f25168fd4bdf3a2508d1484cf6284e9b526d309ce10aa8a35bfe73455"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/output_gain_control.hpp",
+      "bytes": 4469,
+      "sha256": "7604c7b4e1d1d324833cf24214acaa7b93beffb32e56b162f7b268eaee698609"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/packed_fft.cpp",
+      "bytes": 3453,
+      "sha256": "0957956375f18379fd9287b3e2b2074c53980b6632411dba8f1378d5be66a2c4"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/packed_fft.hpp",
+      "bytes": 1310,
+      "sha256": "0f72b0460933c49135ea1798f36c7e3636c2e650785a10e53a7bade9b0e272ae"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/period_clock.cpp",
+      "bytes": 18916,
+      "sha256": "62a4797c1774f777c8d7717047275bf4926422436f88a106b1a43f7eb16480f4"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/period_clock.hpp",
+      "bytes": 7703,
+      "sha256": "d8763509c68a7f773ab472901dd4fe199cbe90362655eb647a8c9a409ddeb447"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/period_renderer.cpp",
+      "bytes": 12130,
+      "sha256": "8c8ad00c969455ba75335b62c7e9e88cc8c4d0fb91b3948c4a0690556c9988b5"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/period_renderer.hpp",
+      "bytes": 4266,
+      "sha256": "7a955ca91ba12f794769f5edcde41d8bf72c0e0b07af110f13a9e3da8368058e"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/pitch_cache.cpp",
+      "bytes": 7881,
+      "sha256": "dae872122c567dc6987ebb0f1211bdeca471fb9d38ef19194a243eb068365fee"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/pitch_cache.hpp",
+      "bytes": 2065,
+      "sha256": "a677178beb11ef665da1f71e99d00f5376cacb82857e78175a78f210151c82f5"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/preparation.cpp",
+      "bytes": 4956,
+      "sha256": "504d9073b6e82267584f5e7f4eb4e25a7bda3e820ff7de2819d4d640346f3065"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/preparation.hpp",
+      "bytes": 3297,
+      "sha256": "d34ec098e2f22b689ff8d190bf778184d3cab4599f720f90ddf1fa3ccb851f7a"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/primitives.cpp",
+      "bytes": 2383,
+      "sha256": "d1cc18cf67962e7f2f2e7df9dbded2cfe1f9c5039ac11fb22c074971e9c75049"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/primitives.hpp",
+      "bytes": 982,
+      "sha256": "2e9125be453cc6900c84dc7c92ae4adfa9faf8cd21344b09a9569d06fda11930"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/sampled_function.cpp",
+      "bytes": 9024,
+      "sha256": "f32e26497020bd475acbfd7306dc412cc19f50e53134d17c47c9e0a7974e8b37"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/sampled_function.hpp",
+      "bytes": 1724,
+      "sha256": "1d08bccbdc6479e3b0ae8f4dcdf991c249cac94645784f09d5512156107abf3f"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/source_time_control.cpp",
+      "bytes": 15539,
+      "sha256": "ca3a512518be1a96a1ed19673c989c13c9679221f5f4e4dfc9c053c83befd77d"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/source_time_control.hpp",
+      "bytes": 4927,
+      "sha256": "ed0973fda42c21c93ed2eae1e9a4cea6ca42dafb3657e786192534e6f1047b75"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/source_transition.cpp",
+      "bytes": 2793,
+      "sha256": "5c1eb9d605fd551f2ac5e59a5ceb168eee2e9959a868b2a6f987afee63959742"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/source_transition.hpp",
+      "bytes": 1965,
+      "sha256": "03511f2e058264f97cec5796a2abd42b5f517ad960edbbf6153d1cb0525ef426"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/spectral_frame.cpp",
+      "bytes": 5996,
+      "sha256": "e8deaf73801b787658c2371cee8075ecd7f06a0009bfad92bba11e86948cda7d"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/spectral_frame.hpp",
+      "bytes": 2230,
+      "sha256": "8b37248e3d967cad4d8d0f9abb79dad854d0f5637d99e2fd9288c5828f5dbc01"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/time_stretch_control.hpp",
+      "bytes": 1343,
+      "sha256": "8cb62f6f1b4bab6bf9ab2ce894f41825444251fdde9377d98a9d12b8f4e968a8"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/time_stretch_control/time_stretch_control.cpp",
+      "bytes": 2509,
+      "sha256": "12cd72c5ee0d48c32fd6c1fa9a246eb1f8ca358cacab2f87252367809c234904"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/unpitched_renderer.cpp",
+      "bytes": 8034,
+      "sha256": "d99c9a657f48264d3e09de5c3c218dd01baa5fab17564afced09d63e78ade512"
+    },
+    {
+      "path": "juce/third_party/mld5-re/src/unpitched_renderer.hpp",
+      "bytes": 2339,
+      "sha256": "39f50276cf7e2c4fc093346624e2d75062f769d6ca10b8960f5908331c61e0eb"
     },
     {
       "path": "juce/third_party/signalsmith-stretch/LICENSE.txt",
@@ -3006,14 +3584,14 @@
       "sha256": "16bf62d475af149d96a24853e77c9e0d939259a9d55b23b41da7f9939db85085"
     },
     {
-      "path": "juce/third_party/signalsmith-stretch/signalsmith-linear/fft.h",
-      "bytes": 46269,
-      "sha256": "1f9e5d16ffdae37f87021c505e8a36f107ade2723d4ccd4a75402e74b9680028"
-    },
-    {
       "path": "juce/third_party/signalsmith-stretch/signalsmith-linear/LICENSE.txt",
       "bytes": 1095,
       "sha256": "a91f5703b0f5fa22e8c14a8bd854559a7c512bbe58656ea8bdcd4964e923ab2f"
+    },
+    {
+      "path": "juce/third_party/signalsmith-stretch/signalsmith-linear/fft.h",
+      "bytes": 46269,
+      "sha256": "1f9e5d16ffdae37f87021c505e8a36f107ade2723d4ccd4a75402e74b9680028"
     },
     {
       "path": "juce/third_party/signalsmith-stretch/signalsmith-linear/linear.h",
@@ -3041,6 +3619,16 @@
       "sha256": "4f244683666c7f7ba312891ff061cab8c076959d6a4ab6839655d4aa98b529ae"
     },
     {
+      "path": "juce/third_party/world/LICENSE.txt",
+      "bytes": 2847,
+      "sha256": "cb19c28611fcee6ce200c075a0e5bc91f0dcb0637985797b830990d2fe2fcffe"
+    },
+    {
+      "path": "juce/third_party/world/README.md",
+      "bytes": 5325,
+      "sha256": "be876ecb881754f390018b4336cbb2642174c1cf6024c3c3aa024ea8966a96dd"
+    },
+    {
       "path": "juce/third_party/world/doc/readme_ENG.txt",
       "bytes": 786,
       "sha256": "82b3ffe60e84e8b6654cd88cbcdc84c32a6e83394228b11ff7a1ea2da6284eee"
@@ -3051,14 +3639,24 @@
       "sha256": "8d34e5728a082b71ae44013f5d12ec70dd3527717a50211ed8bf59eb96430ea2"
     },
     {
-      "path": "juce/third_party/world/examples/analysis_synthesis/analysis.cpp",
-      "bytes": 13993,
-      "sha256": "41e7fc8bebdbeaaf122b626690549915961846ab355518d9af7ba6f30f37e694"
+      "path": "juce/third_party/world/examples/CMakeLists.txt",
+      "bytes": 601,
+      "sha256": "830752d809d35a4d89c6dca0a7ba3787db219b75b2627cbe0a887e0352212cb8"
+    },
+    {
+      "path": "juce/third_party/world/examples/README.md",
+      "bytes": 1173,
+      "sha256": "30fa641606b34c642248955cd2e139d3fc82ba5141b80e0b0c0b6fdfea0e3d27"
     },
     {
       "path": "juce/third_party/world/examples/analysis_synthesis/CMakeLists.txt",
       "bytes": 78,
       "sha256": "232b196ddee545c63b1074c169e0a17156ab2ddd527f92aca1fa0aadd7d185cd"
+    },
+    {
+      "path": "juce/third_party/world/examples/analysis_synthesis/analysis.cpp",
+      "bytes": 13993,
+      "sha256": "41e7fc8bebdbeaaf122b626690549915961846ab355518d9af7ba6f30f37e694"
     },
     {
       "path": "juce/third_party/world/examples/analysis_synthesis/makefile",
@@ -3071,19 +3669,19 @@
       "sha256": "c516c513275c8a22353fd6f1355856dcfd44d29a68369db667cb7a4d53daeae4"
     },
     {
-      "path": "juce/third_party/world/examples/CMakeLists.txt",
-      "bytes": 601,
-      "sha256": "830752d809d35a4d89c6dca0a7ba3787db219b75b2627cbe0a887e0352212cb8"
+      "path": "juce/third_party/world/examples/codec_test/CMakeLists.txt",
+      "bytes": 121,
+      "sha256": "75e07401d3ca54b62523a91efbfee8ab4720a7359beb121f2cd494f8fbd04526"
+    },
+    {
+      "path": "juce/third_party/world/examples/codec_test/README.md",
+      "bytes": 514,
+      "sha256": "28ebde7ca499dca554fe435e665e4917d2213d7726f8fad470d1a69aba411a77"
     },
     {
       "path": "juce/third_party/world/examples/codec_test/apanalysis.cpp",
       "bytes": 5658,
       "sha256": "a212e64f79dbb9dc0e05244a38e27a1ff2605e35488bb78b31ca923b8b38d56c"
-    },
-    {
-      "path": "juce/third_party/world/examples/codec_test/CMakeLists.txt",
-      "bytes": 121,
-      "sha256": "75e07401d3ca54b62523a91efbfee8ab4720a7359beb121f2cd494f8fbd04526"
     },
     {
       "path": "juce/third_party/world/examples/codec_test/f0analysis.cpp",
@@ -3101,24 +3699,24 @@
       "sha256": "e29cb8cc56fe63fc09d796684bfb1ef5777fe38d60c69e9d7aac615dc5c76be9"
     },
     {
-      "path": "juce/third_party/world/examples/codec_test/README.md",
-      "bytes": 514,
-      "sha256": "28ebde7ca499dca554fe435e665e4917d2213d7726f8fad470d1a69aba411a77"
-    },
-    {
       "path": "juce/third_party/world/examples/codec_test/spanalysis.cpp",
       "bytes": 5659,
       "sha256": "3b2e507767d16fcd487579117dd6e7c3604c865d4a5ea6aa7a133862880faf64"
     },
     {
-      "path": "juce/third_party/world/examples/parameter_io/apanalysis.cpp",
-      "bytes": 4545,
-      "sha256": "20ca1f7489fe84d5cdcee83e7cb4b6e778c7d4a878d6a16dfc32fad3aeb405dc"
-    },
-    {
       "path": "juce/third_party/world/examples/parameter_io/CMakeLists.txt",
       "bytes": 123,
       "sha256": "f20e3d00fcb2b5094132b346bea23f3e638903451066bcf00ab19eae41ed5a92"
+    },
+    {
+      "path": "juce/third_party/world/examples/parameter_io/README.md",
+      "bytes": 436,
+      "sha256": "dfa1778310a72969bd62034e5d4c123bf41e63fa9c33e8d70f9f115d7eae5a10"
+    },
+    {
+      "path": "juce/third_party/world/examples/parameter_io/apanalysis.cpp",
+      "bytes": 4545,
+      "sha256": "20ca1f7489fe84d5cdcee83e7cb4b6e778c7d4a878d6a16dfc32fad3aeb405dc"
     },
     {
       "path": "juce/third_party/world/examples/parameter_io/f0analysis.cpp",
@@ -3136,34 +3734,14 @@
       "sha256": "2e798e60136113315592932f4be4f07feb3521365f4e4a1932fdc71db2f32e07"
     },
     {
-      "path": "juce/third_party/world/examples/parameter_io/README.md",
-      "bytes": 436,
-      "sha256": "dfa1778310a72969bd62034e5d4c123bf41e63fa9c33e8d70f9f115d7eae5a10"
-    },
-    {
       "path": "juce/third_party/world/examples/parameter_io/spanalysis.cpp",
       "bytes": 4572,
       "sha256": "e68db0d9b09aa9b13f84bb7ae0d8ac1f187d82fba3d2730f278480f6b7ace7fc"
     },
     {
-      "path": "juce/third_party/world/examples/README.md",
-      "bytes": 1173,
-      "sha256": "30fa641606b34c642248955cd2e139d3fc82ba5141b80e0b0c0b6fdfea0e3d27"
-    },
-    {
-      "path": "juce/third_party/world/LICENSE.txt",
-      "bytes": 2847,
-      "sha256": "cb19c28611fcee6ce200c075a0e5bc91f0dcb0637985797b830990d2fe2fcffe"
-    },
-    {
       "path": "juce/third_party/world/makefile",
       "bytes": 4783,
       "sha256": "263ac5eb030271da8c6981ac16a3131d3d75fd57db275d92d8d32a80176c5ea8"
-    },
-    {
-      "path": "juce/third_party/world/README.md",
-      "bytes": 5325,
-      "sha256": "be876ecb881754f390018b4336cbb2642174c1cf6024c3c3aa024ea8966a96dd"
     },
     {
       "path": "juce/third_party/world/src/cheaptrick.cpp",
@@ -3301,6 +3879,11 @@
       "sha256": "33c927c3cba4e178a87ba291940b3597731132e5416d6fd74cc5e6c1a80a4e8b"
     },
     {
+      "path": "juce/third_party/world/tools/README.md",
+      "bytes": 187,
+      "sha256": "85823807134364ab2304063c2c80b7545f3ccfc4697e399dfab0af46f394b7d6"
+    },
+    {
       "path": "juce/third_party/world/tools/audioio.cpp",
       "bytes": 6952,
       "sha256": "07f4c586fa9c592238f22c34a780e984dc1a0c52bbdbbdc557813a4d543e9bd0"
@@ -3319,11 +3902,6 @@
       "path": "juce/third_party/world/tools/parameterio.h",
       "bytes": 5144,
       "sha256": "298e88900f07b5aebbf5428ebe505e45fc40b35b9fe6c7b33f2eead4df4e7de3"
-    },
-    {
-      "path": "juce/third_party/world/tools/README.md",
-      "bytes": 187,
-      "sha256": "85823807134364ab2304063c2c80b7545f3ccfc4697e399dfab0af46f394b7d6"
     },
     {
       "path": "juce/third_party/world/visualstudio2015/.gitignore",
@@ -3391,74 +3969,69 @@
       "sha256": "b89aee3ba69a60039ba8fc23c441f40572513ddad2dfd103623809ac9a404bcd"
     },
     {
-      "path": "LICENSE",
-      "bytes": 2611,
-      "sha256": "6ea1e02d8b8288efcec8db0293559fc4138f970091a29572f0fb2b9286ebd1aa"
-    },
-    {
       "path": "new.md",
-      "bytes": 11331,
-      "sha256": "0247892665c6580f728d739fcd74d3c172c171defa62812011ff991f7055204c"
+      "bytes": 11463,
+      "sha256": "79b1a418f7830d0a474aa10455a99904b43377ca48cba40084b962831d4ee439"
     },
     {
-      "path": "README.md",
-      "bytes": 7087,
-      "sha256": "fd8b2b48091f0eea77256e48344bc268583a33c9b2571a915546caa4a1042f48"
+      "path": "packaging/profiles.json",
+      "bytes": 3323,
+      "sha256": "d51d98610337861ff424840f68d619832cb334eda98be29c859cc6d90621b1e1"
     },
     {
       "path": "reverse/algo_test/metrics-20260806.txt",
-      "bytes": 3974,
-      "sha256": "e8424a66c9a9ccaa12f5c07da71d7b252d03045a8ec3729858967ce928d05035"
+      "bytes": 4014,
+      "sha256": "98ffada656d564498b373c467e1b500b9bf6d37b55644b6ad8414d47fb1905c0"
     },
     {
       "path": "reverse/algo_test/metrics-corrected-20260806.txt",
-      "bytes": 4128,
-      "sha256": "edd25f83903c74e6f4a049d00c844fef51c27344549c29356daf88445ee69a16"
+      "bytes": 4178,
+      "sha256": "4fd652b39e7a85767ae30ff7e4ba87360bcc6ffd88fe4c02cfb1d556d6ad23f1"
     },
     {
       "path": "reverse/algo_test/metrics-f0-20260806.txt",
-      "bytes": 5682,
-      "sha256": "1118fa98d9f41e08bb60924b97a60e0063ed00b75101f6edf6ce2618ea2329bd"
+      "bytes": 5724,
+      "sha256": "1d7f0663d45f9bff2b150dd189600f881b8150b2a5cd7b429814f79fc9663cd0"
     },
     {
       "path": "reverse/algo_test/mpd_dump.cpp",
-      "bytes": 12558,
-      "sha256": "6bb341fd6a77fdedf07085de0cbd6f8c5726b2cf0c2eb3ffd5070f1aee2c1e8d"
+      "bytes": 12840,
+      "sha256": "80b25bc1bdf9d164be4059d52cbd49f9691cdac5fecdb1f2024cd230da942f78"
     },
     {
       "path": "reverse/algo_test/test_algo.cpp",
-      "bytes": 57377,
-      "sha256": "9ebcbe5d613105b082ee6dd9b2dfd0f014e1ff8bda3be806b236e78a384538a8"
+      "bytes": 58536,
+      "sha256": "05b57bde6ff70176750d3ff79fc815e85693bb766f4250517b09dc5fadfd440a"
     },
     {
       "path": "reverse/notes/algo_test_log.md",
-      "bytes": 37537,
-      "sha256": "70d7298ff14907078449657e452dc227fce5d0309d80e3e875643239bbaa5a33"
+      "bytes": 38253,
+      "sha256": "5128d0b9396f4be5fb62c328c7db8ce569cd1275f542419d07ddf6a846dc7d94"
     },
     {
       "path": "reverse/notes/decomp/M5_melodicStretchDriver.c",
-      "bytes": 220972,
-      "sha256": "8072d883a2c774448c978110bd8d8d5c98227c7abd2f660948700ee15a16d2a6"
+      "bytes": 226063,
+      "sha256": "54158fcaee2c292d0fc9e3bf1255b6a5638aec3e6ac4a8971e528d8c49fbec7e"
     },
     {
       "path": "reverse/notes/decomp/M5_prepareRenderSpectralBlock.c",
-      "bytes": 39121,
-      "sha256": "fa77cd429644e0c3cee30dc8d9ab2d4c9af5d3a3a4b56dc1ef080cf98359909f"
+      "bytes": 40215,
+      "sha256": "017004d89881c8404a48315019bf4851cb1c969d5d4601a59169998ac44e6ca9"
     },
     {
       "path": "reverse/notes/decomp/M5_processSpectralFrame.c",
-      "bytes": 34886,
-      "sha256": "bb0e660cfa8b7d4537cbc93e9b7bbb74df0a379a0747859ed400cee6fbd4ed79"
+      "bytes": 35770,
+      "sha256": "becdb7c79ae6e126e8a2c1393c393ecbdcc03e80ef6817acc662cad912eba331"
     },
     {
       "path": "reverse/notes/decomp/M5_reconstructSpectralComponents.c",
-      "bytes": 31475,
-      "sha256": "3b58d664f25e556df8e28b80024241fdbafe6b4f972d8cfd74444401c719ca6f"
+      "bytes": 32420,
+      "sha256": "5b2ce227907fd1a34beb770678ddc23b6fc1d977d83baaf859db2b79ff40cbd9"
     },
     {
       "path": "reverse/notes/melodyne_pitch_engines.md",
-      "bytes": 16463,
-      "sha256": "1b242f7f6ab70dc6eca630c363ab19da8bca3aa1b703f53d8b8f7becd5db7ecc"
+      "bytes": 16745,
+      "sha256": "772e992a44071b48fcc2aa8e6c211ef27fc5acc1752c9fdd73bdfbddfae02713"
     },
     {
       "path": "third_party/hifisampler/LICENSE",
@@ -3472,13 +4045,18 @@
     },
     {
       "path": "third_party/openutau/LICENSE.txt",
-      "bytes": 1074,
-      "sha256": "cdef6370f9e705c804fd1acbe1b1c65027c13186c466b51ccb0323d5607cc9c4"
+      "bytes": 1095,
+      "sha256": "b46dec39b36f6b604f3be59897e6e16dfc418a5ade3c3eff275b3af89cfb3c5d"
     },
     {
       "path": "third_party/openutau/NOTICE.md",
-      "bytes": 926,
-      "sha256": "4edebd89708ee803d4532a6cfc2daf872346b22fe58f1458207b63a0d2cf30e2"
+      "bytes": 941,
+      "sha256": "bfa69cecf2e57fc400f91f6b0e8dd892a05642b9924e2322c0093a4b05f76d83"
+    },
+    {
+      "path": "tools/audit-ui-translations.py",
+      "bytes": 2920,
+      "sha256": "165bea55d76de0a3200b5f9c132b5da42779a8a770863ed440f49ee471caa4ea"
     },
     {
       "path": "tools/breaks/amplitude_waveform.py",
@@ -3586,9 +4164,19 @@
       "sha256": "f7c9a13b29ed7ee1c3480d8cbb2a636f8efe07e9e445595b6eb9582571502abb"
     },
     {
+      "path": "tools/discover-ui-file-keys.py",
+      "bytes": 3546,
+      "sha256": "a7e3935827e8538cccc9e4ab2ebe12846f593a0ebd6939a709ced8e627fe8262"
+    },
+    {
       "path": "tools/generate-interface-reference.py",
-      "bytes": 7899,
-      "sha256": "5d5988bb75f2c3ed03ece8dac90a1cbafc7484d10b0eeaf061dab1de41d34fe5"
+      "bytes": 8987,
+      "sha256": "b1654e55ef2e17c267225cf78b6d3eaa01ea2b8161b2365df1a7582c5951be5b"
+    },
+    {
+      "path": "tools/generate-ui-literals.py",
+      "bytes": 653,
+      "sha256": "a481f6242ae516c87f55e06ee427bbbce16b025e11fcb72de8edd31251fe56a8"
     },
     {
       "path": "tools/hamood_audio/analyse_kara2.py",
@@ -3597,23 +4185,23 @@
     },
     {
       "path": "tools/hamood_audio/analyse_reference.py",
-      "bytes": 4963,
-      "sha256": "295794453de10b48362c2ffc4b5fb73a1f95bb2d7a79fda55dcc3e14fb4fe5c0"
+      "bytes": 5040,
+      "sha256": "b6b53b1f0e3433803d4e7a6b966ab27b3c18ab6312187a637d81c75e947c88cc"
     },
     {
       "path": "tools/hamood_audio/apply_reference.py",
-      "bytes": 4459,
-      "sha256": "f3afcd6977f00bcb6f07f24c2ab2cf3b40043fb6d77b3f1432a9fe83d6bfd08e"
+      "bytes": 4512,
+      "sha256": "4801bb130333d9f9c89d4461124de4204738f48ce5840164b3893248b4ec92de"
     },
     {
       "path": "tools/hamood_audio/arrange_continuous_harmony.py",
-      "bytes": 9331,
-      "sha256": "a78c4cd4b720b4f20ee0a95d9fc99f64bc2ca0cb7926ba0b1fffc08fafcaab40"
+      "bytes": 9480,
+      "sha256": "1042b7a5b60d9e493c182270f338db2297cac56ad47d5ee7c63d6552df03cffd"
     },
     {
       "path": "tools/hamood_audio/build_continuous_harmony.py",
-      "bytes": 7528,
-      "sha256": "582f8d693bef155421ec84935bc71d4213dabd67588d056423bdc2fd522760c4"
+      "bytes": 7643,
+      "sha256": "64d8f4fc1cdc450959738a963cff551a7fdd814cbada858649f0b70f82fd4b09"
     },
     {
       "path": "tools/hamood_audio/build_kara2_project.py",
@@ -3627,8 +4215,8 @@
     },
     {
       "path": "tools/hamood_audio/continuous_harmony_artifacts.py",
-      "bytes": 8668,
-      "sha256": "e7f05501cb888135c233f47c446ba9f669133b525fbe5844305ebf417aae7163"
+      "bytes": 8779,
+      "sha256": "873e17e7ef96760ff21d1d49d722e105aee534464512437c119e9fdf0d4ffb9b"
     },
     {
       "path": "tools/hamood_audio/corroborate_kara2.py",
@@ -3637,8 +4225,8 @@
     },
     {
       "path": "tools/hamood_audio/deploy_local.py",
-      "bytes": 3731,
-      "sha256": "e1d0c4e5840899c888219380f500ca5c9a29067911c26aeb443c6d61c0772e33"
+      "bytes": 3786,
+      "sha256": "5c64c0cd6b22c4e2a7e00d1adeb01fba399c96d5e4b06ccdb25fa572131c678a"
     },
     {
       "path": "tools/hamood_audio/export_tokyo.py",
@@ -3652,8 +4240,8 @@
     },
     {
       "path": "tools/hamood_audio/finish_tokyo_audio.py",
-      "bytes": 1493,
-      "sha256": "08b32137effa7b139742a95e6c7f4f992ddae550040acb31e41496badd0347a3"
+      "bytes": 1519,
+      "sha256": "b6db61302007e75947bab8cdb507feb9f50f74fb999383b1efaa5249c5c53f3c"
     },
     {
       "path": "tools/hamood_audio/generate_tokyo.py",
@@ -3677,8 +4265,8 @@
     },
     {
       "path": "tools/hamood_audio/kara2.py",
-      "bytes": 8481,
-      "sha256": "6b017038b10370baa30b70c9e30455bb9d68bb42a43a35a6feec6c6f7b24e287"
+      "bytes": 8657,
+      "sha256": "68144c1e66edd2e5eaafe1b4dd3107d3c0b252dfd9bc3ff5c21af1213f0cfd58"
     },
     {
       "path": "tools/hamood_audio/kara2_artifacts.py",
@@ -3692,18 +4280,18 @@
     },
     {
       "path": "tools/hamood_audio/package_full.py",
-      "bytes": 2550,
-      "sha256": "0833216ab1afca046125d34c309653e58338150300648ddcae33f2c42ccd2baa"
+      "bytes": 2589,
+      "sha256": "88a0c7a3dddfc69e0dfd64916309cd30d59dceb71097268cad8e9600dfb6c233"
     },
     {
       "path": "tools/hamood_audio/prepare_full_package.py",
-      "bytes": 2721,
-      "sha256": "bfe7407ef5f8a2ed4dca27b83275284a9f3c5de87b03494599d6b9bcda261601"
+      "bytes": 2764,
+      "sha256": "f399a9bdadb9b0695ea09800100b022e6258af151d92b4f0b3e1d40bee61d096"
     },
     {
       "path": "tools/hamood_audio/prepare_reference.py",
-      "bytes": 1861,
-      "sha256": "616870d122aca3be3839207b2bc6ce6df16d3f14a972762127e904291e0c1aa6"
+      "bytes": 1893,
+      "sha256": "7ecaa8129ca1451a1cd740a49adc7e95c137341bef00550d0975f4aa3fcd901b"
     },
     {
       "path": "tools/hamood_audio/prepare_tokyo.py",
@@ -3712,38 +4300,38 @@
     },
     {
       "path": "tools/hamood_audio/recheck_chorus_artifacts.py",
-      "bytes": 8739,
-      "sha256": "9ca580991ebd44fc4b3734e753b04efd3256523e91b55793f18572097e92b91d"
+      "bytes": 8871,
+      "sha256": "1f6c65ff16b71d12e2094ff312506df2950edebabaf57d4efac7aabea8974cc4"
     },
     {
       "path": "tools/hamood_audio/recheck_chorus_filters.py",
-      "bytes": 6310,
-      "sha256": "a7a9e87de0f55c2c8e1fd257590ebd2874f264970cda95461c70406afe83d9c5"
+      "bytes": 6408,
+      "sha256": "ab37599b42c6f83b9dadcc6b525ed7749fd0883a64bd7aa707b0f93c58dbb592"
     },
     {
       "path": "tools/hamood_audio/recheck_chorus_report.py",
-      "bytes": 7976,
-      "sha256": "bcd715b5bb211fc82679ea92f4c95fe7ef92db6346e7c2dd0870049c4cad01e1"
+      "bytes": 8043,
+      "sha256": "61b428c9f1a1ca4c368a010be65736990b8efa1936a31d5ea1c321bf4b79df0d"
     },
     {
       "path": "tools/hamood_audio/recheck_chorus_separation.py",
-      "bytes": 8195,
-      "sha256": "fec58dc39c21113af3d0770ea005fb6a902602a7fbab10fb52d7ce489ea99c0f"
+      "bytes": 8329,
+      "sha256": "61b8050679485dc538c78fd05921d617a500f9179b8e09b665861e81f059a637"
     },
     {
       "path": "tools/hamood_audio/reference_polyphony.py",
-      "bytes": 3182,
-      "sha256": "3dbd5b4f684d6d978df95c9382b8d9ba757535906f83f0f80b98c3de6211647c"
+      "bytes": 3229,
+      "sha256": "ff7b97f77df36b4706799be32dec7a2bf77ea79c5aa9f64a2ce5f17c7a3874f5"
     },
     {
       "path": "tools/hamood_audio/render_continuous_baseline.py",
-      "bytes": 1110,
-      "sha256": "3cba446cabd9e8d18e2ba0b053ce7c342369dcfd2d78237315830a1b414b25e6"
+      "bytes": 1127,
+      "sha256": "808e0e34a70c71f7eac260337f50c4651302363e77ea491c3e92ddeabda40b98"
     },
     {
       "path": "tools/hamood_audio/render_continuous_harmony.py",
-      "bytes": 4374,
-      "sha256": "4e025c86910a3a76b9c0d83429fbaa6d427143eaf1943aacb713a609c1ed3c93"
+      "bytes": 4441,
+      "sha256": "98846c6a70d62eb7e738e6442abea795a2d74bf070096bb3ddf11c0f9d8ef3aa"
     },
     {
       "path": "tools/hamood_audio/render_kara2.py",
@@ -3752,8 +4340,8 @@
     },
     {
       "path": "tools/hamood_audio/render_reference.py",
-      "bytes": 1628,
-      "sha256": "9b76578786430fe8b07daadebd9ff4fe095d65cfa1cf2b64a0707b7360000ded"
+      "bytes": 1651,
+      "sha256": "b9a6b8eff33d6cb206e83451ee510850f288bf91f1152f0cf07acb2ce540ffec"
     },
     {
       "path": "tools/hamood_audio/research/uvr-readme.md",
@@ -3777,13 +4365,23 @@
     },
     {
       "path": "tools/hamood_audio/tempo_worker.py",
-      "bytes": 3965,
-      "sha256": "382b094be3102e182e095513d5eac1900f86b27fde442ad7d6fc3476fa24f50f"
+      "bytes": 4064,
+      "sha256": "9103a761427a8c2ca9e5ddec485b7b5a7d9887711a0ef8d4afeb1d8f254be045"
     },
     {
       "path": "tools/hamood_audio/validate_tokyo.py",
       "bytes": 5750,
       "sha256": "d77aef5861e87830860e91d982b1c83a1ab27ee5f9cc5973e74b510888d01b34"
+    },
+    {
+      "path": "tools/hamood_audio/vendor/BTC-ISMIR19/LICENSE",
+      "bytes": 1091,
+      "sha256": "26cce0d49b43b301baae32c06e9ecbbe5c2bf1a21decdc033675de3df59390dd"
+    },
+    {
+      "path": "tools/hamood_audio/vendor/BTC-ISMIR19/README.md",
+      "bytes": 2720,
+      "sha256": "ce703f7d98dde1f8284704e256a40d17762239da2f64989fb523f77de35edb33"
     },
     {
       "path": "tools/hamood_audio/vendor/BTC-ISMIR19/audio_dataset.py",
@@ -3806,11 +4404,6 @@
       "sha256": "ddd45a26a8d6e1bc0608cf0f1080d06125ec046b8d7d8ebfaad5007579258cf9"
     },
     {
-      "path": "tools/hamood_audio/vendor/BTC-ISMIR19/LICENSE",
-      "bytes": 1091,
-      "sha256": "26cce0d49b43b301baae32c06e9ecbbe5c2bf1a21decdc033675de3df59390dd"
-    },
-    {
       "path": "tools/hamood_audio/vendor/BTC-ISMIR19/png/attention.png",
       "bytes": 1640905,
       "sha256": "f0907cd0e5890b0aef7093fdc655ff81b055e070a8b2e8aab692617070475fa8"
@@ -3824,11 +4417,6 @@
       "path": "tools/hamood_audio/vendor/BTC-ISMIR19/png/model.png",
       "bytes": 92636,
       "sha256": "c8b5759058979ace298846a40910333b66f23552f5f067ed5a4496af5a8cd392"
-    },
-    {
-      "path": "tools/hamood_audio/vendor/BTC-ISMIR19/README.md",
-      "bytes": 2720,
-      "sha256": "ce703f7d98dde1f8284704e256a40d17762239da2f64989fb523f77de35edb33"
     },
     {
       "path": "tools/hamood_audio/vendor/BTC-ISMIR19/run_config.yaml",
@@ -3897,18 +4485,18 @@
     },
     {
       "path": "tools/hamood_audio/verify_installed.py",
-      "bytes": 2816,
-      "sha256": "21db49f99d9cfd0f8ea487be796cf3aae0fdc82a0fcb6232f8caaddff3017e41"
+      "bytes": 2865,
+      "sha256": "9bae33e8e936dac62fd3eb1163ae86cbd62cb140d353565a596dc9841b5ba924"
     },
     {
       "path": "tools/hamood_audio/verify_kara2_portable.py",
-      "bytes": 3394,
-      "sha256": "7dc65ca2f76b10add676466d939e1af2ac28c7d40d9e2d9b14d5b2503eb8c282"
+      "bytes": 3456,
+      "sha256": "28f41c7c714363faf45b881ecd849adbe98ff209d4cc862d0c85f81440fc6760"
     },
     {
       "path": "tools/hamood_audio/verify_portable_live.py",
-      "bytes": 2814,
-      "sha256": "7210d61820c952e263c35b525df5de469ad57fd7e04c399cc2dfa2545f394a41"
+      "bytes": 2868,
+      "sha256": "7bf0cbdfe9014c2391ccfd7cd6591830e19187c3fb728cafe5103faa691bcb91"
     },
     {
       "path": "tools/hamood_audio/worker.py",
@@ -3917,8 +4505,8 @@
     },
     {
       "path": "tools/integration-package-smoke.py",
-      "bytes": 3521,
-      "sha256": "dd05742b92d0c49f999203fa24934b7a190014e2bc62acb1285e9607b011807b"
+      "bytes": 3597,
+      "sha256": "b599510a66e85d84b6c2d791de0585d9d606f49bb7721ca81931655bd2070233"
     },
     {
       "path": "tools/integration-regression.py",
@@ -3941,29 +4529,39 @@
       "sha256": "863c27780170b7b2d530a4432befc2d4bbe8de641d697541f1bae82899dc9983"
     },
     {
+      "path": "tools/migrate-translation-catalog.py",
+      "bytes": 3152,
+      "sha256": "0ff33281e2fa50039061fb7edc55841cc6a7d4edf9150537992a14914b77f5c0"
+    },
+    {
       "path": "tools/organize-distribution.py",
-      "bytes": 4384,
-      "sha256": "bbdfc2e20dba0fea333cbb342e4da09977dbccb40f03853229793e7b872fe9ae"
+      "bytes": 4479,
+      "sha256": "58bb2c6f7ddef241bb33f5e905b6e5b67a4d2e2cc19830485e58aefb59a81c65"
     },
     {
       "path": "tools/package-current-distribution.py",
-      "bytes": 3908,
-      "sha256": "d52c29536867d1093582c2e9cef4239bf53a100943cf6bcd508d7c13eca39d10"
+      "bytes": 3984,
+      "sha256": "08db377e53ccc0f3f8a5feb61e63ae9aa8eddc1287901a4b6b388a760c18480c"
+    },
+    {
+      "path": "tools/package-windows-profiles.py",
+      "bytes": 7422,
+      "sha256": "fa9bca78efd1389e3dde3040dedcac44b6a39d61f42e1794abb78b93632151bf"
     },
     {
       "path": "tools/prepare-diffsinger-pronunciation.py",
-      "bytes": 2957,
-      "sha256": "266b44f1c76e68ad2929543976f35b3c9a75c7df5ed525e8a381bfc046f7be7d"
+      "bytes": 3005,
+      "sha256": "2d1f70f0f3cad27be79ad7e8d86c515e7f29a0400673d6a801bdf346b952f782"
     },
     {
       "path": "tools/prepare-note-dance.py",
-      "bytes": 1923,
-      "sha256": "c882e3ca285fbc8ece3545faa87b437cebef975d8b211154301ca706bedc4fb7"
+      "bytes": 1962,
+      "sha256": "0e4e867b8d8c6f7f6f3ea1a42883f77cff37ee17ab5bbe5c510551a8a672ac2d"
     },
     {
       "path": "tools/prepare-nsf-model.py",
-      "bytes": 2222,
-      "sha256": "a3d4d8f50200e4d3a670fc12100f6393906b0d16221a569eeafaa93d7d47b4ef"
+      "bytes": 2270,
+      "sha256": "c75f26128250de2d206a6c571a30f6ff7708ae8eecefb034bea3d5c1a109b227"
     },
     {
       "path": "tools/regress.sh",
@@ -3976,14 +4574,69 @@
       "sha256": "08de1204e95d07a52e79c07eea8b64f17ead4e116b3df2657ddc9932e8e04bdd"
     },
     {
+      "path": "tools/tts-plugin/candidate_export.py",
+      "bytes": 2683,
+      "sha256": "3c8ce874709adcf3bfa61fa5cbc47ee16b343471590e404af4165f2e39e9aab9"
+    },
+    {
+      "path": "tools/tts-plugin/candidate_layout.py",
+      "bytes": 6261,
+      "sha256": "ed73b471be65526bd629f36e6f9fd19a359229d6f37bc2a2f59903254df36ea3"
+    },
+    {
+      "path": "tools/tts-plugin/hachi_bridge.py",
+      "bytes": 4387,
+      "sha256": "cb91fce299c2d154aaade89118d4d3192934b03ca4c0c5afe8d6d969e48a054e"
+    },
+    {
+      "path": "tools/tts-plugin/install-index-tts.py",
+      "bytes": 5894,
+      "sha256": "04c01ccd0d9100e6cf87a2632c2a3bb39bfc4200c673a30a4f186f02c4923bd5"
+    },
+    {
+      "path": "tools/tts-plugin/test-transfer-worker.py",
+      "bytes": 1930,
+      "sha256": "48d7b937c9d0369ec20f012720f97b060ba366b25e8d310fcae11557904d3f8f"
+    },
+    {
+      "path": "tools/tts-plugin/test-voice-preset-ui.py",
+      "bytes": 4881,
+      "sha256": "f21ade102fdbb51ed25b10b3f818da0d1eddd5f30c72553e7a506cad4d88b64f"
+    },
+    {
+      "path": "tools/tts-plugin/test-voice-presets.py",
+      "bytes": 5068,
+      "sha256": "583916fd04ed232b760b4bc9c3cdb2ded2bc48d715f222824cabe4d01a628ac3"
+    },
+    {
+      "path": "tools/tts-plugin/test-voice-transfer.py",
+      "bytes": 7126,
+      "sha256": "30c383a0378cdb7c825c6c5f1c24b826591f1803ab0baf8dbfde706eb2859bf2"
+    },
+    {
+      "path": "tools/tts-plugin/voice_preset_install.py",
+      "bytes": 3867,
+      "sha256": "a2297dc2acbd5557efa24ed356ad4e5a3ebd35211d6948dd324c969540c0ee87"
+    },
+    {
+      "path": "tools/tts-plugin/voice_presets.py",
+      "bytes": 25288,
+      "sha256": "d008b47a4a74c4e11ec1df60f8fd458f7ce6b03c0cdb00486bc61ec83274a426"
+    },
+    {
+      "path": "tools/validate-translations.py",
+      "bytes": 2596,
+      "sha256": "fce7687064567ea243b78b16249fcbff5a58a65857928d61b304810ce7d02525"
+    },
+    {
       "path": "tools/verify_midi.py",
       "bytes": 5998,
       "sha256": "ceef3f9cc3ece2aa369a2846ef5dc18e1853b2f7bd423bf54be6bf1ce43067e9"
     },
     {
       "path": "打包说明-20261019.md",
-      "bytes": 1341,
-      "sha256": "7cdc8b47d862aa797e5c194953cad1581311d97f6a49dd914e2753a61be6fd45"
+      "bytes": 1357,
+      "sha256": "33142086d4005fd854897d5928319e1b38bafe9d793c6596e7a5a326f5b6079c"
     },
     {
       "path": "打包说明-20261025.md",
@@ -3997,8 +4650,8 @@
     },
     {
       "path": "源码包说明.md",
-      "bytes": 2263,
-      "sha256": "0f2015a255b63dbb78ad9198116ff38d5ef98ace0d6ee3eb53fca098953d0cbf"
+      "bytes": 414,
+      "sha256": "51e98d6edba45486339053d03cfa08b1723b64b898fd329f96ae7dede023e0af"
     }
   ]
 }

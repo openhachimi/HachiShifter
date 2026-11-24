@@ -56,6 +56,8 @@ public:
     bool discardAndSetEditScope(EditScope, juce::String& error);
     bool restoreLocal(juce::String& error);
     EditScope editScope() const;
+    std::function<void(const juce::File&, const juce::File&)> onRequestJapaneseAutoAnnotation;
+    bool requestJapaneseAutoAnnotation();
     bool diagnosticScopeDirty() const { return materialSession && materialSession->dirty(); }
     void setPublicationValidator(std::function<bool(
         const std::vector<SampleRegionSetting>&, juce::String&)> validator);

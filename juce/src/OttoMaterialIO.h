@@ -12,6 +12,7 @@ public:
         // Annotation variant identity, NOT physical file/source identity.
         juce::String id, relativePath;
         std::vector<SampleRegionSetting> rows;
+        juce::String originalLanguage;
     };
     struct Document
     {

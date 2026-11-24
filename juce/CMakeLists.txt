@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Public version changes require an explicit user request; small updates use docs/updates.md.
-project(HachiShifterNext VERSION 0.27 LANGUAGES C CXX)
+project(HachiShifterNext VERSION 0.28 LANGUAGES C CXX)
 
 option(HACHI_ENABLE_ASAN "Enable AddressSanitizer for native crash diagnosis" OFF)
 
@@ -237,6 +237,13 @@ target_link_libraries(HachiShifterNext PRIVATE NoteDanceAssets)
 
 target_sources(HachiShifterNext PRIVATE
     src/Main.cpp
+    src/MainJapaneseAutoAnnotation.cpp
+    src/JapaneseAutoAnnotation.cpp
+    src/JapaneseAnnotationBatch.cpp
+    src/JapaneseAutoAnnotationDialog.cpp
+    src/backend/JapaneseAnnotationAudio.cpp
+    src/backend/JapanesePhonemeAsr.cpp
+    src/backend/TifaJapaneseAligner.cpp
     src/MainComponent.cpp
     src/MainProjectMaterialRegistration.cpp
     src/AccompanimentTempo.cpp
@@ -247,7 +254,15 @@ target_sources(HachiShifterNext PRIVATE
     src/MainComponentMcp.cpp
     src/backend/LiveMcpBridge.cpp
     src/MainComponentDiffSinger.cpp
+    src/MainTrackEditorView.cpp
+    src/tests/TrackEditorViewSmoke.cpp
     src/MainComponent.h
+    src/tests/NativeRenderedWaveformSmoke.cpp
+    src/tests/TtsPluginSmoke.cpp
+    src/tests/WcsNativeSmoke.cpp
+    src/tests/NativeVirtualGroupSmoke.cpp
+    src/NativeVirtualConnectionPlan.h
+    src/NativeVirtualPitchLine.h
     src/AudioEngine.cpp
     src/AudioEngine.h
     src/ProjectModel.cpp
@@ -282,6 +297,7 @@ target_sources(HachiShifterNext PRIVATE
     src/MaterialPronunciationCatalog.h
     src/CommunityDatasetIO.cpp
     src/CommunityDatasetIO.h
+    src/MainCommunityDatasetImport.cpp
     src/CommunityDatasetImportDialog.cpp
     src/CommunityDatasetImportDialog.h
     src/ProjectMaterialRegistration.cpp
@@ -299,6 +315,8 @@ target_sources(HachiShifterNext PRIVATE
     src/VoicebankSettingsComponent.cpp
     src/OtoWaveformEditorComponent.cpp
     src/SampleSettings.h
+    src/TtsGeneratorPlugin.cpp
+    src/TtsGeneratorPlugin.h
     src/AssetManagerComponent.cpp
     src/AssetManagerComponent.h
     src/backend/Mld5Renderer.cpp
@@ -339,6 +357,8 @@ target_sources(HachiShifterNext PRIVATE
     src/backend/NsfHifiganRenderer.h
     src/backend/Llsm2Renderer.cpp
     src/backend/Llsm2Renderer.h
+    src/backend/WcsNativeRenderer.cpp
+    src/backend/WcsNativeRenderer.h
     src/backend/WcsNonLoopFeatures.cpp
     src/backend/WcsNonLoopFeatures.h
     src/backend/OrtExecution.cpp
@@ -384,7 +404,15 @@ if(MSVC)
     target_compile_definitions(HachiShifterNext PRIVATE _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
 endif()
 
+add_subdirectory(third_party/mld5-re)
+if(MSVC)
+    set_property(SOURCE src/backend/Mld5Renderer.cpp APPEND PROPERTY COMPILE_OPTIONS /fp:strict)
+else()
+    set_property(SOURCE src/backend/Mld5Renderer.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-fast-math -ffp-contract=off)
+endif()
+
 target_link_libraries(HachiShifterNext PRIVATE
+    hachi_mld5_re
     yaml-cpp::yaml-cpp
     juce::juce_audio_formats
     juce::juce_audio_utils
@@ -427,6 +455,14 @@ if(TARGET hachi_onnxruntime)
 else()
     target_compile_definitions(HachiShifterNext PRIVATE HACHI_HAS_ONNX_ANALYSIS=0 HACHI_HAS_ORT_DML=0)
 endif()
+
+# All five UI languages are external data; rebuilds also copy catalog-only edits.
+add_custom_target(HachiTranslations ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HachiShifterNext>/lang"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/lang/translations.tsv"
+        "$<TARGET_FILE_DIR:HachiShifterNext>/lang/translations.tsv")
+add_dependencies(HachiShifterNext HachiTranslations)
 
 add_custom_command(TARGET HachiShifterNext POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HachiShifterNext>/engines/diffsinger"

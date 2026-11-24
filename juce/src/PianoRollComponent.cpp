@@ -1,4 +1,6 @@
+#include "backend/WcsNativeFlags.h"
 #include "NativeAudioTrim.h"
+#include "NativeTrimEdges.h"
 #include "NativeAudioFocus.h"
 #include "NativeAudioLink.h"
 #include "NativeAudioDisconnect.h"
@@ -15,6 +17,7 @@
 #include "DiffSingerPitchHandles.h"
 #include "Theme.h"
 #include "FlagCurveDrawing.h"
+#include "backend/WcsK0Compatibility.h"
 #include "backend/UtauRenderer.h"
 #include "backend/AmplitudeEnvelopeCurve.h"
 #include "backend/AdvancedEnvelope.h"
@@ -43,6 +46,23 @@ juce::Colour rollRole(juce::Colour dark, juce::Colour light)
 {
     return lightRollPalette() ? light : dark;
 }
+std::pair<double,double> notePitchExtent(const NoteData& note)
+{
+    double from = 0.0, to = note.durationSeconds;
+    if (note.pitchControlPoints.empty() && !note.contour.empty())
+    {
+        // The sampled contour is in playback order.
+        from = std::min(from, note.contour.front().timeSeconds);
+        to = std::max(to, note.contour.back().timeSeconds);
+    }
+    for (const auto& point : note.pitchControlPoints)
+    {
+        from = std::min(from, point.timeSeconds);
+        to = std::max(to, point.timeSeconds);
+    }
+    return {from,to};
+}
+
 juce::Colour rollText(juce::Colour dark, juce::Colour actualBackground, bool muted = false)
 {
     return lightRollPalette() ? Palette::contrastingText(actualBackground, muted) : dark;
@@ -153,7 +173,8 @@ private:
         chooser.clear(juce::dontSendNotification);
         auto id = 1;
         for (const auto& entry : PianoRollComponent::vibratoBuiltInPresets())
-            chooser.addItem(entry, id++);
+            chooser.addItem(I18n::uiText(entry.upToFirstOccurrenceOf(",", false, false).toRawUTF8())
+                + entry.substring(entry.indexOfChar(',')), id++);
         const auto saved = customs();
         if (!saved.isEmpty()) chooser.addSeparator();
         firstCustomId = id;
@@ -515,6 +536,8 @@ void PianoRollComponent::setFocusedClip(const juce::String& clipId)
 
 void PianoRollComponent::setFocusedTrack(const juce::String& trackId)
 {
+    const auto changed=focusedTrack!=trackId;
+    if(changed && onTrackFocusChanging)onTrackFocusChanging();
     if (focusedTrack != trackId) { closeNativeOverlapSelector(); clearPointSelection(); }
     if (focusedTrack != trackId) { cancelContinuousFlag(); setDiffSingerPitchRestoreMode(false); setDiffSingerPitchOffsetMode(false); }
     if (focusedTrack != trackId && focusedClip.isNotEmpty())
@@ -529,6 +552,7 @@ void PianoRollComponent::setFocusedTrack(const juce::String& trackId)
     pruneHiddenNoteSelection();
     rebuildNoteHits();
     repaint();
+    if(changed && onTrackFocusChanged)onTrackFocusChanged(trackId);
 }
 
 const TrackData* PianoRollComponent::currentPitchTrack() const
@@ -1037,6 +1061,7 @@ float PianoRollComponent::displayedNativeGain(const NoteData& note) const
 
 void PianoRollComponent::setTool(Tool nextTool)
 {
+    if(tool!=nextTool)nativeFadeDrag.reset();
     if (nextTool != Tool::note) setNativeLoudnessMode(false);
     if (tool != nextTool) closeNativeOverlapSelector();
     if (tool != nextTool && trackPitchStrokeActive)
@@ -1562,7 +1587,7 @@ bool PianoRollComponent::keyboardLabelVisible(int midi, float rowHeight)
 
 juce::String PianoRollComponent::amplitudeZoomLabel(bool zoomIn)
 {
-    return juce::String::fromUTF8(zoomIn ? "+" : "−");
+    return I18n::uiText(zoomIn ? "+" : "−");
 }
 
 juce::Rectangle<float> PianoRollComponent::flagLaneBounds() const
@@ -1637,7 +1662,7 @@ void PianoRollComponent::centreFlagLaneOnCurves()
     {
         bool utau = false;
         const auto* note = findNote(hit.id, &utau);
-        if (note == nullptr || !utau) continue;
+        if (note == nullptr || (!utau && !nativeWcsFlagContext)) continue;
         for (const auto& point : flagLaneCurveFor(*note))
         {
             total += point.value;
@@ -1686,12 +1711,20 @@ void PianoRollComponent::nudgeFlagLaneZoom(bool zoomIn)
     repaint();
 }
 
+void PianoRollComponent::setNativeWcsFlagContext(bool enabled)
+{
+    if(nativeWcsFlagContext==enabled)return;
+    cancelContinuousFlag();
+    nativeWcsFlagContext=enabled;
+    if(!diffSingerFlagContext)setFlagLaneFlag(enabled?"WCS:g":hifisamplerFlagContext?"HIFI:g":"g");
+}
+
 void PianoRollComponent::setHifisamplerFlagContext(bool enabled)
 {
     if (hifisamplerFlagContext == enabled) return;
     cancelContinuousFlag();
     hifisamplerFlagContext = enabled;
-    if (!diffSingerFlagContext) setFlagLaneFlag(enabled ? "HIFI:g" : "g");
+    if (!diffSingerFlagContext) setFlagLaneFlag(nativeWcsFlagContext?"WCS:g":enabled ? "HIFI:g" : "g");
     repaint();
 }
 
@@ -1706,7 +1739,7 @@ void PianoRollComponent::setDiffSingerFlagContext(bool enabled, const juce::var&
     if (changed || !flagLaneParameterSupported(laneFlag) || (enabled && ready && dsPreferActual))
     {
         const auto wantedActual = dsPreferActual;
-        if (!enabled) setFlagLaneFlag(hifisamplerFlagContext ? "HIFI:g" : "g");
+        if (!enabled) setFlagLaneFlag(nativeWcsFlagContext?"WCS:g":hifisamplerFlagContext ? "HIFI:g" : "g");
         else if (!setDiffSingerParameterLayer(wantedActual))
         {
             setFlagLaneFlag("DS:DYN");
@@ -1744,11 +1777,30 @@ bool PianoRollComponent::setDiffSingerParameterLayer(bool actual)
     return false;
 }
 
+bool PianoRollComponent::usesReFlagLane() const
+{
+    if(diffSingerFlagContext||nativeWcsFlagContext||hifisamplerFlagContext)return false;
+    const auto* note=findNote(selectedNote);
+    const auto* track=note?trackForNote(selectedNote):currentPitchTrack();
+    if(!track||!trackTakesFlagCurves(*track))return false;
+    return backend::wcsK0Compatibility(reFlagResampler,
+        (note?note->utauFlags:juce::String())+track->utauGlobalFlags).reActive;
+}
+
+void PianoRollComponent::setReFlagResampler(const juce::File& file)
+{
+    reFlagResampler=file;
+    if(usesReFlagLane()&&!laneFlag.startsWith("RE:"))setFlagLaneFlag("RE:g");
+    else if(!usesReFlagLane()&&laneFlag.startsWith("RE:"))setFlagLaneFlag("g");
+}
+
 bool PianoRollComponent::flagLaneParameterSupported(const juce::String& flag) const
 {
     if (!diffSingerFlagContext) {
+        if(nativeWcsFlagContext)return std::any_of(nativeWcsFlagCurveKinds().begin(),nativeWcsFlagCurveKinds().end(),[&](const auto& k){return flag==k.flag;});
         if (hifisamplerFlagContext) return flag.startsWith("HIFI:");
-        return !flag.startsWith("DS:") && !flag.startsWith("HIFI:");
+        if(flag.startsWith("RE:"))return usesReFlagLane();
+        return !flag.startsWith("WCS:")&&!flag.startsWith("DS:") && !flag.startsWith("HIFI:");
     }
     if (isDiffSingerParameter(flag))
         return flagLaneParameterSupported("DS:"+flag.fromLastOccurrenceOf(":", false, false));
@@ -1788,9 +1840,11 @@ void PianoRollComponent::beginContinuousFlag(juce::Point<float> position)
     rebuildLayout();
     if (!flagLaneParameterSupported(laneFlag)) return;
     auto trackId = focusedTrack;
+    const auto selection=selectedNoteIds();
     for (const auto& hit : noteHits)
     {
         if (!flagCurveActiveFor(hit.id)) continue;
+        if(nativeWcsFlagContext&&!selection.empty()&&std::find(selection.begin(),selection.end(),hit.id)==selection.end())continue;
         const auto* track = trackForNote(hit.id);
         if (track == nullptr) continue;
         if (trackId.isEmpty()) trackId = track->id;
@@ -1849,7 +1903,7 @@ void PianoRollComponent::setFlagLaneFlag(const juce::String& flag)
     if (flag != laneFlag) cancelContinuousFlag();
     if (!flagLaneParameterSupported(flag)) return;
     bool known = flag.startsWith("DS:CLR:") || flag.startsWith("DS:ABS:");
-    const auto& kinds = diffSingerFlagContext ? diffSingerFlagCurveKinds() : hifisamplerFlagContext ? hifisamplerFlagCurveKinds() : flagCurveKinds();
+    const auto& kinds = diffSingerFlagContext ? diffSingerFlagCurveKinds() : nativeWcsFlagContext ? nativeWcsFlagCurveKinds() : hifisamplerFlagContext ? hifisamplerFlagCurveKinds() : usesReFlagLane() ? reFlagCurveKinds() : flagCurveKinds();
     for (const auto& kind : kinds) known = known || flag == kind.flag;
     if (!known) return;
     if (laneFlag != flag) clearPointSelection();
@@ -1877,6 +1931,7 @@ std::pair<double, double> PianoRollComponent::flagLaneSpanFor(
     const NoteData& note) const
 {
     const auto whole = std::max(0.02, note.durationSeconds);
+    if(laneFlag.startsWith("WCS:"))return {0.,note.durationSeconds};
 
     // What the note sounds for, in its own time.  It begins a lead-in ahead of
     // the note -- that lead-in is the consonant -- and ends where the next
@@ -1962,8 +2017,10 @@ bool PianoRollComponent::flagCurveActiveFor(const juce::String& noteId) const
         return track && trackIsDiffSinger(*track) && flagLaneParameterSupported(laneFlag)
             && !flagCurvePointsFor(*note,laneFlag).empty();
     }
-    if (!note->utauFlagCurveEnabled) return false;
     const auto* track = trackForNote(noteId);
+    if(laneFlag.startsWith("WCS:"))return track&&isNativeWcsPitch(track->pitchAlgorithm)&&note->nativeWcsCurveEnabled&&flagLaneParameterSupported(laneFlag);
+    if (!note->utauFlagCurveEnabled||!track||isNativeWcsPitch(track->pitchAlgorithm)) return false;
+    if(laneFlag.startsWith("RE:") && !backend::wcsK0Compatibility(reFlagResampler,note->utauFlags+track->utauGlobalFlags).reActive)return false;
     return track != nullptr && trackTakesFlagCurves(*track)
         && trackIsDiffSinger(*track) == laneFlag.startsWith("DS:")
         && flagLaneParameterSupported(laneFlag);
@@ -1986,7 +2043,7 @@ std::vector<juce::String> PianoRollComponent::laneNoteIds() const
     for (const auto& hit : noteHits)
     {
         bool utau = false;
-        if (const auto* note = findNote(hit.id, &utau); note != nullptr && utau)
+        if (const auto* note = findNote(hit.id, &utau); note != nullptr && ((nativeWcsFlagContext||laneFlag.startsWith("RE:"))?flagCurveActiveFor(hit.id):utau))
             ids.push_back(hit.id);
     }
     return ids;
@@ -2002,8 +2059,8 @@ bool PianoRollComponent::flagResetAvailableForLane() const
 void PianoRollComponent::showFlagLaneSwitchContextMenu(juce::Point<int> screenPosition)
 {
     juce::PopupMenu menu;
-    menu.addSectionHeader(juce::String::fromUTF8(laneFlag.startsWith("DS:ABS:") ? "DS 实参 · " : "flag 包络 · ") + laneFlag);
-    menu.addItem(1, juce::String::fromUTF8(laneFlag.startsWith("DS:ABS:") ? "恢复该实参的原始预测（整轨）" : "重置该 flag（整轨）"),
+    menu.addSectionHeader(I18n::uiText(laneFlag.startsWith("DS:ABS:") ? "DS 实参 · " : "flag 包络 · ") + laneFlag);
+    menu.addItem(1, I18n::uiText(laneFlag.startsWith("DS:ABS:") ? "恢复该实参的原始预测（整轨）" : "重置该 flag（整轨）"),
                  flagResetAvailableForLane(), false);
     juce::Component::SafePointer<PianoRollComponent> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(
@@ -2063,14 +2120,29 @@ std::vector<FlagCurvePoint> PianoRollComponent::flagLaneCurveFor(
     if(pointGroupGesture)for(const auto& d:pointGroupGesture->curves)
         if(d.identity.kind==PointSelection::flag&&d.identity.noteId==note.id&&d.identity.key==laneFlag)return d.edit.flagPoints;
     if (laneFlag.startsWith("DS:ABS:")) return diffSingerParameterHandles(note,laneFlag);
-    if (!note.utauFlagCurveEnabled) return {};
+    if (!(nativeWcsFlagContext?note.nativeWcsCurveEnabled:note.utauFlagCurveEnabled)) return {};
     auto points = flagCurvePointsFor(note, laneFlag);
     if (!points.empty()) return points;
     // Flat at the flag's own resting value, spanning the note: something to
     // take hold of.  Zero for the ones that run either side of it, the low end
     // for those that do not, since that is where "no effect" sits for them.
     const auto& kind = flagCurveKindFor(laneFlag);
-    const auto resting = kind.defaultValue;
+    auto resting = kind.defaultValue;
+    if(laneFlag.startsWith("RE:")){
+        if(const auto* track=trackForNote(note.id)){
+            const auto flags=note.utauFlags+track->utauGlobalFlags;
+            const auto key=laneFlag.substring(3);
+            if(auto v=backend::wcsKernelControls(flags,false,key).requestedValue)
+                resting=juce::jlimit(kind.minimum,kind.maximum,static_cast<float>(*v));
+            else if(key=="c" && backend::wcsKernelControls(flags,false,"h").requestedValue.value_or(0)>0)
+                resting=0;
+        }
+    }
+    if(nativeWcsFlagContext){
+        backend::WcsNativeFlagValues values{};
+        backend::parseWcsNativeFlags(note.nativeWcsFlags,values);
+        for(size_t i=0;i<values.size();i++)if(laneFlag.substring(4)==backend::wcsNativeFlagNames[i])resting=values[i];
+    }
     // One handle, at the end.  A curve of a single point reads as that value
     // for the whole note -- both the engine's fc_eval and flagCurveValueAt
     // hold flat either side of a lone point -- so dragging it is setting the
@@ -2176,9 +2248,9 @@ void PianoRollComponent::showFlagLaneSwitchMenu()
     }
     else
     {
-        const auto& kinds = diffSingerFlagContext ? diffSingerFlagCurveKinds() : hifisamplerFlagContext ? hifisamplerFlagCurveKinds() : flagCurveKinds();
+        const auto& kinds = diffSingerFlagContext ? diffSingerFlagCurveKinds() : nativeWcsFlagContext ? nativeWcsFlagCurveKinds() : hifisamplerFlagContext ? hifisamplerFlagCurveKinds() : usesReFlagLane() ? reFlagCurveKinds() : flagCurveKinds();
         for (const auto& kind : kinds)
-            add(kind.flag, (juce::String(kind.flag).startsWith("HIFI:") ? juce::String(kind.flag).substring(5) : juce::String(kind.flag)) + juce::String::fromUTF8(" · ")
+            add(kind.flag, (juce::String(kind.flag).startsWith("HIFI:") ? juce::String(kind.flag).substring(5) : nativeWcsFlagContext ? juce::String(kind.flag).substring(4) : juce::String(kind.flag)) + juce::String::fromUTF8(" · ")
                 + juce::String::fromUTF8(kind.label), flagLaneParameterSupported(kind.flag));
         if (diffSingerFlagContext)
             menu.addSectionHeader(I18n::uiText("正在读取音源能力；音源库设置可重新读取"));
@@ -2508,8 +2580,8 @@ void PianoRollComponent::drawFlagLane(juce::Graphics& g) const
         : juce::String();
     g.setFont(11.0f);
     g.setColour(Palette::text);
-    g.drawText(juce::String::fromUTF8(laneFlag.startsWith("DS:ABS:") ? "DS 实参 · " : (diffSingerFlagContext ? "DF FLAG 偏移/控制 · " : hifisamplerFlagContext ? "HiFisampler · " : "flag 包络 · "))
-                   + (laneFlag.startsWith("DS:ABS:") ? laneFlag.substring(7) : (diffSingerFlagContext ? laneFlag.substring(3) : hifisamplerFlagContext ? laneFlag.substring(5) : laneFlag))
+    g.drawText(I18n::uiText(laneFlag.startsWith("DS:ABS:") ? "DS 实参 · " : (diffSingerFlagContext ? "DF FLAG 偏移/控制 · " : hifisamplerFlagContext ? "HiFisampler · " : "flag 包络 · "))
+                   + (laneFlag.startsWith("DS:ABS:") ? laneFlag.substring(7) : (diffSingerFlagContext ? laneFlag.substring(3) : hifisamplerFlagContext ? laneFlag.substring(5) : nativeWcsFlagContext ? laneFlag.substring(4) : laneFlag))
                    + juce::String::fromUTF8("（") + juce::String::fromUTF8(kind.label)
                    + I18n::uiText("）  纵向 ")
                    + juce::String(windowLow, 0) + " … " + juce::String(windowHigh, 0)
@@ -2548,7 +2620,7 @@ void PianoRollComponent::drawFlagLane(juce::Graphics& g) const
     g.drawRoundedRectangle(switchBounds, 3.0f, 1.0f);
     g.setColour(Palette::text);
     g.setFont(11.0f);
-    g.drawText((laneFlag.startsWith("DS:ABS:") ? laneFlag.substring(7) : (diffSingerFlagContext ? laneFlag.substring(3) : hifisamplerFlagContext ? laneFlag.substring(5) : laneFlag)) + juce::String::fromUTF8("  ▾"), switchBounds.toNearestInt(),
+    g.drawText((laneFlag.startsWith("DS:ABS:") ? laneFlag.substring(7) : (diffSingerFlagContext ? laneFlag.substring(3) : hifisamplerFlagContext ? laneFlag.substring(5) : nativeWcsFlagContext ? laneFlag.substring(4) : laneFlag)) + juce::String::fromUTF8("  ▾"), switchBounds.toNearestInt(),
                juce::Justification::centred, false);
 
     if (diffSingerFlagContext)
@@ -2565,7 +2637,7 @@ void PianoRollComponent::drawFlagLane(juce::Graphics& g) const
         const auto actual = laneFlag.startsWith("DS:ABS:");
         drawButton(flagLaneLayerBounds(true), I18n::uiText("实参"), actual, hasDiffSingerParameters());
         drawButton(flagLaneLayerBounds(false), I18n::uiText("偏移"), !actual, true);
-        if (!actual) drawButton(flagLaneOffsetEnableBounds(), juce::String::fromUTF8(diffSingerOffsetsEnabled() ? "已启用" : "启用"),
+        if (!actual) drawButton(flagLaneOffsetEnableBounds(), I18n::uiText(diffSingerOffsetsEnabled() ? "已启用" : "启用"),
                                diffSingerOffsetsEnabled(), !diffSingerOffsetTargets().empty());
     }
 
@@ -2611,7 +2683,7 @@ void PianoRollComponent::drawFlagLane(juce::Graphics& g) const
                 static_cast<int>(pairedY(value))-7,48,14),juce::Justification::centredLeft,false);
         }
         g.setFont(9.0f);
-        g.drawText(juce::String::fromUTF8(actualLayer ? "偏移" : "实参"),
+        g.drawText(I18n::uiText(actualLayer ? "偏移" : "实参"),
             juce::Rectangle<int>(static_cast<int>(plot.getRight())+48,static_cast<int>(plot.getBottom())+1,48,11),
             juce::Justification::centredLeft,false);
         const auto liveCurve = [&](const NoteData& note,const juce::String& key) {
@@ -2683,7 +2755,7 @@ void PianoRollComponent::drawFlagLane(juce::Graphics& g) const
     {
         bool utau = false;
         const auto* note = findNote(hit.id, &utau);
-        if (note == nullptr || !utau || !flagCurveActiveFor(note->id) || usesCvvcEnvelope(note->id)) continue;
+        if (note == nullptr || (!utau && !nativeWcsFlagContext) || !flagCurveActiveFor(note->id) || usesCvvcEnvelope(note->id)) continue;
         const auto absoluteStart = hit.startSeconds + hit.clipStartSeconds;
         const auto dragging = dragMode == DragMode::flagPoint && note->id == draggedNote;
         const auto preview = continuousFlagPreview.find(note->id);
@@ -3502,7 +3574,7 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
     if (wanted(3))
         menu.addItem(3, I18n::uiText("时序…"), canEditTiming, false);
     if (wanted(4))
-        menu.addItem(4, juce::String::fromUTF8(dsTrack ? "DS 音素时长…  Ctrl+G" : "区域编辑器…  Ctrl+G"),
+        menu.addItem(4, I18n::uiText(dsTrack ? "DS 音素时长…  Ctrl+G" : "区域编辑器…  Ctrl+G"),
                      onOpenRegionEditor != nullptr && selectedNotes.size() == 1, false);
     if (dsTrack)
     {
@@ -3565,7 +3637,7 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
         menu.addItem(14, I18n::uiText("重置线性flag"),
                      flagResetAvailable(chosenNoteIds(noteId)), false);
     if (wanted(12))
-        menu.addItem(12, juce::String::fromUTF8(cvvcTimingEnabled(noteId)?"强制重置":"辅音强制重置"), true, false);
+        menu.addItem(12, I18n::uiText(cvvcTimingEnabled(noteId)?"强制重置":"辅音强制重置"), true, false);
     // The envelope's height as a whole.  It belongs beside the envelope lane
     // rather than in 高级: raising or lowering a note is an ordinary edit, and
     // the lane is where the result is seen.
@@ -3859,9 +3931,9 @@ PianoRollComponent::regionFlagFieldsFor(const juce::String& noteId) const
                 for (int index = 0; index < count; ++index)
                 {
                     const auto name = mou
-                        ? juce::String::fromUTF8("\xe7\xac\xac")
+                        ? I18n::uiText("\xe7\xac\xac")
                               + juce::String(index + 1)
-                              + juce::String::fromUTF8("\xe5\x8c\xba")
+                              + I18n::uiText("\xe5\x8c\xba")
                         : juce::String::fromUTF8(
                               jieNames[static_cast<std::size_t>(index)]);
                     fields.push_back({ "r" + juce::String(index + 1),
@@ -4264,13 +4336,12 @@ void PianoRollComponent::showRegionFlagDialog(const juce::String& noteId)
     if (targets.empty()) targets.push_back(noteId);
 
     auto* dialog = new juce::AlertWindow(
-        juce::String::fromUTF8("flag \u62c6\u5206"),
-        juce::String::fromUTF8(
-            "\u6bcf\u4e2a\u533a\u5355\u72ec\u7684 flag\uff1b\u7559\u7a7a\u5219\u8be5\u533a"
+        I18n::uiText("flag \u62c6\u5206"),
+        I18n::uiText("\u6bcf\u4e2a\u533a\u5355\u72ec\u7684 flag\uff1b\u7559\u7a7a\u5219\u8be5\u533a"
             "\u6cbf\u7528\u97f3\u7b26\u548c\u8f68\u9053\u7684 flag\u3002\n"
             "\u4ec5\u9010\u5e27\u97f3\u8272\u7c7b flag \u53ef\u5206\u533a\uff08g / Mt / Mb / "
             "Mr / Mo / QX / Mu / b / bh / Mf / MH / Mq \u7b49\uff09\uff1b\n"
-            "\u5185\u6838\u9009\u62e9\uff08K1/K2/M1/HF\uff09\u3001u\u3001P/p\u3001SK\u3001"
+            "\u5185\u6838\u9009\u62e9\uff08K1/K2/PK/M1/HF\uff09\u3001u\u3001P/p\u3001SK\u3001"
             "JZ/BX/TM \u7b49\u6574\u6bb5\u6027\u8d28\u7684 flag \u4ecd\u4e3a\u5168\u5c40\u3002"),
         juce::MessageBoxIconType::NoIcon);
     const auto fields = regionFlagFieldsFor(noteId);
@@ -4287,9 +4358,9 @@ void PianoRollComponent::showRegionFlagDialog(const juce::String& noteId)
         note->utauRegionFlags1, note->utauRegionFlags2,
         note->utauRegionFlags3, note->utauRegionFlags4 };
     const auto shown = static_cast<int>(fields.size());
-    dialog->addButton(juce::String::fromUTF8("\u5e94\u7528"), 1);
-    dialog->addButton(juce::String::fromUTF8("\u5173\u95ed\u62c6\u5206"), 2);
-    dialog->addButton(juce::String::fromUTF8("\u53d6\u6d88"), 0,
+    dialog->addButton(I18n::uiText("\u5e94\u7528"), 1);
+    dialog->addButton(I18n::uiText("\u5173\u95ed\u62c6\u5206"), 2);
+    dialog->addButton(I18n::uiText("\u53d6\u6d88"), 0,
                       juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<PianoRollComponent> safe(this);
     dialog->enterModalState(true,
@@ -4318,17 +4389,16 @@ void PianoRollComponent::confirmBakeVibrato(const juce::String& noteId)
         ? I18n::uiText("这段跨音符颤音会整体转换，所有成员同时关闭颤音参数。\n\n") : juce::String();
     juce::Component::SafePointer<PianoRollComponent> safe(this);
     juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon,
-        juce::String::fromUTF8("\u4fee\u6539\u98a4\u97f3"),
-        groupNotice + juce::String::fromUTF8(
-            "\u98a4\u97f3\u5c06\u5199\u6210\u666e\u901a\u7684\u97f3\u9ad8\u6807\u70b9\uff0c"
+        I18n::uiText("\u4fee\u6539\u98a4\u97f3"),
+        groupNotice + I18n::uiText("\u98a4\u97f3\u5c06\u5199\u6210\u666e\u901a\u7684\u97f3\u9ad8\u6807\u70b9\uff0c"
             "\u53ef\u5728\u6807\u70b9\u6a21\u5f0f\u4e0b\u9010\u70b9\u4fee\u6539\uff0c"
             "\u540c\u65f6\u98a4\u97f3\u53c2\u6570\u5173\u95ed\u3002\n\n"
             "\u8fd9\u4e00\u6b65\u53ef\u4ee5 Ctrl+Z \u64a4\u9500\uff1b"
             "\u4f46\u4e00\u65e6\u5f00\u59cb\u7f16\u8f91\u8fd9\u6761\u66f2\u7ebf\uff0c"
             "\u5c31\u53ea\u80fd\u9760 Ctrl+Z \u9010\u6b65\u9000\u56de\uff0c"
             "\u65e0\u6cd5\u76f4\u63a5\u6062\u590d\u6210\u53c2\u6570\u5f0f\u98a4\u97f3\u3002"),
-        juce::String::fromUTF8("\u4fee\u6539"),
-        juce::String::fromUTF8("\u53d6\u6d88"),
+        I18n::uiText("\u4fee\u6539"),
+        I18n::uiText("\u53d6\u6d88"),
         this,
         juce::ModalCallbackFunction::create([safe, noteId](int result)
         {
@@ -4822,7 +4892,7 @@ std::vector<ResolvedConnectionPitchCurve> PianoRollComponent::visibleConnectionC
         {
             if(!graph.active)continue;bool incidentVisible=false;
             for(const auto& clip:track.clips)if(clipIsVisible(track,clip))for(const auto& note:clip.notes)
-                incidentVisible|=note.id==graph.leftNoteId||note.id==graph.rightNoteId;
+                incidentVisible|=graph.involves(note.id);
             if(incidentVisible)visible.push_back(graph);
         }
     }
@@ -4849,7 +4919,7 @@ std::optional<std::pair<juce::String,int>> PianoRollComponent::connectionPointAt
 }
 std::optional<juce::String> PianoRollComponent::connectionCurveAt(juce::Point<float> position) const
 {
-    const auto seconds=static_cast<double>(position.x-58)/pixelsPerSecond;float best=std::numeric_limits<float>::max();std::optional<juce::String> result;
+    const auto seconds=static_cast<double>(position.x-58)/pixelsPerSecond;float best=9.f;std::optional<juce::String> result;
     for(const auto& graph:visibleConnectionCurves(false))if(seconds>=graph.fromSeconds-1.e-9&&seconds<=graph.toSeconds+1.e-9)
     {
         const auto y=midiToY(evaluatePitchCurve(graph.points,seconds))+rowHeight*.5f;
@@ -4857,9 +4927,9 @@ std::optional<juce::String> PianoRollComponent::connectionCurveAt(juce::Point<fl
     }
     return result;
 }
-void PianoRollComponent::clipNotePitchAgainstConnections(juce::Graphics& g,const TrackData& track) const
+void PianoRollComponent::clipNotePitchAgainstConnections(juce::Graphics& g,const TrackData& track,const juce::String& noteId) const
 {
-    for(const auto& curve:connectionCurvesFor(track))if(curve.active)
+    for(const auto& curve:connectionCurvesFor(track))if(curve.active && curve.involves(noteId))
     {
         const auto left=timeToX(curve.fromSeconds),right=timeToX(curve.toSeconds);
         g.excludeClipRegion({static_cast<int>(std::floor(left)),0,std::max(1,static_cast<int>(std::ceil(right-left))),getHeight()});
@@ -4950,7 +5020,7 @@ void PianoRollComponent::showConnectionPitchPointMenu(const juce::String& id,int
 }
 bool PianoRollComponent::connectionPitchMouseDown(const juce::MouseEvent& event)
 {
-    if(sourceEditMode||tool!=Tool::points||dsPitchOffsetMode||snapshot.nativeConnections.empty())return false;
+    if(!showPitchLine||sourceEditMode||tool!=Tool::points||dsPitchOffsetMode||snapshot.nativeConnections.empty())return false;
     refreshFromModel();const auto hit=connectionPointAt(event.position);
     if(!hit){graphPointDragging=false;return connectionCurveAt(event.position).has_value();}
     for(const auto& curve:visibleConnectionCurves(false))if(curve.connectionId==hit->first)
@@ -4979,7 +5049,7 @@ void PianoRollComponent::moveConnectionPitchPoint(const juce::MouseEvent& event)
 }
 bool PianoRollComponent::connectionPitchDoubleClick(const juce::MouseEvent& event)
 {
-    if(sourceEditMode||tool!=Tool::points||dsPitchOffsetMode)return false;
+    if(!showPitchLine||sourceEditMode||tool!=Tool::points||dsPitchOffsetMode)return false;
     if(connectionPointAt(event.position))return true;
     const auto owner=connectionCurveAt(event.position);if(!owner)return false;
     for(const auto& curve:visibleConnectionCurves(false))if(curve.connectionId==*owner)
@@ -5109,10 +5179,19 @@ std::vector<double> PianoRollComponent::pitchLineBreaks(const TrackData& track,
     std::vector<double> breaks;
     if(const auto* projection=protocolPitchFor(track,note.id))
     {
-        breaks.push_back(projection->supportStartSeconds-absoluteStart);
-        for(const auto& point:projection->sampledLocalCents)breaks.push_back(point.timeSeconds);
-        breaks.push_back(projection->supportEndSeconds-absoluteStart);
-        std::sort(breaks.begin(),breaks.end());breaks.erase(std::unique(breaks.begin(),breaks.end()),breaks.end());return breaks;
+        if (!projection->continuousLocalCents) return breaks; // rest
+        // The resampler also queries held pitch before the consonant and after
+        // the tail. Only draw the note body and its actual pitch geometry.
+        auto [from,to] = notePitchExtent(pitchPreviewNote(note));
+        from = std::max(from, projection->supportStartSeconds - projection->absoluteStartSeconds);
+        to = std::min(to, projection->supportEndSeconds - projection->absoluteStartSeconds);
+        if (to <= from) return breaks;
+        breaks.push_back(from);
+        for (const auto& point : projection->sampledLocalCents)
+            if (point.timeSeconds > from && point.timeSeconds < to)
+                breaks.push_back(point.timeSeconds);
+        breaks.push_back(to);
+        return breaks;
     }
     const auto includeOffsets=[&]
     {
@@ -5169,7 +5248,7 @@ bool PianoRollComponent::pitchHandleOffered(const NoteData& note, double absolut
     if (track == nullptr) return true;
     if(trackUsesVoicebankSynthesis(*track)&&!trackIsDiffSinger(*track))
     {
-        for(const auto& curve:connectionCurvesFor(*track,false))if(curve.active&&absoluteSeconds>=curve.fromSeconds-1.e-9&&absoluteSeconds<=curve.toSeconds+1.e-9)return false;
+        for(const auto& curve:connectionCurvesFor(*track,false))if(curve.active&&curve.involves(note.id)&&absoluteSeconds>=curve.fromSeconds-1.e-9&&absoluteSeconds<=curve.toSeconds+1.e-9)return false;
         return true; // OWN handles, never implicit old PBW ownership borrowing.
     }
     // As the lines stood before any drag in progress: dragging a point must
@@ -5740,6 +5819,8 @@ void PianoRollComponent::rebuildLayout()
 {
     nativePitchVisibilityCache.clear(); nativePitchAuthoredCache.clear();
     snapshot = model.snapshot();
+    nativeFadePlans.clear();
+    for(const auto& track:snapshot.tracks)nativeFadePlans[track.id]=nativeCrossfadesForEditing(track);
     expandProjectClipParts(snapshot, true);
     dsPitchOffsetNoteIds.clear();
     for (const auto& track : snapshot.tracks) if (trackIsDiffSinger(track))
@@ -7011,6 +7092,20 @@ void PianoRollComponent::rebuildNoteHits()
     }
 }
 
+const PianoRollComponent::NoteHit* PianoRollComponent::nativeTrimEdgeAt(juce::Point<float> position, bool& left) const
+{
+    left = false;
+    double maximum = 0;
+    if (const auto* tail = resizableTailAt(position, maximum); tail && nativeNoteTimingEnabled(tail->id)) return tail;
+    for (auto it = noteHits.rbegin(); it != noteHits.rend(); ++it)
+        if (nativeNoteTimingEnabled(it->id) && it->bounds.contains(position))
+        {
+            if (position.x <= it->bounds.getX() + 6.f) { left = true; return &*it; }
+            break;
+        }
+    return nullptr;
+}
+
 const PianoRollComponent::NoteHit* PianoRollComponent::resizableTailAt(
     juce::Point<float> position, double& maximumDuration) const
 {
@@ -7888,9 +7983,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
         {
             for (auto& track : snapshot.tracks) if (trackShowsAllNativeRegions(track))
                 for (auto& clip : track.clips)
-                    if (auto plan = planNativeNoteTrim(clip, draggedNote,
-                        constrainedNativeTrimDelta(track,draggedNote,delta,edit == NativeNoteTimeEdit::leftEdge),
-                        edit == NativeNoteTimeEdit::leftEdge,track.allowNativeAudioOverlap))
+                    if (auto plan = planNativeOuterNoteTrim(track, snapshot.nativeConnections, clip,
+                        draggedNote, delta, edit == NativeNoteTimeEdit::leftEdge))
                         clip = std::move(plan->clip);
         }
         else
@@ -8345,10 +8439,6 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     // audio outside the clip's selected source range.
                     displayLeadIn = note.consonantSeconds;
                 }
-                // The sounding block reaches furthest left, the nominal block
-                // furthest right, and together they bound everything drawn
-                // below.  Vertical extent is deliberately not tested: a pitch
-                // line may leave the note's own row entirely.
                 // Collect before horizontal culling so scrolling never changes F-8-F-Q order.
                 if (noteDance.isEnabled() && !(dataIsUtau && backend::isRestLyric(note.label)))
                     dancers.push_back({ displayBounds, absoluteStart, note.id });
@@ -8356,7 +8446,21 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 if (cullOffscreenNotes && !(note.vibratoEnabled && ownsVibratoControls(note))
                     && (drawnExtent.getRight() < visibleArea.getX() - 2.0f
                         || drawnExtent.getX() > visibleArea.getRight() + 2.0f))
-                    continue;
+                {
+                    if ((!showPitchLine && tool != Tool::points) || tool == Tool::amplitude)
+                        continue;
+                    const auto [from,to] = notePitchExtent(pitchPreviewNote(note));
+                    auto left = absoluteStart + from, right = absoluteStart + to;
+                    if (!dataIsUtau && !sourceEditMode)
+                        if (const auto* member = sharedLinesFor(track).memberFor(note.id))
+                        {
+                            left = std::min(left, member->drawFrom);
+                            right = std::max(right, member->drawTo);
+                        }
+                    // An offscreen note can own a visible line or handle.
+                    if (timeToX(right) < visibleArea.getX()-6.f || timeToX(left) > visibleArea.getRight()+6.f)
+                        continue;
+                }
                 bool nativeSegmentLabelsDrawn = false;
                 if (utauMode)
                 {
@@ -8773,7 +8877,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     {
                         g.setColour(Palette::text);
                         g.setFont(10.5f);
-                        g.drawText(juce::String::fromUTF8(dataIsUtau ? "辅音速度 " : "先行 ")
+                        g.drawText(I18n::uiText(dataIsUtau ? "辅音速度 " : "先行 ")
                                 + juce::String(previewConsonantVelocity),
                             static_cast<int>(displayBounds.getX() + 6.0f),
                             static_cast<int>(displayBounds.getY() - 19.0f),
@@ -9048,7 +9152,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 if (!dataIsUtau && !pointsOwnTheLine && showPitchLine && tool != Tool::amplitude)
                 {
                     juce::Graphics::ScopedSaveState pitchClip(g);
-                    if(!sourceEditMode)clipNotePitchAgainstConnections(g,track);
+                    if(!sourceEditMode)clipNotePitchAgainstConnections(g,track,note.id);
                     if (maskNativePitch)
                         reduceNativePitchClip(g, notePitchVisibility, pixelsPerSecond, timeToX(0));
                     g.setColour(Palette::pitchLine);
@@ -9077,7 +9181,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     const auto noteHasFocus = selectedNotes.contains(note.id.toStdString())
                         || note.id == selectedNote;
                     const auto shown = effectiveVibrato(note);
-                    const auto baseY = midiToY(note.midiNote) + rowHeight * 0.5f;
+                    const auto baseY = midiToY(effectiveMidi) + rowHeight * 0.5f;
                     // With the swing already in the pitch line, a second copy
                     // of it against the nominal pitch is just clutter.  The
                     // handles below are still drawn, so the shape stays
@@ -9193,7 +9297,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     && tool != Tool::amplitude)
                 {
                     const juce::Graphics::ScopedSaveState graphOwnershipClip(g);
-                    if(!sourceEditMode)clipNotePitchAgainstConnections(g,track);
+                    if(!sourceEditMode)clipNotePitchAgainstConnections(g,track,note.id);
                     const auto& anchors = draggedNote == note.id
                             && dragMode == DragMode::pointPitch && !pitchStroke.empty()
                         ? pitchStroke : pitchAnchorsFor(note);
@@ -9203,6 +9307,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     const auto foldVibrato = note.vibratoEnabled && note.vibratoRealLine
                         && tool != Tool::points && note.durationSeconds > 1.0e-9;
                     const auto shownVibrato = effectiveVibrato(note);
+                    const auto* protocol = protocolPitchFor(track,note.id);
+                    const bool projected = protocol && protocol->continuousLocalCents;
                     // A connected note glides its head out of the previous
                     // note's tail pitch; drawing that here keeps the pitch line
                     // continuous across the seam, matching the render.  UTAU
@@ -9243,7 +9349,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                         const auto pixelWidth = std::max(1.0f,
                             static_cast<float>(endTime - startTime) * pixelsPerSecond);
                         auto steps = std::max(2, static_cast<int>(std::ceil(pixelWidth / 3.0f)));
-                        if (foldVibrato)
+                        if (foldVibrato || (nativeSharedMember && nativeSharedMember->virtualVibratoMidi))
                             steps = std::max(steps,
                                 static_cast<int>(std::ceil(pixelWidth / 2.0f)));
                         if (joinGlide && startTime < joinGlide->joinSeconds)
@@ -9255,12 +9361,18 @@ void PianoRollComponent::paint(juce::Graphics& g)
                             const auto amount = static_cast<double>(step) / steps;
                             const auto time = startTime + (endTime - startTime) * amount;
                             const auto curveX = x + static_cast<float>(time) * pixelsPerSecond;
-                            auto midi = pitchLineMidiAt(track, note, absoluteStart, time,
-                                denseAuthored ? &densePoints : nullptr);
-                            if (foldVibrato)
-                                midi += static_cast<float>(vibratoCentsAt(shownVibrato,
-                                    juce::jlimit(0.0, note.durationSeconds, time)) / 100.0);
-                            const auto curveY = midiToY(midi) + rowHeight * 0.5f;
+                            auto midi = projected
+                                ? protocol->midiNote + protocol->continuousLocalCents(time) / 100.f
+                                : pitchLineMidiAt(track, note, absoluteStart, time, denseAuthored ? &densePoints : nullptr);
+                            if(nativeSharedMember && nativeSharedMember->virtualVibratoMidi)
+                                midi += nativeSharedMember->virtualVibratoMidi(absoluteStart+time);
+                            else if (foldVibrato && (!projected || dragMode == DragMode::vibrato))
+                            {
+                                const auto local = juce::jlimit(0.0, note.durationSeconds, time);
+                                const auto baked = projected ? vibratoCentsAt(note, local) : 0.0;
+                                midi += static_cast<float>((vibratoCentsAt(shownVibrato, local) - baked) / 100.0);
+                            }
+                            const auto curveY = midiToY(midi + (effectiveMidi - note.midiNote)) + rowHeight * 0.5f;
                             if (!controlLineOpen)
                             {
                                 controlLine.startNewSubPath(curveX, curveY);
@@ -9314,7 +9426,6 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     // Which are shown is settled before a drag begins and
                     // holds until it ends: a handle appearing or vanishing
                     // under a drag reads as the drag having made or taken it.
-                    const auto* handleMember = sharedLinesFor(track, false).memberFor(note.id);
                     for (std::size_t index = 0; index < anchors.size(); ++index)
                     {
                         if (anchors[index].diffSingerRestoreSupport
@@ -9328,12 +9439,11 @@ void PianoRollComponent::paint(juce::Graphics& g)
                         // Past the moment a later note's bend takes over, a
                         // point of this one decides nothing, and offering it
                         // is how a point came to be dragged for nothing.
-                        if (handleMember != nullptr && !active
-                            && !handleMember->owns(absoluteStart + anchors[index].timeSeconds))
+                        if (!active && !pitchHandleOffered(note, absoluteStart + anchors[index].timeSeconds))
                             continue;
                         const auto anchorX = x + static_cast<float>(anchors[index].timeSeconds)
                             * pixelsPerSecond;
-                        const auto anchorY = midiToY(anchors[index].targetMidi + displayedPitchOffset(note, anchors[index].timeSeconds))
+                        const auto anchorY = midiToY(anchors[index].targetMidi + (effectiveMidi - note.midiNote) + displayedPitchOffset(note, anchors[index].timeSeconds))
                             + rowHeight * 0.5f;
                         const auto radius = index == 0 || index + 1 == anchors.size() ? 4.8f : 4.0f;
                         g.setColour(active ? Palette::noteFill
@@ -9524,7 +9634,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     const auto x=timeToX(absoluteStart+tail->startSeconds);
                     g.drawVerticalLine((int)x,plot.getY(),plot.getBottom());
                     const auto labelWidth=std::min(82,(int)(timeToX(absoluteStart+tail->endSeconds)-x)-8);
-                    if(selected&&labelWidth>=40)g.drawText(juce::String::fromUTF8(envelopeNote->utauTailFadeMode!=0&&tailFadeSpanFor(envelopeNote->id)?"尾段淡出":"音头包络"),(int)x+5,(int)plot.getY()+22,labelWidth,16,juce::Justification::centredLeft);
+                    if(selected&&labelWidth>=40)g.drawText(I18n::uiText(envelopeNote->utauTailFadeMode!=0&&tailFadeSpanFor(envelopeNote->id)?"尾段淡出":"音头包络"),(int)x+5,(int)plot.getY()+22,labelWidth,16,juce::Justification::centredLeft);
                 }
             for (std::size_t index = 0; index < envelope.size(); ++index)
             {
@@ -9659,6 +9769,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
         g.drawRoundedRectangle(pending, 3.0f, 1.6f);
     }
 
+    paintNativeCrossfades(g);
     drawBarNumbers(g);
 
     g.setColour(juce::Colours::red.withAlpha(0.9f));
@@ -9758,6 +9869,11 @@ std::optional<double> PianoRollComponent::pasteAnchorSeconds() const
 
 void PianoRollComponent::mouseMove(const juce::MouseEvent& event)
 {
+    for(const auto& hit:nativeFadeHits)if(hit.bounds.expanded(3.f).contains(event.position))
+    {
+        setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+        setTooltip(I18n::uiText("上下拖动调整交叉曲线；右键设置淡化方式"));return;
+    }
     if (nativeLoudnessMode && !sourceEditMode)
     {
         bool overNote = false;
@@ -9800,6 +9916,21 @@ void PianoRollComponent::mouseMove(const juce::MouseEvent& event)
     hoverSeconds = std::max(0.0,
         static_cast<double>(event.position.x - 58.0f) / pixelsPerSecond);
     if (sourceEditMode || (tool != Tool::note && tool != Tool::trim) || event.mods.isAnyMouseButtonDown()) return;
+    if (tool == Tool::trim)
+    {
+        bool left = false;
+        if (const auto* edge = nativeTrimEdgeAt(event.position, left))
+        {
+            const auto data = model.snapshot();
+            const bool connected = std::any_of(data.tracks.begin(), data.tracks.end(), [&](const auto& track) {
+                return nativeNoteEdgeHasConnectedSeam(track, data.nativeConnections, edge->id, left);
+            });
+            setTooltip(strings.text(connected ? "seam.disconnectBeforeCrop" : "trim.freeEdge"));
+            setMouseCursor(connected ? juce::MouseCursor::NormalCursor : juce::MouseCursor::LeftRightResizeCursor);
+        }
+        else setMouseCursor(juce::MouseCursor::NormalCursor);
+        return;
+    }
     if (const auto vibratoHandle = tool == Tool::note ? vibratoHandleAt(event.position) : std::nullopt)
     {
         setMouseCursor(vibratoHandle->which == VibratoHandle::depth
@@ -9829,7 +9960,7 @@ void PianoRollComponent::mouseExit(const juce::MouseEvent&)
     // Off the roll there is no pointer to paste at, and the last place it was
     // is not where anyone means.
     hoverSeconds.reset();
-    if (!sourceEditMode && tool == Tool::note && dragMode == DragMode::none)
+    if (!sourceEditMode && (tool == Tool::note || tool == Tool::trim) && dragMode == DragMode::none)
         setMouseCursor(juce::MouseCursor::NormalCursor);
 }
 
@@ -10116,7 +10247,7 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
             {
                 bool utau = false;
                 const auto* candidate = findNote(candidateHit.id, &utau);
-                if (candidate == nullptr || !utau || !flagCurveActiveFor(candidate->id))
+                if (candidate == nullptr || (!utau && !nativeWcsFlagContext) || !flagCurveActiveFor(candidate->id))
                     continue;
                 const auto start = candidateHit.startSeconds + candidateHit.clipStartSeconds;
                 const auto candidatePoints = flagLaneCurveFor(*candidate);
@@ -10205,7 +10336,7 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
                 {
                     bool utau = false;
                     const auto* candidate = findNote(candidateHit.id, &utau);
-                    if (candidate == nullptr || !utau || !flagCurveActiveFor(candidate->id))
+                    if (candidate == nullptr || (!utau && !nativeWcsFlagContext) || !flagCurveActiveFor(candidate->id))
                         continue;
                     const auto start = candidateHit.startSeconds + candidateHit.clipStartSeconds;
                     const auto [spanFrom, spanTo] = flagLaneSpanFor(*candidate);
@@ -10419,20 +10550,28 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
     if (!sourceEditMode && (tool == Tool::trim || (tool == Tool::note && nativeStretchMode)) && event.mods.isLeftButtonDown())
     {
         // Only edge handles edit audio in this tool; the body selects it.
-        double maximum = 0;
-        const auto* tail = resizableTailAt(event.position, maximum);
-        const NoteHit* chosen = tail && nativeNoteTimingEnabled(tail->id) ? tail : nullptr;
         bool left = false;
+        const auto* edge = nativeTrimEdgeAt(event.position, left);
+        const NoteHit* chosen = edge;
         if (!chosen) for (auto it = noteHits.rbegin(); it != noteHits.rend(); ++it)
-            if (nativeNoteTimingEnabled(it->id) && it->bounds.contains(event.position))
-            { chosen = &*it; left = event.position.x <= it->bounds.getX() + 6.f; break; }
+            if (nativeNoteTimingEnabled(it->id) && it->bounds.contains(event.position)) { chosen = &*it; break; }
         if (chosen)
         {
             const auto hit = *chosen;
             selectedNote = hit.id; selectedNotes.clear(); selectedNotes.insert(hit.id.toStdString());
             if (onNoteSelected) onNoteSelected(hit.id);
-            if (left || tail)
+            if (edge)
             {
+                if (tool == Tool::trim)
+                {
+                    const auto data = model.snapshot();
+                    for (const auto& track : data.tracks)
+                        if (nativeNoteEdgeHasConnectedSeam(track, data.nativeConnections, hit.id, left))
+                        {
+                            if (onEditRejected) onEditRejected(strings.text("seam.disconnectBeforeCrop"));
+                            repaint(); return;
+                        }
+                }
                 draggedNote = hit.id; nativeTrimDrag = tool == Tool::trim;
                 dragStartSeconds = previewStartSeconds = hit.startSeconds;
                 dragDurationSeconds = previewDurationSeconds = hit.durationSeconds;
@@ -11036,6 +11175,17 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& event)
 
 void PianoRollComponent::mouseDrag(const juce::MouseEvent& event)
 {
+    if(nativeFadeDrag)
+    {
+        if(nativeFadeRevision!=model.revisionNumber()){nativeFadeDrag.reset();repaint();return;}
+        const auto& original=nativeFadeDrag->fade.setting;
+        const auto factor=std::exp((event.position.y-nativeFadeDragY)*0.025);
+        nativeFadePreview=original;nativeFadePreview.enabled=true;
+        if(original.linked||nativeFadeDrag->incoming)nativeFadePreview.inPower=std::clamp(original.inPower*factor,0.125,8.0);
+        if(original.linked||!nativeFadeDrag->incoming)nativeFadePreview.outPower=std::clamp(original.outPower*factor,0.125,8.0);
+        if(event.mods.isCtrlDown())nativeFadePreview.cosine=!original.cosine;
+        repaint();return;
+    }
     if (dragMode == DragMode::nativeLoudness)
     {
         loudnessDeltaDb = (dragStartY - event.position.y) * 0.15f;
@@ -11357,13 +11507,14 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& event)
     }
     if (nativeTrimDrag)
     {
-        auto delta = static_cast<double>(event.position.x - event.mouseDownPosition.x) / pixelsPerSecond;
-        const auto left=dragMode==DragMode::resizeNativeLeft;
-        const auto data=model.snapshot();
-        for(const auto& track:data.tracks)if(trackShowsAllNativeRegions(track))
-            for(const auto& clip:track.clips)
-                if(auto plan=planNativeNoteTrim(clip,draggedNote,delta,left,track.allowNativeAudioOverlap))
-                    delta=constrainedNativeTrimDelta(track,draggedNote,plan->delta,left);
+        const auto requested = static_cast<double>(event.position.x - event.mouseDownPosition.x) / pixelsPerSecond;
+        const auto left = dragMode == DragMode::resizeNativeLeft;
+        const auto data = model.snapshot();
+        double delta = 0;
+        for (const auto& track : data.tracks) if (trackShowsAllNativeRegions(track))
+            for (const auto& clip : track.clips)
+                if (auto plan = planNativeOuterNoteTrim(track, data.nativeConnections, clip, draggedNote, requested, left))
+                    delta = plan->delta;
         noteDragPassedThreshold = std::abs(delta) > 1.e-9;
         if (dragMode == DragMode::resizeNativeLeft)
         {
@@ -11512,6 +11663,12 @@ void PianoRollComponent::timerCallback()
 
 void PianoRollComponent::mouseUp(const juce::MouseEvent& event)
 {
+    if(nativeFadeDrag)
+    {
+        const auto track=nativeFadeDrag->track;nativeFadeDrag.reset();
+        if(focusedTrack.isEmpty()||focusedTrack==track)model.setNativeCrossfade(track,nativeFadePreview,nativeFadeRevision);
+        refreshFromModel();repaint();return;
+    }
     if(graphPointDragging)
     {
         graphPointDragging=false;
@@ -11779,6 +11936,7 @@ void PianoRollComponent::finishDrag()
 
 bool PianoRollComponent::keyPressed(const juce::KeyPress& key)
 {
+    if(nativeFadeDrag&&key.isKeyCode(juce::KeyPress::escapeKey)){nativeFadeDrag.reset();repaint();return true;}
     if(key.isKeyCode(juce::KeyPress::escapeKey)&&!sharedBoundaryNotes.empty())
     {cancelPointDrag();refreshFromModel();repaint();return true;}
     if (key.isKeyCode(juce::KeyPress::escapeKey) && dragMode == DragMode::nativeLoudness)
@@ -11847,3 +12005,4 @@ bool PianoRollComponent::keyPressed(const juce::KeyPress& key)
 #include "PianoRollDiffSingerOffset.h"
 #include "PianoRollCvvcEnvelope.h"
 #include "PianoRollPointGroup.h"
+#include "PianoRollNativeCrossfade.h"

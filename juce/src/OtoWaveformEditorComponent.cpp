@@ -1037,7 +1037,7 @@ void OtoWaveformEditorComponent::WaveformView::updateCursor(
 juce::String OtoWaveformEditorComponent::materialText(const char* zh, const char* en) const
 {
     juce::ignoreUnused(zh);
-    return materialStrings ? materialStrings->text(en) : juce::String::fromUTF8(en);
+    return materialStrings ? materialStrings->text(en) : I18n::uiText(en);
 }
 
 std::unique_ptr<OtoWaveformEditorComponent> OtoWaveformEditorComponent::forVoicebankSample(
@@ -1107,6 +1107,8 @@ std::unique_ptr<OtoWaveformEditorComponent> OtoWaveformEditorComponent::forMater
         }));
     editor->materialOverview->onEditPronunciation = [safe](const juce::String& id)
     { if (safe) safe->selectMaterialPronunciation(id, true); };
+    editor->materialOverview->onJapaneseAutoAnnotation = [safe]
+    { if (safe) safe->requestJapaneseAutoAnnotation(); };
     editor->addAndMakeVisible(*editor->materialOverview);
     editor->materialBackButton.onClick = [safe] { if (safe) safe->diagnosticMaterialBack(); };
     editor->materialSingleSyllable.setButtonText(editor->materialText("单音节音素", "Single syllable / phoneme"));
@@ -2518,6 +2520,22 @@ bool OtoWaveformEditorComponent::commitMaterialDetail(juce::String& error)
         waveform.nativeSegments = updated.segments; break;
     }
     detailBaseline = edited; materialTimingEntry = edited;
+    return true;
+}
+
+bool OtoWaveformEditorComponent::requestJapaneseAutoAnnotation()
+{
+    if (!materialSession || !materialOverview || materialDetail) return false;
+    // Include text fields not yet committed to the shared draft. Opening the
+    // analysis must never implicitly save or discard an author's edits.
+    if (editScope() != EditScope::source || materialSession->dirty() || materialOverview->fieldsDirty
+        || materialOverview->rangeSelected)
+    { materialOverview->showError(materialStrings->text("jaAuto.saveOrDiscard")); return false; }
+    if (!onRequestJapaneseAutoAnnotation)
+    { materialOverview->showError(materialStrings->text("jaAuto.unavailable")); return false; }
+    const auto audio = materialSession->sourceAudio(), manifest = materialSession->manifestFile();
+    const auto callback = onRequestJapaneseAutoAnnotation;
+    callback(audio, manifest);
     return true;
 }
 
