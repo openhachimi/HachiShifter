@@ -22,7 +22,9 @@
 ## 尚未完成或与 Melodyne 不同
 
 - Hachi 原生音符在 F1 主工具下使用中央双击吸附到当前音高网格，Alt 保留细偏移。符合条件的上缘双击插入分割。原生音符的中央双击保持时间位置。先行量对齐可从原生音符右键菜单执行。[主工具与菜单测试](<G:/test/repair-242/main-tool111/native-note-clicks/native-note-click-a47200d24ff84d98ab3c8f9a26d3a73b/verification.txt#L8>)
+- 音符分割工具与分割类型工具是工具栏上的普通工具按钮（与 F1/F6/编辑菜单同一 Tool 状态，刷新时会把工具行同步到当前工具），不再只能通过快捷键或菜单到达。F6 仍可循环两个工具。[工具栏断言](<G:/test/repair-242/toolbar-final134/matrix/main-auto-material-ui/main-auto-material-1707544cc4e04fbab9ae5449b15038be/verification.txt#L10>)
 - F6 支持在同一时刻切开选中的重叠音符，支持批量删除选中音符末尾满足同源合并条件的分割线，也支持多选移动分割线（同向等量、一次撤销）。Trill 分割已从 Note Separation 右键菜单提供。Transition Inspector 目前是右键「Transition Inspector」分组加 source middle 对话框，不是独立停靠面板。
+- 虚拟路由的端点音符不能被改型为过渡音（模型与右键菜单同时拒绝），只有内部成员可以成为单一半桥。
 - Reference Pitch 尚未统一通用音高轴及所有 legacy backend 的 A4 换算。
 - 尚未生成覆盖所有工具的真实桌面声卡截图；现有截图是实际 Main 自动选材窗口及组件快照。
 

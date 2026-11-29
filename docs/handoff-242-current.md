@@ -7,11 +7,11 @@
 
 | 项 | 值 |
 |---|---|
-| 已部署二进制（D 与 G 相同） | `4426D1C362E7C09F10B975950139727CE99A211BF3C0C9B5D4797352B3E8A230` |
-| 收据 | [Melodyne 收尾 D/G 部署](<G:/test/repair-242/rp-final-deploy132/deploy-receipt.json>) · [安装哈希核对](<G:/test/repair-242/rp-final-deploy132/installed-hashes.json>) |
+| 已部署二进制（D 与 G 相同） | `5C48057B0EC47D0056D5AED5FE10BE07B1FDF27666F36653DAA5265F45FE0F85` |
+| 收据 | [工具栏/过渡修复部署](<G:/test/repair-242/toolbar-final-deploy134/deploy-receipt.json>) · [安装哈希核对](<G:/test/repair-242/toolbar-final-deploy134/installed-hashes.json>) |
 | 安装位置 | `D:\hjm\hachishifter\HachiShifter-0.2.6-dev\bin\HachiShifter Next.exe`、`G:\HachiShifter-0.2.4-Windows-x64\HachiShifter Next.exe` |
 | 公开版本 | `dev`（内部 tuple `0.0.0`，WCSNDM `0.0803`）——**不要自行升号** |
-| 当前构建 | 与已部署相同（`4426D1C3…`）。[30/31 回归](<G:/test/repair-242/rp-final-matrix132/matrix.json>)、参考/调音轨分层、Trill 分割、多选分割、Transition Inspector 与 A4 接线通过；唯一失败项为既有 `retyping_a_group_endpoint_never_leaves_a_dangling_bridge`（与本轮无关，未在本轮修复）。 |
+| 当前构建 | 与已部署相同（`5C48057B…`）。[31/31 回归](<G:/test/repair-242/toolbar-final134/matrix/matrix.json>)：参考/调音轨分层、工具栏分割工具、Trill 分割、多选分割（插入/删除/移动）、Transition Inspector、端点重定型拒绝、A4 接线全部通过，`retyping_a_group_endpoint_never_leaves_a_dangling_bridge` 已修复。 |
 
 当前 tt11 [组合候选](<G:/test/repair-242/r429-persist-wo/combined.hjpx>)保留 Hamo `ka` 的真实 VC 与原曲线，并将 Main1 `wo` 的局部残差系数保存为 0.5。关闭诊断开关后的[整曲试听](<G:/test/repair-242/r430-combined-parity/combined.wav>)与 r385 原版仅在[两处局部区间](<G:/test/repair-242/r430-combined-parity/pcm-diff.json>)有差异；安装版冷读也复现了同一 `wo` 片段。候选未覆盖旧工程，局部音准改善不等同于整体听感验收。
 
