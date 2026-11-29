@@ -273,15 +273,17 @@ void HachiLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
     // See juce/assets/toolbar-icons/LICENSE.txt. Cache parsing; tint copies.
     static const auto toolIcons = []
     {
-        std::array<std::unique_ptr<juce::Drawable>, 7> icons;
-        const std::array<const char*, 7> shapes {{
+        std::array<std::unique_ptr<juce::Drawable>, 9> icons;
+        const std::array<const char*, 9> shapes {{
             "<path d='M7.904 17.563a1.2 1.2 0 0 0 2.228 .308l2.09 -3.093l4.907 4.907a1.067 1.067 0 0 0 1.509 0l1.047 -1.047a1.067 1.067 0 0 0 0 -1.509l-4.907 -4.907l3.113 -2.09a1.2 1.2 0 0 0 -.309 -2.228l-13.582 -3.904l3.904 13.563z'/>",
             "<path d='M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4'/><path d='M13.5 6.5l4 4'/>",
             "<path d='M6 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0'/><path d='M18 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0'/><path d='M7.5 16.5l9 -9'/>",
             "<path d='M3 3m0 1a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z'/><path d='M17 17m0 1a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v2a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z'/><path d='M7 5l7 0'/><path d='M10 19l7 0'/><path d='M9 19m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0'/><path d='M15 5m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0'/><path d='M7 5.5a5 6.5 0 0 1 5 6.5a5 6.5 0 0 0 5 6.5'/>",
             "<path d='M7 10h3v-3l-3.5 -3.5a6 6 0 0 1 8 8l6 6a2 2 0 0 1 -3 3l-6 -6a6 6 0 0 1 -8 -8l3.5 3.5'/>",
             "<path d='M9 15l6 -6'/><path d='M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464'/><path d='M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463'/>",
-            "<path d='M8 5v10a1 1 0 0 0 1 1h10'/><path d='M5 8h10a1 1 0 0 1 1 1v10'/>"
+            "<path d='M8 5v10a1 1 0 0 0 1 1h10'/><path d='M5 8h10a1 1 0 0 1 1 1v10'/>",
+            "<path d='M9 4v16'/><path d='M15 4v16'/><path d='M6 12h2'/><path d='M16 12h2'/>",
+            "<path d='M12 4v16'/><path d='M7 8v8'/><path d='M17 8v8'/>"
         }};
         for (std::size_t index = 0; index < icons.size(); ++index)
         {
@@ -292,8 +294,9 @@ void HachiLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
         }
         return icons;
     }();
-    const std::array<const char*, 7> toolIds {{ "icon.pointer", "icon.draw",
-        "icon.line", "icon.points", "icon.wrench", "icon.connect", "icon.trim" }};
+    const std::array<const char*, 9> toolIds {{ "icon.pointer", "icon.draw",
+        "icon.line", "icon.points", "icon.wrench", "icon.connect", "icon.trim",
+        "icon.separation", "icon.separationType" }};
     for (std::size_t index = 0; index < toolIds.size(); ++index)
         if (id == toolIds[index] && toolIcons[index])
         {

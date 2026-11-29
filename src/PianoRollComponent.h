@@ -26,6 +26,8 @@
 namespace hachi
 {
 class NativePitchVoicingCache;
+class MaterialAnnotationSession;
+struct PianoRollRegistrationState;
 class PianoRollComponent final : public juce::Component,
                                  public juce::SettableTooltipClient,
                                  private juce::ChangeListener,
@@ -37,7 +39,7 @@ public:
     void resetConsonant(const juce::String& noteId);
     // Deletes the selection and the time it took up, closing the gap.
     void deleteSelectedNotesRippling(const juce::String& noteId);
-    enum class Tool { note, draw, line, points, amplitude, flagCurve, connect, trim };
+    enum class Tool { note, draw, line, points, amplitude, flagCurve, connect, trim, modulation, drift, pitchCentre, formant, noteSeparation, noteSeparationType };
     // An explicit view/tool choice, never inferred from a track's sound engine.
     enum class DrawAction { pitchCurve, notes };
     enum class PitchScope { focusedClip, currentTrack };
@@ -120,9 +122,32 @@ public:
     void setPixelsPerSecond(float value);
     void setRowHeight(float value);
     void setSourceEditMode(bool enabled);
-    void cancelPendingEditingForTrackChange();
+    // Melodyne-style registration mode (the wrench). The piano roll itself shows
+    // ONE source recording: its registered pronunciations become blobs at their
+    // source time and registered measured pitch, with waveform, F0 and P marker.
+    // Edits go to the SAME MaterialAnnotationSession the UTAU-style manager uses
+    // (one draft model, saved to the same OTTO manifest). Project notes are not
+    // shown or hit while it is active. The host owns save/exit decisions.
+    void enterRegistrationView(std::shared_ptr<MaterialAnnotationSession> session, const juce::String& focusRegionId);
+    void exitRegistrationView();
+    [[nodiscard]] bool registrationViewActive() const;
+    [[nodiscard]] std::shared_ptr<MaterialAnnotationSession> registrationSession() const;
+    [[nodiscard]] std::vector<juce::String> registrationSelection() const;
+    std::function<void()> onRegistrationExitRequested;
+    std::function<void()> onRegistrationSaveRequested;
+    std::function<void()> onRegistrationOpenClassic;
+    std::function<void()> onRegistrationChanged;
+    [[nodiscard]] int diagnosticRegistrationBlobCount() const;
+    [[nodiscard]] bool diagnosticRegistrationMeasured() const;
+    [[nodiscard]] std::optional<juce::Rectangle<float>> diagnosticRegistrationBlob(const juce::String& regionId) const;
+    [[nodiscard]] std::optional<float> diagnosticRegistrationPMarkerX(const juce::String& regionId) const;    void cancelPendingEditingForTrackChange();
     void setFocusedClip(const juce::String& clipId);
     void setFocusedTrack(const juce::String& trackId);
+    [[nodiscard]] bool hasFocusedTrack(const juce::String& id) const { return focusedTrack == id; }
+    [[nodiscard]] bool hasFocusedClip(const juce::String& id) const { return focusedClip == id; }
+    void setAutomaticGlideAmplitude(double value){automaticGlideAmplitude=juce::jlimit(0.,1.,value);}
+    double automaticGlideAmplitude=1.0; // preference for subsequent explicit generation only
+    std::function<void(double)> onAutomaticGlideAmplitudeChanged;
     void setShowNoteLabels(bool enabled);
     void setShowPhonemeInfo(bool enabled) { showPhonemeInfo=enabled; repaint(); }
     bool phonemeInformationVisible(const juce::String& id) const
@@ -147,6 +172,13 @@ public:
     void setNativeClipWaveforms(std::shared_ptr<const std::vector<NativeRenderedWaveform>> waveforms);
     void setShowNativeWaveforms(bool show) { showNativeWaveforms = show; repaint(); }
     void setShowLyrics(bool show) { showLyrics = show; repaint(); }
+    // Melodyne's "Show Intended Notes": thin frames at every note's imported
+    // score position. Paint only, derived from NoteData::scoreBaseline, and it
+    // never enters the hit list.
+    void setShowIntendedNotes(bool show) { if (showIntendedNotes != show) { showIntendedNotes = show; repaint(); } }
+    void setShowScoreReferenceGhosts(bool show) { if (showScoreReferenceGhosts != show) { showScoreReferenceGhosts = show; repaint(); } }
+    [[nodiscard]] bool showsIntendedNotes() const { return showIntendedNotes; }
+    [[nodiscard]] bool showsScoreReferenceGhosts() const { return showScoreReferenceGhosts; }
     void setShowUtauWaveforms(bool enabled);
 
     // A line of lyrics, one word per note.  Whitespace separates them, and
@@ -186,6 +218,10 @@ public:
     // Pure, and public so a check reads the same rule the dialog applies.
     [[nodiscard]] static std::optional<float> anchorMidiForFrequency(double hertz);
     [[nodiscard]] static double anchorFrequencyForMidi(float midi);
+    [[nodiscard]] double referencePitchHz() const { return model.currentReferencePitchHz(); }
+    [[nodiscard]] std::optional<float> projectAnchorMidiForFrequency(double hertz) const;
+    [[nodiscard]] double projectAnchorFrequencyForMidi(float midi) const;
+    bool setReferencePitchHz(double hz) { const auto changed=model.setReferencePitchHz(hz); if(changed) refreshFromModel(); return changed; }
     // The anchors as they are after one of them is given a frequency.  Empty
     // when the frequency names no pitch or the index names no point: nothing
     // is written at all then, rather than a point being moved somewhere it
@@ -331,6 +367,22 @@ public:
         const auto handle = consonantHandleAt(position);
         return handle ? handle->noteId : juce::String();
     }
+    struct PaintDiagnostic
+    {
+        std::uint64_t count=0;
+        double cpuMs=0;
+        std::uint64_t sharedLineRequests=0,sharedLineResolutions=0;
+        double sharedResolveMs=0,baseSharedMs=0,virtualOverlayMs=0,midiSamplingMs=0,handleQueryMs=0,connectionResolveMs=0;
+        std::array<double,6> virtualStages{};
+        std::size_t maximumGroupMembers=0,continuityPoints=0;
+        double visibleReferenceMaxError=0;
+        bool visibleReferenceMatches=true;
+        juce::Rectangle<int> clip;
+    };
+    double diagnosticThumbnailCallbackMs = 0.;
+    void setPaintDiagnosticEnabled(bool enabled) { paintDiagnosticEnabled=enabled;paintDiagnostic={};diagnosticThumbnailCallbackMs=0.; }
+    [[nodiscard]] const PaintDiagnostic& diagnosticPaint() const { return paintDiagnostic; }
+    void setDiagnosticVisiblePitchReference(bool enabled) { compareVisiblePitchReference=enabled; }
     // The pitch handles a note is drawn and edited with.
     // Where a vibrato handle of a note sits on screen -- "length" (its start),
     // "end", "fadeIn", "fadeOut", "depth", "cycle" or "offset".
@@ -360,11 +412,35 @@ public:
         const juce::String& id);
     // The handles a note offers: on a shared line, only those in the stretch
     // its own points decide.
+    [[nodiscard]] PitchGrid diagnosticPitchGrid() const { return model.currentPitchGrid(); }
+    // Rows the keyboard marks for a scale/chord grid.
+    [[nodiscard]] std::vector<int> diagnosticGridKeyRows() const
+    {
+        std::vector<int> rows;
+        const auto grid = model.currentPitchGrid();
+        if (!grid.hasPitchClassFilter()) return rows;
+        for (int midi = 0; midi < 128; ++midi) if (grid.containsMidi(double(midi))) rows.push_back(midi);
+        return rows;
+    }
+    bool diagnosticSetPitchGrid(PitchGrid grid) { return model.setPitchGrid(grid); }
+    // Quantise through the same path a double-click uses, so a test exercises
+    // the grid and not a copy of its arithmetic.
+    void diagnosticQuantise(const std::vector<juce::String>& ids)
+    {
+        for (const auto& id : ids) seamDirtyNoteIds.insert(id);
+        model.quantizeNativeNotesToSemitones(ids);
+    }
     [[nodiscard]] std::vector<PitchCurveEditPoint> diagnosticOfferedPitchAnchors(
         const juce::String& id);
     [[nodiscard]] bool diagnosticDraggingAnchor() const
     {
         return dragMode == DragMode::pointPitch;
+    }
+    [[nodiscard]] juce::String diagnosticPitchGestureState() const
+    {
+        return "tool="+juce::String(int(tool))+" source="+juce::String(int(sourceEditMode))+" drag="+juce::String(int(dragMode))
+            +" note="+draggedNote+" anchor="+juce::String(draggedPitchAnchor)+" graph="+juce::String(int(graphPointDragging))
+            +" selected="+selectedNote+" stroke="+juce::String(int(pitchStroke.size()));
     }
     // Types a lyric and accepts it, which is the step that tells the window a
     // note has been named -- and the window answers by converting the track.
@@ -383,6 +459,7 @@ public:
     // Existing native support -> physical P, in painted roll coordinates.
     // Empty for typed/logical transitions or P at support start; never infers P.
     [[nodiscard]] juce::Rectangle<float> diagnosticNativeYellowBounds(const juce::String& id) const;
+    [[nodiscard]] std::size_t diagnosticPendingNativeWaveforms(juce::Rectangle<int> area) const;
     [[nodiscard]] std::size_t diagnosticHitCount() const { return noteHits.size(); }
     [[nodiscard]] float diagnosticHitX(std::size_t index) const
     {
@@ -615,7 +692,10 @@ public:
     void setSampleRegions(const std::vector<SampleRegionSetting>& regions, int activeRegion);
     void setPlayheadSeconds(double seconds);
     void setTool(Tool nextTool);
+    [[nodiscard]] bool separationToolsAvailable() const;
     [[nodiscard]] Tool currentTool() const { return tool; }
+    // Fires for every tool change, whichever path caused it.
+    std::function<void()> onToolChanged;
     [[nodiscard]] DrawAction drawAction() const { return drawActionMode; }
     void setDrawAction(DrawAction action);
     [[nodiscard]] PitchScope pitchScope() const { return pitchScopeMode; }
@@ -774,6 +854,11 @@ public:
     bool keyPressed(const juce::KeyPress& key) override;
     void focusLost(FocusChangeType) override;
     std::function<void(double)> onSeek;
+    std::function<void(double)> onEditingMixBackgroundDoubleClick;
+    std::function<void(const juce::String&,const juce::String&)> onReferenceRoleSwap;
+    [[nodiscard]] std::size_t diagnosticAudioReferenceBlobCount() const { return audioReferenceBlobs.size(); }
+    [[nodiscard]] juce::Rectangle<float> diagnosticAudioReferenceBlobBounds(std::size_t i) const { return i<audioReferenceBlobs.size()?audioReferenceBlobs[i].bounds:juce::Rectangle<float>{}; }
+    [[nodiscard]] juce::String diagnosticAudioReferenceBlobTrack(std::size_t i) const { return i<audioReferenceBlobs.size()?audioReferenceBlobs[i].trackId:juce::String{}; }
     // Where an edit just began.  Distinct from onSeek, which is a transport
     // move the user asked for outright: this one follows the editing and is
     // expected to stand aside while something is playing.
@@ -795,10 +880,58 @@ public:
         const juce::String& saved, const juce::String& name,
         const juce::StringArray& values);
     std::function<void(const juce::String&)> onNoteSelected;
+    // Notes of a legacy read-only score-reference lane, by id. Such a lane is a
+    // gray picture of an imported performance: it is never edited, so the host
+    // and every generic writer must be able to ask whether an id belongs to one.
+    struct ReferenceNoteInfo
+    {
+        juce::String id,label;
+        double absoluteStart=0,duration=0;
+        float midi=60;
+        bool found=false;
+    };
+    [[nodiscard]] ReferenceNoteInfo referenceNote(const juce::String& noteId) const;
+    [[nodiscard]] juce::String scoreReferencePopupTarget(juce::Point<float> position) const;
+    struct DiagnosticHit
+    {
+        juce::String id;
+        juce::Rectangle<float> bounds;
+    };
+    [[nodiscard]] std::vector<DiagnosticHit> diagnosticNoteHits() const
+    {
+        std::vector<DiagnosticHit> result;result.reserve(noteHits.size());
+        for(const auto& hit:noteHits)result.push_back({hit.id,hit.bounds});
+        return result;
+    }
     std::function<void(const juce::String&)> onEditRejected;
     std::function<void(const juce::String&)> onNoteAliasCommitted;
     std::function<void(const juce::String&, const juce::String&)> onRequestMaterialSourceInput;
+    std::function<void(const juce::String&,int)> onCycleMaterialSource;
+    bool handleMaterialSampleWheel(const juce::MouseEvent&,const juce::MouseWheelDetails&);
+    void mouseWheelMove(const juce::MouseEvent&,const juce::MouseWheelDetails&) override;
+    [[nodiscard]] std::vector<std::pair<juce::String,juce::String>> materialSourceFocusChoices(const juce::String&) const;
+    void focusMaterialSource(const juce::String&);
+    double materialSampleWheelRemainder=0;juce::String materialSampleWheelNote;
     std::function<void(const std::vector<juce::String>&,const juce::String& clickedNote)> onRequestMaterialSourceSequence;
+    static constexpr int alignNativePreutteranceMenuItem = 44003;
+    static constexpr int separateNotesAsTrillsMenuItem = 44004;
+    static constexpr int placeScoreReferenceNoteMenuItem = 44002;
+    static constexpr int automaticMaterialNoteMenuItem = 44001;
+    // Empty scope means the current track, not the right-click's implicit selection.
+    std::function<void(const std::vector<juce::String>&)> onRequestAutomaticMaterialSelection;
+    // Tuning favourites. The roll only offers the actions; MainComponent owns the
+    // library file and calls ProjectModel::captureTuningFragment /
+    // applyTuningFragment, so there is one writer for each operation.
+    static constexpr int captureTuningFragmentMenuItem = 46010;
+    static constexpr int applyTuningFragmentMenuItemBase = 46100;  // + row, max 64 rows
+    static constexpr int removeTuningFragmentMenuItemBase = 46200; // + row, max 64 rows
+    static constexpr int tuningFragmentMenuRows = 64;
+    std::function<void(const std::vector<juce::String>& noteIds)> onCaptureTuningFragment;
+    // contextNoteId: the right-clicked note, which names the target track.
+    std::function<void(const juce::String& fragmentId, const juce::String& contextNoteId, double atSeconds)> onApplyTuningFragment;
+    std::function<void(const juce::String& fragmentId)> onRemoveTuningFragment;
+    // (id, display name) in library order; empty when no library is available.
+    std::function<std::vector<std::pair<juce::String,juce::String>>()> listTuningFragments;
     bool diagnosticBeginAliasEdit(const juce::String& noteId);
     bool suspendInlineAliasInput(const juce::String& noteId);
     void resumeInlineAliasInput(const juce::String& noteId, bool discard = false);
@@ -870,6 +1003,18 @@ private:
         bool changed=false;
     };
     std::optional<PointGroupGesture> pointGroupGesture;
+    struct ExpressionDrag
+    {
+        std::vector<juce::String> ids;
+        std::uint64_t revision;
+        float initial;
+        bool canSuppress;
+    };
+    std::optional<ExpressionDrag> expressionDrag;
+    bool expressionToolActive() const { return tool == Tool::modulation || tool == Tool::drift || tool == Tool::formant; }
+    bool beginExpressionDrag(juce::Point<float> at);
+    void commitExpression(float amount, bool relative = false);
+    float formantDragDelta = 0.f;
     void mouseDownSingle(const juce::MouseEvent&);
     std::vector<PointCurveDraft> pointCurveDrafts();
     void movePointGroup(const juce::MouseEvent&);
@@ -907,6 +1052,10 @@ private:
         double durationSeconds = 0.0;
         double clipStartSeconds = 0.0;
     };
+
+    [[nodiscard]] bool noteSeparationEditable(const juce::String& id) const;
+    [[nodiscard]] std::optional<double> noteSeparationAt(const NoteHit&, juce::Point<float>) const;
+    [[nodiscard]] std::optional<double> mainToolSeparationAt(const NoteHit&, juce::Point<float>) const;
 
     struct PositionedUtauNote
     {
@@ -1008,7 +1157,7 @@ private:
     std::vector<StandingSplit> pendingSplitRestate;
     void restateStandingSplits();
     void rebuildNoteHits();
-    [[nodiscard]] std::optional<std::pair<juce::String,juce::String>> nativeJoinAt(juce::Point<float>) const;
+    [[nodiscard]] std::optional<std::pair<juce::String,juce::String>> nativeJoinAt(juce::Point<float>, bool requireSafeSeparation = false) const;
     [[nodiscard]] bool clipIsVisible(const TrackData& track, const ClipData& clip) const;
     void pruneHiddenNoteSelection();
     [[nodiscard]] const NoteHit* resizableTailAt(juce::Point<float> position,
@@ -1076,6 +1225,9 @@ private:
     juce::String clipForDrawingAt(double seconds);
     [[nodiscard]] const NoteData* findNote(const juce::String& noteId,
                                            bool* isUtau = nullptr) const;
+    // Where a note lives, using the snapshot this component already holds. A
+    // click handler must not copy the whole project just to find one clip.
+    [[nodiscard]] juce::String clipIdForNote(const juce::String& noteId) const;
     [[nodiscard]] std::vector<PositionedUtauNote> positionedUtauNotesFor(
         const juce::String& noteId) const;
     [[nodiscard]] std::optional<PositionedUtauNote> previousUtauNoteFor(
@@ -1092,6 +1244,9 @@ private:
     [[nodiscard]] std::optional<IncomingJoinGlide> incomingJoinGlideFor(
         const NoteData& note);
     std::vector<PitchCurveEditPoint>& pitchAnchorsFor(const NoteData& note);
+    void applyPitchGridMenu(int result);
+    void showReferencePitchDialog();
+    void setPitchGridFromMenu(int root, bool chord, const juce::String& preset);
     [[nodiscard]] juce::PopupMenu buildPitchCurveShapeMenu(const juce::String& noteId,
                                                            int anchorIndex);
     void showPitchCurveShapeMenu(const juce::String& noteId, int anchorIndex,
@@ -1105,6 +1260,10 @@ private:
         std::vector<juce::String> mergeIds;
     };
     [[nodiscard]] NoteMenu buildNoteMenu(const juce::String& noteId) const;
+    // Favourite ids exactly as listed in the most recently built note menu, so a
+    // click resolves to the row the user saw even if the library changed since.
+    mutable std::vector<juce::String> tuningFragmentMenuIds;
+    std::optional<std::vector<juce::String>> automaticMaterialMenuScope;
     void showNoteContextMenu(const juce::String& noteId,
                              juce::Point<int> screenPosition);
     void showNoteTimingDialog(const juce::String& noteId);
@@ -1249,6 +1408,8 @@ private:
     ProjectModel& model;
     const I18n& strings;
     ProjectData snapshot;
+    bool paintDiagnosticEnabled=false;
+    mutable PaintDiagnostic paintDiagnostic;
     struct ForcedNativeSeamView
     {
         juce::String connectionId,trackId;
@@ -1258,12 +1419,24 @@ private:
     struct VirtualConnectionView
     {
         juce::String id,trackId;bool enabled=true,editablePitch=false;
+        // The derived pitch line of a shared group is only ever drawn, so it is
+        // planned on the frame that actually shows the group instead of for every
+        // group of the track on every refresh.
+        bool pitchDeferred=false;
         NativeVirtualConnectionPlan geometry;
         NativeVirtualPitchPlan pitch;
         std::vector<float> midi;juce::StringArray labels;
     };
     struct VirtualMarkerHit{juce::String groupId;juce::Rectangle<float> bounds;};
     std::vector<VirtualConnectionView> virtualConnectionViews;
+    // Paint-time plan for views whose pitch line was deferred. Cleared with the
+    // views, so it can never outlive the snapshot it was derived from.
+    mutable std::map<juce::String,NativeVirtualPitchPlan> deferredPitchPlans;
+    // Seam view reuse. A pitch edit from this view re-plans only the virtual
+    // groups it touched; any other change rebuilds everything. The structure
+    // signature is integer hashing, never a concatenated string.
+    std::uint64_t seamShapeKey = 0, seamRevision = 0;
+    std::set<juce::String> seamDirtyNoteIds;
     std::vector<VirtualMarkerHit> virtualMarkerHits;
     struct VirtualHandoverGrip{juce::String groupId,leftId,rightId;bool leftEdge=false;juce::Rectangle<float> bounds;};
     std::vector<VirtualHandoverGrip> virtualHandoverGrips;
@@ -1359,10 +1532,30 @@ private:
     bool showUtauWaveforms = false;
     bool showNativeWaveforms = true;
     bool showLyrics = true;
+    bool showIntendedNotes = true;
+    bool showScoreReferenceGhosts = true;
     bool showNativeRenderedWaveforms = false;
-    std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeWaveforms;
+    std::unique_ptr<PianoRollRegistrationState> registration;
+    struct RegistrationBlob { std::size_t row = 0; juce::String id; juce::Rectangle<float> bounds; bool measured = false; };
+    [[nodiscard]] std::vector<RegistrationBlob> registrationLayout() const;
+    void paintRegistrationView(juce::Graphics&, juce::Rectangle<float> visible, int keyboardX);
+    bool registrationMouseDown(const juce::MouseEvent&);
+    void registrationMouseDrag(const juce::MouseEvent&);
+    void registrationMouseUp(const juce::MouseEvent&);
+    void registrationMouseDoubleClick(const juce::MouseEvent&);
+    void registrationMouseMove(const juce::MouseEvent&);
+    bool registrationKeyPressed(const juce::KeyPress&);
+    void registrationEdited(bool ok, const juce::String& error);
+    void registrationRename();
+    void showRegistrationMenu(juce::Point<float> at, double seconds);
+    void requestRegistrationPitch();    std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeWaveforms;
     std::unordered_map<std::uint64_t, const NativeRenderedPeaks*> nativePeaksByHash;
     std::unordered_map<const ClipData*, std::uint64_t> nativeClipHashes;
+    // clip id -> its track, built once with nativeClipHashes. During a note drag
+    // the snapshot is rebuilt every repaint, so no address matches and the
+    // preview branch used to scan every track and clip for EACH visible clip,
+    // once per frame. Same lookup result, without the scan.
+    std::unordered_map<juce::String, const TrackData*> nativeClipOwners;
     [[nodiscard]] bool nativeNoteTimingEnabled(const juce::String& id) const;
     void rebuildNativeWaveformHashes();
     [[nodiscard]] const NativeRenderedPeaks* nativeRenderedPeaksFor(const ClipData&) const;
@@ -1412,6 +1605,15 @@ private:
     void openNativeOverlapSelector(const juce::String& noteId, double time);
     void closeNativeOverlapSelector();
     void drawNoteHints(juce::Graphics& g) const;
+    // Read-only ghosts of an imported score reference lane. Paint only; never a
+    // hit target, never audio, never an editable tuning-layer note.
+    struct AudioReferenceBlob { juce::String trackId; juce::Rectangle<float> bounds; };
+    std::vector<AudioReferenceBlob> audioReferenceBlobs;
+    [[nodiscard]] const AudioReferenceBlob* audioReferenceBlobAt(juce::Point<float>) const;
+    void drawScoreReferenceGhosts(juce::Graphics& g) const;
+    void drawAudioReferenceBlobs(juce::Graphics& g) const;
+    // Intended-note frames from NoteData::scoreBaseline. Paint only.
+    void drawIntendedNoteFrames(juce::Graphics& g) const;
     // The rendered audio behind the loudness envelope, in the lane's own
     // percent scale.  Returns how many notes it drew, which is what a check
     // can ask for without counting pixels.
@@ -1436,12 +1638,15 @@ private:
     PitchScope pitchScopeMode = PitchScope::focusedClip;
     [[nodiscard]] const TrackData* currentPitchTrack() const;
     [[nodiscard]] static std::pair<double,double> trackPitchEditDomain(const NoteData&);
-    bool beginTrackPitchStroke(const juce::MouseEvent&);
+    // Both scopes edit the same resolved final domains. A note scope only
+    // limits the timeline interval; it never selects a hidden note writer.
+    bool beginTrackPitchStroke(const juce::MouseEvent&, const juce::String& scopedNote = {});
     bool commitTrackPitchStroke();
     bool planTrackPitchStroke(std::vector<ProjectModel::PointCurveEdit>&, juce::String&);
     bool trackPitchStrokeActive = false;
     std::uint64_t trackPitchStrokeRevision = 0;
     juce::String trackPitchStrokeTrack;
+    std::optional<juce::Range<double>> trackPitchStrokeScope;
     juce::String focusedClip;
     juce::String focusedTrack;
     double playheadSeconds = 0.0;
@@ -1453,6 +1658,10 @@ private:
     float dragStartY = 0.0f;
     bool finePitchDrag = false;
     bool nativeTrimDrag = false;
+    std::optional<std::pair<juce::String,juce::String>> separationDrag;
+    double separationStartBoundary = 0.0;
+    std::uint64_t separationDragRevision = 0, separationDragDocument = 0;
+    double separationPreviewBoundary = 0.0;
     enum class DragMode { none, pitch, moveUtauNote, moveNativeNote, resizeNativeLeft, resizeNativeRight,
                           resizeLeft, resizeRight, consonantLeadIn,
                           drawPitch, linePitch, drawNewNote,
@@ -1515,6 +1724,11 @@ private:
     double pitchEditAbsoluteStart = 0.0;
     std::vector<PitchCurveEditPoint> pitchStroke;
     bool pointPitchHasMoved = false;
+    // Dense native curve: the grabbed handle reshapes the stretch between its
+    // shown neighbours (smooth falloff, recorded detail kept as an offset)
+    // instead of moving one 1-ms sample into a spike. -1 = single-point edit.
+    int pitchSpanLeft = -1, pitchSpanRight = -1;
+    std::vector<PitchCurveEditPoint> pitchSpanOrigin;
     juce::Point<float> pointPitchPressPosition;
     bool pointDragCanMoveHorizontally = false;
     double pointDragMinimumTime = 0.0;
@@ -1531,6 +1745,13 @@ private:
     // while a point is being dragged.
     [[nodiscard]] const SharedPitchLines& sharedLinesFor(const TrackData& track,
                                                          bool followDrag = true) const;
+    const SharedPitchLines& resolveSharedLinesFor(const TrackData&,bool followDrag) const;
+    // One immutable paint pass may sample the same track thousands of times.
+    // Memoise the resolved view ONLY for that pass, never across a Y edit.
+    bool paintSharedReadPass=false,compareVisiblePitchReference=false;
+    juce::Range<double> paintPitchTimeRange;
+    mutable std::map<std::pair<const TrackData*,bool>,const SharedPitchLines*> paintSharedReads;
+    mutable std::map<const TrackData*,SharedPitchLines> paintVisibleSharedStorage;
     [[nodiscard]] const TrackData* trackOf(const juce::String& noteId) const;
     // The line as drawn for a note: the corners it passes through, relative to
     // the note's start, and its pitch at a time relative to the note's start.
@@ -1541,7 +1762,23 @@ private:
                                                       double absoluteStart);
     [[nodiscard]] float pitchLineMidiAt(const TrackData& track, const NoteData& note,
                                         double absoluteStart, double time,
-                                        const std::vector<PitchCurveEditPoint>* nativeDensePoints = nullptr);
+                                        const std::vector<PitchCurveEditPoint>* nativeDensePoints = nullptr,
+                                        std::optional<const SharedPitchLineMember*> resolvedMember = std::nullopt);
+    // 242: per-5ms correction (bounded - raw) from the SAME limiter the renderer
+    // applies (NativeExpressionBudget.h). Empty when the note is not limited, so
+    // in-budget lines are drawn exactly as before. Note-local seconds.
+    [[nodiscard]] std::vector<float> nativeBudgetDeltas(const TrackData& track, const NoteData& note,
+        double absoluteStart, const std::vector<PitchCurveEditPoint>* nativeDensePoints = nullptr);
+    [[nodiscard]] static float nativeBudgetDeltaAt(const std::vector<float>& deltas, double time);
+    [[nodiscard]] std::vector<char> shownPitchHandles(const NoteData& note, const std::vector<PitchCurveEditPoint>& anchors) const;
+    // Per-note limiter correction, valid for one model revision (cleared in refreshFromModel).
+    std::unordered_map<std::string, std::vector<float>> budgetDeltaCache;
+    // The canonical model projection for a gesture confined to virtual curves.
+    struct VirtualCurvePreviewBase
+    {
+        SharedPitchLines base;
+    };
+    mutable std::map<juce::String, VirtualCurvePreviewBase> virtualCurvePreviewBases;
     // Whether a handle of this note at this absolute moment decides anything:
     // on a shared line, only inside the stretch the note owns.
     [[nodiscard]] bool pitchHandleOffered(const NoteData& note, double absoluteSeconds) const;
@@ -1569,6 +1806,7 @@ private:
     std::optional<std::pair<juce::String,int>> connectionPointAt(juce::Point<float>) const;
     std::optional<juce::String> connectionCurveAt(juce::Point<float>) const;
     void drawConnectionPitchCurves(juce::Graphics&);
+    [[nodiscard]] std::vector<juce::Range<double>> connectionPitchExclusionsFor(const TrackData&,const juce::String&) const;
     void clipNotePitchAgainstConnections(juce::Graphics&, const TrackData&,const juce::String& noteId) const;
     bool connectionPitchMouseDown(const juce::MouseEvent&);
     void moveConnectionPitchPoint(const juce::MouseEvent&);
