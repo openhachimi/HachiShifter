@@ -4035,6 +4035,13 @@ bool MainComponent::diagnosticRenderOrderPicker()
 
 void MainComponent::syncToolButtonsToRoll()
 {
+    // Registration temporarily owns the tool row independently of the roll's
+    // ordinary editing tool. Refresh must not overwrite its active button.
+    if (pianoRoll.registrationViewActive())
+    {
+        setToolButton(wrenchButton);
+        return;
+    }
     switch (pianoRoll.currentTool())
     {
         case PianoRollComponent::Tool::noteSeparation: setToolButton(separationButton); break;
