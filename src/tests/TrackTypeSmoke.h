@@ -21,7 +21,7 @@ inline bool runTrackTypeSmoke(const juce::File& output)
     check("three_explicit_first_class_creation_types",data.tracks.size()==3&&data.tracks[0].id==h&&data.tracks[0].trackType==TrackType::hachi
         &&data.tracks[1].id==u&&data.tracks[1].trackType==TrackType::utau&&data.tracks[2].id==d&&data.tracks[2].trackType==TrackType::diffSinger);
     check("Hachi_creation_has_native_not_UTAU_renderer",data.tracks[0].pitchAlgorithm!=PitchAlgorithm::utau&&trackShowsAllNativeRegions(data.tracks[0]));
-    check("native_default_is_NSF_and_splice_before_synthesis",data.tracks[0].pitchAlgorithm==PitchAlgorithm::nsfHifigan&&data.tracks[0].nativeNsfAudio&&data.tracks[0].renderOrder==RenderOrder::stretchSpliceThenPitch&&defaultPitchAlgorithm(output.getChildFile("missing-model"))==PitchAlgorithm::nsfHifigan);
+    check("native_default_is_MLD5_and_process_before_splice",data.tracks[0].pitchAlgorithm==PitchAlgorithm::mld5&&data.tracks[0].mergeContiguousSource&&data.tracks[0].renderOrder==RenderOrder::processThenSplice&&defaultPitchAlgorithm(output.getChildFile("missing-model"))==PitchAlgorithm::mld5);
     check("UTAU_creation_is_classic_bank_interface",data.tracks[1].pitchAlgorithm==PitchAlgorithm::utau&&data.tracks[1].utauMode==UtauMode::classic&&trackUsesVoicebankSynthesis(data.tracks[1])&&!trackIsDiffSinger(data.tracks[1]));
     check("unconfigured_DS_remains_explicit_DS_interface",data.tracks[2].voicebankDirectory==juce::File{}&&trackIsDiffSinger(data.tracks[2])&&trackUsesVoicebankSynthesis(data.tracks[2]));
     const auto beforeDefault=model.snapshot().tracks.size();const auto defaultTrack=model.addTrack("default");data=model.snapshot();

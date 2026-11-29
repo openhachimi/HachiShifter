@@ -24,8 +24,8 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
         checks.add(juce::var(row));
     };
     const TrackData defaults;
-    check("DTO_engine_default_is_NSF_without_model", defaults.pitchAlgorithm == PitchAlgorithm::nsfHifigan
-        && defaultPitchAlgorithm(root.getChildFile("missing-model")) == PitchAlgorithm::nsfHifigan);
+    check("DTO_engine_default_is_MLD5_without_model", defaults.pitchAlgorithm == PitchAlgorithm::mld5
+        && defaultPitchAlgorithm(root.getChildFile("missing-model")) == PitchAlgorithm::mld5);
     check("processing_order_default_is_splice_before_synthesis", defaults.renderOrder == RenderOrder::stretchSpliceThenPitch
         && renderOrderPickerItem(defaults.renderOrder) == 2);
     check("stretch_algorithm_default_is_unchanged", defaults.stretchAlgorithm == StretchAlgorithm::melodyneHybrid);
@@ -37,7 +37,7 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
     const auto created = model.snapshot();
     check("new_track_uses_default_authority", created.tracks.size() == 1
         && created.tracks[0].pitchAlgorithm == defaults.pitchAlgorithm
-        && created.tracks[0].renderOrder == defaults.renderOrder
+        && created.tracks[0].renderOrder == RenderOrder::processThenSplice && created.tracks[0].mergeContiguousSource
         && created.tracks[0].stretchAlgorithm == defaults.stretchAlgorithm);
     juce::String error;
     const auto seed = root.getChildFile("seed.hjpx");
@@ -49,9 +49,9 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
     check("fixture_tree_is_readable", original.isValid());
     if (!original.isValid()) return false;
     ProjectModel modern;
-    check("modern_explicit_NSF_and_processing_order_reopen", modern.load(seed, error)
+    check("modern_MLD5_track_policy_reopens", modern.load(seed, error)
         && modern.snapshot().tracks.size() == 1 && modern.snapshot().tracks[0].pitchAlgorithm == defaults.pitchAlgorithm
-        && modern.snapshot().tracks[0].renderOrder == defaults.renderOrder);
+        && modern.snapshot().tracks[0].renderOrder == RenderOrder::processThenSplice && modern.snapshot().tracks[0].mergeContiguousSource);
     const auto writeTree = [](const juce::ValueTree& tree, const juce::File& file)
     {
         juce::MemoryOutputStream stream; tree.writeToStream(stream);
@@ -100,13 +100,13 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
     options.storageFormat = juce::PropertiesFile::storeAsXML;
     juce::PropertiesFile properties(root.getChildFile("isolated-settings.xml"), options);
     properties.setValue("algorithm.hifiganPath", root.getChildFile("missing-model").getFullPathName());
-    check("missing_import_preference_defaults_to_NSF_without_writing_key", defaultImportedPitchAlgorithm(&properties) == PitchAlgorithm::nsfHifigan
+    check("missing_import_preference_defaults_to_MLD5_without_writing_key", defaultImportedPitchAlgorithm(&properties) == PitchAlgorithm::mld5
         && !properties.containsKey("import.algorithm"));
     I18n strings;
     juce::AudioDeviceManager devices; // Not initialised: no device is opened.
     {
         SettingsComponent settings(strings, devices, properties, [] {});
-        check("settings_engine_default_is_NSF_with_missing_model", settings.diagnosticImportedAlgorithmItem() == 2);
+        check("settings_engine_default_is_MLD5_with_missing_model", settings.diagnosticImportedAlgorithmItem() == 1);
         check("settings_stretch_default_remains_one", settings.diagnosticImportedStretchAlgorithmItem() == 1);
     }
     for (const auto id : { 2, 3, 6 })
