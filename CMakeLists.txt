@@ -527,18 +527,18 @@ add_custom_command(TARGET HachiShifterNext POST_BUILD
 add_custom_target(HachiTranslations ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HachiShifterNext>/lang"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/../resources/lang/translations.tsv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/resources/lang/translations.tsv"
         "$<TARGET_FILE_DIR:HachiShifterNext>/lang/translations.tsv"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../resources/lang/translations.tsv")
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/lang/translations.tsv")
 add_dependencies(HachiShifterNext HachiTranslations)
 
 # Keep locally prepared analysis weights beside the binary, so builds and
 # portable packages use the same default without absolute machine paths.
 foreach(analysis_pack game/medium fcpe)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../models/${analysis_pack}")
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/models/${analysis_pack}")
         add_custom_command(TARGET HachiShifterNext POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory
-                "${CMAKE_CURRENT_SOURCE_DIR}/../models/${analysis_pack}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/models/${analysis_pack}"
                 "$<TARGET_FILE_DIR:HachiShifterNext>/models/${analysis_pack}")
     endif()
 endforeach()
