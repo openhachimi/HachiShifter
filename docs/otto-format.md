@@ -1,6 +1,24 @@
 # Folder-level native `otto.ini`, phase 1
 
-Implementation: [OttoMaterialIO.h](../src/OttoMaterialIO.h), [OttoMaterialIO.cpp](../src/OttoMaterialIO.cpp). This is **not** classic UTAU `oto.ini`. There is no whole-file OTO export or GUI in this module.
+Implementation: [OttoMaterialIO.h](../juce/src/OttoMaterialIO.h), [OttoMaterialIO.cpp](../juce/src/OttoMaterialIO.cpp). This is **not** classic UTAU `oto.ini`. There is no whole-file OTO export or GUI in this module.
+
+## Version 3: registration-time acoustic cache (update215, implementation/validation in progress)
+
+With a nonempty `Audio.analysisCache`, the SAME writer emits `version=3` and one opaque `@analysis=<BASE64_JSON>` record in that audio section. Readers accept v1/v2/v3; old readers explicitly refuse v3 rather than dropping derived data. Without analysis cache the original v1/v2 encoding is unchanged. Application version remains dev; the file-schema version is independent.
+
+[MaterialSourceAnalysisCache](<../juce/src/MaterialSourceAnalysisCache.h>) validates `hachi.material-source-analysis.v1`: complete audio SHA256, complete resolved GAME/FCPE model/config signature and algorithm epoch, payload byte count/SHA, gzip/Base64 of the original ProjectModel memory codec, and truthful analysis status. The bounded container has separate GAME detection notes and full-file raw pitch notes, with no source-clock/binding/graph overrides. Human pronunciation rows, P/C, original sourceAnnotation/provenance and source WAV bytes are never replaced by detected regions. Full UV remains UV; GAME finding no semantic syllable is not permission to invent a pitch.
+
+Only one registration variant owns a payload per physical recording; contextual/body/bridge variants do not clone it. Row/alias/P/C edits preserve the unchanged physical analysis. Content/model/epoch mismatch is a miss, not proof of silence/quality. Opaque corrupt/unknown cache can roundtrip with the original rows; worker lookup rejects it without swallowing authored annotations. With detection models unavailable, explicit stored-only lookup still checks source/epoch/payload integrity and requested model variant, and reports that no current model-file equivalence was established.
+
+[MaterialRegistrationAnalysis](<../juce/src/MaterialRegistrationAnalysis.h>) is the single explicit owned-worker preparer for dataset/project registration and the CLI. It returns an owned candidate; publication remains the original fingerprint/lock/TemporaryFile transaction. Preview and ordinary UST/MIDI import do not write annotations. Later Index/picker/apply analysis reads cache directly; each unique physical source is decoded/hash-observed once per operation and model signature once per batch. No permanent sidecar or second note serializer is introduced; optional producer-owned recovery artifacts are not the registered authority.
+
+## Version 2: optional lossless dataset provenance (update208)
+
+The writer still emits version1 when both metadata fields are absent. With `Document.sourceProvenance` or `Audio.sourceAnnotation`, it emits version2 and a reserved `@dataset=<canonical-base64(JSON)>` record in the `[otto]` header and/or exact audio section. `@` is not a pronunciation-ID character, so it cannot collide with a legitimate row. New readers accept v1/v2; old v1 readers reject v2 explicitly rather than silently losing provenance. This is a file schema version, not the public application version.
+
+Document metadata retains source CSV(s)/dictionary bytes and SHA once. Audio metadata retains exact phones/times/original duration lexemes, source syllable/word allocation, note pitch/duration/slur, extra fields and physical audio SHA. Training phones are source facts, not implicit manual native vowel subdivisions. `replaceAudio`/`saveAudio` preserve existing source metadata while changing native rows. Reserved metadata is strict bounded UTF8/JSON/base64, duplicate keys (including escaped duplicates), malformed versions/schemas and non-finite/deep/oversized payloads reject transactionally. `NativeDatasetAnnotation.h` is the shared validator; the same lock/fingerprint/TemporaryFile publication remains authoritative.
+
+Generated contextual variants keep the original physical path but distinct audio IDs. Their source metadata records exact derivation facts and `generatedViewSHA`; changed/unsigned generated rows require explicit reconciliation, not automatic overwrite. See [208](native-auto-material-208.md) for VC/vowel ownership and current validation status.
 
 ## Version 1
 
@@ -31,7 +49,7 @@ Optional `|next:<pronunciation-id>` and `|flags:<comma-separated flags>` may fol
 
 ### Shared pronunciation timing
 
-[PronunciationTiming](../src/PronunciationTiming.h) is the single interpretation of offset, preutterance P, consonant end C and source end used by native/OTO editor views. P and C are absolute source positions internally; the compact tuple retains the classic relative durations. Signed overlap remains a relative offset from source start and is never silently clamped. With simplified consonants enabled, moving P moves C by the same amount, preserving the nonnegative derived C-P distance; editing that distance explicitly moves C. Disabling the constraint leaves the current marker positions intact.
+[PronunciationTiming](../juce/src/PronunciationTiming.h) is the single interpretation of offset, preutterance P, consonant end C and source end used by native/OTO editor views. P and C are absolute source positions internally; the compact tuple retains the classic relative durations. Signed overlap remains a relative offset from source start and is never silently clamped. With simplified consonants enabled, moving P moves C by the same amount, preserving the nonnegative derived C-P distance; editing that distance explicitly moves C. Disabling the constraint leaves the current marker positions intact.
 
 Consonants and all material before P are protected from time stretching. Existing internal vowel subdivisions and weights remain available; only elastic vowel intervals after the protected region absorb duration changes. Impossible contractions reject rather than compressing consonants or dropping audio. Kind is not a replacement for these source zones: the old `vowel`/`consonant` dropdown must not classify a whole syllable.
 

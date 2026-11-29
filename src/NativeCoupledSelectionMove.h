@@ -177,7 +177,8 @@ inline NativeCoupledSelectionMove planNativeCoupledSelectionMove(const TrackData
     const auto pitch=juce::jlimit(low,high,semitones);
     auto proxy=assembledLinkedAudio(chosen);
     if(virtualWarp){proxy.id="ephemeral-virtual-editor-time-axis";proxy.sourceFile=juce::File{};}
-    const auto plan=planNativeNoteMove(proxy,selected,delta,pitch,edit,true);
+    const auto authoringLines=sharedPitchLines(track);
+    const auto plan=planNativeNoteMove(proxy,selected,delta,pitch,edit,true,&authoringLines);
     if(!plan)
     {error="Linked movement cannot preserve a positive shared source clock";return result;}
     // Accept the SAME clamped delta for all members. Falling back to an

@@ -88,6 +88,16 @@ public:
     bool diagnosticRemoveMaterialAlias(const juce::String& id, const juce::String& alias, juce::String& error);
     void diagnosticMaterialAdjacent(bool enabled);
     juce::Component* diagnosticMaterialOverviewWaveform();
+    // Registration note view (same session as the list): visibility, blobs,
+    // measured-pitch state, the shared list selection, and real mouse clicks.
+    void diagnosticSetNoteView(bool visible);
+    [[nodiscard]] bool diagnosticNoteViewVisible() const;
+    [[nodiscard]] int diagnosticNoteViewBlobCount() const;
+    [[nodiscard]] bool diagnosticNoteViewMeasured() const;
+    [[nodiscard]] std::optional<float> diagnosticNoteViewBlobPitch(int row) const;
+    bool diagnosticNoteViewClick(int row, bool doubleClick, bool toggle = false);
+    [[nodiscard]] std::vector<juce::String> diagnosticOverviewSelectedIds() const;
+    [[nodiscard]] bool diagnosticMaterialDetail() const { return materialDetail; }
     void diagnosticMaterialAliasText(const juce::String& text);
     void diagnosticCreateSelectedMaterialAlias();
     void diagnosticPronunciationKind(int id) { materialPronunciationKindChoice.setSelectedId(id, juce::sendNotificationSync); }

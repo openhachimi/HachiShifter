@@ -34,10 +34,11 @@ inline bool validateNativeVirtualHopTargets(const NativeVirtualGroup& group,cons
 inline bool resolveNativeVirtualGroup(const TrackData& track,const NativeVirtualGroup& group,
     NativeVirtualConnectionPlan& output,juce::String& error,
     NativeVirtualResolveMode mode=NativeVirtualResolveMode::retainedConnection,
-    const std::set<juce::String>* knownRouteMembers=nullptr)
+    const std::set<juce::String>* knownRouteMembers=nullptr,
+    const NativeVirtualEndpointIndex* endpointIndex=nullptr)
 {
     const auto proofs=nativeVirtualSplitProofs(group);
-    if(proofs.empty())return planNativeVirtualConnection(track,group.orderedNoteIds,output,error,mode,knownRouteMembers)
+    if(proofs.empty())return planNativeVirtualConnection(track,group.orderedNoteIds,output,error,mode,knownRouteMembers,endpointIndex)
         &&validateNativeVirtualHopTargets(group,output,error)&&applyNativeVirtualHandoverWindows(group,output,error);
     const auto& ids=group.orderedNoteIds;std::set<juce::String> selected(ids.begin(),ids.end());
     if(ids.size()<4||selected.size()!=ids.size()){error="Split bridge needs distinct physical members";return false;}

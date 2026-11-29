@@ -84,7 +84,7 @@ std::vector<float> processChannel(const float* input, int inputLength,
                                   const std::vector<float>& targetMidi,
                                   const std::vector<float>& formantSemitones,
                                   const std::vector<float>& noteGain,
-                                  const std::vector<TimeMapPoint>& timeMap)
+                                  const std::vector<TimeMapPoint>& timeMap, double referencePitchHz)
 {
     if (inputLength < 32 || targetLength <= 0)
         return { input, input + std::max(0, inputLength) };
@@ -125,8 +125,8 @@ std::vector<float> processChannel(const float* input, int inputLength,
             continue;
         }
 
-        const auto srcHz = 440.0f * std::pow(2.0f, (srcPitch - 69.0f) / 12.0f);
-        const auto tgtHz = 440.0f * std::pow(2.0f, (tgtPitch - 69.0f) / 12.0f);
+        const auto srcHz = float(referencePitchHz * std::pow(2.0f, (srcPitch - 69.0f) / 12.0f));
+        const auto tgtHz = float(referencePitchHz * std::pow(2.0f, (tgtPitch - 69.0f) / 12.0f));
         const auto srcPeriod = std::max(minStage, std::min(maxFrame, static_cast<int>(sampleRate / srcHz)));
         const auto tgtPeriod = std::max(minStage, std::min(maxFrame, static_cast<int>(sampleRate / tgtHz)));
         const auto frameLen = std::min(maxFrame, srcPeriod * 2);
@@ -261,7 +261,8 @@ juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& request) 
             request.input->getReadPointer(c), sourceSamples, targetSamples,
             request.sampleRate, request.framePeriodMs,
             request.sourceMidi, request.targetMidi,
-            request.formantSemitones, request.noteGain, request.timeMap);
+            request.formantSemitones, request.noteGain, request.timeMap,
+             request.referencePitchHz);
         result.copyFrom(c, 0, rendered.data(), static_cast<int>(rendered.size()));
     }
 

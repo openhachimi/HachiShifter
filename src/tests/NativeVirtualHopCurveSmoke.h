@@ -66,7 +66,11 @@ inline bool runNativeVirtualHopCurveSmoke(const juce::File& folder)
     check("duplicate_hop_payload_is_strictly_rejected",!nativeVirtualGroupFromTree(schema,decoded,error));
     // Prepend the previously unrelated fourth source. Existing IDs must not
     // change just because each old hop's numeric position moved by one.
-    auto prefixed=model.snapshot();prefixed.tracks[0].clips[3].startSeconds=-1.;model.resetDocument(prefixed);
+    auto prefixed=model.snapshot();auto& prefix=prefixed.tracks[0].clips[3];prefix.startSeconds=-1.;
+    // This fixture is about stable identities, not the 7-semitone guard.
+    // Use a legal interval for the new automatic 56->60 hop.
+    prefix.notes.front().midiNote=prefix.notes.front().sourceMidiCenter=56.f;
+    model.resetDocument(prefixed);
     check("route_extension_preserves_existing_hop_controls",model.setNativeVirtualConnectionForNotes({"note3","note0"},true,true,error,.2)&&model.snapshot().nativeVirtualGroups[0].hopPitchCurves.size()==2);
     const auto extended=curves(model.snapshot());check("prepending_a_member_does_not_rename_an_existing_hop",extended.size()==3&&extended[1].connectionId==first&&extended[2].connectionId==second);
     refresh();const auto beforeReset=model.contentFingerprint();check("reset_one_hop_keeps_the_other_hop_manual",roll.diagnosticRestoreConnectionPitchCurve(first,0)&&model.snapshot().nativeVirtualGroups[0].hopPitchCurves.size()==1&&model.snapshot().nativeVirtualGroups[0].hopPitchCurves[0].leftNoteId=="note1");model.undo();check("local_reset_is_one_exact_undo",model.contentFingerprint()==beforeReset);

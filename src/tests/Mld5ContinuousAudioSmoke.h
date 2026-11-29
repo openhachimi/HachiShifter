@@ -1,6 +1,7 @@
 #pragma once
 #include "../AudioEngine.h"
 #include "../Mld5ContinuousSource.h"
+#include <cstring>
 #include <iostream>
 namespace hachi
 {
@@ -45,6 +46,14 @@ inline bool runMld5ContinuousAudioSmoke(const juce::File& root)
         juce::AudioBuffer<float> expected,actual,authorFades;int sessions=0;const bool complete=render({full},expected,sessions)&&render({left,right},actual,sessions);
         const auto errorAtJoin=difference(actual,expected,23520,24480);log+="touching_join_PCM_error="+juce::String(errorAtJoin,12)+"\n";
         check("same_stream_touching_successive_join_does_not_fade_to_silence",complete&&sessions==1&&errorAtJoin<2.e-6);
+        // Measure the entire unquantized callback grid, not just the short
+        // seam window. Compare split and unsplit through the same host mixer;
+        // this is an intra-host invariant, not reference-application parity.
+        bool exact=complete&&sessions==1&&actual.getNumSamples()==expected.getNumSamples();
+        for(int channel=0;channel<2&&exact;++channel)
+            exact=std::memcmp(actual.getReadPointer(channel),expected.getReadPointer(channel),std::size_t(actual.getNumSamples())*sizeof(float))==0;
+        if(complete)log+="touching_full_PCM_max_error="+juce::String(difference(actual,expected,0,actual.getNumSamples()),12)+"\n";
+        check("touching_constant_pitch_source_session_matches_unsplit_full_PCM",exact);
         left.fadeOutSeconds=right.fadeInSeconds=.005;
         check("explicit_author_fades_remain_separate_from_redundant_join_weights",render({left,right},authorFades,sessions)&&difference(authorFades,expected,23520,24480)>1.e-5);
     }

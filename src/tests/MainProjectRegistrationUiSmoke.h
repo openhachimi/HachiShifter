@@ -78,10 +78,24 @@ inline bool MainComponent::diagnosticProjectRegistrationUi(const juce::File& out
     const auto destination=root.getChildFile("destination");destination.createDirectory();
     menuItemSelected(863,0);wait([&]{return prompt()!=nullptr;},30000);if(auto* p=prompt())p->exitModalState(1);wait([&]{return bool(folderResult);},5000);
     if(folderResult)folderResult(destination);check("registration_phase_jobs_finish",wait([&]{return !projectRegistrationOperation;},120000));folderResult={};
+    const auto configured=backend::AnalysisService::configFromProperties(preferences.get());
+    const auto available=backend::AnalysisService::status(configured); // readiness only, no UI model hashing/NN
+    if(!available.gameModelReady||!available.fcpeModelReady)
+    {
+        check("uncached_registration_without_models_does_not_adopt_or_stage_partial_folder",project.contentFingerprint()==loaded
+            &&project.revisionNumber()==loadedRevision&&project.snapshot().tracks[0].clips[1].sourceFile==source
+            &&destination.getNumberOfChildFiles(juce::File::findDirectories)==0);
+        check("missing_models_keep_original_audio_and_project",juce::SHA256(source).toHexString()==sourceHash&&juce::SHA256(input).toHexString()==inputHash);
+        log+="scope=synthetic GUI missing-model failure fixture only; not actual NN acceptance evidence\n";
+        closeWarnings();return finish();
+    }
     const auto adopted=project.snapshot();const auto& kept=adopted.tracks[0].clips[0];const auto& moved=adopted.tracks[0].clips[1];
     check("mixed_scope_existing_registered_owner_untouched",kept.sourceFile==source&&kept.notes[0].materialAudioId==row.materialAudioId&&kept.notes[0].materialRegionId==row.materialRegionId);
     check("selected_unregistered_owner_copied_and_bound_once",moved.sourceFile!=source&&moved.sourceFile.existsAsFile()&&moved.notes[0].materialAudioId.isNotEmpty()&&moved.notes[0].materialRegionId.isNotEmpty()&&juce::SHA256(moved.sourceFile).toHexString()==sourceHash);
     check("refs_only_adopt_one_undo_and_exact_music_source_clock",project.revisionNumber()==loadedRevision+1&&ProjectModel::registrationMusicSourceFingerprint(adopted)==music&&moved.notes[0].label=="KEEP");
+    OttoMaterialIO::Document copied;
+    check("same_lease_manifest_includes_single_physical_analysis_payload",OttoMaterialIO::loadDocument(moved.sourceFile.getParentDirectory().getChildFile("otto.ini"),copied,error)
+        &&std::count_if(copied.audio.begin(),copied.audio.end(),[](const auto& a){return a.analysisCache.isNotEmpty();})==1);
     check("original_project_not_automatically_saved",juce::SHA256(input).toHexString()==inputHash);
     std::vector<SampleRegionSetting> actualRows;check("generated_variant_has_confirmed_dash_not_lexical_inference",OttoMaterialIO::loadAudio(moved.sourceFile.getParentDirectory().getChildFile("otto.ini"),moved.sourceFile,actualRows,error,nullptr,moved.notes[0].materialAudioId)&&actualRows.size()==1&&actualRows[0].name=="-");
     check("root_registered_only_after_model_commit",assetManager&&assetManager->materialRoots().contains(moved.sourceFile.getParentDirectory().getFullPathName()));

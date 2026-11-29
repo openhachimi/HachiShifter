@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <unordered_set>
 
 namespace hachi
 {
@@ -191,6 +192,18 @@ void TimelineComponent::changeListenerCallback(juce::ChangeBroadcaster*)
 
 void TimelineComponent::timerCallback()
 {
+    // Opening media headers can block; do not open every source in a single
+    // model notification. Bound each batch (a single file may still be slow).
+    const auto deadline = pendingThumbnails.empty() ? 0. : juce::Time::getMillisecondCounterHiRes() + 4.;
+    for (int count = 0; count < 8 && !pendingThumbnails.empty(); ++count)
+    {
+        const auto file = std::move(pendingThumbnails.back());
+        pendingThumbnails.pop_back();
+        auto thumbnail = std::make_unique<juce::AudioThumbnail>(nativeWaveformSamplesPerPeak, formats, thumbnailCache);
+        if (file.existsAsFile()) thumbnail->setSource(new juce::FileInputSource(file));
+        thumbnails.emplace(file.getFullPathName().toStdString(), std::move(thumbnail));
+        if (juce::Time::getMillisecondCounterHiRes() >= deadline) break;
+    }
     repaint();
 }
 
@@ -219,6 +232,8 @@ void TimelineComponent::setNativeClipWaveforms(std::shared_ptr<const std::vector
 
 void TimelineComponent::rebuild()
 {
+    const auto tracePath=juce::SystemStats::getEnvironmentVariable("HACHI_UI_CHANGE_TRACE",{});const auto traceStart=juce::Time::getMillisecondCounterHiRes();
+    const auto trace=[&](const char* phase){if(tracePath.isNotEmpty())juce::File(tracePath).appendText(juce::String("Timeline ")+phase+" ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-traceStart,3)+"\n");};
     const auto owners = [&](const ProjectData& data) {
         std::vector<juce::String> ids;
         for (const auto& track : data.tracks)
@@ -264,25 +279,23 @@ void TimelineComponent::rebuild()
     if (!selectedStillExists) selectedClip.clear();
     if (ownersChanged || oldClipCount != selectedClips.size() || oldTrackCount != selectedTracks.size()) notifySelection();
     std::unordered_map<std::string, std::unique_ptr<juce::AudioThumbnail>> next;
+    pendingThumbnails.clear();
+    std::unordered_set<std::string> seen;
     for (const auto& track : snapshot.tracks)
         for (const auto& parent : track.clips)
         for (const auto* source : clipSourceRegions(parent))
         {
             const auto& clip = *source;
             const auto key = clip.sourceFile.getFullPathName().toStdString();
-            if (next.contains(key)) continue;
+            if (clip.sourceFile == juce::File{} || !seen.insert(key).second) continue;
             if (const auto found = thumbnails.find(key); found != thumbnails.end())
-            {
                 next.emplace(key, std::move(found->second));
-                continue;
-            }
-            auto thumbnail = std::make_unique<juce::AudioThumbnail>(nativeWaveformSamplesPerPeak, formats, thumbnailCache);
-            if (clip.sourceFile.existsAsFile())
-                thumbnail->setSource(new juce::FileInputSource(clip.sourceFile));
-            next.emplace(key, std::move(thumbnail));
+            else
+                pendingThumbnails.push_back(clip.sourceFile);
         }
-    thumbnails = std::move(next);
-    rebuildNativeWaveformHashes();
+    std::reverse(pendingThumbnails.begin(),pendingThumbnails.end());
+    thumbnails = std::move(next);trace("thumbnails queued");
+    rebuildNativeWaveformHashes();trace("waveform hashes ready");
     const auto displayEnd = snapshot.durationSeconds();
     setSize(static_cast<int>(juce::jlimit(470.0, 3.2e7,
         static_cast<double>(timeToX(displayEnd)) + 400.0)),

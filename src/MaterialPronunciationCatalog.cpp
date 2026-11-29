@@ -3,6 +3,7 @@
 #include "OttoMaterialMigration.h"
 #include "NativeMaterialSelectionPlan.h"
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_cryptography/juce_cryptography.h>
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -58,7 +59,11 @@ Catalog::Result Catalog::index(const std::vector<Root>& requested, Cancel cancel
     for (const auto& root : requested)
     {
         if (root.folder == File{} || !root.folder.isDirectory())
-        { result.errors.add("Material root is not a directory: " + root.folder.getFullPathName()); continue; }
+        {
+            if(root.optionalIfMissing)result.warnings.add("Offline project voicebank skipped: "+root.folder.getFullPathName());
+            else result.errors.add("Material root is not a directory: " + root.folder.getFullPathName());
+            continue;
+        }
         if (root.otoMode != UtauMode::classic && root.otoMode != UtauMode::jie && root.otoMode != UtauMode::mou)
         {
             result.errors.add("Unsupported OTO mode: " + root.folder.getFullPathName());
@@ -75,7 +80,7 @@ Catalog::Result Catalog::index(const std::vector<Root>& requested, Cancel cancel
     }
     const auto cancelled = [&]()
     {
-        if (cancel && cancel()) { result.cancelled = true; result.entries.clear(); return true; }
+        if (cancel && cancel()) { result.cancelled = true; result.entries.clear(); result.validatedDocuments.clear(); return true; }
         return false;
     };
     const auto owns = [&](const File& audio, const Root& root)
@@ -97,11 +102,12 @@ Catalog::Result Catalog::index(const std::vector<Root>& requested, Cancel cancel
         const auto manifest = root.folder.getChildFile("otto.ini");
         if (manifest.exists())
         {
-            OttoMaterialIO::Document document;
-            String error;
-            if (!OttoMaterialIO::loadDocument(manifest, document, error))
+            juce::String error;
+            const auto shared = OttoMaterialIO::sharedDocument(manifest, error);
+            if (!shared)
             { result.errors.add(error); continue; } // Invalid OTTO NEVER permits OTO fallback.
-            for (const auto& recording : document.audio)
+            result.validatedDocuments.emplace(key(manifest),shared);
+            for (const auto& recording : shared->audio)
             {
                 if (cancelled()) return result;
                 const auto audio = root.folder.getChildFile(recording.relativePath);
@@ -278,28 +284,209 @@ bool Catalog::matchSequences(const std::vector<Entry>& entries,const juce::Strin
     output=std::move(result);return true;
 }
 
-bool Catalog::resolve(const Entry& selected, Entry& current, String& error,
-                      std::vector<SampleRegionSetting>* fullRows)
+struct Catalog::ResolutionSession::Impl
 {
-    error.clear();
-    const bool native = selected.manifest.exists();
-    if (selected.manifest != selected.root.getChildFile("otto.ini")
-        || (native != (selected.format == Format::otto)))
-    { error = "Governing annotation format changed; rebuild pronunciation catalog"; return false; }
-    std::vector<SampleRegionSetting> rows;
-    if (!OttoMaterialMigration::readAudioAnnotations(selected.audio, selected.root,
-                                                   selected.otoMode, rows, error, selected.audioId)) return false;
-    for (const auto& row : rows)
-        if (row.materialAudioId == selected.audioId && row.materialRegionId == selected.regionId
-            && hasAlias(row, selected.alias))
+    struct Observation
+    { File file; bool exists=false, directory=false; juce::int64 size=0; juce::Time modified; String sha; };
+    struct Manifest
+    {
+        OttoMaterialIO::Document document;
+        std::map<String,std::size_t> byId;
+        std::map<String,SharedRows> variants;
+    };
+    Cancel cancel; Statistics stats; juce::AudioFormatManager formats;
+    std::map<String,Observation> observed;
+    std::map<String,Manifest> manifests;
+    std::map<String,double> durations;
+    std::map<String,SharedRows> legacy;
+    bool invalidated=false;String staleReason;
+    explicit Impl(Cancel c):cancel(std::move(c)){formats.registerBasicFormats();}
+    bool stop(String& error)
+    {if(cancel&&cancel()){error="Material resolution cancelled";return true;}return false;}
+    bool stale(String& error,const String& why)
+    {invalidated=true;staleReason=why;error=why;return false;}
+    static Observation attributes(const File& file)
+    {
+        Observation o;o.file=file;o.exists=file.exists();o.directory=file.isDirectory();
+        if(o.exists){o.size=o.directory?0:file.getSize();o.modified=file.getLastModificationTime();}return o;
+    }
+    bool fresh(const Observation& before,String& error)
+    {
+        const auto now=attributes(before.file);
+        if(now.exists!=before.exists||now.directory!=before.directory||now.size!=before.size||now.modified!=before.modified)
+            return stale(error,"Source changed while resolving material: "+before.file.getFullPathName());
+        return true;
+    }
+    bool watch(const File& file,String& error,const String* knownSHA=nullptr,bool hashContent=true)
+    {
+        const auto path=key(file);const auto old=observed.find(path);
+        if(old!=observed.end())return fresh(old->second,error);
+        auto o=attributes(file);
+        if(o.exists&&!o.directory)
         {
-            auto resolved = selected;
-            resolved.row = row;
-            current = std::move(resolved);
-            if (fullRows) *fullRows = std::move(rows);
-            return true;
+            if(knownSHA)o.sha=*knownSHA;
+            else if(hashContent)o.sha=juce::SHA256(file).toHexString();
         }
-    error = "Pronunciation source changed or alias/identity disappeared; rebuild pronunciation catalog";
-    return false;
+        if(!fresh(o,error))return false;observed.emplace(path,std::move(o));return true;
+    }
+    bool checkFresh(String& error)
+    {
+        if(invalidated){error=staleReason;return false;}if(stop(error))return false;
+        for(const auto& [path,o]:observed){juce::ignoreUnused(path);if(!fresh(o,error))return false;}return true;
+    }
+    Manifest* manifest(const File& file,String& error)
+    {
+        const auto path=key(file);const auto cached=manifests.find(path);
+        if(cached!=manifests.end())return fresh(observed.at(path),error)?&cached->second:nullptr;
+        const auto before=attributes(file);OttoMaterialIO::Document document;++stats.manifestLoads;
+        // Reuse the process-wide decoded manifest. A fresh loadDocument per session
+        // re-parsed the whole 50 MB manifest on every source swap (a steady ~12 s),
+        // which is what made selecting a candidate feel frozen.
+        const auto sharedManifest=OttoMaterialIO::sharedDocument(file,error);
+        if(!sharedManifest)return nullptr;
+        document=*sharedManifest;
+        if(!fresh(before,error))return nullptr;
+        const auto sha=juce::SHA256(document.fingerprint).toHexString();
+        if(!watch(file,error,&sha)||!fresh(before,error))return nullptr;
+        Manifest loaded;loaded.document=std::move(document);
+        for(std::size_t i=0;i<loaded.document.audio.size();++i)loaded.byId.emplace(loaded.document.audio[i].id,i);
+        return &manifests.emplace(path,std::move(loaded)).first->second;
+    }
+    bool duration(const File& file,double& value,String& error)
+    {
+        if(!watch(file,error))return false;const auto path=key(file);const auto old=durations.find(path);
+        if(old!=durations.end()){value=old->second;return true;}
+        ++stats.audioHeaderReads;std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<=0||reader->lengthInSamples<=0||reader->numChannels==0)
+        {error="Unreadable or empty recording: "+file.getFullPathName();return false;}
+        value=static_cast<double>(reader->lengthInSamples)/reader->sampleRate;
+        if(!std::isfinite(value)||value<=0){error="Invalid recording duration";return false;}
+        if(!fresh(observed.at(path),error))return false;durations.emplace(path,value);return true;
+    }
+    bool classicDependencies(const Entry& selected,String& error)
+    {
+        if(!watch(selected.manifest,error))return false; // absent native authority must stay absent
+        for(auto folder=selected.audio.getParentDirectory();;folder=folder.getParentDirectory())
+        {
+            // LegacyTextCodec also depends on directory encoding and filename
+            // presence during auto-detection; cache neither conversion nor alias
+            // without tracking those existing service inputs.
+            if(!watch(folder,error))return false;
+            for(const auto* name:{"oto.ini","oto.jie.ini","oto4.ini","otomou.ini","hachi-encoding.json"})
+                if(!watch(folder.getChildFile(name),error))return false;
+            if(folder==selected.root||folder.getParentDirectory()==folder)break;
+        }
+        return watch(selected.audio,error);
+    }
+    bool resolve(const Entry& selected,Entry& current,String& error,SharedRows* fullRows)
+    {
+        error.clear();if(!checkFresh(error))return false;
+        const bool native=selected.manifest.exists();
+        if(selected.manifest!=selected.root.getChildFile("otto.ini")||(native!=(selected.format==Format::otto))
+            ||(!native&&selected.format!=formatFor(selected.otoMode)))
+        {error="Governing annotation format changed; rebuild pronunciation catalog";return false;}
+        if(!selected.root.isDirectory()||!selected.audio.existsAsFile()||!selected.audio.isAChildOf(selected.root)
+            ||(selected.otoMode!=UtauMode::classic&&selected.otoMode!=UtauMode::jie&&selected.otoMode!=UtauMode::mou)
+            ||selected.audioId.isEmpty()||selected.regionId.isEmpty()||selected.alias.isEmpty())
+        {error="Resolution requires exact source identities and a physical recording inside its material root";return false;}
+        SharedRows rows;
+        if(native)
+        {
+            auto* snapshot=manifest(selected.manifest,error);if(!snapshot)return false;
+            const auto at=snapshot->byId.find(selected.audioId);
+            if(at==snapshot->byId.end()){error="Audio annotation identity not found: "+selected.audioId;return false;}
+            const auto& variant=snapshot->document.audio[at->second];
+            if(key(selected.root.getChildFile(variant.relativePath))!=key(selected.audio))
+            {error="Audio identity belongs to another recording: "+selected.audioId;return false;}
+            double length=0;if(!duration(selected.audio,length,error))return false;
+            const auto cached=snapshot->variants.find(selected.audioId);
+            if(cached!=snapshot->variants.end())rows=cached->second;
+            else
+            {
+                for(const auto& row:variant.rows)if(!std::isfinite(row.regionStartSeconds)||!std::isfinite(row.regionEndSeconds)
+                    ||row.regionStartSeconds<0||row.regionEndSeconds<=row.regionStartSeconds||row.regionEndSeconds>length+1.e-8)
+                {error="Pronunciation range is outside the recording ("+row.name+"): "+selected.audio.getFullPathName();return false;}
+                // Keep only selected immutable rows alive after the operation,
+                // not an aliasing shared_ptr that pins the entire 50MB document.
+                rows=std::make_shared<const std::vector<SampleRegionSetting>>(variant.rows);
+                snapshot->variants.emplace(selected.audioId,rows);
+            }
+        }
+        else
+        {
+            if(!classicDependencies(selected,error))return false;
+            const auto cacheKey=key(selected.root)+"\n"+String(int(selected.otoMode))+"\n"+key(selected.audio);
+            const auto cached=legacy.find(cacheKey);
+            if(cached!=legacy.end())rows=cached->second;
+            else
+            {
+                std::vector<SampleRegionSetting> converted;++stats.classicReads;++stats.audioHeaderReads;
+                // No second classic parser/converter: preserve Migration IDs,
+                // strict fingerprints, closest OTO precedence and header bounds.
+                if(!OttoMaterialMigration::readAudioAnnotations(selected.audio,selected.root,selected.otoMode,converted,error,selected.audioId))return false;
+                if(!checkFresh(error))return false;
+                rows=std::make_shared<const std::vector<SampleRegionSetting>>(std::move(converted));legacy.emplace(cacheKey,rows);
+            }
+        }
+        const auto found=std::find_if(rows->begin(),rows->end(),[&](const auto& row)
+        {return row.materialAudioId==selected.audioId&&row.materialRegionId==selected.regionId&&hasAlias(row,selected.alias);});
+        if(found==rows->end()){error="Pronunciation source changed or alias/identity disappeared; rebuild pronunciation catalog";return false;}
+        if(!checkFresh(error))return false;
+        auto resolved=selected;resolved.row=*found;current=std::move(resolved);if(fullRows)*fullRows=std::move(rows);return true;
+    }
+    bool finish(String& error,bool verifyContent)
+    {
+        error.clear();if(!checkFresh(error))return false;
+        for(const auto& [path,o]:observed)
+        {
+            juce::ignoreUnused(path);if(stop(error))return false;
+            if(o.exists&&!o.directory)
+            {
+                if(verifyContent)
+                {
+                    ++stats.finalFileHashes;
+                    if(o.sha.isEmpty()||juce::SHA256(o.file).toHexString()!=o.sha)
+                        return stale(error,"Source bytes changed during material resolution: "+o.file.getFullPathName());
+                }
+                if(!fresh(o,error))return false;
+            }
+        }
+        return true;
+    }
+};
+
+Catalog::ResolutionSession::ResolutionSession(Cancel cancel):impl(std::make_unique<Impl>(std::move(cancel))){}
+Catalog::ResolutionSession::~ResolutionSession()=default;
+bool Catalog::ResolutionSession::expectManifest(const File& file,const juce::MemoryBlock& expected,String& error)
+{
+    error.clear();if(!impl->checkFresh(error))return false;const auto* snapshot=impl->manifest(file,error);if(!snapshot)return false;
+    if(snapshot->document.fingerprint!=expected){error="Source manifest changed; plan again";return false;}return true;
+}
+bool Catalog::ResolutionSession::resolve(const Entry& selected,Entry& current,String& error,SharedRows* fullRows)
+{return impl->resolve(selected,current,error,fullRows);}
+bool Catalog::ResolutionSession::expectAudioSHA(const File& audio,const String& expected,String& error)
+{
+    // The registered annotation records this recording's exact audioSHA and the
+    // row geometry was measured against those bytes, so a changed file MUST be
+    // refused. The cost is controlled by hashing each file at most ONCE per
+    // session (watch caches it) instead of re-reading it on every reference and
+    // again in finish().
+    error.clear();
+    if(!impl->checkFresh(error))return false;
+    if(!impl->watch(audio,error))return false;
+    const auto& o=impl->observed.at(key(audio));
+    if(!o.exists||o.directory||expected.isEmpty()||o.sha!=expected)
+    {error="Recorded audio no longer matches imported phoneme/pitch evidence: "+audio.getFileName();return false;}
+    return true;
+}
+bool Catalog::ResolutionSession::checkFresh(String& error){error.clear();return impl->checkFresh(error);}
+bool Catalog::ResolutionSession::finish(String& error,bool verifyContent){return impl->finish(error,verifyContent);}
+Catalog::ResolutionSession::Statistics Catalog::ResolutionSession::statistics()const{return impl->stats;}
+
+bool Catalog::resolve(const Entry& selected,Entry& current,String& error,std::vector<SampleRegionSetting>* fullRows)
+{
+    ResolutionSession session;Entry resolved;SharedRows rows;
+    if(!session.resolve(selected,resolved,error,&rows)||!session.finish(error))return false;
+    current=std::move(resolved);if(fullRows)*fullRows=*rows;return true;
 }
 }

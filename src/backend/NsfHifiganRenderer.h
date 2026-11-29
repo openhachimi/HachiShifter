@@ -1,5 +1,7 @@
 #pragma once
 #include <functional>
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 #include "OrtExecution.h"
@@ -38,6 +40,7 @@ struct NsfHifiganRenderResult
     juce::String activeInference { "cpu" };
     bool usedModel = false;
     bool usedHarmonicNoise = false;
+    bool usedRawUnvoicedCarrier = false; // Explicit legacy diagnostic, never implied by UV protection.
     int protectedUnvoicedFrames = 0;
     bool usedWcsParameters = false;
     bool reusedWcsSourceAnalysis = false;
@@ -73,9 +76,24 @@ struct NsfHifiganSourcePart
     std::function<float(double)> sourceMidiAt;
     // Per-source authored formant control, sampled on the shared target clock.
     std::function<float(double)> formantAt;
+    // Production virtual contribution already owns the half-open ABSOLUTE
+    // support. Do not intersect it a second time after subtracting the origin:
+    // e.g. 89.79-89.64 > .15, although 89.64+.15 owns the incoming note.
+    bool gainDefinesSupport = false;
+    // Actual zero-width cross-source joins on the SAME group target clock.
+    // Carries the discontinuity which a per-part timeMap cannot represent.
+    std::vector<double> sourceSpliceSeconds;
 };
+inline float nativeSourceAssemblyGainAt(const NsfHifiganSourcePart& part,double seconds)
+{
+    if(!std::isfinite(seconds))return 0.f;
+    if(!(part.gainDefinesSupport&&part.gainAt)
+        &&(seconds<part.supportFrom||seconds>=part.supportTo))return 0.f;
+    const auto gain=part.gainAt?part.gainAt(seconds):1.f;
+    return std::isfinite(gain)?std::max(0.f,gain):0.f;
+}
 using NsfHifiganSourceAssembly = std::vector<NsfHifiganSourcePart>;
-inline constexpr int nativeSourceAssemblyVersion = 1;
+inline constexpr int nativeSourceAssemblyVersion = 5; // Also retain the model's real source analysis-window context.
 
 class NsfHifiganRenderer final
 {
@@ -83,6 +101,9 @@ public:
     // Call after all render services have stopped, before releasing the runtime.
     static void shutdown();
     [[nodiscard]] static bool modelAvailable(const juce::File& configuredModelDirectory);
+    // Required real PCM context on either side of a source crop. This is the
+    // model's analysis-window half width, never extra audible source support.
+    [[nodiscard]] static double sourceAnalysisContextSeconds(const juce::File& configuredModelDirectory);
     static NsfHifiganRenderResult render(
         const juce::AudioBuffer<float>& source,
         double sampleRate,
@@ -103,7 +124,9 @@ public:
         bool incrementalNativeRender = false,
         // Required only by the non-U WCSNDM parameter stretch option.
         const std::vector<float>& sourceMidi = {},
-        const NsfHifiganSourceAssembly* sourceAssembly = nullptr);
+        const NsfHifiganSourceAssembly* sourceAssembly = nullptr,
+        // HNSEP inference is independent of clear-UV protection/chunk reuse.
+        bool enableHnsep = false);
 };
 
 // UTAU voicebank synthesis on the one NSF-HiFiGAN renderer (no separate

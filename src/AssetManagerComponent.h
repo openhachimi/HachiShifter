@@ -75,6 +75,7 @@ public:
                                                        const juce::StringArray& ids,
                                                        const juce::String& audioVariantId = {}) const;
     [[nodiscard]] juce::StringArray materialRoots() const;
+    [[nodiscard]] juce::StringArray registeredMaterialRoots() const; // Explicit choices only; excludes transient project hints.
     // Access aliases (e.g. Ctrl+G) delegate to this same precise editor.
     void editMaterial(const juce::File& member, const juce::String& regionId = {},
                       const juce::String& audioVariantId = {},
@@ -127,6 +128,12 @@ public:
     [[nodiscard]] juce::String selectedMaterialVariantId() const { return selectedAudioVariantId; }
     [[nodiscard]] juce::String diagnosticSelectedVariantId() const { return selectedMaterialVariantId(); }
     [[nodiscard]] int diagnosticManifestLoadCount() const { return manifestLoadCount; }
+    [[nodiscard]] bool hasPendingManifestLoad() const
+    {
+        for (const auto& entry : manifestCaches)
+            if (entry.second.loadRequested && !entry.second.loaded) return true;
+        return false;
+    }
     [[nodiscard]] bool diagnosticAnnotationReadPending() const
     {
         for (const auto& entry : manifestCaches) if (!entry.second.pendingAudio.empty()) return true;
@@ -169,11 +176,31 @@ private:
     };
     // member -1: folder, -2: missing/empty folder; region -1: audio,
     // -2: no-pronunciation/error hint, >=0: cached pronunciation (ID authoritative).
-    struct TreeRow { int folder; int member; int top; int height; int region = -1; juce::String regionId, audioVariantId; };
-    struct Registration { juce::String audioId; std::vector<SampleRegionSetting> rows; };
+    struct TreeRow
+    {
+        int folder; int member; int top; int height; int region = -1;
+        juce::String regionId, audioVariantId;
+        bool transition = false, projectedContext = false;
+        juce::String displayParentAudioId;
+    };
+    struct Registration
+    {
+        juce::String audioId; std::vector<SampleRegionSetting> rows;
+        juce::String derivedFrom, sourceSHA;
+        bool sourceTruth = false, verifiedVCView = false;
+        std::map<juce::String, juce::String> transitionBaseRows;
+    };
+    struct DisplayPronunciation
+    {
+        const SampleRegionSetting* source = nullptr;
+        int region = -1;juce::String audioId;
+        double orderSeconds = 0;
+        bool transition = false, projectedContext = false;
+    };
+    static std::vector<DisplayPronunciation> pronunciationDisplayRows(const Registration&, const std::vector<Registration>&);
     struct ManifestCache
     {
-        bool loaded = false, exists = false;
+        bool loaded = false, exists = false, loadRequested = false;
         juce::int64 modified = 0, size = -1;
         juce::String error;
         std::map<juce::String, std::vector<Registration>> recordings;
@@ -181,6 +208,10 @@ private:
         std::map<juce::String, juce::String> audioErrors, audioRevisions;
         std::map<juce::String, std::uint64_t> audioRequests;
     };
+    // Parsing a large folder manifest must never run on the message thread: the
+    // tree paints immediately and fills in when the worker delivers it.
+    static void loadManifestInto(ManifestCache&, const juce::File& root, const juce::File& file);
+    void requestManifestLoad(const juce::File& root);
     void ensureOtoRows(const juce::File& audio);
     juce::Rectangle<int> previewButtonBounds(const TreeRow&) const;
     bool previewButtonEnabled(const TreeRow&) const;

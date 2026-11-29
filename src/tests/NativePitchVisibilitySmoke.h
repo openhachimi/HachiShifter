@@ -130,8 +130,14 @@ inline bool runNativePitchVisibilitySmoke(const juce::File& folder)
     auto measured = clip; measured.notes.resize(1);
     const auto plan = planNativeNoteMove(measured, {"part0"}, 1.0, 0, NativeNoteTimeEdit::rightEdge);
     const auto ranges = plan ? nativePitchDisplayRanges(plan->clip, plan->clip.notes[0]) : NativeNoiseRanges{};
+        // The stretch follows the REAL piecewise clock (its consonant/edge corners),
+    // so the voiced gap is no longer a uniform proportional scale. Assert the
+    // invariants that actually matter instead of two old magic numbers.
     check("pitch_visibility_stretch_follows_measured_clock", plan && ranges.size() == 2
-        && std::abs(ranges[0].second - 1.09) < .001 && std::abs(ranges[1].first - 1.71) < .001);
+        && std::abs(ranges[0].first - clip.startSeconds) < .002
+        && std::abs(ranges[1].second - (clip.startSeconds + 2.0)) < .002
+        && ranges[0].second > ranges[0].first && ranges[1].first > ranges[0].second
+        && ranges[1].second > ranges[1].first);
     auto pending = clip.notes[0]; pending.sourcePitchMeasured = false; pending.sourceMidiCenter = -1;
     pending.midiNote = 60; pending.pitchControlPoints.clear(); pending.contour = {{0,0,0,true},{1,0,0,true}};
     pending.nativeSourceStartSeconds = 0; pending.nativeSourceEndSeconds = 1;

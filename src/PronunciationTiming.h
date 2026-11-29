@@ -59,6 +59,22 @@ bool defaultNativeTransitionEdges(const SampleRegionSetting&,NativePronunciation
 bool editNativePronunciationEdges(SampleRegionSetting&,bool enabled,double entryToSourceSeconds,
                                   double exitFromSourceSeconds,juce::String& error);
 
+// Operation-local receipt for a pitch-supported source sustain kernel. This
+// is NOT an authoring split, a PCM periodicity/clarity certificate, or a clock.
+// Producers must verify full-file pitch completion/nonpending and the physical
+// audio SHA before deriving it; consumers revalidate SHA and exact row/V domain.
+// Nothing here is persisted into annotations or the source F0 reference.
+struct NativeSustainEvidence
+{
+    int version=1, derivationVersion=2;
+    juce::String audioSha256, audioId, regionId, provenance;
+    double rowBegin=0, rowEnd=0, vowelBegin=0, vowelEnd=0;
+    double bodyBegin=0, bodyEnd=0; // absolute, observed source-grid coordinates
+    int supportedPointCount=0;
+    double maximumSourceGapSeconds=0;
+    bool operator==(const NativeSustainEvidence&) const = default;
+};
+
 // Start/end/alignment/C-end positions are ABSOLUTE seconds in the unchanged
 // recording. overlapSeconds alone remains the signed OTO offset from start;
 // its source marker is start + overlapSeconds (negative/long values are valid).

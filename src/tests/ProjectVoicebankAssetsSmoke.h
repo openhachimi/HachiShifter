@@ -59,8 +59,13 @@ inline bool runProjectVoicebankAssetsSmoke(const juce::File& root)
     track.accompaniment = false;
     track.voicebankDirectory = ds;
     track.utauMode = UtauMode::mou;
+    track.trackType = TrackType::diffSinger;
     project.tracks.push_back(track);
-    check("exclude_native_accompaniment_diffsinger", !manager.setProjectVoicebanks(project));
+    check("native_project_material_root_visible_but_accompaniment_and_diffsinger_excluded", manager.setProjectVoicebanks(project)
+        &&manager.diagnosticProjectVoicebanks().size()==3
+        &&manager.diagnosticProjectVoicebanks().contains(manual.getFullPathName())
+        &&!manager.diagnosticProjectVoicebanks().contains(ds.getFullPathName())
+        &&properties.getValue("assets.materialFolders")==registry);
     ProjectModel model;
     model.replace(project);
     juce::String error;
@@ -71,7 +76,7 @@ inline bool runProjectVoicebankAssetsSmoke(const juce::File& root)
     check("new_project_clears_only_automatic", manager.diagnosticFolderCount() == 1
         && manager.diagnosticProjectVoicebanks().isEmpty());
     manager.setProjectVoicebanks(reopened.snapshot());
-    check("reopen_restores_banks", saved && loaded && manager.diagnosticProjectVoicebanks().size() == 2);
+    check("reopen_restores_voicebanks_and_native_material_hint", saved && loaded && manager.diagnosticProjectVoicebanks().size() == 3);
     manager.setSize(720, 350);
     if (auto stream = root.getChildFile("project-assets.png").createOutputStream())
         juce::PNGImageFormat().writeImageToStream(manager.createComponentSnapshot(manager.getLocalBounds()), *stream);

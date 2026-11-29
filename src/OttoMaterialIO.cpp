@@ -1,4 +1,6 @@
 #include "OttoMaterialIO.h"
+#include "NativeDatasetAnnotation.h"
+#include "MaterialPreparationTasks.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <algorithm>
 #include <charconv>
@@ -11,6 +13,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <vector>
 
 namespace hachi
 {
@@ -466,8 +469,9 @@ bool parseRow(const S& key, const S& value, const S& audioId, SampleRegionSettin
         else if (tag == "meta")
         {
             if (i != fields.size() - 1) return fail(e, "meta must be the final field");
+            if (data.length() > int(((NativeDatasetAnnotation::maxObjectBytes + 2) / 3) * 4)) return fail(e, "Row metadata size limit");
             juce::MemoryOutputStream bytes;
-            if (!juce::Base64::convertFromBase64(bytes, data) || bytes.getDataSize() == 0
+            if (!juce::Base64::convertFromBase64(bytes, data) || bytes.getDataSize() == 0 || bytes.getDataSize() > NativeDatasetAnnotation::maxObjectBytes
                 || juce::Base64::toBase64(bytes.getData(), bytes.getDataSize()) != data
                 || std::memchr(bytes.getData(), 0, bytes.getDataSize()) != nullptr)
                 return fail(e, "Invalid/noncanonical metadata base64 or NUL");
@@ -491,8 +495,8 @@ bool readBytes(const juce::File& file, juce::MemoryBlock& bytes, bool& existed, 
     existed = file.exists();
     if (!existed) { bytes.reset(); return true; }
     if (!file.existsAsFile()) return fail(e, "Manifest is not a regular file: " + file.getFullPathName());
-    if (!file.loadFileAsData(bytes)) return fail(e, "Cannot read manifest: " + file.getFullPathName());
-    return true;
+    if (file.getSize() > juce::int64(NativeDatasetAnnotation::maxManifestBytes)) return fail(e, "Manifest size limit");
+    return NativeDatasetAnnotation::readBounded(file, bytes, NativeDatasetAnnotation::maxManifestBytes, e);
 }
 bool relativeAudio(const juce::File& manifest, const juce::File& audio, S& path, S& e)
 {
@@ -533,13 +537,35 @@ void remember(const juce::File& m, const juce::File& a, const D& d)
 }
 }
 
-bool OttoMaterialIO::validate(const Document& d, S& e)
+namespace
 {
-    e.clear(); std::set<S> ids;
+bool validateDocument(const D& d, S& e,bool parsedMetadata)
+{
+    constexpr auto maxAnalysisCacheBytes=OttoMaterialIO::maxAnalysisCacheBytes,maxTotalAnalysisCacheBytes=OttoMaterialIO::maxTotalAnalysisCacheBytes;
+    constexpr auto connectionToleranceSeconds=OttoMaterialIO::connectionToleranceSeconds;
+    e.clear(); std::set<S> ids, cachedPaths; size_t metadataBytes = 0, cacheBytes = 0;
+    if (!parsedMetadata&&!NativeDatasetAnnotation::validate(d.sourceProvenance, "hachi.ds-provenance.v1", metadataBytes, e)) return false;
     for (const auto& a : d.audio)
     {
+        if (!parsedMetadata&&!NativeDatasetAnnotation::validate(a.sourceAnnotation, "hachi.ds-source.v1", metadataBytes, e)) return false;
         if (!idValid(a.id) || !ids.insert(a.id).second) return fail(e, "Invalid/duplicate audio identity: " + a.id);
         if (!pathValid(a.relativePath)) return fail(e, "Unsafe audio path: " + a.relativePath);
+        if (a.analysisCache.isNotEmpty())
+        {
+            // Transport/budget checks only. Do not parse derived data while
+            // loading human annotation rows, including unknown future schemas.
+            const auto bytes = a.analysisCache.getNumBytesAsUTF8();
+            if (bytes > maxAnalysisCacheBytes || bytes > maxTotalAnalysisCacheBytes - cacheBytes
+                || a.analysisCache.containsChar(0) || a.analysisCache.containsAnyOf("\r\n")
+                || a.analysisCache.trim() != a.analysisCache)
+                return fail(e, "Invalid/oversized analysis cache transport");
+            cacheBytes += bytes;
+            auto key = a.relativePath;
+#if JUCE_WINDOWS
+            key = key.toLowerCase();
+#endif
+            if (!cachedPaths.insert(key).second) return fail(e, "Duplicate physical analysis cache owner: " + a.relativePath);
+        }
         std::map<S, const SampleRegionSetting*> rows;
         for (const auto& r : a.rows)
         {
@@ -613,62 +639,139 @@ bool OttoMaterialIO::validate(const Document& d, S& e)
     return true;
 }
 
-bool OttoMaterialIO::decode(const S& text, Document& document, S& e)
+}
+bool OttoMaterialIO::validate(const Document& d,S& error){return validateDocument(d,error,false);}
+
+bool OttoMaterialIO::decode(const S& text, Document& document, S& e,unsigned workers)
 {
-    e.clear(); D d; A* current = nullptr; bool header = false, version = false, unit = false; int lineNo = 0;
-    auto input = text; if (input.startsWithChar(0xfeff)) input = input.substring(1);
-    for (auto line : juce::StringArray::fromLines(input))
+    e.clear();D d;bool header=false,version=false,unit=false;int formatVersion=0;size_t metadataBytes=0;
+    const bool tracing=juce::SystemStats::getEnvironmentVariable("HACHI_OTTO_TRACE",{}).isNotEmpty();
+    const auto started=tracing?juce::Time::getMillisecondCounterHiRes():0.;
+    const auto trace=[&](const char* stage,std::size_t count=0){if(tracing)std::cout<<"otto: "<<stage<<" ms="<<(juce::Time::getMillisecondCounterHiRes()-started)<<" n="<<count<<std::endl;};
+    if(text.getNumBytesAsUTF8()>NativeDatasetAnnotation::maxManifestBytes)return fail(e,"Manifest size limit");
+    auto input=text;if(input.startsWithChar(0xfeff))input=input.substring(1);
+    const auto lines=juce::StringArray::fromLines(input);trace("split-lines",std::size_t(lines.size()));
+    struct Block{A audio;int begin=0,end=0;size_t metadataBytes=0;bool analysis=false,dataset=false;S error;};
+    std::vector<Block> blocks;
+    for(int i=0;i<lines.size();++i)
     {
-        ++lineNo; line = line.trim();
-        if (line.isEmpty() || line.startsWithChar('#') || line.startsWithChar(';')) continue;
-        auto bad = [&](const S& reason) { return fail(e, "Line " + S(lineNo) + ": " + reason); };
-        if (line.startsWithChar('['))
+        const auto line=lines[i].trim();if(line.isEmpty()||line.startsWithChar('#')||line.startsWithChar(';'))continue;
+        const auto bad=[&](const S& why){return fail(e,"Line "+S(i+1)+": "+why);};
+        if(line.startsWithChar('['))
         {
-            if (!line.endsWithChar(']')) return bad("Malformed section");
-            const auto section = line.substring(1, line.length() - 1);
-            if (section == "otto")
+            if(!line.endsWithChar(']'))return bad("Malformed section");
+            const auto section=line.substring(1,line.length()-1);
+            if(section=="otto"){if(header||!blocks.empty())return bad("Duplicate/misplaced otto header");header=true;continue;}
+            if(!header||!version||!unit)return bad("Missing complete [otto] header");
+            const auto colon=section.indexOfChar(':');if(colon<1)return bad("Unknown section");
+            Block block;block.audio.id=section.substring(0,colon);block.begin=i+1;block.end=lines.size();
+            if(!unescape(section.substring(colon+1),block.audio.relativePath,e))return bad(e);
+            if(!blocks.empty())blocks.back().end=i;blocks.push_back(std::move(block));continue;
+        }
+        if(!blocks.empty())continue; // each independent audio block is parsed below
+        const auto eq=line.indexOfChar('=');if(eq<1)return bad("Expected key=value");
+        const auto key=line.substring(0,eq).trim(),value=line.substring(eq+1);
+        if(!header)return bad("Missing [otto] header");
+        if(key=="@dataset")
+        {
+            if(!d.sourceProvenance.isVoid())return bad("Duplicate @dataset metadata");
+            if(!NativeDatasetAnnotation::decodeValidatedBase64(value,"hachi.ds-provenance.v1",d.sourceProvenance,metadataBytes,e))return bad(e);
+        }
+        else if(key=="@analysis")return bad("Analysis cache requires an audio section");
+        else if(key=="version"){if(version||(value!="1"&&value!="2"&&value!="3"))return bad("Duplicate/unsupported version");version=true;formatVersion=value.getIntValue();}
+        else if(key=="unit"){if(unit||value!="ms")return bad("Duplicate/unsupported unit");unit=true;}
+        else return bad("Unknown header key (writes refused)");
+    }
+    if(!header||!version||!unit)return fail(e,"Missing [otto], version or unit=ms");
+    const auto parseBlock=[&](std::size_t index)
+    {
+        auto& block=blocks[index];
+        for(int i=block.begin;i<block.end;++i)
+        {
+            const auto line=lines[i].trim();if(line.isEmpty()||line.startsWithChar('#')||line.startsWithChar(';'))continue;
+            const auto bad=[&](const S& why){return fail(block.error,"Line "+S(i+1)+": "+why);};
+            const auto eq=line.indexOfChar('=');if(eq<1){bad("Expected key=value");return;}
+            const auto key=line.substring(0,eq).trim(),value=line.substring(eq+1);
+            if(key=="@analysis")
             {
-                if (header || !d.audio.empty()) return bad("Duplicate/misplaced otto header");
-                header = true; current = nullptr; continue;
+                if(block.analysis){bad("Duplicate @analysis record");return;}block.analysis=true;
+                if(value.getNumBytesAsUTF8()>maxAnalysisCacheBytes){bad("Analysis cache size limit");return;}block.audio.analysisCache=value;
             }
-            if (!header || !version || !unit) return bad("Missing complete [otto] header");
-            const auto colon = section.indexOfChar(':'); if (colon < 1) return bad("Unknown section");
-            A audio; audio.id = section.substring(0, colon);
-            if (!unescape(section.substring(colon + 1), audio.relativePath, e)) return bad(e);
-            d.audio.push_back(std::move(audio)); current = &d.audio.back(); continue;
+            else if(key=="@dataset")
+            {
+                if(block.dataset){bad("Duplicate @dataset metadata");return;}block.dataset=true;
+                S why;if(!NativeDatasetAnnotation::decodeValidatedBase64(value,"hachi.ds-source.v1",block.audio.sourceAnnotation,block.metadataBytes,why)){bad(why);return;}
+            }
+            else
+            {
+                SampleRegionSetting row;S why;if(!parseRow(key,value,block.audio.id,row,why)){bad(why);return;}block.audio.rows.push_back(std::move(row));
+            }
         }
-        const auto eq = line.indexOfChar('='); if (eq < 1) return bad("Expected key=value");
-        const auto key = line.substring(0, eq).trim(), value = line.substring(eq + 1);
-        if (current == nullptr)
-        {
-            if (!header) return bad("Missing [otto] header");
-            if (key == "version") { if (version || value != "1") return bad("Duplicate/unsupported version (only 1 supported)"); version = true; }
-            else if (key == "unit") { if (unit || value != "ms") return bad("Duplicate/unsupported unit"); unit = true; }
-            else return bad("Unknown header key (writes refused)");
-        }
-        else
-        {
-            SampleRegionSetting r;
-            if (!parseRow(key, value, current->id, r, e)) return bad(e);
-            current->rows.push_back(std::move(r));
-        }
-    }
-    if (!header || !version || !unit) return fail(e, "Missing [otto], version=1 or unit=ms");
-    if (!validate(d, e)) return false;
-    document = std::move(d); return true;
-}
-bool OttoMaterialIO::encode(const Document& d, S& text, S& e)
-{
-    if (!validate(d, e)) return false;
-    S out("[otto]\nversion=1\nunit=ms\n");
-    for (const auto& a : d.audio)
+    };
+    if(!material_preparation::run(blocks.size(),workers,parseBlock,e))return false;
+    bool hasDataset=!d.sourceProvenance.isVoid(),hasAnalysis=false;std::size_t datasetDecodes=hasDataset?1:0;
+    for(auto& block:blocks)
     {
-        out += "\n[" + a.id + ":" + escape(a.relativePath) + "]\n";
-        for (const auto& r : a.rows) out += rowText(r) + "\n";
+        if(block.error.isNotEmpty()){e=block.error;return false;}
+        if(block.metadataBytes>NativeDatasetAnnotation::maxTotalBytes-metadataBytes)return fail(e,"Total dataset metadata size limit");
+        metadataBytes+=block.metadataBytes;hasDataset|=block.dataset;datasetDecodes+=block.dataset?1:0;hasAnalysis|=block.analysis;d.audio.push_back(std::move(block.audio));
     }
-    D check; if (!decode(out, check, e)) return false;
-    text = out; return true;
+    if(formatVersion==1&&hasDataset)return fail(e,"Dataset metadata requires version=2 or later");
+    if(formatVersion<3&&hasAnalysis)return fail(e,"Analysis cache requires version=3");
+    // Schema/physical-projection/type/depth/node/object/total byte checks above
+    // came from the actual parser's canonical serialization receipt. ALL rows,
+    // IDs, aliases, links/cycles, cache and transport budgets still validate here.
+    trace("decode-rows",datasetDecodes);if(!validateDocument(d,e,true))return false;trace("validate");
+    document=std::move(d);return true;
 }
+namespace
+{
+S ottoHeader(int version){return "[otto]\nversion="+S(version)+"\nunit=ms\n";}
+bool encodeDocument(const D& d,S& text,S& error,unsigned workers,std::vector<S>* standalone)
+{
+    // PUBLIC/writer validation intentionally retains its complete serialization.
+    if(!OttoMaterialIO::validate(d,error))return false;
+    const bool dataset=!d.sourceProvenance.isVoid()||std::any_of(d.audio.begin(),d.audio.end(),[](const auto& a){return !a.sourceAnnotation.isVoid();});
+    const bool analysis=std::any_of(d.audio.begin(),d.audio.end(),[](const auto& a){return a.analysisCache.isNotEmpty();});
+    const auto header=ottoHeader(analysis?3:dataset?2:1);
+    std::vector<S> sections(d.audio.size()),errors(d.audio.size());
+    const auto render=[&](std::size_t i)
+    {
+        const auto& audio=d.audio[i];S section="\n["+audio.id+":"+escape(audio.relativePath)+"]\n";
+        if(!audio.sourceAnnotation.isVoid())
+        {S json;if(!NativeDatasetAnnotation::serialize(audio.sourceAnnotation,json,errors[i]))return;section+="@dataset="+NativeDatasetAnnotation::base64(json)+"\n";}
+        if(audio.analysisCache.isNotEmpty())section+="@analysis="+audio.analysisCache+"\n";
+        for(const auto& row:audio.rows)section+=rowText(row)+"\n";
+        if(section.getNumBytesAsUTF8()>NativeDatasetAnnotation::maxManifestBytes){errors[i]="Manifest size limit";return;}
+        sections[i]=std::move(section);
+    };
+    if(!material_preparation::run(d.audio.size(),workers,render,error))return false;
+    juce::MemoryOutputStream bytes;size_t written=0;
+    const auto append=[&](const S& part)
+    {
+        const auto size=part.getNumBytesAsUTF8();if(size>NativeDatasetAnnotation::maxManifestBytes-written)return fail(error,"Manifest size limit");
+        written+=size;return bytes.write(part.toRawUTF8(),size);
+    };
+    if(!append(header))return false;
+    if(!d.sourceProvenance.isVoid())
+    {S json;if(!NativeDatasetAnnotation::serialize(d.sourceProvenance,json,error)||!append("@dataset="+NativeDatasetAnnotation::base64(json)+"\n"))return false;}
+    for(std::size_t i=0;i<sections.size();++i){if(errors[i].isNotEmpty()){error=errors[i];return false;}if(!append(sections[i]))return false;}
+    const auto out=S::fromUTF8(static_cast<const char*>(bytes.getData()),int(bytes.getDataSize()));
+    D check;if(!OttoMaterialIO::decode(out,check,error,workers))return false; // ONE operation safety roundtrip, every section
+    if(standalone)
+    {
+        std::vector<S> witnesses;witnesses.reserve(sections.size());
+        for(std::size_t i=0;i<sections.size();++i)
+        {const auto& a=d.audio[i];witnesses.push_back(ottoHeader(a.analysisCache.isNotEmpty()?3:!a.sourceAnnotation.isVoid()?2:1)+sections[i]);}
+        *standalone=std::move(witnesses);
+    }
+    text=out;return true;
+}
+}
+bool OttoMaterialIO::encode(const Document& document,S& text,S& error)
+{return encodeDocument(document,text,error,0,nullptr);}
+bool OttoMaterialIO::encodeWitnesses(const std::vector<Audio>& audio,std::vector<S>& texts,S& error,unsigned workers)
+{D witness;witness.audio=audio;S combined;return encodeDocument(witness,combined,error,workers,&texts);}
 bool OttoMaterialIO::loadDocument(const juce::File& manifest, Document& document, S& e)
 {
     e.clear(); juce::MemoryBlock bytes; bool existed = false;
@@ -683,6 +786,72 @@ bool OttoMaterialIO::loadDocument(const juce::File& manifest, Document& document
     D d;
     if (!decode(S::fromUTF8(static_cast<const char*>(bytes.getData()), int(bytes.getSize())), d, e)) return false;
     d.fingerprint = bytes; d.existed = true; document = std::move(d); return true;
+}
+
+namespace
+{
+struct SharedDocumentEntry
+{
+    juce::String key;
+    juce::String physicalKey; // path + size + mtime: cheap identity that needs no read
+    std::shared_ptr<const OttoMaterialIO::Document> document;
+};
+// A 50 MB manifest costs ~17 s to decode. Asset-manager refresh, the catalog
+// index and candidate preparation all need the SAME validated document, so one
+// immutable result is shared. The key includes the exact bytes' SHA-256, size
+// and mtime, so any edit re-parses; a writer also clears the entry.
+juce::CriticalSection sharedDocumentLock;
+std::vector<SharedDocumentEntry> sharedDocuments;
+// A picker operation can legitimately cover several registered material roots.
+// Keep every decoded immutable document for that operation; otherwise a 50 MB
+// root is evicted while the later roots are decoded and the catalog immediately
+// reads/decodes it again. The bound still prevents an unbounded process cache.
+constexpr std::size_t maximumSharedDocuments = 16;
+}
+std::shared_ptr<const OttoMaterialIO::Document> OttoMaterialIO::sharedDocument(const juce::File& manifest, S& error)
+{
+    error.clear();
+    // Cheap identity first: path + size + mtime. Reading and hashing the whole
+    // 50 MB manifest on every call defeated this cache — a second open paid the
+    // full read again even though the decoded document was already in memory.
+    // A write through saveDocument clears the entry, so a stale hit cannot survive
+    // our own writer; an external writer changes size or mtime.
+    const auto physicalKey = manifest.getFullPathName() + "\n"
+        + juce::String(manifest.getLastModificationTime().toMilliseconds()) + "\n"
+        + juce::String(manifest.getSize());
+    {
+        const juce::ScopedLock guard(sharedDocumentLock);
+        for (auto entry = sharedDocuments.rbegin(); entry != sharedDocuments.rend(); ++entry)
+            if (entry->physicalKey == physicalKey && entry->document != nullptr)
+                return entry->document;
+    }
+    juce::MemoryBlock bytes; bool existed = false;
+    if (!readBytes(manifest, bytes, existed, error)) return {};
+    if (!existed) { error = "Manifest does not exist: " + manifest.getFullPathName(); return {}; }
+    if (bytes.getSize() == 0) { error = "Manifest is empty"; return {}; }
+    const auto hash = juce::SHA256(static_cast<const char*>(bytes.getData()), int(bytes.getSize())).toHexString();
+    const auto key = physicalKey + "\n" + hash;
+    {
+        const juce::ScopedLock guard(sharedDocumentLock);
+        for (auto entry = sharedDocuments.rbegin(); entry != sharedDocuments.rend(); ++entry)
+            if (entry->key == key) { auto found = entry->document; return found; }
+    }
+    auto loaded = std::make_shared<Document>();
+    if (!loadDocument(manifest, *loaded, error)) return {};    std::shared_ptr<const Document> frozen = std::move(loaded);
+    {
+        const juce::ScopedLock guard(sharedDocumentLock);
+        sharedDocuments.push_back({key, physicalKey, frozen});
+        if (sharedDocuments.size() > maximumSharedDocuments) sharedDocuments.erase(sharedDocuments.begin());
+    }
+    return frozen;
+}
+bool OttoMaterialIO::validateSharedManifest(const juce::File& manifest, S& error)
+{
+    return sharedDocument(manifest, error) != nullptr;
+}
+void OttoMaterialIO::clearSharedDocuments(){
+    const juce::ScopedLock guard(sharedDocumentLock);
+    sharedDocuments.clear();
 }
 bool OttoMaterialIO::saveDocument(const juce::File& manifest, Document& d, S& e)
 {
@@ -709,7 +878,10 @@ bool OttoMaterialIO::saveDocument(const juce::File& manifest, Document& d, S& e)
     if (!readBytes(manifest, again, existsAgain, e)) return false;
     if (existed != existsAgain || before != again) return fail(e, "Manifest conflict during write; original not overwritten");
     if (!temp.overwriteTargetFileWithTemporary()) return fail(e, "Atomic manifest replacement failed");
-    d.fingerprint = verified.fingerprint; d.existed = true; return true;
+    d.fingerprint = verified.fingerprint; d.existed = true;
+    // A published manifest must never be served from the pre-write cache.
+    clearSharedDocuments();
+    return true;
 }
 juce::File OttoMaterialIO::findManifest(const juce::File& audio)
 {
@@ -781,13 +953,15 @@ bool OttoMaterialIO::saveAudio(const juce::File& manifest, const juce::File& aud
     if (!replaceAudio(d, manifest, audio, rows, e, audioId) || !saveDocument(manifest, d, e)) return false;
     remember(manifest, audio, d); return true;
 }
-bool OttoMaterialIO::replaceAudio(Document& document, const juce::File& manifest,
-                                   const juce::File& audio, const std::vector<SampleRegionSetting>& rows, S& e,
-                                    const S& audioId)
+namespace
 {
-    e.clear(); S path; if (!relativeAudio(manifest, audio, path, e)) return false;
-    if (!validate(document, e)) return false;
-    D d = document;
+// Single merge authority. The batch owns the transactional candidate and full
+// validation; this helper never copies or validates a growing whole document.
+bool mergeAudioCandidate(D& d, const juce::File& manifest,
+                         const OttoMaterialIO::AudioReplacement& replacement, S& resolvedId, S& e)
+{
+    const auto& rows = replacement.rows; const auto& audioId = replacement.audioId;
+    S path; if (!relativeAudio(manifest, replacement.audio, path, e)) return false;
     A* target = nullptr;
     S suppliedAudio = audioId;
     for (const auto& r : rows) if (r.materialAudioId.isNotEmpty())
@@ -830,8 +1004,65 @@ bool OttoMaterialIO::replaceAudio(Document& document, const juce::File& manifest
         if (r.materialRegionId.isEmpty()) r.materialRegionId = mint('p');
         if (!claimed.insert(r.materialRegionId).second) return fail(e, "Duplicate supplied pronunciation ID");
     }
+    // Replace playback/editor rows only. Never rebuild Audio from an aggregate:
+    // its immutable dataset sourceAnnotation must survive canonical zone edits.
     target->rows = std::move(updated);
-    if (!validate(d, e)) return false;
-    document = std::move(d); return true;
+    if (replacement.sourceAnnotation)
+    {
+        // Bound/schema-check before deep cloning an externally supplied var.
+        // This is only THIS audio's metadata, never the growing provenance/doc.
+        size_t bytes = 0;
+        if (!NativeDatasetAnnotation::validate(*replacement.sourceAnnotation, "hachi.ds-source.v1", bytes, e)) return false;
+        target->sourceAnnotation = replacement.sourceAnnotation->clone();
+    }
+    resolvedId = target->id; return true;
+}
+}
+
+bool OttoMaterialIO::replaceAudios(Document& document, const juce::File& manifest,
+    const std::vector<AudioReplacement>& replacements, S& e, const std::vector<S>& removeAudioIds)
+{
+    e.clear(); if (!validate(document, e)) return false;
+    D candidate = document; // exactly one whole-document copy per transaction
+    std::set<S> removed, replaced;
+    std::set<S> existingIds; for (const auto& audio : candidate.audio) existingIds.insert(audio.id);
+    for (const auto& id : removeAudioIds)
+    {
+        if (!idValid(id) || !removed.insert(id).second) return fail(e, "Invalid/duplicate audio removal identity");
+        if (!existingIds.count(id)) return fail(e, "Unknown audio removal identity: " + id);
+    }
+    if (!removed.empty()) std::erase_if(candidate.audio, [&](const auto& audio) { return removed.count(audio.id) != 0; });
+    for (const auto& replacement : replacements)
+    {
+        // Removal must not bypass the stable ID -> physical path constraint.
+        if (removed.count(replacement.audioId)) return fail(e, "An audio ID cannot be removed and replaced in the same batch");
+        for (const auto& row : replacement.rows) if (removed.count(row.materialAudioId))
+            return fail(e, "A removed audio ID cannot be reintroduced by source rows");
+        S id; if (!mergeAudioCandidate(candidate, manifest, replacement, id, e)) return false;
+        if (!replaced.insert(id).second) return fail(e, "Duplicate target audio identity in one batch: " + id);
+    }
+    // A registration may remove/recreate a base variant or replace it with a
+    // sibling. Acoustic facts belong to the unchanged physical path, not to
+    // those annotation IDs. Retain even unknown opaque caches; consumers decide
+    // validity. Never copy one payload into every newly generated variant.
+    for (const auto& old : document.audio) if (old.analysisCache.isNotEmpty())
+    {
+        A* owner = nullptr; bool alreadyOwned = false;
+        for (auto& a : candidate.audio) if (samePath(a.relativePath, old.relativePath))
+        {
+            if (!owner) owner = &a;
+            if (a.analysisCache.isNotEmpty()) { alreadyOwned = true; break; }
+        }
+        if (owner && !alreadyOwned) owner->analysisCache = old.analysisCache;
+    }
+    if (!validate(candidate, e)) return false; // all rows/IDs/paths/finite/cycles/metadata limits
+    document = std::move(candidate); return true;
+}
+
+bool OttoMaterialIO::replaceAudio(Document& document, const juce::File& manifest,
+    const juce::File& audio, const std::vector<SampleRegionSetting>& rows, S& e, const S& audioId)
+{
+    // Existing editor calls retain sourceAnnotation, exactly as before.
+    return replaceAudios(document, manifest, {{audio, rows, audioId, std::nullopt}}, e);
 }
 }

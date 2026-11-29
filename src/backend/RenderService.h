@@ -8,9 +8,12 @@
 #include <juce_events/juce_events.h>
 #include <functional>
 #include <memory>
+#include <optional>
 
+namespace hachi { struct Mld5OriginalAnalysis; }
 namespace hachi::backend
 {
+struct Mld5SampledJoinPlan;
 enum class PitchRenderBackend
 {
     mld5 = 0,
@@ -19,6 +22,29 @@ enum class PitchRenderBackend
     world = 3,
     vslib = 4,
     llsm2 = 5
+};
+
+// Explicit qualification supplied by a caller with original element evidence.
+// Retaining an MPD analysis record alone never enables this request.
+struct Mld5VerifiedElementRender
+{
+    juce::File sourceFile;
+    std::shared_ptr<const Mld5OriginalAnalysis> analysis;
+    std::optional<float> sourceCentreCents, elementCentreCents;
+    float modulation=1.f, drift=1.f;
+    Mld5SampledElementRequest::RateControl rateControl=Mld5SampledElementRequest::RateControl::targetTime;
+    bool zeroOriginsVerified=false;
+    // Immutable mono samples supplied on the verified element's output grid.
+    std::shared_ptr<const std::vector<float>> outputAlignedSibilant;
+    float overallGain=1.f;
+};
+
+// All values apply to the complete joined output, not to either source item.
+struct Mld5SampledJoinMix
+{
+    bool terminalAndQueueEmpty=false;
+    std::shared_ptr<const std::vector<float>> outputAlignedSibilant;
+    float overallGain=1.f;
 };
 
 struct Mld5FileRenderRequest
@@ -52,6 +78,7 @@ struct Mld5FileRenderRequest
     bool normalizeVolume = false;
     bool nsfSmoothPitchTransitions = true;
     bool nsfNoiseProtection = true;
+    bool nsfHnsepEnabled = false; // Explicit experimental inference; not UV/decoder policy.
     bool matchNsfSourceLevel = false;
     // Source F0 is measured rather than a hand-created absolute target.
     // An identity request can play PCM directly, without vocoder coloration.
@@ -72,6 +99,8 @@ struct Mld5FileRenderRequest
     // Only MLD5 may recover a missing frame after strong source-PCM evidence.
     std::vector<float> mld5SourceMidiHint, mld5TargetMidiIntent;
     bool mld5SpliceBeforePitch = false; // order2 graph-first scheduling; time stretch stays inside native S/dS
+    bool mld5UseNativeGrid = false; // explicit track policy, never inferred from source rate
+    double referencePitchHz = 440.0;
     WavExportComponent exportComponent = WavExportComponent::full;
     // Transient per-render diagnostic switch, never a project preference.
     // True preserves current native incremental decoding; false uses legacy
@@ -101,6 +130,12 @@ public:
     RenderService();
     ~RenderService();
     void renderMld5(Mld5RenderRequest request, Completion completion);
+    void renderMld5VerifiedElement(Mld5VerifiedElementRender request, FileCompletion completion);
+    // Explicit independent request. The supplied immutable PCM must be the
+    // same full mono source used to qualify the plan; no import/UI inference.
+    void renderMld5SampledJoin(std::shared_ptr<const juce::AudioBuffer<float>> principal,
+                               Mld5SampledJoinPlan plan, Mld5SampledJoinMix mix,
+                               FileCompletion completion);
     void renderMld5File(Mld5FileRenderRequest request, FileCompletion completion,
                        RenderSchedule schedule = {});
     void renderUtau(UtauRenderRequest request, FileCompletion completion,
@@ -123,6 +158,8 @@ public:
 private:
     class RenderJob;
     class FileRenderJob;
+    class VerifiedElementJob;
+    class SampledJoinJob;
     class UtauRenderJob;
     class NsfUtauRenderJob;
     PlaybackRenderQueue queue;

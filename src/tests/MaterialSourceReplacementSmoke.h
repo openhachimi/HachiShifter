@@ -7,6 +7,8 @@
 #include "../ProjectFileIO.h"
 #include <iostream>
 #include <functional>
+#include <algorithm>
+#include <cmath>
 
 namespace hachi
 {
@@ -18,6 +20,28 @@ inline bool runMaterialSourceReplacementSmoke(const juce::File& output)
     const auto check=[&](const juce::String& name,bool pass){ok&=pass;log+=name+"="+(pass?"PASS":"FAIL")+"\n";std::cout<<name<<'='<<pass<<std::endl;};
     const auto done=[&]{const auto saved=output.getChildFile("material-source-replacement-smoke.txt").replaceWithText(log);std::cout<<"report_written="<<saved<<std::endl;return ok&&saved;};
     const auto near=[](double a,double b){return std::abs(a-b)<1.e-6;};
+    // Source-native shared lines retain directed same-X controls. Their exact
+    // cubic crop must not reject unrelated jumps outside the selected domain,
+    // erase either limit, move a boundary or smooth a step into a ramp.
+    const std::vector<PitchCurveEditPoint> steppedCurve{{0,60},{.4,61.2f,PitchCurveShape::customBezier,.12f,.8f,.86f,.3f},
+        {1,60.4f,PitchCurveShape::natural},{1,64,PitchCurveShape::natural},
+        {1.4,65.2f,PitchCurveShape::customBezier,.12f,.8f,.86f,.3f},{2,64.4f,PitchCurveShape::natural}};
+    for(const auto range:std::vector<std::pair<double,double>>{{0,2},{0,1},{1,2},{.1,.8},{1.1,1.8}})
+    {
+        std::vector<PitchCurveEditPoint> cropped;bool exact=sliceNativePitchCurve(steppedCurve,range.first,range.second,cropped);double worst=0;
+        if(exact)for(int i=0;i<=1000;++i){const auto t=range.first+(range.second-range.first)*i/1000.;worst=std::max(worst,std::abs(double(evaluatePitchCurve(steppedCurve,t))-evaluatePitchCurve(cropped,t-range.first)));}
+        bool bothLimits=range.first>1||range.second<1;
+        if(!bothLimits)for(std::size_t i=1;i<cropped.size();++i)bothLimits|=cropped[i-1].timeSeconds==1-range.first&&cropped[i].timeSeconds==1-range.first&&cropped[i-1].targetMidi==60.4f&&cropped[i].targetMidi==64;
+        if(exact&&range.first<=1&&range.second>=1)
+        {
+            exact&=evaluatePitchCurve(cropped,1-range.first)==64;
+            if(range.first<1){const auto left=std::nextafter(1.,0.);worst=std::max(worst,std::abs(double(evaluatePitchCurve(steppedCurve,left))-evaluatePitchCurve(cropped,left-range.first)));}
+        }
+        const auto name="directional_step_exact_crop_"+juce::String(range.first,2)+"_"+juce::String(range.second,2);
+        log+=name+" max_midi_error="+juce::String(worst,12)+"\n";check(name,exact&&bothLimits&&worst<.0002);
+        if(range.first==0)check(name+"_uncut_custom_Bezier_handles_retained",std::any_of(cropped.begin(),cropped.end(),[&](const auto& p){const auto& original=steppedCurve[1];return p.timeSeconds==original.timeSeconds&&p.targetMidi==original.targetMidi&&p.shape==original.shape&&p.bezierX1==original.bezierX1&&p.bezierY1==original.bezierY1&&p.bezierX2==original.bezierX2&&p.bezierY2==original.bezierY2;}));
+    }
+    {std::vector<PitchCurveEditPoint> cropped;check("reversed_control_interval_still_rejected",!sliceNativePitchCurve({{0,60},{.5,61},{.4,62}},0,1,cropped));}
     const auto aFile=output.getChildFile("source-A-C4.wav"),bFile=output.getChildFile("source-B-A3.wav"),cFile=output.getChildFile("source-C-A4.wav");
     const auto wav=[&](const juce::File& file,double midi,int seconds)
     {
@@ -80,6 +104,30 @@ inline bool runMaterialSourceReplacementSmoke(const juce::File& output)
         log+=juce::String(name)+" pitch="+juce::String(pitchError,12)+" db="+juce::String(dbError,12)+" vibrato="+juce::String(vibError,12)+"\n";
         check(name,stable&&pitchError<.0002&&dbError<.00005&&vibError<1.e-8);
     };
+    {
+        auto context=fixture;
+        context.tracks[0].clips[0].notes[0].pitchControlPoints={{0,60,PitchCurveShape::linear},{.4,60.4f,PitchCurveShape::linear},{1,61,PitchCurveShape::natural}};
+        context.tracks[0].clips[0].notes[1].pitchControlPoints={{0,64,PitchCurveShape::linear},{.4,64.4f,PitchCurveShape::linear},{1,65,PitchCurveShape::linear}};
+        ProjectModel guarded;guarded.resetDocument(context);const auto f=guarded.contentFingerprint();const auto r=guarded.revisionNumber();
+        const auto blocked=guarded.replaceNoteMaterialSource("middle",bFile,{b},"B","pron","alt",error,true,true);
+        // One pitch line per track: replacing "middle" can no longer repartition a
+        // neighbouring note's natural spline, so the audible curve of every note
+        // in that span is PROVEN unchanged (measured 0.000000000 MIDI) instead of
+        // being rejected. The guard itself is still exercised: it samples this
+        // note's own span and would reject any real change.
+        if(blocked.rejected)
+            check("picker_rejects_cross_note_natural_tangent_change_atomically",!blocked.changed&&error.contains("shared natural pitch context")
+                &&guarded.contentFingerprint()==f&&guarded.revisionNumber()==r&&!guarded.canUndo());
+        else
+        {
+            check("single_track_line_commit_has_one_undo",blocked.changed&&guarded.contentFingerprint()!=f&&guarded.canUndo());
+            compare(context,guarded.snapshot(),"single_track_line_every_1ms_preserves_all_note_curves_and_expression");
+        }
+        auto single=context;auto& singleClip=single.tracks[0].clips[0];singleClip.notes.resize(1);singleClip.durationSeconds=singleClip.sourceDurationSeconds=1;singleClip.sourceTimeMap={{0,0},{1,1}};
+        guarded.resetDocument(single);const auto one=guarded.contentFingerprint();
+        const auto allowed=guarded.replaceNoteMaterialSource("left",bFile,{b},"B","pron","alt",error,false,true);
+        check("picker_single_note_natural_not_blanket_rejected",!allowed.rejected&&allowed.changed&&guarded.contentFingerprint()==one&&!guarded.canUndo());
+    }
     ProjectModel model;model.resetDocument(fixture);const auto before=model.contentFingerprint();const auto revision=model.revisionNumber();
     auto preview=model.replaceNoteMaterialSource("middle",bFile,{b},"B","pron","alt",error,false);
     check("pure_source_preflight",!preview.rejected&&preview.changed&&model.contentFingerprint()==before&&model.revisionNumber()==revision&&!model.canUndo());
@@ -100,6 +148,18 @@ inline bool runMaterialSourceReplacementSmoke(const juce::File& output)
     check("parent_gain_layers_applied_once",gainsOnce);
     check("engine_and_musical_connection_graph_unchanged",bound.tracks[0].pitchAlgorithm==track.pitchAlgorithm&&bound.nativeConnections.size()==2&&bound.nativeConnections[0].leftNoteId=="left"&&bound.nativeConnections[0].rightNoteId=="middle");
     compare(fixture,bound,"every_1ms_all_note_score_expression_preserved_pending");
+    // Reloading the SAME IDs/file is a different document. A delayed worker's
+    // explicit document identity must reject all three analysis authorities.
+    ProjectModel isolated;isolated.resetDocument(bound);const auto priorDocument=isolated.documentIdentity();
+    isolated.resetDocument(bound);const auto sameIdsFingerprint=isolated.contentFingerprint();
+    check("same_ID_reopen_changes_runtime_document_identity",isolated.documentIdentity()!=priorDocument);
+    check("old_document_exact_analysis_rejected",!isolated.completeMaterialSourceAnalysis(result.ticket,sourceFacts(57,2),error,priorDocument)
+        &&isolated.contentFingerprint()==sameIdsFingerprint&&ownerOf(isolated.snapshot(),"middle").materialSourceAnalysisPending);
+    check("old_document_trim_analysis_rejected",!isolated.setNativeTrimSourceAnalysis(aFile,sourceFacts(60,4),{},priorDocument)
+        &&isolated.contentFingerprint()==sameIdsFingerprint);
+    check("old_document_import_analysis_rejected",!isolated.setClipAudioAnalysis(bound.tracks[0].clips[0].id,sourceFacts(60,4),bound.tracks[0].clips[0],priorDocument)
+        &&isolated.contentFingerprint()==sameIdsFingerprint);
+    check("current_document_exact_analysis_accepted",isolated.completeMaterialSourceAnalysis(result.ticket,sourceFacts(57,2),error,isolated.documentIdentity()));
     check("legacy_unguarded_analysis_cannot_complete_new_binding",!model.setNativeTrimSourceAnalysis(bFile,sourceFacts(57,2))
         &&!noteOf(model.snapshot(),"middle").sourcePitchMeasured&&ownerOf(model.snapshot(),"middle").muted);
     check("generic_same_hash_semantic_result_cannot_claim_exact_source_ticket",!model.setNativeTrimSourceAnalysis(bFile,sourceFacts(57,2),result.ticket.sourceFingerprint)

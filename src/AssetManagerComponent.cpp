@@ -2,6 +2,8 @@
 #include "OtoWaveformEditorComponent.h"
 #include "OttoMaterialMigration.h"
 #include "OttoMaterialIO.h"
+#include "NativeContextMaterialViews.h"
+#include "NativeMaterialContinuity.h"
 #include "Pinyin.h"
 #include "ProjectModel.h"
 #include "Theme.h"
@@ -172,7 +174,10 @@ bool AssetManagerComponent::setProjectVoicebanks(const ProjectData& project)
 {
     std::vector<juce::File> banks;
     for (const auto& track : project.tracks)
-        if (trackUsesVoicebankSynthesis(track) && !trackIsDiffSinger(track)
+        // A native Hachi track can carry the same explicit project material
+        // root as a UTAU track. Display it transiently; do not register, migrate
+        // or persist it merely because a project references it.
+        if (!track.accompaniment && !trackIsDiffSinger(track)
             && track.voicebankDirectory != juce::File{}
             && std::find(banks.begin(), banks.end(), track.voicebankDirectory) == banks.end())
             banks.push_back(track.voicebankDirectory);
@@ -756,15 +761,65 @@ const AssetManagerComponent::ManifestCache& AssetManagerComponent::ensureManifes
     if (cache.loaded && cache.exists == exists && cache.modified == modified && cache.size == size) return cache;
     cache = {};
     cache.loaded = true; cache.exists = exists; cache.modified = modified; cache.size = size;
-    if (exists)
-    {
-        OttoMaterialIO::Document document;
-        ++manifestLoadCount;
-        if (OttoMaterialIO::loadDocument(file, document, cache.error))
-            for (auto& audio : document.audio)
-                cache.recordings[materialPathKey(root.getChildFile(audio.relativePath))].push_back({audio.id, std::move(audio.rows)});
-    }
+    if (exists) loadManifestInto(cache, root, file);
     return cache;
+}
+void AssetManagerComponent::loadManifestInto(ManifestCache& cache, const juce::File& root, const juce::File& file)
+{
+    juce::String error;
+    const auto shared = OttoMaterialIO::sharedDocument(file, error);
+    if (!shared) { cache.error = error; return; }
+    const auto& document = *shared;
+    for (const auto& audio : document.audio)
+    {
+        Registration registration;registration.audioId=audio.id;
+        const auto& truth=audio.sourceAnnotation;
+        registration.derivedFrom=truth.getProperty("derivedFrom",{}).toString();
+        registration.sourceSHA=truth.getProperty("audioSHA",{}).toString();
+        registration.sourceTruth=truth.getProperty("schema",{}).toString()=="hachi.ds-source.v1"
+            &&registration.sourceSHA.length()==64&&registration.sourceSHA.containsOnly("0123456789abcdef");
+        if(registration.sourceTruth&&registration.derivedFrom.isNotEmpty()&&truth.getProperty("viewKind",{}).toString()=="bridge")
+        {
+            juce::String proofError;
+            registration.verifiedVCView=NativeContextMaterialViews::validateGeneratedView(audio,proofError);
+            if(registration.verifiedVCView)
+            {
+                const auto descriptions=truth.getProperty("viewRows",{});
+                if(const auto* rows=descriptions.getArray())for(const auto& row:*rows)
+                    if(row.getProperty("kind",{}).toString()=="VC"&&bool(row.getProperty("physicalContext",false)))
+                        registration.transitionBaseRows.emplace(row.getProperty("rowId",{}).toString(),row.getProperty("baseRowId",{}).toString());
+            }
+        }
+        registration.rows=audio.rows;
+        cache.recordings[materialPathKey(root.getChildFile(audio.relativePath))].push_back(std::move(registration));
+    }
+}
+
+void AssetManagerComponent::requestManifestLoad(const juce::File& root)
+{
+    const auto key = materialPathKey(root);
+    auto found = manifestCaches.find(key);
+    if (found != manifestCaches.end() && found->second.loadRequested) return;
+    const auto file = root.getChildFile("otto.ini");
+    const auto exists = file.exists();
+    const auto modified = exists ? file.getLastModificationTime().toMilliseconds() : 0;
+    const auto size = exists ? file.getSize() : -1;
+    if (found != manifestCaches.end() && found->second.loaded
+        && found->second.exists == exists && found->second.modified == modified && found->second.size == size) return;
+    auto& cache = manifestCaches[key];
+    cache.loadRequested = true;
+    ++manifestLoadCount;
+    searchPool.addJob([safe = juce::Component::SafePointer<AssetManagerComponent>(this), root, key, file, exists, modified, size]
+    {
+        ManifestCache loaded;
+        loaded.loaded = true; loaded.exists = exists; loaded.modified = modified; loaded.size = size;
+        if (exists) loadManifestInto(loaded, root, file);        juce::MessageManager::callAsync([safe, key, loaded = std::move(loaded)]() mutable
+        {
+            if (safe == nullptr) return;
+            safe->manifestCaches[key] = std::move(loaded);
+            safe->rebuildTreeRows();
+        });
+    });
 }
 
 void AssetManagerComponent::ensureOtoRows(const juce::File& audio)
@@ -920,6 +975,42 @@ bool AssetManagerComponent::selectPronunciation(const juce::File& audio, const j
     repaint(); return true;
 }
 
+std::vector<AssetManagerComponent::DisplayPronunciation> AssetManagerComponent::pronunciationDisplayRows(
+    const Registration& base,const std::vector<Registration>& registrations)
+{
+    std::vector<DisplayPronunciation> result;
+    const auto append=[&](const Registration& owner,bool projected)
+    {
+        for(int index=0;index<static_cast<int>(owner.rows.size());++index)
+        {
+            const auto& row=owner.rows[static_cast<std::size_t>(index)];
+            const bool transition=row.pronunciationKind==PronunciationKind::transition;
+            if(projected)
+            {
+                const auto proof=owner.transitionBaseRows.find(row.materialRegionId);
+                if(!transition||!row.nativeTransition||proof==owner.transitionBaseRows.end()||proof->second.isEmpty()
+                    ||std::none_of(base.rows.begin(),base.rows.end(),[&](const auto& target){return target.materialRegionId==proof->second;}))continue;
+            }
+            const double position=transition&&row.nativeTransition?row.nativeTransition->boundarySourceSeconds:row.alignmentSeconds;
+            result.push_back({&row,index,owner.audioId,position,transition,projected});
+        }
+    };
+    append(base,false);
+    // A source-derived VC may be shown between its base pronunciations without
+    // changing the base chain, source variant, selection or import payload.
+    if(base.derivedFrom.isEmpty()&&base.sourceTruth)
+        for(const auto& candidate:registrations)
+            if(candidate.audioId!=base.audioId&&candidate.verifiedVCView&&candidate.derivedFrom==base.audioId
+                &&candidate.sourceSHA==base.sourceSHA)append(candidate,true);
+    std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b)
+    {
+        if(a.orderSeconds!=b.orderSeconds)return a.orderSeconds<b.orderSeconds;
+        if(a.transition!=b.transition)return a.transition; // boundary belongs before the receiving pronunciation
+        return false;
+    });
+    return result;
+}
+
 void AssetManagerComponent::rebuildTreeRows()
 {
     juce::StringArray roots;
@@ -928,10 +1019,11 @@ void AssetManagerComponent::rebuildTreeRows()
     treeRows.clear(); dragStartFile = juce::File{}; dragStartVariantId.clear();
     int top = 0;
     const auto append = [&](int folder, int member, int region = -1,
-                            const juce::String& regionId = {}, const juce::String& audioId = {})
+                            const juce::String& regionId = {}, const juce::String& audioId = {},
+                            bool transition=false,bool projected=false,const juce::String& displayParent={})
     {
         const auto height = member >= 0 ? audioRowHeight : rowHeight;
-        treeRows.push_back({folder, member, top, height, region, regionId, audioId}); top += height;
+        treeRows.push_back({folder, member, top, height, region, regionId, audioId,transition,projected,displayParent}); top += height;
     };
     for (int index = 0; index < static_cast<int>(folders.size()); ++index)
     {
@@ -945,7 +1037,20 @@ void AssetManagerComponent::rebuildTreeRows()
         }
         // One manifest decode/revision supplies every registration, even while
         // its pronunciation children are collapsed. Never inventory/decode PCM.
-        const auto& annotations = ensureManifest(folder.directory);
+        // A large manifest is decoded on the worker so opening the manager is
+        // immediate; the tree repaints when it arrives. Manifests are immutable
+        // facts here: nothing in this component edits them in place.
+        const auto cacheKey = materialPathKey(folder.directory);
+        auto cacheAt = manifestCaches.find(cacheKey);
+        if (cacheAt == manifestCaches.end()
+            || !cacheAt->second.loaded
+            || cacheAt->second.exists != folder.directory.getChildFile("otto.ini").exists())
+        {
+            requestManifestLoad(folder.directory);
+            cacheAt = manifestCaches.find(cacheKey);
+        }
+        const ManifestCache emptyManifest;
+        const auto& annotations = cacheAt == manifestCaches.end() ? emptyManifest : cacheAt->second;
         for (int member = 0; member < static_cast<int>(folder.children.size()); ++member)
         {
             const auto& file = folder.children[static_cast<std::size_t>(member)];
@@ -959,8 +1064,13 @@ void AssetManagerComponent::rebuildTreeRows()
                 expandedAudio.insert(key + "\n" + registrations.front().audioId);
             for (const auto& registration : registrations)
             {
+                // Only the source recording itself is a row. Generated VCV /
+                // vowelBody / standalone-transition variants are not separate
+                // recordings; the verified VC transition is interleaved between
+                // its base pronunciations by pronunciationDisplayRows below.
+                if (registration.derivedFrom.isNotEmpty()) continue;
                 const auto& id = registration.audioId;
-                const auto& rows = registration.rows;
+                const auto rows=pronunciationDisplayRows(registration,registrations);
                 const bool expanded = expandedAudio.count(key + "\n" + id) != 0;
                 const bool filenameMatch = !searching || file.getFileName().containsIgnoreCase(searchQuery);
                 const auto aliasMatch = [&](const SampleRegionSetting& row)
@@ -969,13 +1079,13 @@ void AssetManagerComponent::rebuildTreeRows()
                     for (const auto& alias : row.additionalAliases) if (alias.containsIgnoreCase(searchQuery)) return true;
                     return false;
                 };
-                const bool matchesAlias = searching && std::any_of(rows.begin(), rows.end(), aliasMatch);
+                const bool matchesAlias = searching && std::any_of(rows.begin(), rows.end(), [&](const auto& row){return aliasMatch(*row.source);});
                 if (searching && !filenameMatch && !matchesAlias) continue;
                 append(index, member, -1, {}, id);
                 if (expanded || matchesAlias)
-                    for (int region = 0; region < static_cast<int>(rows.size()); ++region)
-                        if (!searching || filenameMatch || aliasMatch(rows[static_cast<std::size_t>(region)]))
-                            append(index, member, region, rows[static_cast<std::size_t>(region)].materialRegionId, id);
+                    for(const auto& row:rows)
+                        if (!searching || filenameMatch || aliasMatch(*row.source))
+                            append(index,member,row.region,row.source->materialRegionId,row.audioId,row.transition,row.projectedContext,id);
                 if (expanded && rows.empty()) append(index, member, -2, {}, id);
             }
         }
@@ -1126,7 +1236,13 @@ juce::var AssetManagerComponent::diagnosticTreeSnapshot() const
     {
         auto* item = new juce::DynamicObject();
         item->setProperty("depth", row.member < 0 ? 0 : row.region == -1 ? 1 : 2);
+        item->setProperty("top",toolbarHeight+row.top-scrollOffset);item->setProperty("height",row.height);
+        item->setProperty("root",folders[static_cast<std::size_t>(row.folder)].directory.getFullPathName());
+        item->setProperty("file",row.member>=0?folders[static_cast<std::size_t>(row.folder)].children[static_cast<std::size_t>(row.member)].getFullPathName():juce::String{});
         item->setProperty("audioVariantId", row.audioVariantId); item->setProperty("regionId", row.regionId);
+        item->setProperty("transition",row.transition);item->setProperty("projectedContext",row.projectedContext);
+        item->setProperty("displayParentAudioId",row.displayParentAudioId);
+        item->setProperty("colourRole",row.transition?"transition":"ordinary");
         item->setProperty("label", row.member < 0 ? folders[static_cast<std::size_t>(row.folder)].name : audioRowLabel(row));
         result.add(juce::var(item));
     }
@@ -1465,6 +1581,13 @@ juce::StringArray AssetManagerComponent::materialRoots() const
     return roots;
 }
 
+juce::StringArray AssetManagerComponent::registeredMaterialRoots() const
+{
+    juce::StringArray roots;
+    for(const auto& folder:folders)if(folder.registered)roots.addIfNotAlreadyThere(folder.directory.getFullPathName());
+    return roots;
+}
+
 juce::var AssetManagerComponent::audioDragDescription(const juce::File& file, const juce::String& audioVariantId) const
 {
     return pronunciationDragDescription(file, {}, audioVariantId); // Whole recording: all native pronunciations.
@@ -1749,14 +1872,20 @@ void AssetManagerComponent::paint(juce::Graphics& g)
             : entry.region >= 0 ? file == pronunciationSelectionAudio && entry.audioVariantId == selectedAudioVariantId && selectedRegionIds.contains(entry.regionId)
             : entry.region == -1 && file != juce::File{} && file == selectedAudio && entry.audioVariantId == selectedAudioVariantId
                 && (pronunciationSelectionAudio != file || !pronunciationSelectionActive);
-        const auto rowFill = selected ? Palette::accent.withAlpha(0.22f)
-            : header ? Palette::panelRaised : Palette::panel;
+        const auto transitionColour=nativeNotePhaseColour(false,true,selected);
+        const auto rowFill = selected ? (entry.transition?transitionColour:Palette::accent).withAlpha(0.22f)
+            : header ? Palette::panelRaised : entry.transition?transitionColour.withAlpha(.11f):Palette::panel;
         const auto rowBackground = Palette::panel.overlaidWith(rowFill);
         const auto light = Palette::base.getPerceivedBrightness() > 0.5f;
         const auto mutedInk = light ? Palette::contrastingText(rowBackground, true) : Palette::textMuted;
         const auto disclosureInk = light ? Palette::noteEdge : Palette::accentLight;
         g.setColour(rowFill);
         g.fillRect(row);
+        if(entry.transition)
+        {
+            g.setColour(transitionColour);
+            g.fillRect(row.withTrimmedLeft(57).removeFromLeft(4).reduced(0,2));
+        }
         if (header)
         {
             g.setColour(disclosureInk);

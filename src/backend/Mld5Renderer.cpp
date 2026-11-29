@@ -13,10 +13,21 @@ namespace hachi::backend
 {
 namespace
 {
-constexpr double renderRate=48000.;
+// The library's bounded SourceS + terminal-gain composition only accepts 48 kHz.
+// The controlled period core accepts Fs/Fo as arguments. Use it directly on the
+// requested PCM grid at ordinary rates; keep the existing rate bridge for
+// >48 kHz until high-rate decimation has its own validation.
+constexpr double sourceTimeGainRate = 48000.;
+double exactFramePosition(double position)
+{
+    const auto nearest=std::round(position);
+    const auto tolerance=4.*std::numeric_limits<double>::epsilon()*std::max(1.,std::abs(position));
+    return std::abs(position-nearest)<=tolerance?nearest:position;
+}
 float curve(const std::vector<float>& values,double position,float fallback=0.f,bool voiced=false)
 {
     if(values.empty())return fallback;
+    if(voiced)position=exactFramePosition(position);
     position=std::clamp(position,0.,double(values.size()-1));const auto i=std::size_t(position);const auto j=std::min(i+1,values.size()-1);
     if(voiced&&(values[i]<=0||values[j]<=0))return values[i]; // no interpolated fake F0 across UV
     return values[i]+float(position-double(i))*(values[j]-values[i]);
@@ -30,6 +41,34 @@ juce::AudioBuffer<float> resample(const juce::AudioBuffer<float>& input,double r
     for(int offset=0;offset<count;offset+=4096)converter.getNextAudioBlock({&output,offset,std::min(4096,count-offset)});
     converter.releaseResources();return output;
 }
+double nativeSampledValue(std::span<const float> knots,double resolution,double t)
+{
+    const auto p=std::clamp(t*resolution,0.,double(knots.size()-1));
+    const auto a=std::size_t(p), b=std::min(a+1,knots.size()-1);
+    return double(knots[a])+(double(knots[b])-double(knots[a]))*(p-double(a));
+}
+
+void configureNativeRefresh(Mld5NativeControl::Parameters& clock,std::span<const TimeMapPoint> map)
+{
+    clock.sourceBudget=std::min(int(clock.outputRate*.00291),int(std::llround(clock.outputRate*clock.duration)));
+    auto next=map.begin();
+    for(double t=0;t<clock.duration;t+=.001)
+    {
+        while(next!=map.end()&&next->targetSeconds<=t-1.e-6)++next;
+        if(next==map.end()||std::abs(t-next->targetSeconds)>=1.e-6)clock.targetBoundaries.push_back(t);
+    }
+}
+
+double mappedNativeElementSource(std::span<const TimeMapPoint> map,double t)
+{
+    if(t<=map.front().targetSeconds)return map.front().sourceSeconds;
+    if(t>=map.back().targetSeconds)return map.back().sourceSeconds;
+    const auto b=std::lower_bound(map.begin()+1,map.end(),t,[](const auto& p,double s){return p.targetSeconds<s;});
+    const auto a=b-1;
+    const auto fraction=(t-a->targetSeconds)/(b->targetSeconds-a->targetSeconds);
+    return a->sourceSeconds+fraction*(b->sourceSeconds-a->sourceSeconds);
+}
+
 struct Controls
 {
     const Mld5RenderRequest& request;
@@ -72,9 +111,54 @@ struct Controls
     }
     double ratio(double t)const{return curve(pitchCarrier,t/frameSeconds,1.f);}
     float q(double t)const{return curve(probeCarrier,t/frameSeconds,1.f);}
-    float gate(double t)const{const auto pos=t/frameSeconds,a=std::floor(pos),blend=pos-a;return float((voiced(a*frameSeconds)?1.-blend:0.)+(voiced((a+1)*frameSeconds)?blend:0.));}
+    // Native element clock: author knots describe the map, not hard refresh
+    // boundaries. Use the reference interpolation precision for both clocks.
+    double nativeElementSource(double t) const
+    {
+        return mappedNativeElementSource(map,t);
+    }
+    double nativeElementRatio(double t) const
+    {
+        return nativeSampledValue(pitchCarrier,1./frameSeconds,t);
+    }
+    void setNativeElementClock(Mld5NativeControl::Parameters& clock,double formantRatio) const
+    {
+        configureNativeRefresh(clock,map);
+        clock.sourceAt=[this](double t){return nativeElementSource(t);};
+        clock.pitchRatioAt=[this](double t){return nativeElementRatio(t);};
+        clock.probeRatioAt=[this,formantRatio](double t){return float(nativeElementRatio(t)/formantRatio);};
+    }
+    float gate(double t)const{const auto pos=exactFramePosition(t/frameSeconds),a=std::floor(pos),blend=pos-a;return float((voiced(a*frameSeconds)?1.-blend:0.)+(voiced((a+1)*frameSeconds)?blend:0.));}
     bool identity()const{for(const auto& p:map)if(p.sourceSeconds!=p.targetSeconds)return false;return true;}
 };
+// The native element shutdown uses the mapped source coordinate, not file EOF
+// as a scheduling decision or a fixed-length fade on the output clock. Advance
+// the recovered gain state *after* emitting each sample.
+template<class SourceClock>
+void finishNativeElement(std::vector<float>& samples,const SourceClock& sourceClock,double sourceRate,
+                         double outputRate,double sourceSignalEnd)
+{
+    const auto seconds=[&](std::size_t i){return sourceClock(double(i)/outputRate);};
+    auto previous=seconds(0);
+    const auto initialStep=(seconds(1)-previous)*sourceRate;
+    if(!(initialStep>0.))return;
+    melodyne_re::OutputGainState gain;
+    gain.threshold=0.;
+    const auto threshold=melodyne_re::refresh_component_shutdown_threshold(gain,sourceRate,sourceSignalEnd,initialStep,false,true);
+    if(!threshold.ok)throw std::runtime_error(threshold.error);
+    for(std::size_t i=0;i<samples.size();++i)
+    {
+        const auto emitted=melodyne_re::multiply_output_gain(samples[i],gain);
+        if(!emitted.ok)throw std::runtime_error(emitted.error);
+        samples[i]=emitted.value;
+        const auto advance=melodyne_re::advance_output_gain_value(gain);
+        if(!advance.ok)throw std::runtime_error(advance.error);
+        const auto next=seconds(i+1);
+        const auto state=melodyne_re::component_shutdown_after_advance(gain,next*sourceRate,(next-previous)*sourceRate,sourceRate,false,true);
+        if(!state.ok)throw std::runtime_error(state.error);
+        previous=next;
+    }
+}
 float readOriginal(const juce::AudioBuffer<float>& pcm,int channel,double position)
 {
     if(position<0||position>=pcm.getNumSamples())return 0;
@@ -102,6 +186,108 @@ Mld5Renderer::ControlSnapshot Mld5Renderer::diagnosticControlAt(const Mld5Render
     return {control.ratio(seconds),control.q(seconds),control.gate(seconds)};
 }
 
+juce::AudioBuffer<float> Mld5Renderer::renderSampledElement(const Mld5SampledElementRequest& request,juce::String* error) const
+{
+    if(error)error->clear();
+    try
+    {
+        const auto* principal=request.principal;
+        const auto rate=request.sampleRate;
+        if(!principal||principal->getNumChannels()!=1||principal->getNumSamples()<1
+            ||principal->getNumSamples()>100000000||!std::isfinite(rate)||rate<8000.||rate>384000.)
+            throw std::runtime_error("Invalid MLD5 sampled element principal or sample rate");
+        const auto valid=[](std::span<const float> lane,double resolution){
+            return !lane.empty()&&lane.size()<=5000000&&std::isfinite(resolution)&&resolution>0.
+                &&std::all_of(lane.begin(),lane.end(),[](float x){return std::isfinite(x)&&x>0.f;});
+        };
+        if(!valid(request.periods,request.periodResolution)||!valid(request.playbackRatios,request.ratioResolution))
+            throw std::runtime_error("Invalid MLD5 original sampled function");
+        const auto sibilant=request.outputAlignedSibilant;
+        if(!std::isfinite(request.overallGain)||sibilant.size()>100000000
+            ||!std::all_of(sibilant.begin(),sibilant.end(),[](float x){return std::isfinite(x);}))
+            throw std::runtime_error("Invalid MLD5 output-aligned sibilant or gain");
+        const int sourceCount=principal->getNumSamples();
+        const bool defaultGrid=request.outputSampleRate==0.&&request.outputSampleCount==0;
+        const auto outputRate=defaultGrid?rate:request.outputSampleRate;
+        const int count=defaultGrid?sourceCount:request.outputSampleCount;
+        if(!std::isfinite(outputRate)||outputRate<8000.||outputRate>384000.||count<1||count>100000000)
+            throw std::runtime_error("Invalid MLD5 sampled element output grid");
+        const auto duration=count/outputRate;
+        const auto sourceDuration=sourceCount/rate;
+        constexpr double endTolerance=1.e-12;
+        if(request.timeMap.empty()&&std::abs(duration-sourceDuration)>endTolerance)
+            throw std::runtime_error("Unequal MLD5 source/output durations require an explicit clock");
+        const TimeMapPoint identity[]{{0.,0.},{duration,duration}};
+        const auto map=request.timeMap.empty()?std::span<const TimeMapPoint>(identity):request.timeMap;
+        if(map.size()<2||map.size()>1000000||map.front().targetSeconds!=0.||map.front().sourceSeconds!=0.
+            ||std::abs(map.back().targetSeconds-duration)>endTolerance||std::abs(map.back().sourceSeconds-sourceDuration)>endTolerance)
+            throw std::runtime_error("MLD5 sampled element requires a complete zero-origin source/output clock");
+        for(std::size_t i=0;i<map.size();++i)
+            if(!std::isfinite(map[i].targetSeconds)||!std::isfinite(map[i].sourceSeconds)
+                ||(i&&(map[i].targetSeconds<=map[i-1].targetSeconds||map[i].sourceSeconds<=map[i-1].sourceSeconds)))
+                throw std::runtime_error("MLD5 sampled element clock must be finite and strictly forward");
+        const auto formantRatio=std::exp2(double(request.formantSemitones)/12.);
+        if(!std::isfinite(formantRatio)||formantRatio<=0.)throw std::runtime_error("Invalid MLD5 sampled element formant");
+        const auto sourceClock=[map](double t){return mappedNativeElementSource(map,t);};
+        const auto* pcm=principal->getReadPointer(0);
+        const std::vector<float> samples(pcm,pcm+sourceCount);
+        if(!std::all_of(samples.begin(),samples.end(),[](float x){return std::isfinite(x);}))
+            throw std::runtime_error("Non-finite MLD5 sampled element audio");
+        melodyne_re::PeriodRendererParameters parameters;
+        parameters.source_sample_rate=rate;
+        parameters.output_sample_rate=outputRate;
+        parameters.output_count=std::size_t(count);
+        parameters.probe_ratio=float(request.playbackRatios.front()/formantRatio);
+        const melodyne_re::SampledFunctionView periods{request.periods.data(),request.periods.size(),request.periodResolution};
+        melodyne_re::PeriodRendererResult rendered;
+        switch(request.rateControl)
+        {
+            case Mld5SampledElementRequest::RateControl::cachedSourceTime:
+            {
+                if(map.size()!=2||map.back().targetSeconds!=map.back().sourceSeconds)
+                    throw std::runtime_error("MLD5 cached R requires a two-point identity clock");
+                const melodyne_re::SampledFunctionView ratios{request.playbackRatios.data(),request.playbackRatios.size(),request.ratioResolution};
+                rendered=melodyne_re::render_period_component_cached(samples,periods,ratios,parameters,std::min(count,int(outputRate*.00291)));
+                break;
+            }
+            case Mld5SampledElementRequest::RateControl::targetTime:
+            {
+                Mld5NativeControl::Parameters control;
+                control.sourceRate=rate;
+                control.outputRate=outputRate;
+                control.duration=duration;
+                configureNativeRefresh(control,map);
+                control.sourceAt=sourceClock;
+                const auto at=[&request](double t){return nativeSampledValue(request.playbackRatios,request.ratioResolution,t);};
+                control.pitchRatioAt=at;
+                control.probeRatioAt=[at,formantRatio](double t){return float(at(t)/formantRatio);};
+                Mld5NativeControl clock(std::move(control));
+                rendered=melodyne_re::detail::render_period_component_controlled(samples,periods,parameters,&clock);
+                break;
+            }
+            default: throw std::runtime_error("Unknown MLD5 sampled element clock");
+        }
+        if(!rendered.ok)throw std::runtime_error(rendered.error);
+        if(rendered.samples.size()!=std::size_t(count))throw std::runtime_error("Invalid MLD5 sampled element output size");
+        if(request.terminalAndQueueEmpty)
+            finishNativeElement(rendered.samples,sourceClock,rate,outputRate,double(samples.size()));
+        // Keep the reference mix order and float rounding. The independent
+        // lane is truncated (or zero padded), not stretched or pitched.
+        const auto gain=std::clamp(request.overallGain,0.f,4.f);
+        juce::AudioBuffer<float> result(1,count);
+        for(std::size_t i=0;i<rendered.samples.size();++i)
+        {
+            const auto principalSample=rendered.samples[i];
+            volatile float mixed=i<sibilant.size()?principalSample+sibilant[i]:principalSample;
+            const auto value=mixed*gain;
+            if(!std::isfinite(value))throw std::runtime_error("Non-finite MLD5 sampled element mix");
+            result.setSample(0,int(i),value);
+        }
+        return result;
+    }
+    catch(const std::exception& e){if(error)*error=juce::String::fromUTF8(e.what());return {};}
+}
+
 juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequest,juce::String* error) const
 {
     auto request=inputRequest; // only render-local acoustic evidence may be repaired
@@ -115,7 +301,13 @@ juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequ
         for(int c=0;c<request.input->getNumChannels();++c)for(int s=0;s<request.input->getNumSamples();++s)if(!std::isfinite(request.input->getSample(c,s)))throw std::runtime_error("Non-finite MLD5 audio");
         const auto targetPoints=std::ceil((count/request.sampleRate)/(request.framePeriodMs*.001))+2;
         const auto sourcePoints=std::ceil((request.input->getNumSamples()/request.sampleRate)/(request.framePeriodMs*.001))+2;
-        const auto principalRate=std::min(request.sampleRate,renderRate); // no forced 48k→32k→48k round trip
+        // Keep the validated native sample grid, including rates above 96 kHz.
+        // The fixed-rate composition below is selected independently and still
+        // admits only its original 48 kHz output grid.
+        const auto principalRate=request.mld5UseNativeGrid
+            ? request.sampleRate : std::min(request.sampleRate,sourceTimeGainRate);
+        // Legacy projects keep min(Fs,48k) for input and Fo=48k for processing.
+        const auto renderRate=request.mld5UseNativeGrid?principalRate:sourceTimeGainRate;
         const auto principalSamples=request.input->getNumSamples()*principalRate/request.sampleRate;
         const auto internalSamples=count*renderRate/request.sampleRate;
         if(!std::isfinite(targetPoints)||!std::isfinite(sourcePoints)||targetPoints>5000000||sourcePoints>5000000||principalSamples>100000000||internalSamples>100000000)throw std::runtime_error("MLD5 internal control/audio allocation exceeds safety limit");
@@ -125,16 +317,34 @@ juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequ
         bool anyVoiced=false,allVoiced=true,constantQ=true;const auto q0=controls.q(0);
         for(std::size_t i=0;i<controlCount;++i){const auto t=std::min(controls.targetDuration,i*controls.frameSeconds);anyVoiced|=controls.voiced(t);allVoiced&=controls.voiced(t);constantQ&=std::abs(controls.q(t)-q0)<1.e-6f;if(controls.ratio(t)<1./16||controls.ratio(t)>16||controls.q(t)<1./16||controls.q(t)>16)throw std::runtime_error("MLD5 pitch/formant ratio outside supported range");}
         juce::AudioBuffer<float> rendered(request.input->getNumChannels(),count);rendered.clear();
-        if(anyVoiced)
+        const bool exactVoicedIdentity = request.mld5UseNativeGrid && anyVoiced && request.sampleRate == renderRate
+            && count == request.input->getNumSamples() && controls.identity()
+            && request.sourceMidi == request.targetMidi
+            && std::all_of(request.formantSemitones.begin(),request.formantSemitones.end(),[](float offset){return offset==0.f;});
+        if(exactVoicedIdentity)
         {
-            const auto pcm=resample(*request.input,request.sampleRate,principalRate,std::max(1,int(std::llround(controls.sourceDuration*principalRate))));
+            // D1 identity (A1): period/OLA is not an identity operator on arbitrary
+            // PCM. Only bypass for zero pitch/formant edits on the original clock;
+            // amplitude is still applied sample-by-sample below. Keep F0 validation.
+            for(float midi:request.sourceMidi) if(midi>0.f)
+            {
+                const auto hz=request.referencePitchHz*std::exp2((midi-69.)/12.);
+                if(hz<20.||hz>4000.)throw std::runtime_error("Analysed source F0 is outside MLD5 period support");
+            }
+        }
+        else if(anyVoiced)
+        {
+            juce::AudioBuffer<float> convertedInput;
+            if(request.sampleRate!=principalRate)
+                convertedInput=resample(*request.input,request.sampleRate,principalRate,std::max(1,int(std::llround(controls.sourceDuration*principalRate))));
+            const auto& pcm=request.sampleRate==principalRate?*request.input:convertedInput;
             // Library P is source samples on SOURCE seconds, whereas Hachi's
             // sourceMidi is already sampled on TARGET time. Invert the clock
             // once here for P; never warp target controls a second time.
             const auto periodCount=std::max<std::size_t>(2,std::size_t(std::ceil(controls.sourceDuration/controls.frameSeconds))+2);std::vector<float> periods(periodCount);
             float nearest=0;for(float value:request.sourceMidi)if(value>0){nearest=value;break;}
             if(nearest<=0)throw std::runtime_error("MLD5 has no positive analysed source pitch");
-            for(std::size_t i=0;i<periods.size();++i){const auto midi=controls.source(controls.mapped(i*controls.frameSeconds,true));if(midi>0)nearest=midi;const auto hz=440.*std::exp2((nearest-69.)/12.);if(hz<20||hz>4000)throw std::runtime_error("Analysed source F0 is outside MLD5 period support");periods[i]=float(principalRate/hz);}
+            for(std::size_t i=0;i<periods.size();++i){const auto midi=controls.source(controls.mapped(i*controls.frameSeconds,true));if(midi>0)nearest=midi;const auto hz=request.referencePitchHz*std::exp2((nearest-69.)/12.);if(hz<20||hz>4000)throw std::runtime_error("Analysed source F0 is outside MLD5 period support");periods[i]=float(principalRate/hz);}
             const melodyne_re::SampledFunctionView periodView{periods.data(),periods.size(),1./controls.frameSeconds};
             juce::AudioBuffer<float> work(request.input->getNumChannels(),workCount);work.clear();
             for(int channel=0;channel<pcm.getNumChannels();++channel)
@@ -142,7 +352,7 @@ juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequ
                 const std::vector<float> component(pcm.getReadPointer(channel),pcm.getReadPointer(channel)+pcm.getNumSamples());
                 melodyne_re::PeriodRendererParameters parameters;parameters.source_sample_rate=principalRate;parameters.output_sample_rate=renderRate;parameters.output_count=std::size_t(workCount);parameters.probe_ratio=q0;parameters.clip_output=false;
                 std::vector<float> samples;
-                if(controls.identity()&&allVoiced&&constantQ)
+                if(renderRate==sourceTimeGainRate&&controls.identity()&&allVoiced&&constantQ)
                 {
                     // Highest recovered composition for admitted identity clocks:
                     // keep actual caller knots/count and source feedback; no
@@ -158,12 +368,45 @@ juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequ
                 else
                 {
                     Mld5NativeControl::Parameters control;control.sourceRate=principalRate;control.outputRate=renderRate;control.duration=double(workCount)/renderRate;
+                    const auto formant=curve(request.formantSemitones,0.);
+                    // The reference represents one fully voiced element with a
+                    // scalar formant offset. Do not apply this policy to the
+                    // host's additional dynamic-formant / UV-carrier paths.
+                    const bool nativeElement=request.mld5UseNativeGrid&&request.sampleRate==renderRate&&allVoiced
+                        &&controls.map.front().targetSeconds<=0.&&controls.map.back().targetSeconds>=control.duration
+                        &&std::all_of(request.formantSemitones.begin(),request.formantSemitones.end(),[&](float f){return f==formant;});
+                    if(nativeElement)controls.setNativeElementClock(control,std::exp2(double(formant)/12.));
+                    else
+                    {
                     control.sourceAt=[&](double t){return controls.mapped(t);};control.pitchRatioAt=[&](double t){return controls.ratio(t);};control.probeRatioAt=[&](double t){return controls.q(t);};control.processedFrames=!constantQ;
                     for(const auto& point:controls.map)if(point.targetSeconds>0&&point.targetSeconds<control.duration)control.targetBoundaries.push_back(point.targetSeconds);
-                    for(std::size_t i=1;i<controlCount;++i){const auto t=i*controls.frameSeconds;if(t<control.duration)control.targetBoundaries.push_back(t);}
-                    std::sort(control.targetBoundaries.begin(),control.targetBoundaries.end());control.targetBoundaries.erase(std::unique(control.targetBoundaries.begin(),control.targetBoundaries.end()),control.targetBoundaries.end());
+                    // An original clock knot (e.g. 0.94500000000000028 s)
+                    // and its synthetic 5 ms boundary (0.94500000000000006 s)
+                    // can map to the exact same source double. Prefer the true
+                    // knot in that case. Do not alter the clock or suppress
+                    // any of its anchors; the controller still rejects folds.
+                    const auto clockKnots=control.targetBoundaries.size();
+                    std::size_t knot=0;
+                    for(std::size_t i=1;i<controlCount;++i)
+                    {
+                        const auto t=i*controls.frameSeconds;
+                        if(t>=control.duration)break;
+                        while(knot<clockKnots&&control.targetBoundaries[knot]<t)++knot;
+                        const auto duplicate=[&](std::size_t at)
+                        {
+                            const auto k=control.targetBoundaries[at];
+                            return std::abs(k-t)<=4.*std::numeric_limits<double>::epsilon()*std::max(1.,std::abs(t))
+                                && controls.mapped(k)==controls.mapped(t);
+                        };
+                        if((knot<clockKnots&&duplicate(knot))||(knot>0&&duplicate(knot-1)))continue;
+                        control.targetBoundaries.push_back(t);
+                    }
+                    std::sort(control.targetBoundaries.begin(),control.targetBoundaries.end());
+                    }
                     Mld5NativeControl clock(std::move(control));auto result=melodyne_re::detail::render_period_component_controlled(component,periodView,parameters,&clock);
                     if(!result.ok)throw std::runtime_error(result.error);samples=std::move(result.samples);
+                    if(nativeElement&&request.terminalComponentKnown&&request.pendingQueueEmpty&&!request.allowZeroRemainder)
+                        finishNativeElement(samples,[&controls](double t){return controls.nativeElementSource(t);},principalRate,renderRate,double(component.size()));
                 }
                 if(samples.size()!=std::size_t(workCount))throw std::runtime_error("MLD5 recovered DSP returned an invalid output length");work.copyFrom(channel,0,samples.data(),workCount);
             }
@@ -171,7 +414,7 @@ juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequ
             // rate conversion. Do not mix a twice-filtered wet lane with an
             // unaligned native-rate dry lane after conversion.
             for(int i=0;i<workCount;++i){const auto t=double(i)/renderRate;const auto gate=controls.gate(t);for(int c=0;c<work.getNumChannels();++c){const auto dry=readOriginal(pcm,c,controls.mapped(t)*principalRate);work.setSample(c,i,work.getSample(c,i)*gate+dry*(1.f-gate));}}
-            rendered=resample(work,renderRate,request.sampleRate,count);
+            rendered=renderRate==request.sampleRate?std::move(work):resample(work,renderRate,request.sampleRate,count);
         }
         // An entirely UV source requires no periodic synthesis. Its original
         // audible mask remains independent of hidden carrier preparation.
@@ -182,7 +425,7 @@ juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequ
             const float gain=std::clamp(curve(request.noteGain,pos,1.f),0.f,4.f);
             for(int c=0;c<rendered.getNumChannels();++c)
             {
-                const auto sample=anyVoiced?rendered.getSample(c,i):exactRawIdentity?(i<request.input->getNumSamples()?request.input->getSample(c,i):0.f):readOriginal(*request.input,c,controls.mapped(t)*request.sampleRate);
+                const auto sample=exactVoicedIdentity?request.input->getSample(c,i):anyVoiced?rendered.getSample(c,i):exactRawIdentity?(i<request.input->getNumSamples()?request.input->getSample(c,i):0.f):readOriginal(*request.input,c,controls.mapped(t)*request.sampleRate);
                 const auto value=sample*gain;
                 if(!std::isfinite(value))throw std::runtime_error("Non-finite recovered MLD5 output");rendered.setSample(c,i,value);
             }

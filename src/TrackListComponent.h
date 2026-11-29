@@ -50,6 +50,9 @@ public:
     ~TrackListComponent() override;
 
     void paint(juce::Graphics& g) override;
+    // True only when a runtime engine caption changed and needs a full refresh;
+    // otherwise invalidate the meter strip, not neighbouring static editors.
+    bool refreshMeters();
     std::function<juce::String(const TrackData&)> outputEngineNameProvider;
     void setHighlightedTracks(const std::vector<juce::String>& ids) { highlightedTracks = ids; repaint(); }
     // Re-apply the Palette-derived label colours so a theme switch does not
@@ -118,6 +121,7 @@ private:
     int rowHeight = 96;
     juce::String selectedTrack;
     std::vector<juce::String> highlightedTracks;
+    std::vector<std::pair<juce::String,juce::String>> meterEngineCaptions;
     juce::String volumeDragTrack;
     float volumeDragPreview = 1.0f;
     juce::String panDragTrack;

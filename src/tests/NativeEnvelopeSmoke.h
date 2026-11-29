@@ -108,6 +108,37 @@ inline bool MainComponent::diagnosticNativeEnvelope(const juce::File& folder)
     if(laneLevels){juce::AudioBuffer<float> x(2,48000),yBuffer(2,48000);a->read(&x,0,48000,0,true,true);loudness->read(&yBuffer,0,48000,0,true,true);
         for(int i=480;i<47520;++i){const auto t=i/48000.;const auto expected=x.getSample(0,i)*(t<.5?1-t:t);const auto e=expected-yBuffer.getSample(0,i);diff+=e*e;energy+=expected*expected;}laneLevels=energy>1&&diff/energy<2.e-4;}
     check("native_loudness_lane_export_matches_points",laneLevels);engine.releaseResources();
+    // A valid all-zero native render must not be discarded in favour of the dry
+    // recording. Round-trip a non-unity gain through two actual WAV exports.
+    {
+        ProjectModel mute;
+        mute.resetDocument(data);
+        mute.setNoteGain(note.id, .42f);
+        check("native_body_mute_commits", mute.toggleNativeNoteAmplitudeMute(note.id));
+        engine.prepareToPlay(256,48000);
+        engine.syncProject(mute.snapshot());
+        for (int i=0;i<1500&&engine.renderProgress();++i) juce::Thread::sleep(10);
+        const auto mutedFile = folder.getChildFile("note-muted.wav");
+        const bool exported = engine.exportWav(mutedFile,error,track.id,0,1,options);
+        std::unique_ptr<juce::AudioFormatReader> silent(formats.createReaderFor(mutedFile));
+        juce::AudioBuffer<float> pcm(2,48000);
+        check("native_body_mute_exports_zero_not_dry_pcm", exported && silent
+            && silent->lengthInSamples==48000 && silent->read(&pcm,0,48000,0,true,true)
+            && pcm.getMagnitude(0,48000)==0.f);
+        check("native_body_mute_restores", mute.toggleNativeNoteAmplitudeMute(note.id)
+            && render(mute.snapshot(),"note-restored.wav"));
+        std::unique_ptr<juce::AudioFormatReader> restored(formats.createReaderFor(folder.getChildFile("note-restored.wav")));
+        bool restoredMatches = a && restored && a->read(&pcm,0,48000,0,true,true);
+        if (restoredMatches)
+        {
+            juce::AudioBuffer<float> out(2,48000);
+            restoredMatches = restored->read(&out,0,48000,0,true,true) && pcm.getMagnitude(0,48000)>.1f;
+            for (int i=480; i<47520 && restoredMatches; ++i)
+                restoredMatches = near(out.getSample(0,i),.42f*pcm.getSample(0,i));
+        }
+        check("native_body_mute_restore_reaches_pcm", restoredMatches);
+        engine.releaseResources();
+    }
     auto* report=new juce::DynamicObject();report->setProperty("passed",ok);report->setProperty("checks",checks);folder.getChildFile("report.json").replaceWithText(juce::JSON::toString(juce::var(report),false));return ok;
 }
 }

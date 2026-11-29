@@ -3,6 +3,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <vector>
 #include <functional>
+#include <span>
 
 namespace hachi::backend
 {
@@ -25,6 +26,8 @@ struct TimeMapPoint
 struct Mld5RenderRequest
 {
     const juce::AudioBuffer<float>* input = nullptr;
+    // Rate of both the supplied PCM and the returned PCM. targetSamples is on
+    // this grid; F0/gesture lanes remain spaced by framePeriodMs (seconds map).
     double sampleRate = 48'000.0;
     double framePeriodMs = 5.0;
     std::vector<float> sourceMidi;
@@ -39,6 +42,36 @@ struct Mld5RenderRequest
     bool terminalComponentKnown = false;
     bool pendingQueueEmpty = false;
     bool allowZeroRemainder = false;
+    // Explicit, persisted per-track opt-in. Unstamped requests/old projects
+    // retain the v5 48 kHz working grid and v5 voiced-identity semantics.
+    bool mld5UseNativeGrid = false;
+    double referencePitchHz = 440.0;
+};
+
+// Explicit sampled functions for a single verified full source. PCM and both
+// function origins are caller-proved zero. A supplied clock covers the complete
+// source and output; cached R requires identity in seconds, even when the
+// source and output sample rates differ.
+// Never infer these preconditions from incomplete MPD metadata.
+struct Mld5SampledElementRequest
+{
+    enum class RateControl { targetTime, cachedSourceTime };
+    const juce::AudioBuffer<float>* principal = nullptr;
+    double sampleRate = 0.;
+    std::span<const float> periods, playbackRatios;
+    double periodResolution = 0., ratioResolution = 0.;
+    RateControl rateControl = RateControl::targetTime;
+    // Optional, already positioned on the OUTPUT grid. Never route this lane
+    // through periodic synthesis or infer it from the principal's UV mask.
+    std::span<const float> outputAlignedSibilant{};
+    float overallGain = 1.f;
+    std::span<const TimeMapPoint> timeMap{};
+    float formantSemitones = 0.f;
+    bool terminalAndQueueEmpty = false;
+    // Both zero preserves the full-length same-rate contract. Otherwise
+    // supply an output grid explicitly; periods are still in input samples.
+    double outputSampleRate = 0.;
+    int outputSampleCount = 0;
 };
 
 class Mld5Renderer final
@@ -47,9 +80,14 @@ public:
     // Recovered period/rolling/FFT/OLA DSP supplied in G:/mld5. The Hachi host
     // adapts analysed F0, target curves and time maps; it is not a reconstruction
     // of Melodyne's source separator or all original project/control modes.
-    static constexpr const char* implementationId = "mld5-recovered-period-v5-voicing-join";
+    static constexpr const char* implementationId = "mld5-recovered-period-v6-native-grid-ref1ms-tail-384k";
+    static constexpr const char* legacyImplementationId = "mld5-recovered-period-v5-voicing-join";
+    static constexpr const char* implementationIdFor(bool useNativeGrid) noexcept
+    { return useNativeGrid ? implementationId : legacyImplementationId; }
     struct ControlSnapshot { double pitchRatio=1; float probeRatio=1,voicingGain=0; };
     [[nodiscard]] static ControlSnapshot diagnosticControlAt(const Mld5RenderRequest&,double seconds);
+    [[nodiscard]] juce::AudioBuffer<float> renderSampledElement(const Mld5SampledElementRequest&,
+                                                               juce::String* error=nullptr) const;
     [[nodiscard]] juce::AudioBuffer<float> render(const Mld5RenderRequest& request,
                                                  juce::String* error=nullptr) const;
 };

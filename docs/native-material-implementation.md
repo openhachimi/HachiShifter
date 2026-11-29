@@ -27,7 +27,7 @@ This is an implementation log, not a completed-release claim. Public version rem
 ### 最新待验证改动与停止条件
 
 1. 用户已明确确认“携带的摆放注音变体”：保留原片段边界、P 和 `-` 标签；已有 5513 个时钟结点、209 个原始分区及调音不应被格式化重建。它不是自动推断真正词组，也不把分析帧变为手工 V。
-2. [ProjectMaterialRegistrationFacts](../src/ProjectMaterialRegistrationFacts.h) 默认 `unresolved` 必须拒绝；仅显式 `ConfirmedCarriedPlacements` 允许上述解释。局部素材的基线 `-1` 哨兵必须原样保留，避免移动 P；作者／来源指纹新增基线覆盖。这些修正在 28b 的模型／登记事实专项及真实 teio 前后／冷重开音频中通过；不可因此跳过尚待整合的局部 GUI。
+2. [ProjectMaterialRegistrationFacts](../juce/src/ProjectMaterialRegistrationFacts.h) 默认 `unresolved` 必须拒绝；仅显式 `ConfirmedCarriedPlacements` 允许上述解释。局部素材的基线 `-1` 哨兵必须原样保留，避免移动 P；作者／来源指纹新增基线覆盖。这些修正在 28b 的模型／登记事实专项及真实 teio 前后／冷重开音频中通过；不可因此跳过尚待整合的局部 GUI。
 3. 登记租约在项目成功收纳后必须立刻 `retainAfterAdoption()`；即使后续素材根偏好写入失败，也只能提示重试，不能删除已被项目引用的新目录。一个物理 WAV 只复制一次，多个变体使用不同稳定注音 ID；不虚构一个跨文件／偏好／项目的全局原子提交。
 4. 新社区向导的宿主模拟 GUI 测试仍在运行，未报告通过；Main 登记控制器／真实加载 GUI、局部第三方字段适配／两个生产入口和最终三种界面的人工图片复核仍有工作。完成这些非自动注音项目后停止等待用户验收，不进入下一阶段自动注音。
 5. 未发布、未推送；不改公开版本，不增加尚未完成的正式更新编号。公开接口索引待头文件稳定后统一重新生成。

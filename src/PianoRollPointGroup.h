@@ -13,6 +13,7 @@ void PianoRollComponent::cancelPointDrag()
 
 void PianoRollComponent::mouseDown(const juce::MouseEvent& event)
 {
+    if (registration) { registrationMouseDown(event); return; }
     cancelMaterialReclick();
     auto previous=selectedPoints;
     if(previous.empty()&&selectedPoint&&selectedPoint->index>=0)previous.push_back(*selectedPoint);
@@ -186,7 +187,7 @@ void PianoRollComponent::movePointGroup(const juce::MouseEvent& event)
     const auto scale=event.mods.isShiftDown()?.15:1.;
     const auto delta=limits.clamp(pixels.x/pixelsPerSecond*scale,dy*scale);
     gesture.changed=std::abs(delta.time)>1.e-8||std::abs(delta.value)>1.e-8;
-    for(auto& d:gesture.curves)d.edit.authorPitchSupport=false;
+    for(auto& d:gesture.curves){d.edit.authorPitchSupport=false;d.edit.userAuthored=true;}
     for(auto& d:gesture.curves)for(int i:d.indices)
     {
         const auto original=d.original[(size_t)i];const auto t=original.first+delta.time,v=original.second+delta.value;

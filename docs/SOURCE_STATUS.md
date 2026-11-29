@@ -1,25 +1,49 @@
-# Rolling development source status
+# 当前源码同步状态
 
-Date: 2026-11-02. Public label **dev**, internal numeric tuple **0.0.0**, WCSNDM **0.0803**. This snapshot contains the approved implementation through update207 and follows commit905c13267adb1eb5ad17a0fdd330914870d54223 on `dev`.
+日期：2026-10-10。公开版本：0.2.4。功能基线：更新 143。外置 WCSNDM：0.0803。
 
-## Source and authoring scope
+## 本次更新
 
-The existing flat root layout is retained: CMakeLists.txt, src, resources, assets, third_party, engines (bridge SOURCE and dictionaries only), tools and docs. No README is supplied; the repository owner maintains it separately. Business source files are copied byte-for-byte from the current compiled working tree; only build/packaging/tool/document paths are adapted to the flattened layout.
+同步目标为团队仓库 `openhachimi/HachiShifter` 的 `next` 分支，上一份源码基线为更新 108（提交 `994656985032237774402ae1b7b175ce74f0ebf1`）。本次收录更新 109—143，保留既有提交、第三方许可与历史辅助文件。功能概览见 [仓库首页](../README.md)，各次实现与验证见 [更新记录](updates.md)。
 
-This includes the independent statically linked MLD5 DSP and native source-clock adapter, the real vowel false-UV coverage fix, evidence-gated legacy source-pitch recovery, and the same-stream touching-join dropout fix. The user listened to and approved the two-te repair. Fresh MPD source support, actual output F0, analytic signal oracles, same-stream join invariance, explicit author-fade preservation, UI/defaults and retained Japanese/outer-trim regressions were tested locally. Installed output was whole-file SHA-identical to the approved render. These results do not assert full Melodyne equivalence, every possible source/voicebank, or newly tested ASR accuracy.
+| 变化范围 | 更新记录 |
+| --- | --- |
+| 工具排列、自由裁剪和 AI 导航 | 109—111 |
+| 标准 UTAU 中文 CVVC、空轨算法切换、高级混合/贝塞尔与原生响度包络 | 112—117 |
+| 单音/批量拉直、文案、粘连音高/包络、裁剪向源文件扩展、合并分割点与长音时钟 | 118—126 |
+| 录音导入性能、独立音高主体与最小过渡、HiFiShifter Mel 拉伸、清音/噪声保护 | 127—131 |
+| 双击按工具分流、普通端点拖动、平滑开关与可选气声显示 | 132—136 |
+| 局部渲染/过期任务取消、谐波/噪声开关、颤音、气声判定 | 137—140 |
+| 可编辑无音高片段、真实 F0 显示范围、人工曲线圆点显示 | 141—143 |
 
-Original source audio, project edits, source clocks and user settings are not distributed. Independent same-file layers are not merged merely by filename; uncertain/nonstationary legacy voicing is not blindly filled. Cross-source virtual assembly and source separation retain their documented capability limits.
+## 已完成的功能验证
 
-## Lightweight release policy
+以下为本次同步前已完成的更新 143 验证，原报告与测试产物保留在本机；源码包包含相应测试代码，不包含用户录音或生成结果。
 
-This publication includes source and an already-built lightweight Windows update package, not model weights or a DiffSinger/Python runtime. Optional English G2P `checkpoint20.npz` is excluded before copying. Native DLL dependencies, external lang/translations.tsv and notices accompany the executable. Preserve an existing installation's models/engines when applying the program update. Neural features require separately supplied compatible models; DiffSinger requires its separately installed runtime/voicebank. No large runtime or resource archive is copied into this new checkout.
+| 开发构建专项 | 通过检查数 |
+| --- | ---: |
+| 无实测音高处的显示与人为圆点曲线 | 32 |
+| 气声虚线与显示范围 | 29 |
+| 无音高片段的编辑与删除 | 35 |
+| 源音高与原生音频映射 | 69 |
+| 粘连音高及端点 | 49 |
+| 裁剪与源范围恢复 | 41 |
+| 原生颤音 | 12 |
+| 原始素材音高还原 | 22 |
+| 双击批量拉直和工具区分 | 21 |
+| 合计 | **310** |
 
-The cloud workflow now produces the same lightweight app by default. Its historical full-resource route remains an explicit manual opt-in (`include_models`); push builds do not download models or portable Python. Existing checksum-pinned resource metadata remains unchanged, not republished as new weights.
+日常配布另通过显示、气声和真实录音无音高编辑 3 组、96 项检查。开发版与配布 EXE 的 SHA-256 相同：`38f48edc084aee28a8cfefeef538b289fbcf6781a052d48d4d186099350642d2`。这个值用于追溯已验证构建，EXE 不在源码包内。
 
-The application/root MIT license is not a blanket license for all independent dependencies. Existing license and provenance notices are retained. No original Melodyne DLL, private reference audio, IDA dump, or analysis model is required by the independent MLD5 production library.
+## 源码整理验证
 
-## Publication identity
+本次仅增加和整理文档、生成源码快照与清单，未改动合成或编辑代码。发布前检查：
 
-Author AND committer: `funnymdzz <funnymdzz@gmail.com>`, per the owner's explicit request. Only `dev` is updated, with an ordinary fast-forward push. No force rewriting or modification of main/r or earlier version releases is intended. Binary/source archives are release assets, never model or executable Git blobs.
+- 快照内各维护源文件与当前实际源码逐文件核对 SHA-256 和大小；新增的未跟踪源文件一并收录。
+- 检查本地 C++ 引用与 CMake 的源码/资源路径，保留构建自动应用的 JUCE 补丁。
+- 对收录的 Python 源码进行语法编译检查；检查归档 CRC、文件列表及逐文件哈希。
+- 核对版本仍为 0.2.4、清单基线为 143、第三方许可齐全；排除 Git 元数据、个人运行配置、模型、用户素材及生成产物。
 
-See [update207](updates.md), [architecture](AI_INTERFACE_ARCHITECTURE.md) and [cloud packaging](cloud-build.md). The cloud run is independent evidence: report its actual status, not an assumed success.
+检查结果及数量以根目录 `SOURCE-MANIFEST.json` 的 `packaging_validation` 为准。上传后 GitHub Windows 工作流会执行新的无模型构建；已有本地验证不能代替该工作流结果，也不代表其他开发机的大型模型已配置。
+
+中文 CVVC、气声/清音判定、局部推理复用和其他兼容性边界仍以各功能说明为准；同步源码不会增加新模型。

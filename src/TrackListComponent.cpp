@@ -192,6 +192,18 @@ void TrackListComponent::lookAndFeelChanged()
     repaint();
 }
 
+bool TrackListComponent::refreshMeters()
+{
+    if(snapshot.tracks.empty())return false;
+    std::vector<std::pair<juce::String,juce::String>> captions;captions.reserve(snapshot.tracks.size());
+    for(const auto& track:snapshot.tracks)captions.emplace_back(track.id,
+        track.compose&&!track.accompaniment&&outputEngineNameProvider?outputEngineNameProvider(track):juce::String{});
+    const bool changed=captions!=meterEngineCaptions;
+    if(changed){meterEngineCaptions=std::move(captions);repaint();}
+    else {const auto x=std::max(0,getWidth()-28);repaint(x,0,getWidth()-x,getHeight());}
+    return changed;
+}
+
 void TrackListComponent::paint(juce::Graphics& g)
 {
     g.fillAll(Palette::panel);
@@ -212,11 +224,14 @@ void TrackListComponent::paint(juce::Graphics& g)
         Palette::accent, Palette::accentLight, Palette::noteFill,
         juce::Colour(0xff9b8bdd), juce::Colour(0xffdedcff), juce::Colour(0xffffd94f)
     };
+    const bool metersOnly=Palette::panel.isOpaque()&&g.getClipBounds().getX()>=std::max(0,getWidth()-28);
     for (std::size_t index = 0; index < snapshot.tracks.size(); ++index)
     {
         const auto& track = snapshot.tracks[index];
         auto row = juce::Rectangle<int>(0, rulerHeight + static_cast<int>(index) * rowHeight,
                                         getWidth(), rowHeight);
+        if(!metersOnly)
+        {
         auto rowSurface = index % 2 == 0 ? Palette::panel : Palette::panelRaised.darker(0.1f);
         g.setColour(rowSurface);
         g.fillRect(row);
@@ -244,10 +259,13 @@ void TrackListComponent::paint(juce::Graphics& g)
                           : track.muted ? Palette::textMuted : Palette::text);
         g.setFont(13.0f);
         const auto displayedName = track.name
-            + (track.accompaniment ? "  [" + strings.text("track.accompaniment") + "]"
+            + (track.scoreReferenceOnly ? "  [" + strings.text("track.scoreReference") + "]"
+                : track.accompaniment ? "  [" + strings.text("track.accompaniment") + "]"
                 : track.compose ? "  [" + algorithmLabel(track, outputEngineNameProvider ? outputEngineNameProvider(track) : juce::String{}) + "]" : juce::String());
         g.drawText(displayedName, row.getX() + 24, row.getY() + 5, row.getWidth() - 60, 23,
                    juce::Justification::centredLeft, true);
+
+        if (track.scoreReferenceOnly) continue;
 
         const auto buttonY = static_cast<float>(row.getY() + 34);
         const auto drawToggle = [&](float x, const char* label, bool active, juce::Colour activeColour)
@@ -309,6 +327,7 @@ void TrackListComponent::paint(juce::Graphics& g)
         g.drawText("P " + juce::String(displayedPan, 2), 80, row.getY() + 77, 30, 16,
                    juce::Justification::centredRight);
 
+        }
         const auto peak = peakProvider ? std::max(0.0f, peakProvider(track.id)) : 0.0f;
         const auto peakDb = peak > 1.0e-6f ? 20.0f * std::log10(peak) : -60.0f;
         const auto meterAmount = juce::jlimit(0.0f, 1.0f, (peakDb + 48.0f) / 51.0f);
@@ -382,6 +401,8 @@ juce::String TrackListComponent::tooltipAt(int x, int y) const
     const auto index = rowIndexAt(y, rulerHeight, rowHeight,
                                  static_cast<int>(snapshot.tracks.size()));
     if (index < 0) return {};
+    if (snapshot.tracks[static_cast<std::size_t>(index)].scoreReferenceOnly)
+        return strings.text("track.scoreReference");
     const auto toggle = toggleAt(x, y - rulerHeight - index * rowHeight);
     if (snapshot.tracks[static_cast<std::size_t>(index)].accompaniment
         && (toggle == TrackToggle::compose || toggle == TrackToggle::normalizeVolume))
@@ -427,9 +448,10 @@ void TrackListComponent::mouseDown(const juce::MouseEvent& event)
     repaint();
     if (event.mods.isPopupMenu())
     {
-        if (onTrackMenu) onTrackMenu(track.id, event.getScreenPosition());
+        if (!track.scoreReferenceOnly && onTrackMenu) onTrackMenu(track.id, event.getScreenPosition());
         return;
     }
+    if (track.scoreReferenceOnly) return;
     const auto localY = event.y - rulerHeight - index * rowHeight;
     switch (toggleAt(event.x, localY))
     {

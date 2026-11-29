@@ -69,7 +69,15 @@ ProjectMaterialRegistrationFacts::Result ProjectMaterialRegistrationFacts::deriv
                     auto local = note; local.startSeconds -= partId.isEmpty() ? 0.0 : owner.startSeconds;
                     R::RowFacts fact; fact.key = note.id;
                     fact.annotation = nativeNoteSourceTiming(local, owner, clock);
-                    fact.annotation.name = "-";
+                    // Only an exact complete bound transition supplies a source
+                    // alias here; a score lyric is not pronunciation evidence.
+                    fact.annotation.name = note.pronunciationKind==PronunciationKind::transition
+                        &&!note.materialReferenceUnresolved&&note.materialAudioId.isNotEmpty()&&note.materialRegionId.isNotEmpty()
+                        &&nativeLogicalTransitionHasNamedPronunciation(note.materialBoundAlias)
+                        &&std::abs(note.materialSourceStartSeconds-fact.annotation.regionStartSeconds)<=1.e-6
+                        &&std::abs(note.materialSourceEndSeconds-fact.annotation.regionEndSeconds)<=1.e-6
+                        ?note.materialBoundAlias.trim():juce::String("-");
+                    if(nativeLogicalTransitionHasNamedPronunciation(fact.annotation.name))fact.publicationAlias=fact.annotation.name;
                     fact.annotation.role = note.nativeRole; fact.annotation.provenance = "confirmed-carried-placement";
                     fact.annotation.confidence = note.nativeConfidence; fact.annotation.nativeUnpitched = note.nativeUnpitched;
                     // Independent P and C come from the SAME existing timing
@@ -231,8 +239,12 @@ ProjectMaterialRegistrationFacts::Result ProjectMaterialRegistrationFacts::deriv
             const auto back=std::find_if(variant.rows.begin(),variant.rows.end(),[&](const auto& row){return row.key==annotation->evidence.backNoteId;});
             if(front==variant.rows.end()||back==variant.rows.end())continue;
             R::RowFacts row;row.key="logical:"+annotation->evidence.logicalId;
-            juce::String issue;if(!nativeLogicalTransitionSourceRow(*annotation,row.annotation,issue))
+            juce::String issue;juce::File logicalSource;if(!nativeLogicalTransitionSourceRow(project,*annotation,row.annotation,logicalSource,issue))
             {result.diagnostics.add(issue);break;}
+            // The logical-source authority supplied an explicit author alias or
+            // an honest unknown-transition name. Pass the existing publication
+            // intent, rather than letting the planner replace it with '-'.
+            row.publicationAlias=row.annotation.name;
             row.members=front->members;row.members.insert(row.members.end(),back->members.begin(),back->members.end());
             row.nextRowKey=back->nextRowKey;
             if(row.nextRowKey==front->key||row.nextRowKey==back->key)

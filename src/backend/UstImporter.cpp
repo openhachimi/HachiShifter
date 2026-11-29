@@ -267,7 +267,13 @@ UstProject UstImporter::parse(const juce::String& text, juce::StringArray& warni
         else if (key.equalsIgnoreCase("Velocity"))
         {
             if (const auto velocity = number(value))
-                current.velocity = static_cast<int>(std::lround(*velocity));
+            {
+                current.velocityExact=*velocity;
+                // Preserve source precision for native timing; the legacy UTAU
+                // integer field is only a compatible editor/output projection.
+                if(*velocity>-2147483647.0&&*velocity<2147483646.0)
+                    current.velocity = static_cast<int>(std::lround(*velocity));
+            }
         }
         else if (key.equalsIgnoreCase("Intensity"))
         {

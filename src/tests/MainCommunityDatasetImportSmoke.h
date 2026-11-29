@@ -123,8 +123,27 @@ void MainComponent::diagnosticCommunityDatasetImportUi(const juce::File& output,
         }
         else if (run->stage == 4)
         {
+            const auto config=backend::AnalysisService::configFromProperties(safe->preferences.get());
+            const auto models=backend::AnalysisService::status(config); // readiness only, never model SHA/NN on UI
+            if(!models.gameModelReady||!models.fcpeModelReady)
+            {
+                // This fixture deliberately has no registered acoustic cache.
+                // Explicit registration now requires complete analysis, not the
+                // historical non-analysing identity-only publication shortcut.
+                run->check("uncached_registration_without_models_explicitly_rejects_without_publication",!manifest.existsAsFile()
+                    &&ui->reportText().containsIgnoreCase("model")&&!safe->communityDatasetImportBlocksProjectEdits()&&safe->isEnabled());
+                run->check("missing_models_leave_music_source_and_CSV_unchanged",safe->project.contentFingerprint()==run->musicHash
+                    &&safe->project.revisionNumber()==run->revision&&juce::SHA256(run->source).toHexString()==run->sourceHash
+                    &&juce::SHA256(run->csv).toHexString()==run->csvHash);
+                run->log+="scope=synthetic GUI failure fixture only; no actual GAME/FCPE inference proof\n";
+                safe->communityDatasetImportWindows.clear();run->finish();return;
+            }
             run->check("real_atomic_publish_and_gate_release", manifest.existsAsFile() && !safe->communityDatasetImportBlocksProjectEdits() && safe->isEnabled());
             run->check("real_manager_registered_root", safe->assetManager->rootForAudio(run->source) == run->root);
+            OttoMaterialIO::Document registered;bool oneCache=false;
+            if(OttoMaterialIO::loadDocument(manifest,registered,error))
+                oneCache=std::count_if(registered.audio.begin(),registered.audio.end(),[](const auto& a){return a.analysisCache.isNotEmpty();})==1;
+            run->check("same_atomic_manifest_contains_one_physical_analysis_cache",oneCache);
             run->check("music_tempo_variants_revision_unchanged", safe->project.contentFingerprint() == run->musicHash && safe->project.revisionNumber() == run->revision);
             run->check("source_PCM_and_CSV_unchanged", juce::SHA256(run->source).toHexString() == run->sourceHash && juce::SHA256(run->csv).toHexString() == run->csvHash);
             // Exercise the REAL manager's persistence failure, not a fake root

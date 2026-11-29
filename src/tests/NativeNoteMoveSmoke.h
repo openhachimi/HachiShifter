@@ -147,7 +147,7 @@ inline bool MainComponent::diagnosticNativeNoteMove(const juce::File& folder)
     check("head_stretch_keeps_right_edge_and_remaining_notes_fixed",near(headStretched.startSeconds+headStretched.notes[0].durationSeconds,1.3)
         &&near(headStretched.startSeconds+headStretched.notes[1].startSeconds,1.3)
         &&near(headStretched.notes[1].durationSeconds,.6)&&near(headStretched.startSeconds+headStretched.notes[2].startSeconds,1.9));
-    check("head_source_is_stretched_instead_of_padded",near(nativeSourceTimeAt(nativeClipClock(headStretched),.25),.15)
+    check("head_source_is_stretched_instead_of_padded",[&]{const auto got=nativeSourceTimeAt(nativeClipClock(headStretched),.25);std::cout<<"DBG head_src got="<<got<<" want=0.15 nativeSrcEnd="<<headStretched.notes[0].nativeSourceEndSeconds<<std::endl;return near(got,.15);}()
         &&near(headStretched.notes[0].nativeSourceEndSeconds,.3));
     check("head_pitch_and_envelope_follow_stretch",near(headStretched.notes[0].contour.back().timeSeconds,.5)
         &&near(headStretched.notes[0].amplitudeEnvelope[1].timeSeconds,.25)

@@ -23,27 +23,59 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualResolvedPitchCurve
     }
     return curves;
 }
+struct NativeVirtualOverlayTiming
+{
+    std::array<double,6> milliseconds{};
+    std::size_t maximumGroupMembers=0,continuityPoints=0;
+};
 // Editor/display entry: the SAME overlays as rendering (all active group
 // curves, then the continuity line), so the roll draws exactly one line.
 inline SharedPitchLines overlayNativeVirtualSingleLine(const TrackData& track,SharedPitchLines lines,
     const std::vector<NativeVirtualGroup>& groups,const juce::String& replacedNoteId={},
-    const std::vector<PitchCurveEditPoint>* replacedPoints=nullptr)
+    const std::vector<PitchCurveEditPoint>* replacedPoints=nullptr,NativeVirtualOverlayTiming* timing=nullptr)
 {
-    overlayNativeVirtualSharedPitchLines(lines,track,groups,replacedNoteId,replacedPoints);
-    auto graphCurves=nativeVirtualPitchCurvesForTrack(track,groups,false);
-    // A raw shared base is already resolved above with the LIVE stroke. Do not
-    // cover it again with a base sampled from the unedited authoring snapshot.
-    std::erase_if(graphCurves,[&](const auto& curve){return std::any_of(groups.begin(),groups.end(),[&](const auto& group){return group.sharedPitch&&group.pitchCurve.empty()&&curve.connectionId==group.id;});});
-    lines=overlayResolvedConnectionPitchCurves(track,std::move(lines),std::move(graphCurves));
-    std::vector<ResolvedConnectionPitchCurve> continuity;
-    for(const auto& group:groups)if(group.enabled&&group.trackId==track.id)
+    auto previous=timing?juce::Time::getMillisecondCounterHiRes():0.;
+    const auto mark=[&](int stage){if(timing){const auto now=juce::Time::getMillisecondCounterHiRes();timing->milliseconds[std::size_t(stage)]+=now-previous;previous=now;}};
+    if (std::none_of(groups.begin(), groups.end(), [&](const auto& group) { return group.enabled && group.trackId == track.id; }))
+        return lines;
+    const NativeVirtualEndpointIndex endpoints(track);
+    overlayNativeVirtualSharedPitchLines(lines,track,groups,replacedNoteId,replacedPoints);mark(0);
+    std::vector<std::pair<const NativeVirtualGroup*, NativeVirtualConnectionPlan>> resolvedGroups;
+    resolvedGroups.reserve(groups.size());
+    for (const auto& group : groups)
     {
-        NativeVirtualConnectionPlan plan;juce::String issue;if(!resolveNativeVirtualGroup(track,group,plan,issue))continue;
-        auto curves=nativeVirtualContinuityCurves(track,group.id,plan,lines,replacedNoteId,replacedPoints);continuity.insert(continuity.end(),curves.begin(),curves.end());
+        if (!group.enabled || group.trackId != track.id) continue;
+        NativeVirtualConnectionPlan geometry;
+        juce::String issue;
+        if (resolveNativeVirtualGroup(track, group, geometry, issue, NativeVirtualResolveMode::retainedConnection, nullptr, &endpoints))
+            resolvedGroups.emplace_back(&group, std::move(geometry));
     }
-    if(!continuity.empty())lines=overlayResolvedConnectionPitchCurves(track,std::move(lines),continuity);
-    for(const auto& group:groups)if(group.enabled&&group.trackId==track.id)
-    {NativeVirtualConnectionPlan plan;juce::String issue;if(resolveNativeVirtualGroup(track,group,plan,issue))bindNativeVirtualSinglePitch(lines,track,group.id,plan);}
+    std::vector<ResolvedConnectionPitchCurve> graphCurves;
+    for (const auto& [group, geometry] : resolvedGroups)
+    {
+        if (group->sharedPitch && group->pitchCurve.empty() && group->hopPitchCurves.empty()) continue;
+        const auto pitch = planNativeVirtualPitch(track, *group, geometry);
+        if (!pitch.active) continue;
+        // A shared base already incorporates the live replacement above.
+        if ((pitch.segments.empty() || pitch.includeBaseCurve) && (!group->sharedPitch || !group->pitchCurve.empty()))
+            graphCurves.push_back(resolvedNativeVirtualPitch(pitch));
+        for (const auto& segment : pitch.segments)
+            if (segment.active) graphCurves.push_back(resolvedNativeVirtualPitch(segment));
+    }
+    mark(1);
+    lines=overlayResolvedConnectionPitchCurves(track,std::move(lines),std::move(graphCurves));mark(2);
+    std::vector<ResolvedConnectionPitchCurve> continuity;
+    for (const auto& [group, geometry] : resolvedGroups)
+    {
+        auto curves=nativeVirtualContinuityCurves(track,group->id,geometry,lines,replacedNoteId,replacedPoints,&endpoints);
+        if(timing){timing->maximumGroupMembers=std::max(timing->maximumGroupMembers,geometry.members.size());for(const auto& c:curves)timing->continuityPoints+=c.points.size();}
+        continuity.insert(continuity.end(),std::make_move_iterator(curves.begin()),std::make_move_iterator(curves.end()));
+    }
+    mark(3);
+    if(!continuity.empty())lines=overlayResolvedConnectionPitchCurves(track,std::move(lines),std::move(continuity));mark(4);
+    for (const auto& [group, geometry] : resolvedGroups)
+        bindNativeVirtualSinglePitch(lines, track, group->id, geometry, &endpoints);
+    mark(5);
     return lines;
 }
 // Opt-in render-only projection. Original sources, explicit author fades,

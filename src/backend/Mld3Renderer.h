@@ -23,6 +23,7 @@ struct Mld3RenderRequest
     std::vector<float> noteGain;
     std::vector<TimeMapPoint> timeMap;
     int targetSamples = 0;
+    double referencePitchHz = 440.0;
 };
 
 // PSOLA / period-transition renderer with a coarser synthesis clock than M5

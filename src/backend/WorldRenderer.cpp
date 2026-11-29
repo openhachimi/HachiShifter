@@ -162,8 +162,7 @@ juce::AudioBuffer<float> WorldRenderer::renderAssembly(
         const double t = tf * period / 1000.0;
         for (const auto& item : parts) {
             const auto& p = *item.part;
-            if (t < p.supportFrom || t >= p.supportTo) continue;
-            const double g = p.gainAt ? std::max(0.0f, p.gainAt(t)) : 1.0;
+            const double g = nativeSourceAssemblyGainAt(p,t);
             if (g <= 0.0) continue;
             const double sf = std::clamp(mapAt(p, t) * 1000.0 / period, 0.0, double(item.frames - 1));
             const auto l = static_cast<size_t>(std::floor(sf)); const auto r = std::min(l + 1, item.spectrum.size()-1); const auto u = sf-l;

@@ -1,1408 +1,1528 @@
 {
-  "date": "2026-11-02",
+  "date": "2026-11-18",
   "scope": "source-navigation-not-runtime-benchmark",
   "interfaces": {
     "ProjectModel": [
       {
         "name": "ProjectModel",
-        "line": 1039,
+        "line": 1076,
         "signature": "ProjectModel()"
       },
       {
         "name": "snapshot",
-        "line": 1041,
+        "line": 1078,
         "signature": "ProjectData snapshot() const"
       },
       {
         "name": "revisionNumber",
-        "line": 1042,
+        "line": 1079,
         "signature": "std::uint64_t revisionNumber() const"
       },
       {
+        "name": "documentIdentity",
+        "line": 1081,
+        "signature": "std::uint64_t documentIdentity() const"
+      },
+      {
         "name": "replace",
-        "line": 1043,
+        "line": 1082,
         "signature": "void replace(ProjectData replacement)"
       },
       {
         "name": "resetDocument",
-        "line": 1045,
+        "line": 1084,
         "signature": "void resetDocument(ProjectData replacement = {})"
       },
       {
         "name": "clear",
-        "line": 1046,
+        "line": 1085,
         "signature": "void clear()"
       },
       {
         "name": "setAssetManagerVisible",
-        "line": 1048,
+        "line": 1087,
         "signature": "void setAssetManagerVisible(bool visible)"
       },
       {
         "name": "setHamoodState",
-        "line": 1049,
+        "line": 1088,
         "signature": "bool setHamoodState(const juce::String& state, juce::String& error)"
       },
       {
         "name": "undo",
-        "line": 1050,
+        "line": 1089,
         "signature": "bool undo()"
       },
       {
         "name": "redo",
-        "line": 1051,
+        "line": 1090,
         "signature": "bool redo()"
       },
       {
         "name": "canUndo",
-        "line": 1052,
+        "line": 1091,
         "signature": "bool canUndo() const"
       },
       {
         "name": "canRedo",
-        "line": 1053,
+        "line": 1092,
         "signature": "bool canRedo() const"
       },
       {
         "name": "addAudioFile",
-        "line": 1055,
-        "signature": "juce::String addAudioFile(const juce::File& file, double durationSeconds, double startSeconds = 0.0, const juce::String& targetTrackId = {}, const VoicebankOtoEntry* oto = nullptr, UtauMode otoMode = UtauMode::classic)"
+        "line": 1094,
+        "signature": "juce::String addAudioFile(const juce::File& file, double durationSeconds, double startSeconds = 0.0, const juce::String& targetTrackId = {}, const VoicebankOtoEntry* oto = nullptr, UtauMode otoMode = UtauMode::classic, bool readSourceAnnotations = true)"
       },
       {
         "name": "addMaterialPronunciations",
-        "line": 1067,
+        "line": 1107,
         "signature": "juce::String addMaterialPronunciations( const juce::File& audio, const std::vector<SampleRegionSetting>& completeRows, const std::vector<juce::String>& selectedRegionIds, double absoluteStart, const juce::String& targetTrackId, juce::String& error, const juce::String& chosenAlias = {})"
       },
       {
         "name": "addTypedTrack",
-        "line": 1072,
+        "line": 1112,
         "signature": "juce::String addTypedTrack(TrackType type = TrackType::hachi, const juce::String& name = {})"
       },
       {
         "name": "addTrack",
-        "line": 1074,
+        "line": 1114,
         "signature": "juce::String addTrack(const juce::String& name, bool compose = true, bool referenceOnly = false, bool accompaniment = false, TrackType type = TrackType::hachi)"
       },
       {
         "name": "setTrackReferenceOnly",
-        "line": 1077,
+        "line": 1117,
         "signature": "void setTrackReferenceOnly(const juce::String& trackId, bool referenceOnly)"
       },
       {
+        "name": "setTrackReference",
+        "line": 1121,
+        "signature": "bool setTrackReference(const juce::String& tunedTrackId,const juce::String& referenceTrackId,juce::String& error)"
+      },
+      {
+        "name": "createScoreReferenceLayers",
+        "line": 1126,
+        "signature": "juce::String createScoreReferenceLayers(const juce::String& referenceTrackId, const juce::String& tuningName, juce::String& error)"
+      },
+      {
+        "name": "scoreReferenceFor",
+        "line": 1129,
+        "signature": "const TrackData* scoreReferenceFor(const ProjectData&, const juce::String& tuningTrackId) const"
+      },
+      {
+        "name": "projectScoreReferenceTargets",
+        "line": 1134,
+        "signature": "static bool projectScoreReferenceTargets(ProjectData& data, juce::String& trackId, std::vector<juce::String>& noteIds, juce::String& error)"
+      },
+      {
+        "name": "materializeScoreReferenceNote",
+        "line": 1136,
+        "signature": "juce::String materializeScoreReferenceNote(const juce::String& referenceNoteId, juce::String& tuningTrackId, juce::String& error)"
+      },
+      {
         "name": "setTrackName",
-        "line": 1078,
+        "line": 1138,
         "signature": "void setTrackName(const juce::String& trackId, const juce::String& name)"
       },
       {
         "name": "setClipNotesIfEmpty",
-        "line": 1079,
+        "line": 1139,
         "signature": "bool setClipNotesIfEmpty(const juce::String& clipId, std::vector<NoteData> notes)"
       },
       {
         "name": "markNativeUnpitchedRegions",
-        "line": 1080,
+        "line": 1140,
         "signature": "std::size_t markNativeUnpitchedRegions(const juce::String& clipId)"
       },
       {
         "name": "setNativeTrimSourceAnalysis",
-        "line": 1081,
-        "signature": "bool setNativeTrimSourceAnalysis(const juce::File& file, const std::vector<NoteData>& sourceNotes, const juce::String& expectedSourceFingerprint = {})"
+        "line": 1141,
+        "signature": "bool setNativeTrimSourceAnalysis(const juce::File& file, const std::vector<NoteData>& sourceNotes, const juce::String& expectedSourceFingerprint = {}, std::uint64_t expectedDocument = 0)"
       },
       {
         "name": "setClipAudioAnalysis",
-        "line": 1083,
-        "signature": "bool setClipAudioAnalysis(const juce::String& clipId, std::vector<NoteData> notes, const ClipData& importedClip = ClipData{})"
+        "line": 1144,
+        "signature": "bool setClipAudioAnalysis(const juce::String& clipId, std::vector<NoteData> notes, const ClipData& importedClip = ClipData{}, std::uint64_t expectedDocument = 0)"
       },
       {
         "name": "addMidiFile",
-        "line": 1085,
+        "line": 1146,
         "signature": "bool addMidiFile(const juce::File& file, juce::String& error)"
       },
       {
         "name": "midiTrackChoices",
-        "line": 1095,
+        "line": 1156,
         "signature": "static std::vector<MidiTrackChoice> midiTrackChoices(const juce::File& file, juce::String& error)"
       },
       {
         "name": "addMidiTrack",
-        "line": 1102,
+        "line": 1163,
         "signature": "juce::String addMidiTrack(const juce::File& file, int trackIndex, juce::String& error)"
       },
       {
         "name": "writeMidiFile",
-        "line": 1110,
+        "line": 1171,
         "signature": "static bool writeMidiFile(const ProjectData& data, const juce::File& file, juce::String& error, const juce::String& trackId = {}, bool includeMuted = false)"
       },
       {
         "name": "addUstFile",
-        "line": 1128,
+        "line": 1189,
         "signature": "bool addUstFile(const juce::File& file, juce::String& error, juce::StringArray& warnings, UstImportMode mode = UstImportMode::addTrack, juce::String* importedTrackId = nullptr, int encoding = 0, TrackType destinationType = TrackType::hachi)"
       },
       {
         "name": "exportUst",
-        "line": 1133,
+        "line": 1194,
         "signature": "bool exportUst(const juce::File& file, const juce::String& trackId, juce::String& error, juce::StringArray& warnings, int encoding = 0) const"
       },
       {
         "name": "setTempo",
-        "line": 1135,
+        "line": 1196,
         "signature": "void setTempo(double bpm, int numerator, int denominator = 4)"
       },
       {
         "name": "setTempoChange",
-        "line": 1138,
+        "line": 1199,
         "signature": "void setTempoChange(double quarterPosition, double bpm, bool synchronizeNotes = true)"
       },
       {
         "name": "contentFingerprint",
-        "line": 1142,
+        "line": 1203,
         "signature": "juce::int64 contentFingerprint() const"
       },
       {
+        "name": "canonicalStateFingerprint",
+        "line": 1206,
+        "signature": "static juce::String canonicalStateFingerprint(const ProjectData&)"
+      },
+      {
         "name": "registrationMusicSourceFingerprint",
-        "line": 1144,
+        "line": 1208,
         "signature": "static juce::String registrationMusicSourceFingerprint(const ProjectData&)"
       },
       {
         "name": "adoptRegisteredMaterialBindings",
-        "line": 1145,
+        "line": 1209,
         "signature": "bool adoptRegisteredMaterialBindings(std::uint64_t expectedRevision, const juce::String& expectedFingerprint, const std::vector<ProjectMaterialRegistrationOwnerBinding>& owners, const std::vector<ProjectMaterialRegistrationNoteBinding>& notes, juce::String& error)"
       },
       {
         "name": "setGridDivision",
-        "line": 1150,
+        "line": 1214,
         "signature": "void setGridDivision(const juce::String& division)"
       },
       {
         "name": "setNoteEditDivision",
-        "line": 1151,
+        "line": 1215,
         "signature": "void setNoteEditDivision(int division)"
       },
       {
         "name": "setBaseScale",
-        "line": 1152,
+        "line": 1216,
         "signature": "void setBaseScale(const juce::String& scale)"
       },
       {
         "name": "setTrackCompose",
-        "line": 1153,
+        "line": 1217,
         "signature": "void setTrackCompose(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackMuted",
-        "line": 1154,
+        "line": 1218,
         "signature": "void setTrackMuted(const juce::String& trackId, bool muted)"
       },
       {
         "name": "setTrackSolo",
-        "line": 1155,
+        "line": 1219,
         "signature": "void setTrackSolo(const juce::String& trackId, bool solo)"
       },
       {
         "name": "setTrackVolume",
-        "line": 1156,
+        "line": 1220,
         "signature": "void setTrackVolume(const juce::String& trackId, float volume)"
       },
       {
         "name": "setClipGainEnvelope",
-        "line": 1157,
+        "line": 1221,
         "signature": "void setClipGainEnvelope(const juce::String& clipId, std::vector<GainEnvelopePoint> points)"
       },
       {
         "name": "setTrackPan",
-        "line": 1158,
+        "line": 1222,
         "signature": "void setTrackPan(const juce::String& trackId, float pan)"
       },
       {
         "name": "setTrackSmoothOverlaps",
-        "line": 1159,
+        "line": 1223,
         "signature": "void setTrackSmoothOverlaps(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackNormalizeVolume",
-        "line": 1160,
+        "line": 1224,
         "signature": "void setTrackNormalizeVolume(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackNsfSmoothPitchTransitions",
-        "line": 1161,
+        "line": 1225,
         "signature": "void setTrackNsfSmoothPitchTransitions(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackNsfNoiseProtection",
-        "line": 1162,
+        "line": 1226,
         "signature": "void setTrackNsfNoiseProtection(const juce::String& trackId, bool enabled)"
       },
       {
+        "name": "setTrackNsfHnsepEnabled",
+        "line": 1227,
+        "signature": "void setTrackNsfHnsepEnabled(const juce::String& trackId, bool enabled)"
+      },
+      {
         "name": "setTrackVoicebankDirectory",
-        "line": 1163,
+        "line": 1228,
         "signature": "void setTrackVoicebankDirectory(const juce::String& trackId, const juce::File& directory)"
       },
       {
         "name": "setTrackUtauConsonantVelocity",
-        "line": 1165,
+        "line": 1230,
         "signature": "void setTrackUtauConsonantVelocity(const juce::String& trackId, int velocity)"
       },
       {
         "name": "setTrackUtauGlobalFlags",
-        "line": 1166,
+        "line": 1231,
         "signature": "void setTrackUtauGlobalFlags(const juce::String& trackId, const juce::String& flags)"
       },
       {
         "name": "setUtauMode",
-        "line": 1167,
+        "line": 1232,
         "signature": "void setUtauMode(UtauMode mode)"
       },
       {
         "name": "setTrackUtauMode",
-        "line": 1168,
+        "line": 1233,
         "signature": "void setTrackUtauMode(const juce::String& trackId, UtauMode mode)"
       },
       {
         "name": "setTrackChineseCvvc",
-        "line": 1169,
+        "line": 1234,
         "signature": "void setTrackChineseCvvc(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackCvvcCurveCrossfade",
-        "line": 1170,
+        "line": 1235,
         "signature": "void setTrackCvvcCurveCrossfade(const juce::String& trackId, bool curved)"
       },
       {
         "name": "setTrackOutputEngine",
-        "line": 1171,
+        "line": 1236,
         "signature": "void setTrackOutputEngine(const juce::String& trackId, UtauOutputEngine engine, const juce::File& resampler = {}, const juce::File& wavtool = {})"
       },
       {
         "name": "setNotesVibrato",
-        "line": 1173,
+        "line": 1238,
         "signature": "void setNotesVibrato(const std::vector<juce::String>& noteIds, const NoteData& parameters, bool enabled, std::optional<bool> realLine = std::nullopt)"
       },
       {
         "name": "setNotesVibratoRealLine",
-        "line": 1176,
+        "line": 1241,
         "signature": "void setNotesVibratoRealLine(const std::vector<juce::String>& noteIds, bool enabled)"
       },
       {
         "name": "bakeNoteVibratoIntoPitch",
-        "line": 1180,
+        "line": 1245,
         "signature": "bool bakeNoteVibratoIntoPitch(const juce::String& noteId)"
       },
       {
         "name": "setNotesUtauSplice",
-        "line": 1181,
+        "line": 1246,
         "signature": "void setNotesUtauSplice(const std::vector<juce::String>& noteIds, bool enabled)"
       },
       {
         "name": "setPointCurves",
-        "line": 1209,
+        "line": 1274,
         "signature": "bool setPointCurves(std::vector<PointCurveEdit> edits, std::uint64_t expectedRevision, juce::String* error = nullptr)"
       },
       {
         "name": "previewPointCurves",
-        "line": 1211,
+        "line": 1276,
         "signature": "bool previewPointCurves(const std::vector<PointCurveEdit>& edits, std::uint64_t expectedRevision, PointCurvePlanPreview&, juce::String& error) const"
       },
       {
         "name": "resetCvvcBoundaries",
-        "line": 1214,
+        "line": 1279,
         "signature": "bool resetCvvcBoundaries(const std::vector<juce::String>& noteIds, std::uint64_t expectedRevision)"
       },
       {
         "name": "setCvvcBoundary",
-        "line": 1215,
+        "line": 1280,
         "signature": "bool setCvvcBoundary(const juce::String& noteId, int rightPart, double position, std::uint64_t expectedRevision)"
       },
       {
         "name": "setCvvcEnvelopes",
-        "line": 1216,
+        "line": 1281,
         "signature": "bool setCvvcEnvelopes(std::vector<CvvcEnvelopeEdit>, std::uint64_t expectedRevision)"
       },
       {
         "name": "setCvvcEnvelope",
-        "line": 1217,
+        "line": 1282,
         "signature": "bool setCvvcEnvelope(const juce::String& noteId, int part, const juce::String& flag, backend::CvvcEnvelopeCurve points, std::uint64_t expectedRevision)"
       },
       {
         "name": "setNotesUtauFlagCurveEnabled",
-        "line": 1219,
+        "line": 1284,
         "signature": "void setNotesUtauFlagCurveEnabled(const std::vector<juce::String>& noteIds, bool enabled)"
       },
       {
         "name": "resetNotesUtauFlagCurves",
-        "line": 1226,
+        "line": 1291,
         "signature": "bool resetNotesUtauFlagCurves(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "resetNotesUtauFlagCurve",
-        "line": 1228,
+        "line": 1293,
         "signature": "bool resetNotesUtauFlagCurve(const std::vector<juce::String>& noteIds, const juce::String& flag)"
       },
       {
         "name": "setNoteUtauFlagCurves",
-        "line": 1232,
+        "line": 1297,
         "signature": "bool setNoteUtauFlagCurves(const juce::String& flag, const std::map<juce::String, std::vector<FlagCurvePoint>>& edits, std::optional<std::uint64_t> expectedRevision = std::nullopt, bool enabledOnly = true)"
       },
       {
         "name": "setNoteUtauFlagCurve",
-        "line": 1235,
+        "line": 1300,
         "signature": "bool setNoteUtauFlagCurve(const juce::String& noteId, const juce::String& flag, std::vector<FlagCurvePoint> points)"
       },
       {
         "name": "setNotesRegionFlags",
-        "line": 1237,
+        "line": 1302,
         "signature": "void setNotesRegionFlags(const std::vector<juce::String>& noteIds, bool split, const juce::String& first, const juce::String& second, const juce::String& third, const juce::String& fourth)"
       },
       {
         "name": "setNotesUtauJieSplitCleared",
-        "line": 1241,
+        "line": 1306,
         "signature": "void setNotesUtauJieSplitCleared(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "setNotesUtauJieSplit",
-        "line": 1242,
+        "line": 1307,
         "signature": "void setNotesUtauJieSplit(const std::vector<juce::String>& noteIds, double first, double second, double third)"
       },
       {
         "name": "clearNotesUtauJieSplit",
-        "line": 1244,
+        "line": 1309,
         "signature": "void clearNotesUtauJieSplit(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "setTrackPitchAlgorithm",
-        "line": 1245,
+        "line": 1310,
         "signature": "void setTrackPitchAlgorithm(const juce::String& trackId, PitchAlgorithm algorithm)"
       },
       {
         "name": "setTrackStretchAlgorithm",
-        "line": 1246,
+        "line": 1311,
         "signature": "void setTrackStretchAlgorithm(const juce::String& trackId, StretchAlgorithm algorithm)"
       },
       {
         "name": "setPitchAlgorithm",
-        "line": 1247,
+        "line": 1312,
         "signature": "void setPitchAlgorithm(PitchAlgorithm algorithm)"
       },
       {
         "name": "setStretchAlgorithm",
-        "line": 1248,
+        "line": 1313,
         "signature": "void setStretchAlgorithm(StretchAlgorithm algorithm)"
       },
       {
         "name": "setTrackRenderOrder",
-        "line": 1249,
+        "line": 1314,
         "signature": "void setTrackRenderOrder(const juce::String& trackId, RenderOrder order, std::optional<bool> mergeContiguous = {})"
       },
       {
         "name": "setRenderOrder",
-        "line": 1251,
+        "line": 1316,
         "signature": "void setRenderOrder(RenderOrder order)"
       },
       {
         "name": "moveClip",
-        "line": 1252,
+        "line": 1317,
         "signature": "void moveClip(const juce::String& clipId, double startSeconds)"
       },
       {
         "name": "canSplitClip",
-        "line": 1253,
+        "line": 1318,
         "signature": "bool canSplitClip(const juce::String& clipId, double absoluteSeconds) const"
       },
       {
         "name": "splitClip",
-        "line": 1256,
+        "line": 1321,
         "signature": "juce::String splitClip(const juce::String& clipId, double absoluteSeconds)"
       },
       {
         "name": "duplicateClip",
-        "line": 1257,
+        "line": 1322,
         "signature": "juce::String duplicateClip(const juce::String& clipId, double startSeconds = -1.0, const juce::String& targetTrackId = {})"
       },
       {
         "name": "resizeClip",
-        "line": 1260,
+        "line": 1325,
         "signature": "void resizeClip(const juce::String& clipId, double startSeconds, double durationSeconds)"
       },
       {
         "name": "trimClip",
-        "line": 1262,
+        "line": 1327,
         "signature": "bool trimClip(const juce::String& clipId, double startSeconds, double durationSeconds)"
       },
       {
         "name": "setClipGain",
-        "line": 1263,
+        "line": 1328,
         "signature": "void setClipGain(const juce::String& clipId, float gain)"
       },
       {
         "name": "setClipFades",
-        "line": 1264,
+        "line": 1329,
         "signature": "void setClipFades(const juce::String& clipId, double fadeInSeconds, double fadeOutSeconds)"
       },
       {
         "name": "setClipMuted",
-        "line": 1266,
+        "line": 1331,
         "signature": "void setClipMuted(const juce::String& clipId, bool muted)"
       },
       {
         "name": "setClipNoteHints",
-        "line": 1267,
+        "line": 1332,
         "signature": "void setClipNoteHints(const juce::String& clipId, bool enabled)"
       },
       {
         "name": "setClipNormalDisplay",
-        "line": 1268,
+        "line": 1333,
         "signature": "void setClipNormalDisplay(const juce::String& clipId, bool enabled)"
       },
       {
         "name": "removeClip",
-        "line": 1269,
+        "line": 1334,
         "signature": "void removeClip(const juce::String& clipId)"
       },
       {
         "name": "removeClips",
-        "line": 1270,
+        "line": 1335,
         "signature": "void removeClips(const std::vector<juce::String>& clipIds)"
       },
       {
         "name": "canMergeClips",
-        "line": 1271,
+        "line": 1336,
         "signature": "bool canMergeClips(const std::vector<juce::String>& clipIds) const"
       },
       {
         "name": "mergeClips",
-        "line": 1272,
+        "line": 1337,
         "signature": "juce::String mergeClips(const std::vector<juce::String>& clipIds)"
       },
       {
         "name": "moveClips",
-        "line": 1273,
+        "line": 1338,
         "signature": "void moveClips(const std::vector<juce::String>& clipIds, double deltaSeconds, int trackDelta = 0)"
       },
       {
         "name": "removeTrack",
-        "line": 1274,
+        "line": 1339,
         "signature": "void removeTrack(const juce::String& trackId)"
       },
       {
         "name": "transposeNote",
-        "line": 1275,
+        "line": 1340,
         "signature": "void transposeNote(const juce::String& noteId, float semitones)"
       },
       {
         "name": "transposeNotes",
-        "line": 1276,
+        "line": 1341,
         "signature": "void transposeNotes(const std::vector<juce::String>& noteIds, float semitones)"
       },
       {
         "name": "moveUtauNotes",
-        "line": 1280,
+        "line": 1345,
         "signature": "bool moveUtauNotes(const std::vector<juce::String>& noteIds, double deltaSeconds, float semitones, juce::String* error = nullptr)"
       },
       {
         "name": "moveNativeNotes",
-        "line": 1284,
+        "line": 1349,
         "signature": "bool moveNativeNotes(const std::vector<juce::String>& noteIds, double deltaSeconds, float semitones, juce::String* error = nullptr)"
       },
       {
         "name": "setNativeNoteTransition",
-        "line": 1288,
+        "line": 1353,
         "signature": "bool setNativeNoteTransition(const juce::String& noteId,std::optional<double> middleSourceSeconds,juce::String& error)"
       },
       {
         "name": "trimNativeNoteEdge",
-        "line": 1289,
+        "line": 1354,
         "signature": "bool trimNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge)"
       },
       {
         "name": "resizeNativeNoteEdge",
-        "line": 1290,
+        "line": 1355,
         "signature": "bool resizeNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge)"
       },
       {
         "name": "alignNotePreutteranceToGrid",
-        "line": 1293,
+        "line": 1358,
         "signature": "bool alignNotePreutteranceToGrid(const juce::String& noteId, double quarterStep, juce::String& error)"
       },
       {
         "name": "setNotesMidi",
-        "line": 1294,
+        "line": 1359,
         "signature": "void setNotesMidi(const std::vector<juce::String>& noteIds, float midiNote)"
       },
       {
         "name": "averageNotesMidi",
-        "line": 1295,
+        "line": 1360,
         "signature": "void averageNotesMidi(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "quantizeNotesMidi",
-        "line": 1296,
+        "line": 1361,
         "signature": "void quantizeNotesMidi(const std::vector<juce::String>& noteIds, float stepSemitones = 1.0f)"
       },
       {
         "name": "notesOverlapping",
-        "line": 1300,
+        "line": 1365,
         "signature": "std::vector<juce::String> notesOverlapping( const juce::String& clipId, double fromSeconds, double toSeconds) const"
       },
       {
         "name": "insertNotes",
-        "line": 1302,
+        "line": 1367,
         "signature": "std::vector<juce::String> insertNotes( const juce::String& clipId, const std::vector<NoteData>& noteTemplates, double absoluteStartSeconds)"
       },
       {
         "name": "insertNativeAudioClips",
-        "line": 1305,
+        "line": 1370,
         "signature": "std::vector<juce::String> insertNativeAudioClips( const juce::String& trackId, const std::vector<ClipData>& templates, const std::vector<NativeConnection>& connections, double atSeconds)"
       },
       {
         "name": "duplicateNotes",
-        "line": 1308,
+        "line": 1373,
         "signature": "std::vector<juce::String> duplicateNotes( const std::vector<juce::String>& noteIds, const juce::String& targetClipId, double absoluteStartSeconds)"
       },
       {
         "name": "resizeNote",
-        "line": 1311,
+        "line": 1376,
         "signature": "void resizeNote(const juce::String& noteId, double newStart, double newDuration)"
       },
       {
         "name": "splitNote",
-        "line": 1312,
+        "line": 1377,
         "signature": "juce::String splitNote(const juce::String& noteId, double localSeconds)"
       },
       {
         "name": "mergeNotes",
-        "line": 1314,
+        "line": 1379,
         "signature": "juce::String mergeNotes(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "canJoinNativeNotes",
-        "line": 1315,
+        "line": 1380,
         "signature": "bool canJoinNativeNotes(const juce::String&,const juce::String&) const"
       },
       {
         "name": "joinNativeNotes",
-        "line": 1316,
+        "line": 1381,
         "signature": "juce::String joinNativeNotes(const juce::String&,const juce::String&)"
       },
       {
         "name": "setNotesConnection",
-        "line": 1319,
+        "line": 1384,
         "signature": "void setNotesConnection(const std::vector<juce::String>& noteIds, bool enabled)"
       },
       {
         "name": "setNotesPortamento",
-        "line": 1322,
+        "line": 1387,
         "signature": "bool setNotesPortamento(const std::vector<juce::String>& noteIds, bool enabled, juce::String& error, double durationSeconds = 0.1)"
       },
       {
         "name": "forceNativeConnection",
-        "line": 1327,
+        "line": 1392,
         "signature": "bool forceNativeConnection(const std::vector<juce::String>& noteIds, bool enabled, juce::String& error, double durationSeconds = 0.1)"
       },
       {
         "name": "setConnectionPitchCurve",
-        "line": 1333,
+        "line": 1398,
         "signature": "bool setConnectionPitchCurve(const juce::String& connectionId, std::vector<PitchCurveEditPoint> absolutePoints, juce::String& error)"
       },
       {
         "name": "setConnectionPitchPoint",
-        "line": 1335,
+        "line": 1400,
         "signature": "bool setConnectionPitchPoint(const juce::String& connectionId, int pointIndex, PitchCurveEditPoint absolutePoint, juce::String& error)"
       },
       {
         "name": "createNativeVirtualConnection",
-        "line": 1339,
+        "line": 1404,
         "signature": "juce::String createNativeVirtualConnection(const std::vector<juce::String>& orderedNoteIds, bool automaticPitch,juce::String& error,double durationSeconds=.1,bool automaticallyCreated=false, const NativeSplitTransitionEvidence* splitTransition=nullptr,bool sharedPitch=false)"
       },
       {
         "name": "setNativeVirtualConnectionForNotes",
-        "line": 1344,
+        "line": 1409,
         "signature": "bool setNativeVirtualConnectionForNotes(const std::vector<juce::String>& noteIds,bool enabled, bool automaticPitch,juce::String& error,double durationSeconds=.1,bool automaticallyCreated=false, const NativeSplitTransitionEvidence* splitTransition=nullptr,bool sharedPitch=false)"
       },
       {
         "name": "setNativeVirtualConnectionEnabled",
-        "line": 1347,
+        "line": 1412,
         "signature": "bool setNativeVirtualConnectionEnabled(const juce::String& groupId,bool enabled,juce::String& error)"
       },
       {
         "name": "setNativeVirtualMovementCoupled",
-        "line": 1348,
+        "line": 1413,
         "signature": "bool setNativeVirtualMovementCoupled(const juce::String& groupId,bool coupled,juce::String& error)"
       },
       {
         "name": "removeNativeVirtualConnection",
-        "line": 1349,
+        "line": 1414,
         "signature": "bool removeNativeVirtualConnection(const juce::String& groupId,juce::String& error)"
       },
       {
         "name": "setNativeVirtualPitchCurve",
-        "line": 1350,
+        "line": 1415,
         "signature": "bool setNativeVirtualPitchCurve(const juce::String& groupId, const std::vector<PitchCurveEditPoint>& absolutePoints,juce::String& error)"
       },
       {
+        "name": "generateNativeVirtualPitch",
+        "line": 1420,
+        "signature": "bool generateNativeVirtualPitch(const juce::String& groupId,juce::String& error, bool replaceExplicitControls=false,juce::String* diagnostic=nullptr, double automaticGlideAmplitude=1.0)"
+      },
+      {
         "name": "resetNativeVirtualPitchCurve",
-        "line": 1352,
+        "line": 1423,
         "signature": "bool resetNativeVirtualPitchCurve(const juce::String& groupId,juce::String& error)"
       },
       {
         "name": "setNativeVirtualHandoverWindow",
-        "line": 1353,
+        "line": 1424,
         "signature": "bool setNativeVirtualHandoverWindow(const juce::String& groupId,const juce::String& leftNoteId, const juce::String& rightNoteId,double absoluteFrom,double absoluteTo,juce::String& error)"
       },
       {
         "name": "resetNativeVirtualHandoverWindow",
-        "line": 1355,
+        "line": 1426,
         "signature": "bool resetNativeVirtualHandoverWindow(const juce::String& groupId,const juce::String& leftNoteId, const juce::String& rightNoteId,juce::String& error)"
       },
       {
         "name": "mergeMelodyneConsonant",
-        "line": 1357,
+        "line": 1428,
         "signature": "juce::String mergeMelodyneConsonant(const NativeConsonantMergeEvidence&,juce::String& error)"
       },
       {
         "name": "restoreMelodyneConsonant",
-        "line": 1358,
+        "line": 1429,
         "signature": "bool restoreMelodyneConsonant(const juce::String& mergedNoteId,bool discardMergedEdits,juce::String& error)"
       },
       {
         "name": "disconnectNativeAudio",
-        "line": 1359,
+        "line": 1430,
         "signature": "bool disconnectNativeAudio(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "linkNativeAudio",
-        "line": 1360,
+        "line": 1431,
         "signature": "bool linkNativeAudio(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "setNativeAudioOverlap",
-        "line": 1361,
+        "line": 1432,
         "signature": "bool setNativeAudioOverlap(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "insertPrefixNote",
-        "line": 1366,
+        "line": 1437,
         "signature": "juce::String insertPrefixNote(const juce::String& noteId, double targetOverlapSeconds)"
       },
       {
         "name": "setNoteModulation",
-        "line": 1368,
+        "line": 1439,
         "signature": "void setNoteModulation(const juce::String& noteId, float modulation)"
       },
       {
+        "name": "canSetNotesModulation",
+        "line": 1440,
+        "signature": "bool canSetNotesModulation(const std::vector<juce::String>& noteIds, juce::String& error) const"
+      },
+      {
+        "name": "setNotesModulation",
+        "line": 1441,
+        "signature": "bool setNotesModulation(const std::vector<juce::String>& noteIds, float modulation, std::uint64_t expectedRevision, juce::String& error)"
+      },
+      {
         "name": "setNoteDrift",
-        "line": 1369,
+        "line": 1443,
         "signature": "void setNoteDrift(const juce::String& noteId, float drift)"
       },
       {
+        "name": "canSetNotesDrift",
+        "line": 1446,
+        "signature": "bool canSetNotesDrift(const std::vector<juce::String>& noteIds, juce::String& error) const"
+      },
+      {
+        "name": "setNotesDrift",
+        "line": 1447,
+        "signature": "bool setNotesDrift(const std::vector<juce::String>& noteIds, float drift, std::uint64_t expectedRevision, juce::String& error, bool requireEditableSource = true)"
+      },
+      {
         "name": "setNoteTension",
-        "line": 1370,
+        "line": 1449,
         "signature": "void setNoteTension(const juce::String& noteId, float tension)"
       },
       {
         "name": "setNoteBreath",
-        "line": 1371,
+        "line": 1450,
         "signature": "void setNoteBreath(const juce::String& noteId, float breath)"
       },
       {
         "name": "setNoteFormant",
-        "line": 1372,
+        "line": 1451,
         "signature": "void setNoteFormant(const juce::String& noteId, float semitones)"
       },
       {
         "name": "setNoteGain",
-        "line": 1373,
+        "line": 1452,
         "signature": "void setNoteGain(const juce::String& noteId, float gain)"
       },
       {
         "name": "setNotesTailFade",
-        "line": 1374,
+        "line": 1453,
         "signature": "bool setNotesTailFade(const std::vector<juce::String>& noteIds, int mode)"
       },
       {
         "name": "setNotesNativeEnvelope",
-        "line": 1375,
+        "line": 1454,
         "signature": "bool setNotesNativeEnvelope(const std::vector<juce::String>& noteIds, const backend::NativeEnvelopeSettings& settings)"
       },
       {
         "name": "setNotesTailFade",
-        "line": 1376,
+        "line": 1455,
         "signature": "bool setNotesTailFade(const std::vector<juce::String>& noteIds, int mode, const backend::TailFadeSettings& settings)"
       },
       {
         "name": "setNotesAmplitudeEnvelopeBase",
-        "line": 1378,
+        "line": 1457,
         "signature": "void setNotesAmplitudeEnvelopeBase(const std::vector<juce::String>& noteIds, float basePercent)"
       },
       {
         "name": "setNoteAttack",
-        "line": 1380,
+        "line": 1459,
         "signature": "void setNoteAttack(const juce::String& noteId, double consonantSeconds, float attackSpeed)"
       },
       {
         "name": "setNoteAttackSpeed",
-        "line": 1381,
+        "line": 1460,
         "signature": "void setNoteAttackSpeed(const juce::String& noteId, float attackSpeed)"
       },
       {
         "name": "setNoteLabel",
-        "line": 1382,
+        "line": 1461,
         "signature": "void setNoteLabel(const juce::String& noteId, const juce::String& label)"
       },
       {
         "name": "convertTrackLyricsToPinyin",
-        "line": 1386,
+        "line": 1465,
         "signature": "int convertTrackLyricsToPinyin(const juce::String& trackId)"
       },
       {
         "name": "setNoteLabels",
-        "line": 1390,
+        "line": 1469,
         "signature": "void setNoteLabels(const std::vector<std::pair<juce::String, juce::String>>& labels)"
       },
       {
         "name": "setNoteUtauFlags",
-        "line": 1394,
+        "line": 1473,
         "signature": "void setNoteUtauFlags(const juce::String& noteId, const juce::String& flags)"
       },
       {
         "name": "setNotesUtauFlags",
-        "line": 1395,
+        "line": 1474,
         "signature": "void setNotesUtauFlags(const std::vector<juce::String>& noteIds, const juce::String& flags)"
       },
       {
         "name": "setNotesUtauConsonantVelocity",
-        "line": 1397,
-        "signature": "void setNotesUtauConsonantVelocity(const std::vector<juce::String>& noteIds, int velocity)"
+        "line": 1477,
+        "signature": "bool setNotesUtauConsonantVelocity(const std::vector<juce::String>& noteIds, int velocity, juce::String* error = nullptr)"
       },
       {
         "name": "setNoteUtauOto",
-        "line": 1424,
+        "line": 1504,
         "signature": "void setNoteUtauOto(const juce::String& noteId, const backend::UtauOtoOverride& oto)"
       },
       {
         "name": "setNoteUtauOtoChecked",
-        "line": 1427,
+        "line": 1507,
         "signature": "bool setNoteUtauOtoChecked(const juce::String& noteId, std::uint64_t expectedRevision, const backend::UtauOtoOverride& value, std::uint64_t& resultingRevision, juce::String& error)"
       },
       {
         "name": "clearNotesUtauOto",
-        "line": 1432,
+        "line": 1512,
         "signature": "void clearNotesUtauOto(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "setNotesUtauStp",
-        "line": 1434,
+        "line": 1514,
         "signature": "void setNotesUtauStp(const std::vector<juce::String>& noteIds, double seconds)"
       },
       {
         "name": "setNoteUtauTimingOverrides",
-        "line": 1435,
+        "line": 1515,
         "signature": "void setNoteUtauTimingOverrides(const juce::String& noteId, bool enabled, double preutteranceSeconds, double overlapSeconds)"
       },
       {
         "name": "setNoteRobustPitchCurve",
-        "line": 1438,
+        "line": 1518,
         "signature": "void setNoteRobustPitchCurve(const juce::String& noteId, bool enabled)"
       },
       {
         "name": "rememberDiffSingerParameters",
-        "line": 1439,
+        "line": 1519,
         "signature": "bool rememberDiffSingerParameters(const std::map<juce::String, std::vector<FlagCurve>>& curves)"
       },
       {
         "name": "applyDiffSingerParameters",
-        "line": 1440,
+        "line": 1520,
         "signature": "bool applyDiffSingerParameters(std::uint64_t expectedRevision, const std::map<juce::String, std::vector<FlagCurve>>& curves)"
       },
       {
         "name": "setDiffSingerParameterCurve",
-        "line": 1442,
+        "line": 1522,
         "signature": "bool setDiffSingerParameterCurve(const juce::String& id, const juce::String& key, std::vector<FlagCurvePoint> points)"
       },
       {
         "name": "setDiffSingerPitchOffset",
-        "line": 1444,
+        "line": 1524,
         "signature": "bool setDiffSingerPitchOffset(const juce::String& noteId, std::vector<PitchCurveEditPoint> points)"
       },
       {
         "name": "setNotePitchCurve",
-        "line": 1446,
+        "line": 1526,
         "signature": "bool setNotePitchCurve(const juce::String& noteId, std::vector<PitchCurveEditPoint> points, bool storeControlPoints = false, bool authorPitchSupport = false)"
       },
       {
         "name": "applyDiffSingerTiming",
-        "line": 1449,
+        "line": 1529,
         "signature": "bool applyDiffSingerTiming(std::uint64_t expectedRevision, const std::vector<std::pair<juce::String, juce::String>>& timings)"
       },
       {
         "name": "applyDiffSingerPronunciation",
-        "line": 1451,
+        "line": 1531,
         "signature": "bool applyDiffSingerPronunciation(std::uint64_t expectedRevision, const juce::String& trackId, const std::vector<std::pair<juce::String, juce::String>>& readings, const juce::String& dictionary)"
       },
       {
         "name": "restoreDiffSingerPitchPoint",
-        "line": 1453,
+        "line": 1533,
         "signature": "bool restoreDiffSingerPitchPoint(std::uint64_t expectedRevision, const juce::String& noteId, const std::vector<PitchCurveEditPoint>& displayedPoints, int index)"
       },
       {
         "name": "applyDiffSingerPitch",
-        "line": 1455,
+        "line": 1535,
         "signature": "bool applyDiffSingerPitch(std::uint64_t expectedRevision, const std::vector<std::pair<juce::String, std::vector<PitchCurveEditPoint>>>& curves, bool preserveOutsideNoteHandles = false)"
       },
       {
         "name": "setDiffSingerOptions",
-        "line": 1458,
+        "line": 1538,
         "signature": "void setDiffSingerOptions(const juce::String& trackId, const juce::String& language, const juce::String& speaker)"
       },
       {
         "name": "setNoteAmplitudeEnvelope",
-        "line": 1460,
+        "line": 1540,
         "signature": "bool setNoteAmplitudeEnvelope(const juce::String& noteId, std::vector<AmplitudeEnvelopePoint> points)"
       },
       {
         "name": "crossfadeNotes",
-        "line": 1472,
+        "line": 1552,
         "signature": "int crossfadeNotes(std::vector<CrossfadeSpan> spans, std::uint64_t expectedRevision, bool curved = false)"
       },
       {
         "name": "rememberCvvcPhonemes",
-        "line": 1473,
+        "line": 1553,
         "signature": "bool rememberCvvcPhonemes(const std::vector<std::pair<juce::String,juce::String>>& caches, std::uint64_t expectedRevision)"
       },
       {
         "name": "setNotesAmplitudeEnvelopes",
-        "line": 1475,
+        "line": 1555,
         "signature": "bool setNotesAmplitudeEnvelopes( std::vector<std::pair<juce::String, std::vector<AmplitudeEnvelopePoint>>> envelopes)"
       },
       {
         "name": "plannedNoteFor",
-        "line": 1501,
+        "line": 1581,
         "signature": "static PlannedNote plannedNoteFor(double startSeconds, double requestedSeconds, double clipSeconds, const std::vector<NoteSpan>& occupied)"
       },
       {
         "name": "addClip",
-        "line": 1509,
+        "line": 1589,
         "signature": "juce::String addClip(const juce::String& trackId, double startSeconds, double durationSeconds)"
       },
       {
         "name": "canAddEmptyTuningClip",
-        "line": 1511,
+        "line": 1591,
         "signature": "bool canAddEmptyTuningClip(const juce::String& trackId, double startSeconds) const"
       },
       {
         "name": "addEmptyTuningClip",
-        "line": 1513,
+        "line": 1593,
         "signature": "juce::String addEmptyTuningClip(const juce::String& trackId, double startSeconds, double durationSeconds = 10.0)"
       },
       {
         "name": "regionsToImport",
-        "line": 1530,
+        "line": 1610,
         "signature": "static std::vector<std::size_t> regionsToImport( const std::vector<RegionSpan>& regions)"
       },
       {
         "name": "flattenNotePitch",
-        "line": 1546,
+        "line": 1626,
         "signature": "void flattenNotePitch(const std::vector<juce::String>& noteIds, bool snapNativeToSemitone = false)"
       },
       {
         "name": "restoreNativeSourcePitch",
-        "line": 1547,
+        "line": 1627,
         "signature": "bool restoreNativeSourcePitch(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "firstFreeStartFrom",
-        "line": 1548,
+        "line": 1628,
         "signature": "static double firstFreeStartFrom(double startSeconds, const std::vector<NoteSpan>& occupied)"
       },
       {
         "name": "addNote",
-        "line": 1551,
+        "line": 1631,
         "signature": "juce::String addNote(const juce::String& preferredClipId, double absoluteStart, double duration, float midiNote)"
       },
       {
         "name": "addNoteFrom",
-        "line": 1559,
+        "line": 1639,
         "signature": "juce::String addNoteFrom(const juce::String& preferredClipId, double absoluteFromSeconds, double maximumDuration, float midiNote)"
       },
       {
         "name": "removeNote",
-        "line": 1562,
+        "line": 1642,
         "signature": "void removeNote(const juce::String& noteId)"
       },
       {
         "name": "removeNotes",
-        "line": 1563,
+        "line": 1643,
         "signature": "void removeNotes(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "removeNotesRippling",
-        "line": 1567,
+        "line": 1647,
         "signature": "void removeNotesRippling(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "insertGapBeforeNote",
-        "line": 1571,
+        "line": 1651,
         "signature": "void insertGapBeforeNote(const juce::String& noteId, double seconds)"
       },
       {
         "name": "closeGapBeforeNote",
-        "line": 1574,
+        "line": 1654,
         "signature": "void closeGapBeforeNote(const juce::String& noteId, double seconds)"
       },
       {
         "name": "toggleNoteConnection",
-        "line": 1575,
+        "line": 1655,
         "signature": "void toggleNoteConnection(const juce::String& noteId)"
       },
       {
         "name": "applySourceSettingsWithReport",
-        "line": 1596,
+        "line": 1676,
         "signature": "MaterialUpdateReport applySourceSettingsWithReport( const juce::File& source, const std::vector<SampleRegionSetting>& rows, bool apply = true, const juce::String& audioVariantScope = {})"
       },
       {
         "name": "applySourceSettings",
-        "line": 1599,
+        "line": 1679,
         "signature": "void applySourceSettings(const juce::File& source, const std::vector<SampleRegionSetting>& rows)"
       },
       {
         "name": "setNoteMaterialLocalOverride",
-        "line": 1601,
+        "line": 1681,
         "signature": "void setNoteMaterialLocalOverride(const juce::String& noteId, bool enabled)"
       },
       {
         "name": "getNoteMaterialLocalBinding",
-        "line": 1613,
+        "line": 1693,
         "signature": "bool getNoteMaterialLocalBinding(const juce::String& noteId, NoteMaterialLocalBinding&, SampleRegionSetting& row, juce::String& error) const"
       },
       {
         "name": "applyNoteMaterialLocalRow",
-        "line": 1615,
+        "line": 1695,
         "signature": "bool applyNoteMaterialLocalRow(const NoteMaterialLocalBinding&, const SampleRegionSetting&, std::uint64_t& resultingRevision, juce::String& error)"
       },
       {
         "name": "restoreNoteMaterialLocalRow",
-        "line": 1617,
+        "line": 1697,
         "signature": "bool restoreNoteMaterialLocalRow(const NoteMaterialLocalBinding&, SampleRegionSetting& restored, std::uint64_t& resultingRevision, juce::String& error)"
       },
       {
         "name": "makeClassicNoteMaterialOto",
-        "line": 1620,
+        "line": 1700,
         "signature": "static bool makeClassicNoteMaterialOto(const SampleRegionSetting&, backend::UtauOtoOverride&, juce::String& error)"
       },
       {
+        "name": "applyAutomaticMaterialSources",
+        "line": 1769,
+        "signature": "MaterialSourceReplacementReport applyAutomaticMaterialSources( const std::vector<MaterialSourceChoice>& choices, const std::vector<MaterialBridgeChoice>& bridges, std::uint64_t expectedRevision, juce::String& error, bool apply = true, const std::vector<juce::String>& missingNoteIds = {}, bool replaceSelectedConnections = false, const juce::String& referenceTargetTrackId = {}, bool coverEveryScoredNote = false, bool preserveExistingSources = false)"
+      },
+      {
         "name": "replaceNotesMaterialSources",
-        "line": 1643,
+        "line": 1783,
         "signature": "MaterialSourceReplacementReport replaceNotesMaterialSources( const std::vector<MaterialSourceChoice>& choices, std::uint64_t expectedRevision, juce::String& error, bool apply = true)"
       },
       {
         "name": "replaceNoteMaterialSource",
-        "line": 1651,
-        "signature": "MaterialSourceReplacementReport replaceNoteMaterialSource( const juce::String& noteId, const juce::File& audio, const std::vector<SampleRegionSetting>& completeRows, const juce::String& audioId, const juce::String& regionId, const juce::String& chosenAlias, juce::String& error, bool apply = true)"
+        "line": 1793,
+        "signature": "MaterialSourceReplacementReport replaceNoteMaterialSource( const juce::String& noteId, const juce::File& audio, const std::vector<SampleRegionSetting>& completeRows, const juce::String& audioId, const juce::String& regionId, const juce::String& chosenAlias, juce::String& error, bool apply = true, bool preserveLabel = false, bool followNewSourcePitch = false)"
       },
       {
         "name": "pendingMaterialSourceAnalyses",
-        "line": 1656,
+        "line": 1799,
         "signature": "std::vector<MaterialSourceBindingTicket> pendingMaterialSourceAnalyses() const"
       },
       {
         "name": "completeMaterialSourceAnalysis",
-        "line": 1661,
-        "signature": "bool completeMaterialSourceAnalysis(const MaterialSourceBindingTicket& ticket, const std::vector<NoteData>& fullFileSourceNotes, juce::String& error)"
+        "line": 1804,
+        "signature": "bool completeMaterialSourceAnalysis(const MaterialSourceBindingTicket& ticket, const std::vector<NoteData>& fullFileSourceNotes, juce::String& error, std::uint64_t expectedDocument = 0)"
       },
       {
         "name": "save",
-        "line": 1664,
+        "line": 1808,
         "signature": "bool save(const juce::File& file, juce::String& error) const"
       },
       {
         "name": "load",
-        "line": 1665,
+        "line": 1809,
         "signature": "bool load(const juce::File& file, juce::String& error)"
       },
       {
+        "name": "serializeState",
+        "line": 1812,
+        "signature": "juce::MemoryBlock serializeState(const juce::File& origin = {}, bool includeDerived = true) const"
+      },
+      {
+        "name": "loadSerializedState",
+        "line": 1813,
+        "signature": "bool loadSerializedState(const juce::MemoryBlock&, const juce::File& origin, juce::String& error)"
+      },
+      {
         "name": "saveRecoverySnapshot",
-        "line": 1666,
+        "line": 1814,
         "signature": "static bool saveRecoverySnapshot(ProjectData data, const juce::File& recoveryFile, const juce::File& originalFile, juce::String& error)"
       }
     ],
     "AudioEngine": [
       {
         "name": "AudioEngine",
-        "line": 60,
+        "line": 63,
         "signature": "explicit AudioEngine(bool initialiseOutputDevice = true)"
       },
       {
         "name": "~AudioEngine",
-        "line": 61,
+        "line": 64,
         "signature": "~AudioEngine() override"
       },
       {
         "name": "prepareToPlay",
-        "line": 63,
+        "line": 66,
         "signature": "void prepareToPlay(int samplesPerBlockExpected, double sampleRate) override"
       },
       {
         "name": "releaseResources",
-        "line": 64,
+        "line": 67,
         "signature": "void releaseResources() override"
       },
       {
         "name": "getNextAudioBlock",
-        "line": 65,
+        "line": 68,
         "signature": "void getNextAudioBlock(const juce::AudioSourceChannelInfo& bufferToFill) override"
       },
       {
         "name": "syncProject",
-        "line": 67,
+        "line": 72,
         "signature": "void syncProject(const ProjectData& project, bool diffSingerExport = false, WavExportComponent component = WavExportComponent::full)"
       },
       {
+        "name": "syncProjectAsync",
+        "line": 74,
+        "signature": "void syncProjectAsync(ProjectData project, bool diffSingerExport = false, WavExportComponent component = WavExportComponent::full)"
+      },
+      {
+        "name": "preparationPending",
+        "line": 76,
+        "signature": "bool preparationPending() const"
+      },
+      {
+        "name": "completedPreparationGeneration",
+        "line": 78,
+        "signature": "std::uint64_t completedPreparationGeneration() const"
+      },
+      {
+        "name": "diagnosticReusedPreparationTracks",
+        "line": 80,
+        "signature": "unsigned diagnosticReusedPreparationTracks() const"
+      },
+      {
+        "name": "diagnosticBuiltPreparationTracks",
+        "line": 81,
+        "signature": "unsigned diagnosticBuiltPreparationTracks() const"
+      },
+      {
         "name": "componentExportIssue",
-        "line": 69,
+        "line": 82,
         "signature": "static juce::String componentExportIssue(const ProjectData& project, const juce::File& engine, const juce::String& trackId = {}, const std::vector<juce::String>& noteIds = {}, juce::Range<double> range = {}, const juce::String& auditionTrack = {}, UtauOutputEngine defaultEngine = UtauOutputEngine::resampler)"
       },
       {
         "name": "setPlayUntil",
-        "line": 76,
+        "line": 89,
         "signature": "void setPlayUntil(double seconds)"
       },
       {
         "name": "setUtauRenderNoteSelection",
-        "line": 77,
+        "line": 90,
         "signature": "void setUtauRenderNoteSelection(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "setAuditionTrack",
-        "line": 81,
+        "line": 94,
         "signature": "void setAuditionTrack(const juce::String& trackId)"
       },
       {
         "name": "trackIsAudible",
-        "line": 84,
+        "line": 97,
         "signature": "static bool trackIsAudible(bool muted, bool solo, bool anySolo, bool referenceOnly, bool beingWorkedOn)"
       },
       {
         "name": "selectEveryUtauNote",
-        "line": 90,
+        "line": 103,
         "signature": "int selectEveryUtauNote(const ProjectData& project)"
       },
       {
         "name": "selectAllRenderedUtauNotes",
-        "line": 91,
+        "line": 104,
         "signature": "bool selectAllRenderedUtauNotes()"
       },
       {
         "name": "setHifiganModelDirectory",
-        "line": 92,
+        "line": 105,
         "signature": "void setHifiganModelDirectory(const juce::File& directory)"
       },
       {
         "name": "setUtauResamplerFile",
-        "line": 97,
+        "line": 110,
         "signature": "void setUtauResamplerFile(const juce::File& executable)"
       },
       {
         "name": "setUtauOutputDefaults",
-        "line": 98,
+        "line": 111,
         "signature": "void setUtauOutputDefaults(UtauOutputEngine engine, const juce::File& wavtool)"
       },
       {
         "name": "currentUtauOutputEngine",
-        "line": 99,
+        "line": 112,
         "signature": "UtauOutputEngine currentUtauOutputEngine() const"
       },
       {
         "name": "currentUtauWavtoolFile",
-        "line": 100,
+        "line": 113,
         "signature": "juce::File currentUtauWavtoolFile() const"
       },
       {
         "name": "outputEngineDisplayName",
-        "line": 101,
+        "line": 114,
         "signature": "juce::String outputEngineDisplayName(const TrackData& track) const"
       },
       {
         "name": "bundledUtauResampler",
-        "line": 106,
+        "line": 119,
         "signature": "static juce::File bundledUtauResampler( const juce::File& executableDirectory)"
       },
       {
         "name": "resolveUtauResampler",
-        "line": 109,
+        "line": 122,
         "signature": "static juce::File resolveUtauResampler( const juce::String& configured, const juce::File& executableDirectory)"
       },
       {
         "name": "diagnosticUtauResamplerFile",
-        "line": 116,
+        "line": 129,
         "signature": "juce::File diagnosticUtauResamplerFile() const"
       },
       {
         "name": "currentUtauResamplerFile",
-        "line": 120,
+        "line": 133,
         "signature": "juce::File currentUtauResamplerFile() const"
       },
       {
         "name": "setInferenceConfiguration",
-        "line": 124,
+        "line": 137,
         "signature": "void setInferenceConfiguration(backend::InferenceBackend inference, int deviceIndex)"
       },
       {
         "name": "probeDuration",
-        "line": 125,
+        "line": 138,
         "signature": "std::optional<double> probeDuration(const juce::File& file)"
       },
       {
         "name": "setAuditionFile",
-        "line": 126,
+        "line": 139,
         "signature": "bool setAuditionFile(const juce::File& file)"
       },
       {
         "name": "clearAuditionFile",
-        "line": 127,
+        "line": 140,
         "signature": "void clearAuditionFile()"
       },
       {
         "name": "play",
-        "line": 129,
+        "line": 142,
         "signature": "void play()"
       },
       {
         "name": "stop",
-        "line": 130,
+        "line": 143,
         "signature": "void stop()"
       },
       {
         "name": "setPosition",
-        "line": 131,
+        "line": 144,
         "signature": "void setPosition(double seconds)"
       },
       {
         "name": "position",
-        "line": 132,
+        "line": 145,
         "signature": "double position() const"
       },
       {
         "name": "nativeScorePrerollStart",
-        "line": 135,
+        "line": 148,
         "signature": "double nativeScorePrerollStart() const"
       },
       {
         "name": "trackPeak",
-        "line": 136,
+        "line": 149,
         "signature": "float trackPeak(const juce::String& trackId) const"
       },
       {
         "name": "renderProgress",
-        "line": 137,
+        "line": 150,
         "signature": "std::optional<double> renderProgress() const"
       },
       {
         "name": "playbackNeedsRender",
-        "line": 140,
+        "line": 153,
         "signature": "bool playbackNeedsRender(double lookAheadSeconds = 0.75) const"
       },
       {
         "name": "hasPlayableRenderedAudio",
-        "line": 141,
+        "line": 154,
         "signature": "bool hasPlayableRenderedAudio() const"
       },
       {
         "name": "hasCurrentRenderedAudio",
-        "line": 142,
+        "line": 155,
         "signature": "bool hasCurrentRenderedAudio() const"
       },
       {
         "name": "rewindToFirstPlayableRenderedAudio",
-        "line": 143,
+        "line": 156,
         "signature": "bool rewindToFirstPlayableRenderedAudio(double leadInSeconds = 0.03)"
       },
       {
         "name": "activeRenderBackends",
-        "line": 144,
+        "line": 157,
         "signature": "juce::String activeRenderBackends() const"
       },
       {
         "name": "activeRenderWarnings",
-        "line": 145,
+        "line": 158,
         "signature": "juce::String activeRenderWarnings() const"
       },
       {
         "name": "renderCapabilityWarnings",
-        "line": 151,
+        "line": 164,
         "signature": "static juce::StringArray renderCapabilityWarnings( const ProjectData& project, UtauOutputEngine defaultEngine = UtauOutputEngine::resampler)"
       },
       {
         "name": "clipsJoinAt",
-        "line": 163,
+        "line": 176,
         "signature": "static bool clipsJoinAt(const ClipData& clip, const ClipData& neighbour, bool asNext)"
       },
       {
         "name": "glideChains",
-        "line": 171,
+        "line": 184,
         "signature": "static std::vector<std::vector<const ClipData*>> glideChains( const std::vector<const ClipData*>& orderedClips)"
       },
       {
         "name": "mergedRequestFor",
-        "line": 177,
+        "line": 190,
         "signature": "static backend::Mld5FileRenderRequest mergedRequestFor( const std::vector<const ClipData*>& group, const TrackData& track, const juce::File& hifiganModelDirectory, const backend::OrtExecutionConfig& inference, std::optional<bool> legacyUvCarrier = {}, bool skipSharedPitch = false, const SharedPitchLines* sharedLines = nullptr)"
       },
       {
         "name": "setDiagnosticNsfRendering",
-        "line": 187,
+        "line": 200,
         "signature": "void setDiagnosticNsfRendering(bool incrementalRender, bool legacyUvCarrier = false, bool skipSharedPitch = false)"
       },
       {
         "name": "setDiagnosticUtauTimelinePitch",
-        "line": 197,
+        "line": 210,
         "signature": "void setDiagnosticUtauTimelinePitch(bool enabled)"
       },
       {
         "name": "setDiagnosticUtauOwnPitch",
-        "line": 198,
+        "line": 211,
         "signature": "void setDiagnosticUtauOwnPitch(bool enabled)"
       },
       {
         "name": "setDiagnosticUtauNominalBridge",
-        "line": 199,
+        "line": 212,
         "signature": "void setDiagnosticUtauNominalBridge(bool enabled)"
       },
       {
         "name": "diagnosticMergedPhraseCount",
-        "line": 202,
+        "line": 215,
         "signature": "int diagnosticMergedPhraseCount() const"
       },
       {
         "name": "diagnosticMld5SourceSessions",
-        "line": 203,
+        "line": 216,
         "signature": "juce::var diagnosticMld5SourceSessions() const"
       },
       {
+        "name": "diagnosticLoadedNativeWaveformHash",
+        "line": 217,
+        "signature": "std::optional<std::uint64_t> diagnosticLoadedNativeWaveformHash(const juce::String& clipId) const"
+      },
+      {
         "name": "diagnosticScheduledNsfUtauRenders",
-        "line": 204,
+        "line": 218,
         "signature": "std::uint64_t diagnosticScheduledNsfUtauRenders() const"
       },
       {
         "name": "diagnosticRenderPriorityPosition",
-        "line": 205,
+        "line": 219,
         "signature": "double diagnosticRenderPriorityPosition() const"
       },
       {
         "name": "projectTrackNotePitch",
-        "line": 221,
+        "line": 235,
         "signature": "static std::vector<ProjectedNotePitch> projectTrackNotePitch( const TrackData&, const std::vector<NativeConnection>&)"
       },
       {
         "name": "diagnosticNativeTargetMidi",
-        "line": 227,
+        "line": 241,
         "signature": "static std::vector<float> diagnosticNativeTargetMidi( const ProjectData& project, int trackIndex, int clipIndex)"
       },
       {
+        "name": "diagnosticPreparedNativeTargetMidi",
+        "line": 248,
+        "signature": "static std::vector<std::pair<double,float>> diagnosticPreparedNativeTargetMidi( const ProjectData& project, const juce::String& noteId)"
+      },
+      {
         "name": "diagnosticNativeRequest",
-        "line": 229,
+        "line": 250,
         "signature": "static backend::Mld5FileRenderRequest diagnosticNativeRequest(const ClipData& clip,const TrackData& track)"
       },
       {
         "name": "utauNoteWaveforms",
-        "line": 235,
+        "line": 256,
         "signature": "std::shared_ptr<const std::vector<UtauNoteWaveform>> utauNoteWaveforms() const"
       },
       {
         "name": "refreshUtauWaveforms",
-        "line": 241,
+        "line": 262,
         "signature": "void refreshUtauWaveforms()"
       },
       {
         "name": "refreshNativeWaveforms",
-        "line": 242,
+        "line": 263,
         "signature": "void refreshNativeWaveforms()"
       },
       {
         "name": "nativeClipWaveforms",
-        "line": 243,
+        "line": 264,
         "signature": "std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeClipWaveforms() const"
       },
       {
         "name": "nativeClipWaveformHash",
-        "line": 247,
+        "line": 268,
         "signature": "static std::uint64_t nativeClipWaveformHash(const ClipData&, const TrackData&, const std::vector<NativeVirtualGroup>* virtualGroups = nullptr)"
       },
       {
+        "name": "diagnosticNativePreparation",
+        "line": 272,
+        "signature": "static juce::var diagnosticNativePreparation(const TrackData&, const std::vector<NativeVirtualGroup>&)"
+      },
+      {
         "name": "utauNoteRenderHash",
-        "line": 254,
+        "line": 279,
         "signature": "static std::uint64_t utauNoteRenderHash(const NoteData& note)"
       },
       {
         "name": "utauNoteAudioHash",
-        "line": 257,
+        "line": 282,
         "signature": "static std::uint64_t utauNoteAudioHash(const NoteData& note)"
       },
       {
         "name": "utauNotePhonemeHash",
-        "line": 258,
+        "line": 283,
         "signature": "static std::uint64_t utauNotePhonemeHash(const NoteData& note)"
       },
       {
         "name": "utauPhonemeMixContextHash",
-        "line": 259,
+        "line": 284,
         "signature": "static std::uint64_t utauPhonemeMixContextHash(const TrackData& track)"
       },
       {
         "name": "diagnosticUtauRequestNotes",
-        "line": 263,
+        "line": 288,
         "signature": "static std::vector<backend::UtauNoteRenderSpec> diagnosticUtauRequestNotes( const ProjectData& project, const juce::String& clipId, const std::vector<juce::String>& selection = {})"
       },
       {
         "name": "utauRequestNotesForClip",
-        "line": 267,
+        "line": 292,
         "signature": "static std::vector<backend::UtauNoteRenderSpec> utauRequestNotesForClip( const ProjectData& project, const juce::String& clipId)"
       },
       {
         "name": "diagnosticUtauRequestedFamily",
-        "line": 269,
+        "line": 294,
         "signature": "static backend::RequestedVoicebankFamily diagnosticUtauRequestedFamily( const ProjectData& project, const juce::String& clipId)"
       },
       {
         "name": "diagnosticUtauRenderKey",
-        "line": 271,
+        "line": 296,
         "signature": "static std::string diagnosticUtauRenderKey( const ProjectData& project, const juce::String& clipId, UtauOutputEngine defaultEngine = UtauOutputEngine::resampler, const juce::File& resampler = {}, const juce::File& wavtool = {})"
       },
       {
         "name": "exportWav",
-        "line": 276,
+        "line": 301,
         "signature": "bool exportWav(const juce::File& file, juce::String& error, const juce::String& trackId = {}, double fromSeconds = 0.0, double toSeconds = 0.0, WavExportOptions options = {})"
       },
       {
         "name": "diagnosticNativeSourceEdgeGain",
-        "line": 280,
+        "line": 305,
         "signature": "std::optional<float> diagnosticNativeSourceEdgeGain(const juce::String& clipId,double localSeconds) const"
       },
       {
         "name": "playbackSampleRate",
-        "line": 281,
+        "line": 306,
         "signature": "double playbackSampleRate() const"
       },
       {
         "name": "isPlaying",
-        "line": 282,
+        "line": 307,
         "signature": "bool isPlaying() const"
       },
       {
         "name": "devices",
-        "line": 283,
+        "line": 308,
         "signature": "juce::AudioDeviceManager& devices()"
       },
       {
         "name": "ensureOutputDevice",
-        "line": 284,
+        "line": 309,
         "signature": "bool ensureOutputDevice(juce::String& error)"
       },
       {
         "name": "restoreDeviceState",
-        "line": 285,
+        "line": 310,
         "signature": "void restoreDeviceState(juce::PropertiesFile& properties)"
       },
       {
         "name": "saveDeviceState",
-        "line": 286,
+        "line": 311,
         "signature": "void saveDeviceState(juce::PropertiesFile& properties) const"
       }
     ],
@@ -1670,62 +1790,62 @@
     "RenderService": [
       {
         "name": "RenderService",
-        "line": 101,
+        "line": 102,
         "signature": "RenderService()"
       },
       {
         "name": "~RenderService",
-        "line": 102,
+        "line": 103,
         "signature": "~RenderService()"
       },
       {
         "name": "renderMld5",
-        "line": 103,
+        "line": 104,
         "signature": "void renderMld5(Mld5RenderRequest request, Completion completion)"
       },
       {
         "name": "renderMld5File",
-        "line": 104,
+        "line": 105,
         "signature": "void renderMld5File(Mld5FileRenderRequest request, FileCompletion completion, RenderSchedule schedule = {})"
       },
       {
         "name": "renderUtau",
-        "line": 106,
+        "line": 107,
         "signature": "void renderUtau(UtauRenderRequest request, FileCompletion completion, RenderSchedule schedule = {})"
       },
       {
         "name": "renderNsfUtau",
-        "line": 112,
+        "line": 113,
         "signature": "void renderNsfUtau(UtauRenderRequest request, juce::File modelDirectory, OrtExecutionConfig execution, FileCompletion completion, RenderSchedule schedule = {})"
       },
       {
         "name": "cancelAll",
-        "line": 115,
+        "line": 116,
         "signature": "void cancelAll()"
       },
       {
         "name": "hasActiveJobs",
-        "line": 116,
+        "line": 117,
         "signature": "bool hasActiveJobs()"
       },
       {
         "name": "setPlaybackPosition",
-        "line": 117,
+        "line": 118,
         "signature": "void setPlaybackPosition(double seconds) noexcept"
       },
       {
         "name": "beginUpdate",
-        "line": 118,
+        "line": 119,
         "signature": "void beginUpdate()"
       },
       {
         "name": "endUpdate",
-        "line": 119,
+        "line": 120,
         "signature": "void endUpdate(const std::unordered_set<std::string>& keys)"
       },
       {
         "name": "playbackPriorityPosition",
-        "line": 120,
+        "line": 121,
         "signature": "double playbackPriorityPosition() const"
       }
     ],
@@ -1869,18 +1989,23 @@
     "NsfHifiganRenderer": [
       {
         "name": "shutdown",
-        "line": 84,
+        "line": 102,
         "signature": "static void shutdown()"
       },
       {
         "name": "modelAvailable",
-        "line": 85,
+        "line": 103,
         "signature": "static bool modelAvailable(const juce::File& configuredModelDirectory)"
       },
       {
+        "name": "sourceAnalysisContextSeconds",
+        "line": 106,
+        "signature": "static double sourceAnalysisContextSeconds(const juce::File& configuredModelDirectory)"
+      },
+      {
         "name": "render",
-        "line": 86,
-        "signature": "static NsfHifiganRenderResult render( const juce::AudioBuffer<float>& source, double sampleRate, int targetSamples, double framePeriodMs, const std::vector<float>& targetMidi, const std::vector<float>& formantSemitones, const std::vector<NsfHifiganTimeMapPoint>& timeMap, const juce::File& configuredModelDirectory, const OrtExecutionConfig& execution, NsfHifiganStretchOrder stretchOrder, bool normalizeVolume = false, const NsfHifiganEdgeGuard& edgeGuard = NsfHifiganEdgeGuard{}, const std::function<bool()>& cancelled = {}, bool protectNativeNoise = false, bool smoothPitchTransitions = true, bool incrementalNativeRender = false, const std::vector<float>& sourceMidi = {}, const NsfHifiganSourceAssembly* sourceAssembly = nullptr)"
+        "line": 107,
+        "signature": "static NsfHifiganRenderResult render( const juce::AudioBuffer<float>& source, double sampleRate, int targetSamples, double framePeriodMs, const std::vector<float>& targetMidi, const std::vector<float>& formantSemitones, const std::vector<NsfHifiganTimeMapPoint>& timeMap, const juce::File& configuredModelDirectory, const OrtExecutionConfig& execution, NsfHifiganStretchOrder stretchOrder, bool normalizeVolume = false, const NsfHifiganEdgeGuard& edgeGuard = NsfHifiganEdgeGuard{}, const std::function<bool()>& cancelled = {}, bool protectNativeNoise = false, bool smoothPitchTransitions = true, bool incrementalNativeRender = false, const std::vector<float>& sourceMidi = {}, const NsfHifiganSourceAssembly* sourceAssembly = nullptr, bool enableHnsep = false)"
       }
     ],
     "DiffSingerRenderer": [
@@ -2403,1813 +2528,2099 @@
     }
   },
   "main_flags": {
-    "--version": 272,
-    "--migrate-otto-folder": 274,
-    "--export-otto-folder": 275,
-    "--include-bare": 285,
-    "--replace": 289,
-    "--smoke-main-project-registration-ui": 299,
-    "--smoke-classic-note-scope": 305,
-    "--smoke-oto-provenance": 310,
-    "--smoke-community-dataset-menu": 315,
-    "--smoke-material-root-registration": 320,
-    "--smoke-variant-asset-ui": 325,
-    "--smoke-voicebank-family": 330,
-    "--smoke-track-types": 335,
-    "--smoke-engine-view-capabilities": 340,
-    "--smoke-track-editing-interfaces-ui": 347,
-    "--smoke-material-variants": 354,
-    "--smoke-community-dataset": 359,
-    "--smoke-ustx-importer": 365,
-    "--smoke-japanese-inference-dialog": 370,
-    "--smoke-japanese-inference-modes": 375,
-    "--smoke-native-source-reopen-scope": 380,
-    "--smoke-native-material-overlap": 386,
-    "--smoke-native-edge-profile-gui": 392,
-    "--smoke-native-pronunciation-edge-edit": 397,
-    "--smoke-native-source-slice-edges": 402,
-    "--smoke-native-source-assembly": 407,
-    "--smoke-world-source-assembly": 411,
-    "--smoke-melodyne-japanese-slice-contract": 415,
-    "--smoke-registration-japanese-choice": 417,
-    "--smoke-melodyne-japanese-slices": 419,
-    "--render-mld5-original-authoring": 427,
-    "--render-mld5-orders": 429,
-    "--smoke-melodyne-pitch-support": 431,
-    "--smoke-mld5-false-uv-audio": 433,
-    "--smoke-mld5-source-pitch-recovery": 435,
-    "--smoke-mld5-native-control": 437,
-    "--smoke-mld5-continuous-audio": 439,
-    "--smoke-mld5-continuous-plan": 441,
-    "--smoke-mld5-render-order-ui": 443,
-    "--smoke-mld5-recovered": 445,
-    "--smoke-focused-defaults": 447,
-    "--smoke-transition-pair-import-options": 449,
-    "--smoke-legacy-native-usage": 451,
-    "--smoke-native-melodyne-yellow": 453,
-    "--smoke-native-virtual-outer-trim": 455,
-    "--smoke-native-permanent-seam": 457,
-    "--smoke-native-virtual-single-line": 462,
-    "--smoke-native-virtual-handover-window": 467,
-    "--smoke-native-virtual-handover-gesture": 472,
-    "--smoke-native-virtual-flat-bezier": 477,
-    "--smoke-native-virtual-coupled-move": 482,
-    "--smoke-native-note-transition-menu": 487,
-    "--render-saved-nsf-three": 492,
-    "--profile-teio-request-fingerprint": 497,
-    "--render-teio-full-virtual": 509,
-    "--smoke-main-real-multi-bridge-window": 515,
-    "--smoke-native-real-multi-split-audio": 521,
-    "--smoke-native-virtual-hop-curve": 526,
-    "--smoke-native-virtual-peer-waveform": 531,
-    "--smoke-native-virtual-curve-tool": 536,
-    "--smoke-native-virtual-nonlinear-curve": 541,
-    "--smoke-native-virtual-same-file-skip": 546,
-    "--smoke-melodyne-optimization-entry": 551,
-    "--smoke-native-virtual-multi-split": 556,
-    "--smoke-native-virtual-chain-extension": 561,
-    "--smoke-native-virtual-unavailable-group": 566,
-    "--smoke-native-virtual-shared-pitch-gesture": 571,
-    "--smoke-native-virtual-chain-shared": 576,
-    "--smoke-native-virtual-waveform-hash": 581,
-    "--smoke-native-virtual-export-parity": 586,
-    "--smoke-native-virtual-glide-audio": 591,
-    "--smoke-native-partial-cut-drag-gesture": 596,
-    "--real-partial-cut-drag": 601,
-    "--smoke-native-partial-cut-move": 609,
-    "--smoke-native-consonant-merge-detection": 614,
-    "--smoke-native-consonant-merge-model": 619,
-    "--smoke-native-consonant-merge-plan": 624,
-    "--smoke-native-virtual-connection-ui": 629,
-    "--smoke-native-logical-transition-registration": 634,
-    "--smoke-native-split-transition-detection": 639,
-    "--smoke-native-split-transition-mixer": 644,
-    "--smoke-native-split-transition-plan": 649,
-    "--smoke-native-virtual-auto": 654,
-    "--smoke-native-virtual-pitch-edit": 659,
-    "--smoke-native-virtual-move": 664,
-    "--smoke-native-virtual-pitch-request": 669,
-    "--smoke-native-virtual-pitch-plan": 674,
-    "--smoke-native-virtual-mixer": 679,
-    "--smoke-native-virtual-entrypoints": 684,
-    "--smoke-native-virtual-model": 689,
-    "--smoke-native-virtual-plan": 694,
-    "--smoke-native-source-edge-mixer": 699,
-    "--smoke-native-score-replacement-ui": 704,
-    "--smoke-native-score-material-replacement": 710,
-    "--smoke-translation-no-file": 715,
-    "--smoke-translation-file": 720,
-    "--export-translations": 725,
-    "--smoke-teio-transition-registration": 734,
-    "--smoke-native-transition-detection": 739,
-    "--smoke-native-source-trend": 744,
-    "--smoke-native-transition-shape": 749,
-    "--smoke-native-midi-material": 754,
-    "--smoke-native-material-appearance": 759,
-    "--smoke-native-note-clicks": 764,
-    "--smoke-native-force-connection-ui": 769,
-    "--smoke-native-force-connection": 775,
-    "--smoke-melodyne-timing": 780,
-    "--smoke-native-source-edge-plan": 786,
-    "--smoke-source-preview-ui": 791,
-    "--smoke-main-japanese-annotation": 797,
-    "--smoke-japanese-annotation-safety": 804,
-    "--smoke-japanese-auto-annotation": 809,
-    "--smoke-main-community-import": 816,
-    "--smoke-community-import-gui": 823,
-    "--smoke-registered-project-audio": 829,
-    "--smoke-registration-facts": 835,
-    "--smoke-main-material-variants": 840,
-    "--audit-project-material-registration": 846,
-    "--smoke-project-material-registration-model": 855,
-    "--smoke-project-material-registration": 860,
-    "--smoke-note-material-local-override": 865,
-    "--smoke-local-material-scope": 870,
-    "--smoke-connection-pitch-ui": 875,
-    "--smoke-host-pitch-projection": 880,
-    "--smoke-material-pronunciation-catalog": 885,
-    "--smoke-graph-pitch-edit-batch": 890,
-    "--smoke-overlap-selector": 895,
-    "--smoke-forced-portamento-audio": 900,
-    "--smoke-track-pitch-scope": 906,
-    "--smoke-forced-portamento": 911,
-    "--smoke-named-vowel": 916,
-    "--smoke-vowel-timing-audio": 921,
-    "--smoke-pronunciation-timing": 927,
-    "--smoke-adjacent-pronunciation": 932,
-    "--smoke-vowel-stretch-alignment": 937,
-    "--smoke-material-source-replacement": 942,
-    "--smoke-native-nsf-compatibility": 947,
-    "--smoke-native-workflow-e2e": 953,
-    "--smoke-material-topology-audio": 962,
-    "--smoke-midi-export-scope": 968,
-    "--smoke-unified-draw-action": 974,
-    "--smoke-main-source-replacement-ui": 980,
-    "--smoke-single-entry-ui": 988,
-    "--smoke-nsf-native-expression": 996,
-    "--smoke-material-topology": 1004,
-    "--smoke-native-connection-graph": 1010,
-    "--smoke-material-format-auto": 1016,
-    "--smoke-unified-material-editor": 1022,
-    "--smoke-material-insertion": 1028,
-    "--smoke-material-asset-tree": 1034,
-    "--smoke-material-annotation": 1040,
-    "--smoke-material-binding": 1046,
-    "--smoke-otto-material": 1052,
-    "--audit-hamood-keys": 1061,
-    "--smoke-hamood-utau": 1080,
-    "--smoke-hamood": 1086,
-    "--smoke-diffsinger-pitch-offset": 1093,
-    "--smoke-accompaniment-tempo": 1100,
-    "--smoke-accompaniment": 1116,
-    "--smoke-wav-export-options": 1123,
-    "--smoke-diffsinger-pitch-persistence": 1133,
-    "--reopen": 1137,
-    "--smoke-diffsinger-pitch-handles": 1141,
-    "--smoke-diffsinger-pitch-restore": 1147,
-    "--smoke-diffsinger-pitch-reference": 1154,
-    "--smoke-continuous-flag": 1160,
-    "--smoke-classic-flag-ui": 1167,
-    "--smoke-diffsinger-inference": 1176,
-    "--smoke-diffsinger-parameter-retake": 1182,
-    "--smoke-diffsinger-cache": 1189,
-    "--smoke-diffsinger-parameters": 1194,
-    "--smoke-diffsinger-expressions": 1199,
-    "--smoke-diffsinger-consonants": 1206,
-    "--smoke-diffsinger-timing": 1212,
-    "--smoke-diffsinger-ui": 1219,
-    "--smoke-diffsinger": 1228,
-    "--smoke-chinese-cvvc": 1235,
-    "--smoke-output-engine": 1243,
-    "--smoke-native-vibrato": 1252,
-    "--smoke-native-vibrato-render": 1263,
-    "--smoke-native-noise-option": 1269,
-    "--smoke-native-incremental": 1277,
-    "--smoke-native-shutdown": 1285,
-    "--smoke-native-noise": 1293,
-    "--smoke-wcs-nonloop": 1300,
-    "--smoke-hn-cache": 1307,
-    "--force": 1310,
-    "--smoke-hifisampler": 1314,
-    "--smoke-hifishifter-mel": 1314,
-    "--smoke-nsf-regions": 1323,
-    "--smoke-nsf-pitch-transitions": 1331,
-    "--smoke-voicebank-import": 1337,
-    "--smoke-voicebank-selection": 1343,
-    "--smoke-mld5-picker": 1352,
-    "--smoke-nsf-picker": 1354,
-    "--smoke-cross-region-editing": 1363,
-    "--smoke-hamood-persistence": 1363,
-    "--smoke-mou-to-jie": 1370,
-    "--smoke-oto-overlap": 1376,
-    "--smoke-modeless-oto": 1382,
-    "--smoke-oto-continuity": 1387,
-    "--smoke-native-envelope": 1392,
-    "--smoke-cvvc-layout-cache": 1397,
-    "--smoke-auto-crossfade": 1402,
-    "--smoke-pitch-point-selection": 1407,
-    "--smoke-point-group": 1412,
-    "--smoke-envelope-point-selection": 1417,
-    "--smoke-native-linked-envelope": 1422,
-    "--smoke-advanced-envelope": 1427,
-    "--smoke-advanced-envelope-panel": 1427,
-    "--smoke-playback-priority": 1432,
-    "--smoke-ust-fidelity": 1433,
-    "--smoke-project-safety": 1434,
-    "--smoke-normal-display": 1442,
-    "--smoke-note-hints": 1450,
-    "--smoke-clip-editor-scope": 1458,
-    "--smoke-empty-tuning-clip": 1466,
-    "--smoke-track-gain-envelope": 1474,
-    "--smoke-native-rendered-waveform": 1482,
-    "--smoke-native-note-move": 1489,
-    "--smoke-native-source-pitch-restore": 1495,
-    "--smoke-native-audio-overlap-focus": 1501,
-    "--smoke-native-audio-overlap": 1507,
-    "--smoke-native-linked-pitch": 1513,
-    "--smoke-source-breathiness": 1520,
-    "--smoke-native-unpitched-regions": 1527,
-    "--smoke-native-consonant-display": 1535,
-    "--smoke-native-pitch-visibility": 1542,
-    "--smoke-native-audio-link": 1548,
-    "--smoke-native-note-join": 1554,
-    "--smoke-native-trim-expand": 1559,
-    "--smoke-native-audio-trim": 1564,
-    "--smoke-native-audio-disconnect": 1570,
-    "--smoke-native-note-copy-paste": 1576,
-    "--smoke-native-import-performance": 1583,
-    "--smoke-native-source-pitch": 1590,
-    "--smoke-native-waveform-preview": 1598,
-    "--smoke-timeline-notes": 1606,
-    "--smoke-clip-gain-knob": 1614,
-    "--smoke-clip-merge": 1622,
-    "--smoke-timeline-selection": 1630,
-    "--smoke-clip-trim": 1638,
-    "--smoke-clip-split": 1647,
-    "--smoke-independent-zoom": 1656,
-    "--smoke-scroll-zoom": 1665,
-    "--preview-note-dance": 1674,
-    "--smoke-tempo-change": 1682,
-    "--smoke-timeline-pit": 1691,
-    "--mcp-live": 1697,
-    "--mcp-list-sessions": 1697,
-    "--session": 1700,
-    "--smoke-hifisampler-envelope": 1705,
-    "--smoke-nsf-project-note": 1711,
-    "--mcp": 1717,
-    "--roots": 1719,
-    "--smoke-oto-playback": 1731,
-    "--smoke-oto-editor": 1931,
-    "--click": 2042,
-    "--smoke-splice-envelope": 2054,
-    "--smoke-dialog-enter": 2164,
-    "--smoke-source-edit-view": 2222,
-    "--smoke-consonant-hold": 2284,
-    "--smoke-mou-panel-counts": 2504,
-    "--smoke-mou-consonant-ticks": 2595,
-    "--smoke-mou-boundary-drag": 2748,
-    "--smoke-prefix-map": 2837,
-    "--repair-mou-oto": 2878,
-    "--smoke-mou-oto-file": 2899,
-    "--smoke-utau-mode": 3098,
-    "--smoke-lane-marquee": 3238,
-    "--smoke-flag-lane": 3339,
-    "--smoke-keyboard-labels": 4200,
-    "--smoke-lane-labels": 4254,
-    "--smoke-export-targets": 4282,
-    "--smoke-audition-position": 4388,
-    "--smoke-lyric-envelope": 4430,
-    "--smoke-lyric-timing": 4502,
-    "--smoke-vibrato-bake": 4601,
-    "--smoke-mou-note-regions": 4714,
-    "--smoke-region-guides": 5000,
-    "--smoke-rest-playback": 5074,
-    "--smoke-rest-lyric": 5170,
-    "--smoke-missing-alias-piano": 5333,
-    "--smoke-flag-curve-mode": 5460,
-    "--smoke-flag-point-value": 5645,
-    "--smoke-flag-overlap": 5735,
-    "--smoke-load-timing": 5850,
-    "--smoke-flatten-pitch-line": 5963,
-    "--smoke-note-across-tracks": 6123,
-    "--smoke-clip-across-tracks": 6279,
-    "--smoke-reference-track": 6428,
-    "--smoke-native-pitch-seam": 6576,
-    "--smoke-native-pitch-points": 6648,
-    "--smoke-paste-at-pointer": 6872,
-    "--smoke-note-menu-split": 7015,
-    "--smoke-lyric-gate": 7197,
-    "--smoke-lyric-tab": 7294,
-    "--smoke-syllable-cuts": 7494,
-    "--smoke-single-syllable": 7676,
-    "--smoke-deleted-notes-silent": 7783,
-    "--smoke-delete-clip": 7930,
-    "--smoke-draw-unit": 8027,
-    "--smoke-new-track-draw": 8121,
-    "--smoke-draw-drag": 8230,
-    "--smoke-draw-overlap": 8402,
-    "--smoke-dropdown-arrow": 8588,
-    "--smoke-pitch-line": 8679,
-    "--smoke-view-menu": 8970,
-    "--inspect-melodyne-tracks": 9083,
-    "--smoke-melodyne-provider": 9094,
-    "--probe-melodyne-vst3-instance": 9119,
-    "--smoke-native-timing": 9131,
-    "--smoke-file-only-translation-ui": 9188,
-    "--smoke-gui198-layout": 9193,
-    "--smoke-integrated-ui": 9208,
-    "--smoke-integrated": 9217,
-    "--smoke-native-hjm": 9223,
-    "--smoke-batch-lyrics": 9290,
-    "--smoke-envelope-lanes": 9382,
-    "--smoke-wheel": 9441,
-    "--smoke-waveform-toggle": 9482,
-    "--smoke-envelope-base": 9592,
-    "--smoke-amplitude-waveform": 9913,
-    "--smoke-vibrato-end": 10371,
-    "--smoke-hanzi-pinyin": 10631,
-    "--smoke-shared-pitch-line": 10770,
-    "--smoke-waveform-alignment": 11428,
-    "--smoke-note-waveform": 11627,
-    "--smoke-utau-waveform": 11933,
-    "--smoke-voicebank-index": 12107,
-    "--smoke-ust-pitch": 12573,
-    "--low": 12878,
-    "--smoke-hf-daemon-owner": 12997,
-    "--quit": 13005,
-    "--smoke-hf-prewarm": 13010,
-    "--smoke-ust-vibrato": 13143,
-    "--smoke-mcp-roots": 13388,
-    "--smoke-mcp-schema": 13495,
-    "--smoke-dragged-transition": 13660,
-    "--smoke-forward-bend": 13883,
-    "--smoke-midi-track-import": 14055,
-    "--smoke-midi-export": 14384,
-    "--sounding": 14509,
-    "--still": 14641,
-    "--smoke-ust-import": 14677,
-    "--smoke-ust-encoding": 14818,
-    "--smoke-ust": 14970,
-    "--smoke-active-resampler": 15175,
-    "--smoke-bundled-resampler": 15220,
-    "--smoke-anchor-frequency": 15278,
-    "--smoke-note-oto": 15464,
-    "--smoke-prefix-jie": 15894,
-    "--smoke-prefix-note": 16048,
-    "--smoke-utau-overlap": 16405,
-    "--smoke-note-stp": 16720,
-    "--smoke-track-toggle-tips": 16959,
-    "--smoke-track-area-menu": 17206,
-    "--smoke-stretch-items": 17307,
-    "--smoke-render-order": 17359,
-    "--smoke-llsm2-length": 17491,
-    "--smoke-glide-seam": 17543,
-    "--smoke-native-envelope-base": 17607,
-    "--smoke-nsf-utau-phrase": 17691,
-    "--smoke-nsf-utau-synth": 17723,
-    "--smoke-nsf-utau-f0": 17771,
-    "--smoke-nsf-utau-mix": 17816,
-    "--smoke-nsf-utau-plan": 17881,
-    "--smoke-render-capability": 17938,
-    "--smoke-oto-hjm-discipline": 17989,
-    "--smoke-asset-register-dir": 18059,
-    "--smoke-oto-audio": 18103,
-    "--smoke-asset-audio": 18116,
-    "--smoke-project-voicebank-assets": 18130,
-    "--smoke-asset-search": 18136,
-    "--smoke-asset-manager": 18145,
-    "--smoke-gap-menu": 18270,
-    "--smoke-insert-gap": 18389,
-    "--smoke-ripple-delete": 18505,
-    "--smoke-paste-notes": 18594,
-    "--smoke-consonant-edge": 18770,
-    "--smoke-consonant-reset": 18926,
-    "--smoke-region-split": 19033,
-    "--smoke-vibrato-presets": 19125,
-    "--smoke-follow-rule": 19195,
-    "--smoke-play-until": 19267,
-    "--smoke-flags-field": 19326,
-    "--smoke-vertical-drag": 19391,
-    "--smoke-scroll-sync": 19484,
-    "--smoke-edit-follow": 19565,
-    "--smoke-note-drag-threshold": 19665,
-    "--smoke-roll-drag": 19740,
-    "--smoke-playhead-band": 19871,
-    "--smoke-roll-cull": 19924,
-    "--smoke-roll-timing": 19997,
-    "--smoke-envelope-shapes": 20043,
-    "--smoke-envelope-presets": 20360,
-    "--smoke-piano-roll": 20376,
-    "--render-project": 20424,
-    "--inspect-project": 20553,
-    "--inspect-settings": 20589,
-    "--smoke-oto-spectrum": 20616,
-    "--smoke-game-defaults": 20623,
-    "--inspect-analysis": 20629,
-    "--inspect-fcpe": 20651,
-    "--smoke-export": 20677,
-    "--smoke-mld5": 20707,
-    "--smoke-utau-selection": 20800,
-    "--smoke-utau-voicebank": 20914,
-    "--smoke-utau": 20997,
-    "--inspect-midi": 21083,
-    "--inspect-audio": 21106,
-    "--import-mpd": 21141,
-    "--auto-merge-consonants": 21148,
-    "--auto-virtual-connections": 21149,
-    "--auto-virtual-pitch": 21150,
-    "--no-register-transitions": 21151,
-    "--recursive-media": 21152,
-    "--inspect-mpd-split-transitions": 21176,
-    "--inspect-mpd-joins": 21230,
-    "--inspect-mpd": 21237
+    "--version": 284,
+    "--migrate-otto-folder": 286,
+    "--export-otto-folder": 287,
+    "--include-bare": 297,
+    "--replace": 301,
+    "--list-material-roots": 311,
+    "--profile-interaction": 317,
+    "--profile-material-performance": 323,
+    "--smoke-main-native-three-slider": 328,
+    "--smoke-native-manual-material-bridge-real": 335,
+    "--smoke-native-manual-material-bridge": 340,
+    "--smoke-native-async-preparation": 345,
+    "--smoke-main-material-picker-scope": 351,
+    "--smoke-native-modulation-inspector": 357,
+    "--smoke-japanese-pronunciation": 357,
+    "--smoke-main-async-project-open": 363,
+    "--profile-main-native-pitch-editing": 369,
+    "--smoke-main-material-cycle": 375,
+    "--profile-material-operations": 381,
+    "--smoke-main-auto-material-ui": 388,
+    "--smoke-main-project-registration-ui": 395,
+    "--smoke-classic-note-scope": 401,
+    "--smoke-oto-provenance": 406,
+    "--smoke-community-dataset-menu": 411,
+    "--smoke-material-root-registration": 416,
+    "--smoke-variant-asset-ui": 421,
+    "--smoke-voicebank-family": 426,
+    "--smoke-track-types": 431,
+    "--smoke-engine-view-capabilities": 436,
+    "--smoke-track-editing-interfaces-ui": 443,
+    "--smoke-material-variants": 450,
+    "--import-dataset-annotations": 455,
+    "--smoke-community-dataset": 461,
+    "--smoke-ustx-importer": 467,
+    "--smoke-japanese-inference-dialog": 472,
+    "--smoke-japanese-inference-modes": 477,
+    "--smoke-native-source-reopen-scope": 482,
+    "--smoke-native-material-overlap": 488,
+    "--smoke-native-edge-profile-gui": 494,
+    "--smoke-native-pronunciation-edge-edit": 499,
+    "--smoke-native-source-slice-edges": 504,
+    "--smoke-native-source-assembly": 509,
+    "--smoke-world-source-assembly": 513,
+    "--smoke-melodyne-japanese-slice-contract": 517,
+    "--smoke-registration-japanese-choice": 519,
+    "--smoke-melodyne-japanese-slices": 521,
+    "--render-mld5-original-authoring": 529,
+    "--render-mld5-orders": 531,
+    "--smoke-melodyne-pitch-support": 533,
+    "--smoke-mld5-false-uv-audio": 535,
+    "--smoke-mld5-source-pitch-recovery": 537,
+    "--smoke-mld5-native-control": 539,
+    "--smoke-mld5-continuous-audio": 541,
+    "--smoke-mld5-continuous-plan": 543,
+    "--smoke-mld5-render-order-ui": 545,
+    "--smoke-mld5-recovered": 547,
+    "--smoke-focused-defaults": 549,
+    "--smoke-transition-pair-import-options": 551,
+    "--smoke-legacy-native-usage": 553,
+    "--smoke-native-melodyne-yellow": 555,
+    "--smoke-native-virtual-outer-trim": 557,
+    "--smoke-native-permanent-seam": 559,
+    "--smoke-native-virtual-single-line": 564,
+    "--smoke-native-virtual-handover-window": 569,
+    "--smoke-native-virtual-handover-gesture": 574,
+    "--smoke-native-virtual-flat-bezier": 579,
+    "--smoke-native-virtual-coupled-move": 584,
+    "--smoke-native-note-transition-menu": 589,
+    "--render-saved-nsf-three": 594,
+    "--profile-teio-request-fingerprint": 599,
+    "--render-teio-full-virtual": 611,
+    "--smoke-main-real-multi-bridge-window": 617,
+    "--smoke-native-real-multi-split-audio": 623,
+    "--smoke-native-virtual-hop-curve": 628,
+    "--smoke-native-virtual-peer-waveform": 633,
+    "--smoke-native-virtual-curve-tool": 638,
+    "--smoke-native-virtual-nonlinear-curve": 643,
+    "--smoke-native-virtual-same-file-skip": 648,
+    "--smoke-melodyne-optimization-entry": 653,
+    "--smoke-native-virtual-multi-split": 658,
+    "--smoke-native-virtual-chain-extension": 663,
+    "--smoke-native-virtual-unavailable-group": 668,
+    "--smoke-native-virtual-shared-pitch-gesture": 673,
+    "--smoke-native-virtual-chain-shared": 678,
+    "--smoke-native-virtual-waveform-hash": 683,
+    "--smoke-native-virtual-export-parity": 688,
+    "--smoke-native-virtual-glide-audio": 693,
+    "--smoke-native-partial-cut-drag-gesture": 698,
+    "--real-partial-cut-drag": 703,
+    "--smoke-native-partial-cut-move": 711,
+    "--smoke-native-consonant-merge-detection": 716,
+    "--smoke-native-consonant-merge-model": 721,
+    "--smoke-native-consonant-merge-plan": 726,
+    "--smoke-native-virtual-connection-ui": 731,
+    "--smoke-native-logical-transition-registration": 736,
+    "--smoke-native-split-transition-detection": 741,
+    "--smoke-native-split-transition-mixer": 746,
+    "--smoke-native-split-transition-plan": 751,
+    "--smoke-native-virtual-auto": 756,
+    "--smoke-native-virtual-pitch-edit": 761,
+    "--smoke-native-virtual-move": 766,
+    "--smoke-native-virtual-pitch-request": 771,
+    "--smoke-native-virtual-pitch-plan": 776,
+    "--smoke-native-virtual-mixer": 781,
+    "--smoke-native-virtual-entrypoints": 786,
+    "--smoke-native-virtual-model": 791,
+    "--smoke-native-virtual-plan": 796,
+    "--smoke-native-source-edge-mixer": 801,
+    "--smoke-native-score-replacement-ui": 806,
+    "--smoke-native-score-material-replacement": 812,
+    "--smoke-translation-no-file": 817,
+    "--smoke-translation-file": 822,
+    "--export-translations": 827,
+    "--smoke-teio-transition-registration": 836,
+    "--smoke-native-transition-detection": 841,
+    "--smoke-native-source-trend": 846,
+    "--smoke-native-transition-shape": 851,
+    "--smoke-native-midi-material": 856,
+    "--smoke-native-material-appearance": 861,
+    "--smoke-native-note-clicks": 866,
+    "--smoke-native-force-connection-ui": 871,
+    "--smoke-native-force-connection": 877,
+    "--smoke-melodyne-timing": 882,
+    "--smoke-native-source-edge-plan": 888,
+    "--smoke-source-preview-ui": 893,
+    "--smoke-main-japanese-annotation": 899,
+    "--smoke-japanese-annotation-safety": 906,
+    "--smoke-japanese-auto-annotation": 911,
+    "--smoke-main-community-import": 918,
+    "--smoke-community-import-gui": 925,
+    "--smoke-registered-project-audio": 931,
+    "--smoke-registration-facts": 937,
+    "--smoke-main-material-variants": 942,
+    "--audit-project-material-registration": 948,
+    "--smoke-project-material-registration-model": 957,
+    "--smoke-project-material-registration": 962,
+    "--smoke-note-material-local-override": 967,
+    "--smoke-local-material-scope": 972,
+    "--smoke-connection-pitch-ui": 977,
+    "--smoke-host-pitch-projection": 982,
+    "--smoke-material-pronunciation-catalog": 987,
+    "--smoke-graph-pitch-edit-batch": 992,
+    "--smoke-overlap-selector": 997,
+    "--smoke-forced-portamento-audio": 1002,
+    "--smoke-track-pitch-scope": 1008,
+    "--smoke-forced-portamento": 1013,
+    "--smoke-named-vowel": 1018,
+    "--smoke-vowel-timing-audio": 1023,
+    "--smoke-pronunciation-timing": 1029,
+    "--smoke-adjacent-pronunciation": 1034,
+    "--smoke-vowel-stretch-alignment": 1039,
+    "--smoke-material-source-replacement": 1044,
+    "--smoke-native-nsf-compatibility": 1049,
+    "--smoke-native-workflow-e2e": 1055,
+    "--smoke-material-topology-audio": 1064,
+    "--smoke-midi-export-scope": 1070,
+    "--smoke-unified-draw-action": 1076,
+    "--smoke-main-source-replacement-ui": 1082,
+    "--smoke-single-entry-ui": 1090,
+    "--smoke-nsf-native-expression": 1098,
+    "--smoke-material-topology": 1106,
+    "--smoke-native-connection-graph": 1112,
+    "--smoke-material-format-auto": 1118,
+    "--smoke-unified-material-editor": 1124,
+    "--smoke-material-insertion": 1130,
+    "--smoke-material-asset-tree": 1136,
+    "--smoke-material-annotation": 1142,
+    "--smoke-material-binding": 1148,
+    "--smoke-otto-material": 1154,
+    "--audit-hamood-keys": 1163,
+    "--smoke-hamood-utau": 1182,
+    "--smoke-hamood": 1188,
+    "--smoke-diffsinger-pitch-offset": 1195,
+    "--smoke-accompaniment-tempo": 1202,
+    "--smoke-accompaniment": 1218,
+    "--smoke-wav-export-options": 1225,
+    "--smoke-diffsinger-pitch-persistence": 1235,
+    "--reopen": 1239,
+    "--smoke-diffsinger-pitch-handles": 1243,
+    "--smoke-diffsinger-pitch-restore": 1249,
+    "--smoke-diffsinger-pitch-reference": 1256,
+    "--smoke-continuous-flag": 1262,
+    "--smoke-classic-flag-ui": 1269,
+    "--smoke-diffsinger-inference": 1278,
+    "--smoke-diffsinger-parameter-retake": 1284,
+    "--smoke-diffsinger-cache": 1291,
+    "--smoke-diffsinger-parameters": 1296,
+    "--smoke-diffsinger-expressions": 1301,
+    "--smoke-diffsinger-consonants": 1308,
+    "--smoke-diffsinger-timing": 1314,
+    "--smoke-diffsinger-ui": 1321,
+    "--smoke-diffsinger": 1330,
+    "--smoke-chinese-cvvc": 1337,
+    "--smoke-output-engine": 1345,
+    "--smoke-native-vibrato": 1354,
+    "--smoke-native-vibrato-render": 1365,
+    "--smoke-native-noise-option": 1371,
+    "--smoke-native-incremental": 1379,
+    "--smoke-native-shutdown": 1387,
+    "--smoke-native-noise": 1395,
+    "--smoke-wcs-nonloop": 1402,
+    "--smoke-hn-cache": 1409,
+    "--force": 1412,
+    "--smoke-hifisampler": 1416,
+    "--smoke-hifishifter-mel": 1416,
+    "--smoke-nsf-regions": 1425,
+    "--smoke-nsf-pitch-transitions": 1433,
+    "--smoke-voicebank-import": 1439,
+    "--smoke-voicebank-selection": 1445,
+    "--smoke-mld5-picker": 1454,
+    "--smoke-nsf-picker": 1456,
+    "--smoke-cross-region-editing": 1465,
+    "--smoke-hamood-persistence": 1465,
+    "--smoke-mou-to-jie": 1472,
+    "--smoke-oto-overlap": 1478,
+    "--smoke-modeless-oto": 1484,
+    "--smoke-oto-continuity": 1489,
+    "--smoke-native-envelope": 1494,
+    "--smoke-cvvc-layout-cache": 1499,
+    "--smoke-auto-crossfade": 1504,
+    "--smoke-pitch-point-selection": 1509,
+    "--smoke-point-group": 1514,
+    "--smoke-envelope-point-selection": 1519,
+    "--smoke-native-linked-envelope": 1524,
+    "--smoke-advanced-envelope": 1529,
+    "--smoke-advanced-envelope-panel": 1529,
+    "--smoke-playback-priority": 1534,
+    "--smoke-ust-fidelity": 1535,
+    "--smoke-project-safety": 1536,
+    "--smoke-normal-display": 1544,
+    "--smoke-note-hints": 1552,
+    "--smoke-clip-editor-scope": 1560,
+    "--smoke-empty-tuning-clip": 1568,
+    "--smoke-track-gain-envelope": 1576,
+    "--smoke-native-rendered-waveform": 1584,
+    "--smoke-native-note-move": 1591,
+    "--smoke-native-source-pitch-restore": 1597,
+    "--smoke-native-audio-overlap-focus": 1603,
+    "--smoke-native-audio-overlap": 1609,
+    "--smoke-native-linked-pitch": 1615,
+    "--smoke-source-breathiness": 1622,
+    "--smoke-native-unpitched-regions": 1629,
+    "--smoke-native-consonant-display": 1637,
+    "--smoke-native-pitch-visibility": 1644,
+    "--smoke-native-audio-link": 1650,
+    "--smoke-native-note-join": 1656,
+    "--smoke-native-trim-expand": 1661,
+    "--smoke-native-audio-trim": 1666,
+    "--smoke-native-audio-disconnect": 1672,
+    "--smoke-native-note-copy-paste": 1678,
+    "--smoke-native-import-performance": 1685,
+    "--smoke-native-source-pitch": 1692,
+    "--smoke-native-waveform-preview": 1700,
+    "--smoke-timeline-notes": 1708,
+    "--smoke-clip-gain-knob": 1716,
+    "--smoke-clip-merge": 1724,
+    "--smoke-timeline-selection": 1732,
+    "--smoke-clip-trim": 1740,
+    "--smoke-clip-split": 1749,
+    "--smoke-independent-zoom": 1758,
+    "--smoke-scroll-zoom": 1767,
+    "--preview-note-dance": 1776,
+    "--smoke-tempo-change": 1784,
+    "--smoke-timeline-pit": 1793,
+    "--mcp-live": 1799,
+    "--mcp-list-sessions": 1799,
+    "--session": 1802,
+    "--smoke-hifisampler-envelope": 1807,
+    "--smoke-nsf-project-note": 1813,
+    "--mcp": 1819,
+    "--roots": 1821,
+    "--smoke-oto-playback": 1833,
+    "--smoke-oto-editor": 2033,
+    "--click": 2144,
+    "--smoke-splice-envelope": 2156,
+    "--smoke-dialog-enter": 2266,
+    "--smoke-source-edit-view": 2324,
+    "--smoke-consonant-hold": 2386,
+    "--smoke-mou-panel-counts": 2606,
+    "--smoke-mou-consonant-ticks": 2697,
+    "--smoke-mou-boundary-drag": 2850,
+    "--smoke-prefix-map": 2939,
+    "--repair-mou-oto": 2980,
+    "--smoke-mou-oto-file": 3001,
+    "--smoke-utau-mode": 3200,
+    "--smoke-lane-marquee": 3340,
+    "--smoke-flag-lane": 3441,
+    "--smoke-keyboard-labels": 4302,
+    "--smoke-lane-labels": 4356,
+    "--smoke-export-targets": 4384,
+    "--smoke-audition-position": 4490,
+    "--smoke-lyric-envelope": 4532,
+    "--smoke-lyric-timing": 4604,
+    "--smoke-vibrato-bake": 4703,
+    "--smoke-mou-note-regions": 4816,
+    "--smoke-region-guides": 5102,
+    "--smoke-rest-playback": 5176,
+    "--smoke-rest-lyric": 5272,
+    "--smoke-missing-alias-piano": 5435,
+    "--smoke-flag-curve-mode": 5562,
+    "--smoke-flag-point-value": 5747,
+    "--smoke-flag-overlap": 5837,
+    "--smoke-load-timing": 5952,
+    "--smoke-flatten-pitch-line": 6065,
+    "--smoke-note-across-tracks": 6225,
+    "--smoke-clip-across-tracks": 6381,
+    "--smoke-reference-track": 6530,
+    "--smoke-native-pitch-seam": 6678,
+    "--smoke-native-pitch-points": 6750,
+    "--smoke-paste-at-pointer": 6974,
+    "--smoke-note-menu-split": 7117,
+    "--smoke-lyric-gate": 7299,
+    "--smoke-lyric-tab": 7396,
+    "--smoke-syllable-cuts": 7596,
+    "--smoke-single-syllable": 7778,
+    "--smoke-deleted-notes-silent": 7885,
+    "--smoke-delete-clip": 8032,
+    "--smoke-draw-unit": 8129,
+    "--smoke-new-track-draw": 8223,
+    "--smoke-draw-drag": 8332,
+    "--smoke-draw-overlap": 8504,
+    "--smoke-dropdown-arrow": 8690,
+    "--smoke-pitch-line": 8781,
+    "--smoke-view-menu": 9072,
+    "--inspect-melodyne-tracks": 9185,
+    "--smoke-melodyne-provider": 9196,
+    "--probe-melodyne-vst3-instance": 9221,
+    "--smoke-native-timing": 9233,
+    "--smoke-file-only-translation-ui": 9290,
+    "--smoke-gui198-layout": 9295,
+    "--smoke-integrated-ui": 9310,
+    "--smoke-integrated": 9319,
+    "--smoke-native-hjm": 9325,
+    "--smoke-batch-lyrics": 9392,
+    "--smoke-envelope-lanes": 9484,
+    "--smoke-wheel": 9543,
+    "--smoke-waveform-toggle": 9584,
+    "--smoke-envelope-base": 9694,
+    "--smoke-amplitude-waveform": 10015,
+    "--smoke-vibrato-end": 10473,
+    "--smoke-hanzi-pinyin": 10733,
+    "--smoke-shared-pitch-line": 10872,
+    "--smoke-waveform-alignment": 11530,
+    "--smoke-note-waveform": 11729,
+    "--smoke-utau-waveform": 12035,
+    "--smoke-voicebank-index": 12209,
+    "--smoke-ust-pitch": 12675,
+    "--low": 12980,
+    "--smoke-hf-daemon-owner": 13099,
+    "--quit": 13107,
+    "--smoke-hf-prewarm": 13112,
+    "--smoke-ust-vibrato": 13245,
+    "--smoke-mcp-roots": 13490,
+    "--smoke-mcp-schema": 13597,
+    "--smoke-dragged-transition": 13762,
+    "--smoke-forward-bend": 13985,
+    "--smoke-midi-track-import": 14157,
+    "--smoke-midi-export": 14486,
+    "--sounding": 14611,
+    "--still": 14743,
+    "--smoke-ust-import": 14779,
+    "--smoke-ust-encoding": 14920,
+    "--smoke-ust": 15072,
+    "--smoke-active-resampler": 15277,
+    "--smoke-bundled-resampler": 15322,
+    "--smoke-anchor-frequency": 15380,
+    "--smoke-note-oto": 15566,
+    "--smoke-prefix-jie": 15996,
+    "--smoke-prefix-note": 16150,
+    "--smoke-utau-overlap": 16507,
+    "--smoke-note-stp": 16822,
+    "--smoke-track-toggle-tips": 17061,
+    "--smoke-track-area-menu": 17308,
+    "--smoke-stretch-items": 17409,
+    "--smoke-render-order": 17461,
+    "--smoke-llsm2-length": 17593,
+    "--smoke-glide-seam": 17645,
+    "--smoke-native-envelope-base": 17709,
+    "--smoke-nsf-utau-phrase": 17793,
+    "--smoke-nsf-utau-synth": 17825,
+    "--smoke-nsf-utau-f0": 17873,
+    "--smoke-nsf-utau-mix": 17918,
+    "--smoke-nsf-utau-plan": 17983,
+    "--smoke-render-capability": 18040,
+    "--smoke-oto-hjm-discipline": 18091,
+    "--smoke-asset-register-dir": 18161,
+    "--smoke-oto-audio": 18205,
+    "--smoke-asset-audio": 18218,
+    "--smoke-project-voicebank-assets": 18232,
+    "--smoke-asset-search": 18238,
+    "--smoke-asset-manager": 18247,
+    "--smoke-gap-menu": 18372,
+    "--smoke-insert-gap": 18491,
+    "--smoke-ripple-delete": 18607,
+    "--smoke-paste-notes": 18696,
+    "--smoke-consonant-edge": 18872,
+    "--smoke-consonant-reset": 19028,
+    "--smoke-region-split": 19135,
+    "--smoke-vibrato-presets": 19227,
+    "--smoke-follow-rule": 19297,
+    "--smoke-play-until": 19369,
+    "--smoke-flags-field": 19428,
+    "--smoke-vertical-drag": 19493,
+    "--smoke-scroll-sync": 19586,
+    "--smoke-edit-follow": 19667,
+    "--smoke-note-drag-threshold": 19767,
+    "--smoke-roll-drag": 19842,
+    "--smoke-playhead-band": 19973,
+    "--smoke-roll-cull": 20026,
+    "--smoke-roll-timing": 20099,
+    "--smoke-envelope-shapes": 20145,
+    "--smoke-envelope-presets": 20462,
+    "--smoke-piano-roll": 20478,
+    "--render-project": 20526,
+    "--inspect-project": 20655,
+    "--inspect-settings": 20691,
+    "--smoke-oto-spectrum": 20718,
+    "--smoke-game-defaults": 20725,
+    "--inspect-analysis": 20731,
+    "--inspect-fcpe": 20753,
+    "--smoke-export": 20779,
+    "--smoke-mld5": 20809,
+    "--smoke-utau-selection": 20902,
+    "--smoke-utau-voicebank": 21016,
+    "--smoke-utau": 21099,
+    "--inspect-midi": 21185,
+    "--inspect-audio": 21208,
+    "--import-mpd": 21243,
+    "--auto-merge-consonants": 21250,
+    "--auto-virtual-connections": 21251,
+    "--auto-virtual-pitch": 21252,
+    "--no-register-transitions": 21253,
+    "--recursive-media": 21254,
+    "--inspect-mpd-split-transitions": 21278,
+    "--inspect-mpd-joins": 21332,
+    "--inspect-mpd": 21339
   },
   "source_files": [
     {
-      "file": "src/AccompanimentTempo.cpp",
+      "file": "juce/src/AccompanimentTempo.cpp",
       "lines": 134,
       "bytes": 7481,
       "sha256": "8ca3ec073f08732517c6375fc9cef2b711e923081c7d65bb4d0b832388163db1"
     },
     {
-      "file": "src/AccompanimentTempo.h",
+      "file": "juce/src/AccompanimentTempo.h",
       "lines": 29,
       "bytes": 954,
       "sha256": "67bbe5edda33ca767dac27241fb20bec2ae3eb0e85cfb1ce3b94a1e494642767"
     },
     {
-      "file": "src/AccompanimentTempoPanel.h",
+      "file": "juce/src/AccompanimentTempoPanel.h",
       "lines": 76,
       "bytes": 3721,
       "sha256": "36bc02314693d303d842a94982cedf09346ee83d5d1b57a3ce0457cd37e0cc6a"
     },
     {
-      "file": "src/AdvancedEnvelopePanel.h",
+      "file": "juce/src/AdvancedEnvelopePanel.h",
       "lines": 666,
       "bytes": 53915,
       "sha256": "50806a7f1cd6b6febc39ead09251168a9f74c2ac0c4cd85258e61f015c3eada9"
     },
     {
-      "file": "src/AssetManagerComponent.cpp",
-      "lines": 1865,
-      "bytes": 92011,
-      "sha256": "dde2f6db561b43488beecd0ed6de3a2451c4435e5b848e895b94d0b4838dd5f3"
+      "file": "juce/src/AssetManagerComponent.cpp",
+      "lines": 1994,
+      "bytes": 99769,
+      "sha256": "577c5d4840421e841e0ac1228087337992e825bb42ed89d128ae30085e262ab3"
     },
     {
-      "file": "src/AssetManagerComponent.h",
-      "lines": 289,
-      "bytes": 17256,
-      "sha256": "5ad414c9b30b0200a2eb474490177eaa023177926df4e34dc0ebc141db77e464"
+      "file": "juce/src/AssetManagerComponent.h",
+      "lines": 320,
+      "bytes": 18635,
+      "sha256": "0a22eb9e68b5a2d4828fbf949b5adb496bf28bc0e106a4cb46bf2a93a8c672aa"
     },
     {
-      "file": "src/AudioEngine.cpp",
-      "lines": 4542,
-      "bytes": 270797,
-      "sha256": "c428ff6e6a05f2ed500bdde74496a8dbe3d9b79e80d6cc927115ae4484579a42"
+      "file": "juce/src/AudioEngine.cpp",
+      "lines": 5243,
+      "bytes": 315328,
+      "sha256": "72f3c750f2a8ecd212855ee01d001471b5dcb4901ff74ccca652667dc8ef4eee"
     },
     {
-      "file": "src/AudioEngine.h",
-      "lines": 442,
-      "bytes": 25070,
-      "sha256": "b007e1f391b838496d8d323854ea005ce95f9a6016cf20dcdb54517693c5a93a"
+      "file": "juce/src/AudioEngine.h",
+      "lines": 507,
+      "bytes": 29242,
+      "sha256": "3a7eb8e675a85130960071dca73284c3f0bd07205983de6708d0cc216efbefd0"
     },
     {
-      "file": "src/ClipParts.h",
-      "lines": 157,
-      "bytes": 8467,
-      "sha256": "b60d1b8e6c4397bd54107afcfe096ef249d3798a946c975d245d0047fb797456"
-    },
-    {
-      "file": "src/CommunityDatasetIO.cpp",
-      "lines": 441,
-      "bytes": 26732,
-      "sha256": "27b47c6c25137ea63a8d78aafea9f38a770f4816f4191f92aec2509e9a12509c"
-    },
-    {
-      "file": "src/CommunityDatasetIO.h",
-      "lines": 107,
-      "bytes": 4490,
-      "sha256": "fdd59516cde3c8dd9c7dbfe81a735ea639821dde1dbdf73b351111b351d42a65"
-    },
-    {
-      "file": "src/CommunityDatasetImportDialog.cpp",
-      "lines": 498,
-      "bytes": 30566,
-      "sha256": "3d091e5d01f17477da78b8e1048a1453f2e5b651813d3f504756459b122dba06"
-    },
-    {
-      "file": "src/CommunityDatasetImportDialog.h",
-      "lines": 63,
-      "bytes": 3092,
-      "sha256": "a007a4e5060672635297a13c5e496f2a04413294a77aa2ea14eb3efa87031104"
-    },
-    {
-      "file": "src/DiffSingerParameterCurves.h",
-      "lines": 63,
-      "bytes": 3407,
-      "sha256": "7ded3f0180babf53d27654c3fe0a436127ab9f5bd899d598004c717e7b618c88"
-    },
-    {
-      "file": "src/DiffSingerPhonemeDisplay.h",
-      "lines": 13,
-      "bytes": 430,
-      "sha256": "94ce570ae807359ba09ccaa806ced971446eea5525dc412b6bbfaf2302fe62ac"
-    },
-    {
-      "file": "src/DiffSingerPhonemeEditor.h",
-      "lines": 382,
-      "bytes": 21216,
-      "sha256": "45773143ce51340548c184224c0c06ac1241b0483297d3ad703a901149148dd6"
-    },
-    {
-      "file": "src/DiffSingerPitchHandles.h",
-      "lines": 88,
-      "bytes": 4609,
-      "sha256": "087057fc789112bd591e9c71ebd2adee12562232a345d80bbfa44d023c554990"
-    },
-    {
-      "file": "src/DiffSingerPitchRestore.h",
-      "lines": 89,
-      "bytes": 5196,
-      "sha256": "6a2bee57ad554e24d4693f0dc121589d576c82f44dbf77826aa600c5341e547a"
-    },
-    {
-      "file": "src/DiffSingerPronunciationEditor.h",
-      "lines": 133,
-      "bytes": 7504,
-      "sha256": "edac3497de6282c79cd01b90dab1abef1be7b638e29cb0962ffb829b4b56fab5"
-    },
-    {
-      "file": "src/DiffSingerRequest.h",
-      "lines": 39,
-      "bytes": 1862,
-      "sha256": "6a0bd6e3c45c267d2131ddca1952b4bcc3b86d837fdc8685fa7a1243d84c4f68"
-    },
-    {
-      "file": "src/FlagCurveDrawing.h",
-      "lines": 65,
-      "bytes": 2925,
-      "sha256": "37c23908f5a4cc734d43b8d10136d6f0e36080748b43da9b1a00ad84cfa0acec"
-    },
-    {
-      "file": "src/Hamood.cpp",
-      "lines": 458,
-      "bytes": 27377,
-      "sha256": "d359b45b8f9eaa677b348d9a7bc96625913889cb11b86cd3bbb7a42945425f8f"
-    },
-    {
-      "file": "src/Hamood.h",
-      "lines": 64,
-      "bytes": 2265,
-      "sha256": "469e540f2d4c27c0ea144dacc5b48f3b6106983441dde72f67e4d06a7763a169"
-    },
-    {
-      "file": "src/HamoodAudio.h",
-      "lines": 171,
-      "bytes": 12773,
-      "sha256": "572aab28f7f2ec248fe2211fdbbbebb65f62a6c4320a6526e2c1df52c1ee9490"
-    },
-    {
-      "file": "src/HamoodProject.h",
-      "lines": 152,
-      "bytes": 10912,
-      "sha256": "10f112f6de55de284aa1a178b7cc46dc936ebf3018513eb79cbbc21d51efea3d"
-    },
-    {
-      "file": "src/HamoodTimelinePanel.h",
-      "lines": 112,
-      "bytes": 10781,
-      "sha256": "5cfcd43b7947a6c1e3d5b8173ec1b4f69adf896c04adb15123f5b768a3b5d39e"
-    },
-    {
-      "file": "src/I18n.cpp",
-      "lines": 205,
-      "bytes": 12459,
-      "sha256": "f77dbb21bb298fadbea39405db3733beaa129c401c02dce8e9679c651cd9a7d3"
-    },
-    {
-      "file": "src/I18n.h",
-      "lines": 47,
-      "bytes": 2386,
-      "sha256": "e040738895e5ba9623e81cfe6ca727c75d1c82048e47ced7983ca7582e2eff9e"
-    },
-    {
-      "file": "src/JapaneseAnnotationBatch.cpp",
-      "lines": 129,
-      "bytes": 8218,
-      "sha256": "8c5258da334b2fac52f522c63031a8e68c9a699d6373ad8aeb699a32fb7f95a5"
-    },
-    {
-      "file": "src/JapaneseAnnotationBatch.h",
-      "lines": 42,
-      "bytes": 1803,
-      "sha256": "5bbc4a9fce9f41fe1e3f9a3b57049e74890a1de710914565b25c4928b21642f8"
-    },
-    {
-      "file": "src/JapaneseAutoAnnotation.cpp",
-      "lines": 252,
-      "bytes": 15419,
-      "sha256": "736e8d58645de7211c671cf3f0af090e998d65091c586206cbb6c86552a8c196"
-    },
-    {
-      "file": "src/JapaneseAutoAnnotation.h",
-      "lines": 58,
-      "bytes": 2868,
-      "sha256": "c1163ae2b36f3a61472bfc6eddb9cac6a837e76303d0cbb51c0014bc0d438791"
-    },
-    {
-      "file": "src/JapaneseAutoAnnotationDialog.cpp",
-      "lines": 312,
-      "bytes": 24591,
-      "sha256": "0662caa87a22705e7bb3a34bb90dd518560eab56cc3288b1b74c3a320c611329"
-    },
-    {
-      "file": "src/JapaneseAutoAnnotationDialog.h",
-      "lines": 59,
-      "bytes": 2558,
-      "sha256": "18af6a57181f94887485743c2adcc4c6cd2cdf28cdb7d2c6834c8e97a77ca9d3"
-    },
-    {
-      "file": "src/LegacyNativeSourceUsage.h",
-      "lines": 55,
-      "bytes": 3849,
-      "sha256": "782e5c155ba2474a4601578028926cfc6297a2bad4ebee119aa00a9f4e3f7f78"
-    },
-    {
-      "file": "src/Main.cpp",
-      "lines": 21427,
-      "bytes": 1256015,
-      "sha256": "29d08176ec51792c5b6fbcde898b098789d17fc5d77e47d0091d79c5fb073237"
-    },
-    {
-      "file": "src/MainCommunityDatasetImport.cpp",
-      "lines": 258,
-      "bytes": 14286,
-      "sha256": "97c15e96bcf2e182f25af69463d71582a445f7b0c46548c0beb9e5e780d6451b"
-    },
-    {
-      "file": "src/MainComponent.cpp",
-      "lines": 7231,
-      "bytes": 385729,
-      "sha256": "73565908f23e7a458d43623e4d1a7aeec5f0fb1439c3c16cab19aebb8f552f3a"
-    },
-    {
-      "file": "src/MainComponent.h",
-      "lines": 969,
-      "bytes": 55774,
-      "sha256": "1254e7ea36eb84f4f6bffa382eeb94ceb31e681fbee25d3331fced2d52e7c3cd"
-    },
-    {
-      "file": "src/MainComponentDiffSinger.cpp",
-      "lines": 607,
-      "bytes": 37269,
-      "sha256": "498a8f3a67f9be2b86c38592b39918ef9e5ddd5e9671e31e7e0d25268ac47b0d"
-    },
-    {
-      "file": "src/MainComponentHamood.cpp",
-      "lines": 433,
-      "bytes": 36897,
-      "sha256": "32289751b2ad585193f2200626dca247da106b99042bb040e327547f38878fb4"
-    },
-    {
-      "file": "src/MainComponentMcp.cpp",
-      "lines": 783,
-      "bytes": 58586,
-      "sha256": "78731bc20cb02cece2b5d9b838c5cbc9a5e8414b8e071ee7adef57cc3f2e8bc7"
-    },
-    {
-      "file": "src/MainJapaneseAutoAnnotation.cpp",
-      "lines": 249,
-      "bytes": 16460,
-      "sha256": "54deb4819bf8cb2a70c40e65926c3e03d843f08e0fa4ece7dc0c673044c9dba4"
-    },
-    {
-      "file": "src/MainMaterialSourcePicker.inc",
-      "lines": 125,
-      "bytes": 11635,
-      "sha256": "5ffd7e32406a6081b458384337966a01fa7d4b8ddf784258406920a65c5b90d7"
-    },
-    {
-      "file": "src/MainProjectMaterialRegistration.cpp",
-      "lines": 296,
-      "bytes": 20559,
-      "sha256": "8a19e98be66781a8a11db77586c4b8ca4a1fad90f90294a2212c17195fac249d"
-    },
-    {
-      "file": "src/MaterialAnnotationEditor.cpp",
-      "lines": 784,
-      "bytes": 46156,
-      "sha256": "429a6abddcf21ef7b0d026a38caf1ed3eda8b1bb6541c9131a24ab80baa1cb1f"
-    },
-    {
-      "file": "src/MaterialAnnotationEditor.h",
-      "lines": 94,
-      "bytes": 4332,
-      "sha256": "40a8a971f674f98027c650e1a4327aa5b74df1fb17e8683c425403f18706d356"
-    },
-    {
-      "file": "src/MaterialAnnotationSession.cpp",
-      "lines": 711,
-      "bytes": 40978,
-      "sha256": "21735ed16cb90af3f66250be5dbee42a4e5f31f6c5e2a6af96f4cc54602bf38a"
-    },
-    {
-      "file": "src/MaterialAnnotationSession.h",
-      "lines": 104,
-      "bytes": 6704,
-      "sha256": "4b4b1b607d52cef5bd266e773935a6a0f0cf3af4085901a63b52af039c43b984"
-    },
-    {
-      "file": "src/MaterialPronunciationCatalog.cpp",
-      "lines": 305,
-      "bytes": 16539,
-      "sha256": "e522d7168cea19f6873fd22605a23ba0ad3e6f56872eee6df51309cf2ee19b92"
-    },
-    {
-      "file": "src/MaterialPronunciationCatalog.h",
-      "lines": 55,
-      "bytes": 2956,
-      "sha256": "b8c9a341da4c64223cd15fd98d0643e81cc3154876e4215934ac276c6af49ea1"
-    },
-    {
-      "file": "src/MelodyneImportOptimization.h",
-      "lines": 41,
-      "bytes": 2439,
-      "sha256": "fb4fc8ee607b2c6a9eb86d9a9846b7d5f9385bc462abc6215de60be4db27d121"
-    },
-    {
-      "file": "src/MelodyneJapaneseSliceBatch.h",
-      "lines": 174,
-      "bytes": 14602,
-      "sha256": "1c75fd3e66ff4faaae2c380cc183906b3e7b7b53316ca6220b5f1a0da24a4fa0"
-    },
-    {
-      "file": "src/MelodyneTrackSelector.h",
-      "lines": 111,
-      "bytes": 5612,
-      "sha256": "8af50b841129e7d7d17c60b802326dc9931860f263b7ccac0225e0ac617ae43a"
-    },
-    {
-      "file": "src/Mld5ContinuousSource.h",
-      "lines": 248,
-      "bytes": 15347,
-      "sha256": "a8b7d2f0a6f0dce3d9263547a6be1d0600fdf582a22c4053914af11317755048"
-    },
-    {
-      "file": "src/ModelessWindows.h",
-      "lines": 75,
-      "bytes": 3396,
-      "sha256": "d742320ddaa384669fd0da80e8d5751c7d8b0e16fc003db620b034ca3fbaae8c"
-    },
-    {
-      "file": "src/NativeAudioClipboard.h",
-      "lines": 99,
-      "bytes": 5325,
-      "sha256": "2411508494c5b1b263f55362b0907b3d477d7bdde707c5f88d7a90af6ece0622"
-    },
-    {
-      "file": "src/NativeAudioDisconnect.h",
-      "lines": 71,
-      "bytes": 3609,
-      "sha256": "58f70913945a9a36fbcd74811794dd64b70b64ffa129290402ee5729fbd44385"
-    },
-    {
-      "file": "src/NativeAudioFocus.h",
-      "lines": 41,
-      "bytes": 2416,
-      "sha256": "ad84c7107c5fcdf476251d56396fe9d070cf3c7c4fba34ca1da6adfe70fadb64"
-    },
-    {
-      "file": "src/NativeAudioLink.h",
-      "lines": 64,
-      "bytes": 3631,
-      "sha256": "e37a47770926720bcc4698e1f458e35d50f5f71ca8d9cf1e22cfff1d79dbf0ee"
-    },
-    {
-      "file": "src/NativeAudioOverlap.h",
-      "lines": 205,
-      "bytes": 12605,
-      "sha256": "5f63283af97d51f4ffbdc9fcf5eff236798454bdfdc3302400131f255bd5835f"
-    },
-    {
-      "file": "src/NativeAudioTrim.h",
-      "lines": 182,
-      "bytes": 11811,
-      "sha256": "57a926cb639ef4e8912a03cdcf5a6e7391e1c803fcb5da61622f5a31ca9e2475"
-    },
-    {
-      "file": "src/NativeConsonantMergeDetection.h",
-      "lines": 79,
-      "bytes": 5815,
-      "sha256": "56ff757616e4c6d0db94c965116d7f58292f92160d654d8a183a316af5b7bb48"
-    },
-    {
-      "file": "src/NativeConsonantMergeIO.h",
-      "lines": 30,
-      "bytes": 3377,
-      "sha256": "064b5a6718d7cd4a3d1a193ea23c6b2fa5c0b629f9d1c902ad0b09bb8cb2bd57"
-    },
-    {
-      "file": "src/NativeConsonantMergePlan.h",
-      "lines": 105,
-      "bytes": 11016,
-      "sha256": "2a4178cd646162ee0cec6862404026c5d3c778d3f12f43439a35011658d61e87"
-    },
-    {
-      "file": "src/NativeCoupledSelectionMove.h",
-      "lines": 202,
-      "bytes": 12879,
-      "sha256": "7bdb4b7413376d5cf5b6afe6070cd867108f00b3fba6145362eb6f1f29558288"
-    },
-    {
-      "file": "src/NativeLogicalTransitionIO.h",
-      "lines": 46,
-      "bytes": 5244,
-      "sha256": "3dd97cac4cef6736443c656d52285129fd37ea78e75f873a210a0a71ffe9b3d4"
-    },
-    {
-      "file": "src/NativeLogicalTransitionSource.h",
-      "lines": 83,
-      "bytes": 6192,
-      "sha256": "92ac0acf856f35bf983e777b468ecfc5ab35776319454b5f605d83bb1fb097c6"
-    },
-    {
-      "file": "src/NativeMaterialContinuity.h",
-      "lines": 95,
-      "bytes": 5475,
-      "sha256": "4a8e64ff07d144162e8d67c2626b21f06f828a6897a325cee6a26a0040375ee4"
-    },
-    {
-      "file": "src/NativeMaterialSelectionPlan.h",
-      "lines": 131,
-      "bytes": 7772,
-      "sha256": "84b3a5e6aaece0d901f89c4142125e9e4cee471555cbc10f635c91a24664dc75"
-    },
-    {
-      "file": "src/NativeNoteJoin.h",
-      "lines": 126,
-      "bytes": 10012,
-      "sha256": "afc1eef74b749b0af8a0370ae64af6a1860c77979d54ceb7df45bb29dcfe0a08"
-    },
-    {
-      "file": "src/NativeNoteTiming.h",
-      "lines": 579,
-      "bytes": 36474,
-      "sha256": "e76599e630291989ebdca29e264075ed00b32bd01f2c1f7203d16f46f479d331"
-    },
-    {
-      "file": "src/NativeOverlapConnection.h",
-      "lines": 78,
-      "bytes": 5394,
-      "sha256": "5cc0b52b2fa05849037ab9da437a31b26a98e4496c15b824ae0f0ddf9e78387c"
-    },
-    {
-      "file": "src/NativePitchIdentity.h",
-      "lines": 39,
-      "bytes": 1901,
-      "sha256": "0dad7fed65647eb77204589918a02b2d8b29e9cf5813511003d99ccaff99794d"
-    },
-    {
-      "file": "src/NativePitchVoicingDisplay.cpp",
-      "lines": 310,
-      "bytes": 14265,
-      "sha256": "7d7ad5276e8000fe2326565ef3452b736bbcc792a3b6f78324620746c0c01cdf"
-    },
-    {
-      "file": "src/NativePitchVoicingDisplay.h",
-      "lines": 53,
-      "bytes": 2646,
-      "sha256": "c1fcdd4a0ca416d99c1542f041b90de33b2dba4b56c199aaec8e95201355acf7"
-    },
-    {
-      "file": "src/NativeScoreMaterialReplacement.inc",
-      "lines": 137,
-      "bytes": 16163,
-      "sha256": "be0fc41aaf5edd9fd54ae7fa91434f2aa85b5953c16c26c400191c3014007542"
-    },
-    {
-      "file": "src/NativeSharedEnvelope.h",
-      "lines": 113,
-      "bytes": 5639,
-      "sha256": "198c52c99438e36d5e9cc178991d7816ed500beb576fd55e7e8100dff270cec9"
-    },
-    {
-      "file": "src/NativeSourceEdgePlan.cpp",
-      "lines": 184,
-      "bytes": 12333,
-      "sha256": "1c76a63fc4225644f9131667297d7a916b42a0212ea9ed3b3665e945596d28ff"
-    },
-    {
-      "file": "src/NativeSourceEdgePlan.h",
-      "lines": 36,
-      "bytes": 1546,
-      "sha256": "0bbbedf0048f533ab34302ea53348cd5578379e9bea303b56aefc781c0684c8a"
-    },
-    {
-      "file": "src/NativeSourceReplacementPlan.h",
-      "lines": 143,
-      "bytes": 10530,
-      "sha256": "50ab33b1c71a559aa90729e6b6b2848e0926c20885233c44e7bed9636515a83c"
-    },
-    {
-      "file": "src/NativeSourceTimeMap.h",
-      "lines": 112,
-      "bytes": 5111,
-      "sha256": "c5556ce3849c9b117b7f9bd6128f8bed37d933ce63539d4eba4c91c2df926056"
-    },
-    {
-      "file": "src/NativeSplitTransitionDetection.h",
-      "lines": 123,
-      "bytes": 9270,
-      "sha256": "109a840d6b34cc0b049200625c68ba636fd088a7450b07900f908eae460e3d46"
-    },
-    {
-      "file": "src/NativeSplitTransitionPlan.h",
-      "lines": 105,
-      "bytes": 9124,
-      "sha256": "863a05928bb95265788e28a33759fe70a03f1ffae2166979021d83a31e5f5b95"
-    },
-    {
-      "file": "src/NativeTransitionDetection.h",
-      "lines": 78,
-      "bytes": 5466,
-      "sha256": "4edfb542b8b5cc6957435e1332ff6c2fb1a13a61bde0f85839d5aa8e53a0b8db"
-    },
-    {
-      "file": "src/NativeTrimSource.h",
-      "lines": 189,
-      "bytes": 10247,
-      "sha256": "db028ae2ac5964a072e37126d1e710f4cd1908c025a8dcac8d96aedaabc5fe59"
-    },
-    {
-      "file": "src/NativeUnpitchedRegions.h",
-      "lines": 118,
-      "bytes": 5797,
-      "sha256": "30639aa5aed0c580f65d8b006306b42c4b6cd23dbd4d43f22b3f50dd5e8f119f"
-    },
-    {
-      "file": "src/NativeVirtualAutoConnect.h",
-      "lines": 89,
-      "bytes": 5553,
-      "sha256": "d2e4db44d2c5280f0956b0384e6f29000048f2f21c8635d3f22823475535c78a"
-    },
-    {
-      "file": "src/NativeVirtualChainExtension.h",
-      "lines": 89,
-      "bytes": 5930,
-      "sha256": "80714cf24b4ab48cd5ca98532b79d48e7a79da6fc1590821b0fd3a58cb6683c4"
-    },
-    {
-      "file": "src/NativeVirtualConnectionPlan.h",
-      "lines": 299,
-      "bytes": 18085,
-      "sha256": "4645575f95e2587801b5fee1d315ac9dad3246e09e618278a3c43377a10e873d"
-    },
-    {
-      "file": "src/NativeVirtualCurveCodec.h",
-      "lines": 113,
-      "bytes": 7323,
-      "sha256": "0a576835dec0534b326962f6403d25d51d81920fbd8735fc25503dfd7a86c79a"
-    },
-    {
-      "file": "src/NativeVirtualGroupIO.h",
-      "lines": 142,
-      "bytes": 11903,
-      "sha256": "86843fa0a213eee70ac96acfcb3095aa5850c8db21b57894a5c54014895cf2cd"
-    },
-    {
-      "file": "src/NativeVirtualGroupPlan.h",
-      "lines": 160,
-      "bytes": 11236,
-      "sha256": "b9681d421a8b3e027f967e82c37e9b76e0cf8d6eb13f246053340f9ba097e160"
-    },
-    {
-      "file": "src/NativeVirtualHandoverWindow.h",
-      "lines": 67,
-      "bytes": 4275,
-      "sha256": "c61c04e59517979502698c78c0b80521d3a4015f10bfc19cede3d89b08f67960"
-    },
-    {
-      "file": "src/NativeVirtualPitchPlan.h",
-      "lines": 298,
-      "bytes": 21677,
-      "sha256": "2067a068ab1a3d627ad390b702210327a23621df1599a99f0ac2d6e9536cd17b"
-    },
-    {
-      "file": "src/NativeVirtualRenderPlan.h",
-      "lines": 124,
-      "bytes": 7505,
-      "sha256": "b5ecf75b403f12ea569475379183d586a7be0e7133eb922171dfcb249206254f"
-    },
-    {
-      "file": "src/NativeVirtualSharedPitch.h",
-      "lines": 44,
-      "bytes": 2339,
-      "sha256": "197a33897d2ce1be6914f19be0df42f71cd9fe98c7fe97738a7fcc38e50fe62f"
-    },
-    {
-      "file": "src/NativeVirtualSinglePitch.h",
-      "lines": 108,
-      "bytes": 7628,
-      "sha256": "171bc3c030c1b588205de0227398b81a501d8f53eefd4177520d736f523ac45b"
-    },
-    {
-      "file": "src/NativeVirtualWaveformContext.h",
-      "lines": 51,
-      "bytes": 3111,
-      "sha256": "7b82522606276cdc780b66e115a5ae65808bdc2d495aedafc1a4add590753e85"
-    },
-    {
-      "file": "src/NoteDanceAnimation.h",
-      "lines": 65,
-      "bytes": 2418,
-      "sha256": "02a7a616edb556bd64cd6f029dced8dde273f119f3f83201315b998e17a06ad2"
-    },
-    {
-      "file": "src/OtoRegionGuides.h",
-      "lines": 46,
-      "bytes": 1759,
-      "sha256": "42674e976144bbc3ede9cbd642c8f5ca8df3f4de15dd41cf77c8414471b9b3eb"
-    },
-    {
-      "file": "src/OtoWaveformEditorComponent.cpp",
-      "lines": 3081,
-      "bytes": 172150,
-      "sha256": "648a9e018d04cf51912f6def2eb024c2bb504fe1d6960f8c9d53f6b567ceb919"
-    },
-    {
-      "file": "src/OtoWaveformEditorComponent.h",
-      "lines": 621,
-      "bytes": 34230,
-      "sha256": "807c4040fdade34e0c2711ab5bbd2d0ea26af251815c81aa211d399631235406"
-    },
-    {
-      "file": "src/OttoMaterialIO.cpp",
-      "lines": 837,
-      "bytes": 42982,
-      "sha256": "ef385f85463dddd9862c45a02cd77fad413bc8d21fb9ba59a236216f8c1e4e1a"
-    },
-    {
-      "file": "src/OttoMaterialIO.h",
-      "lines": 59,
-      "bytes": 3351,
-      "sha256": "d0a0c233f388c7de91a91a988fec6554cc2bd010a5c12b2cd2ea1ebea3a33403"
-    },
-    {
-      "file": "src/OttoMaterialMigration.cpp",
-      "lines": 578,
-      "bytes": 29216,
-      "sha256": "07b153244080029bfe0ecab352ded81fd7238cc2b8a3a334bf99184d5a04c3f7"
-    },
-    {
-      "file": "src/OttoMaterialMigration.h",
-      "lines": 45,
-      "bytes": 2402,
-      "sha256": "65b040f3d0f4c9abaad64089c5766e0ca749ef5f32655a2b9f97801df924e914"
-    },
-    {
-      "file": "src/PianoRollComponent.cpp",
-      "lines": 12267,
-      "bytes": 651492,
-      "sha256": "36596360415e6a2be9e5d886ff165d00c668ea07134b1a4583ec7f3780ae996f"
-    },
-    {
-      "file": "src/PianoRollComponent.h",
-      "lines": 1684,
-      "bytes": 95617,
-      "sha256": "ddbd9cc1a4175a2099d942333c39c0c9cb3f3b0102b01f14e05fa9fa306b7a34"
-    },
-    {
-      "file": "src/PianoRollCvvcEnvelope.h",
-      "lines": 614,
-      "bytes": 35066,
-      "sha256": "0d2f53d89ca38307b092c565fab054d0c32a5e2b4b0e4add6d87b2c3ca6ec572"
-    },
-    {
-      "file": "src/PianoRollDiffSingerOffset.h",
-      "lines": 240,
-      "bytes": 13477,
-      "sha256": "311288f2c2f1f12eb67094c7741ff52a21014a73b1c56c02836de4aec3b1b360"
-    },
-    {
-      "file": "src/PianoRollPointGroup.h",
-      "lines": 277,
-      "bytes": 17551,
-      "sha256": "21310c97069c3bff5a78b29e2a25bf7a4548d7f1c8662e01781e38860a6521c8"
-    },
-    {
-      "file": "src/Pinyin.cpp",
-      "lines": 46,
-      "bytes": 1184,
-      "sha256": "13676e6e32bf67a4a7495fb189e758f34fabf9b82407666ef76121f177cba5bb"
-    },
-    {
-      "file": "src/Pinyin.h",
-      "lines": 18,
-      "bytes": 759,
-      "sha256": "3cf021d36e16aa1ccac7adce8871326358bd78d6ac10e943c5768dc9819ff8bc"
-    },
-    {
-      "file": "src/PinyinTable.inc",
-      "lines": 2709,
-      "bytes": 367401,
-      "sha256": "3f46aa809025f11ce2c352606668f29f1c4d528c5a1e53a37bc74c9d81dbca35"
-    },
-    {
-      "file": "src/PointGroupEdit.h",
-      "lines": 36,
-      "bytes": 1856,
-      "sha256": "bbd93a85e63e1e3cb069c24a2a83eb53339eb5638a618a68236d710a81a8941d"
-    },
-    {
-      "file": "src/ProjectFileIO.h",
-      "lines": 68,
-      "bytes": 3442,
-      "sha256": "5881922f0bd6abb71c690d67584f6c74ac3e8b9622d982f0d278c115bea271fd"
-    },
-    {
-      "file": "src/ProjectMaterialRegistration.cpp",
-      "lines": 626,
-      "bytes": 35480,
-      "sha256": "d26c9281ee031e6e4624a57460436503d988aa0c68d0ee435b34d681e00755f2"
-    },
-    {
-      "file": "src/ProjectMaterialRegistration.h",
-      "lines": 123,
-      "bytes": 5921,
-      "sha256": "fec68e3d0b89243af4d33edd91fb596891400c8b410212c116cc6953088e008b"
-    },
-    {
-      "file": "src/ProjectMaterialRegistrationFacts.cpp",
-      "lines": 253,
-      "bytes": 16334,
-      "sha256": "18c3684746e4cc3b90c0fc58d27c5943ee89a951cf0173373abee1cf8039b0a9"
-    },
-    {
-      "file": "src/ProjectMaterialRegistrationFacts.h",
-      "lines": 29,
-      "bytes": 1349,
-      "sha256": "4d313fdd4f500555c733928e53a1307aa1d8afa072480b05e317e37d9516ffab"
-    },
-    {
-      "file": "src/ProjectMaterialRegistrationModel.inc",
-      "lines": 257,
-      "bytes": 14235,
-      "sha256": "fa4f5d6c062df8ce2b6e4da17a88a0f56f64f089a59ffbefe0b4f80dd85e9601"
-    },
-    {
-      "file": "src/ProjectMaterialRegistrationTypes.h",
-      "lines": 32,
-      "bytes": 1199,
-      "sha256": "5b03ac184f7272e21afa93c948fb4c808d8374308bb37e977f0e722a9ba3a872"
-    },
-    {
-      "file": "src/ProjectModel.cpp",
-      "lines": 11884,
-      "bytes": 671813,
-      "sha256": "0870265f60c09eff084f4ecc55da3c0d0b565c1d40beb71c146310831683cfab"
-    },
-    {
-      "file": "src/ProjectModel.h",
-      "lines": 1727,
-      "bytes": 101025,
-      "sha256": "9ded87a16fe326c6d2df94f9ff54e8f3ecbb7de3068ff745ec27105d1b8156f0"
-    },
-    {
-      "file": "src/ProjectRecovery.h",
-      "lines": 114,
-      "bytes": 5017,
-      "sha256": "6f912b3cb3d711ff0045cafe65149a0429ce6a96ec1c130c57e0efa7255cb361"
-    },
-    {
-      "file": "src/PronunciationCandidateBox.cpp",
-      "lines": 209,
-      "bytes": 10672,
-      "sha256": "d2f71529be6bc693bf4e3d26182f062b045d9b5587bfb94463479a0096ed2f28"
-    },
-    {
-      "file": "src/PronunciationCandidateBox.h",
-      "lines": 68,
-      "bytes": 2866,
-      "sha256": "a3b63054871b69382a8181ee6c0f95afa3574147b69aaa6a83d655d5307289d3"
-    },
-    {
-      "file": "src/PronunciationTiming.cpp",
-      "lines": 537,
-      "bytes": 32036,
-      "sha256": "41844e49be870b5f0f762396bf6298c2e9f6bfb7137378c7720c26afdb84f751"
-    },
-    {
-      "file": "src/PronunciationTiming.h",
-      "lines": 96,
-      "bytes": 5454,
-      "sha256": "7158a339fe9453077401a6f1abde36aa6eb0412fd5a992e02c254eb8b7909ea3"
-    },
-    {
-      "file": "src/RenderedWaveformPeaks.h",
-      "lines": 51,
-      "bytes": 2345,
-      "sha256": "bcfa20b9b59478abccb2eca62e13cd33e45df88c59848a0fe6b3da0bae865f72"
-    },
-    {
-      "file": "src/SampleSettings.cpp",
-      "lines": 2076,
-      "bytes": 99072,
-      "sha256": "ec7c08198bfa3a4f4d2d18608ec6cd8c6bbfd1d2cd9655e599a1c7aecbe9293c"
-    },
-    {
-      "file": "src/SampleSettings.h",
-      "lines": 257,
-      "bytes": 14345,
-      "sha256": "3b142a50e179e34bbbfca393c17bd79540b3d278f70b9a951d1ee83076fa5ba4"
-    },
-    {
-      "file": "src/SettingsComponent.cpp",
-      "lines": 696,
-      "bytes": 40235,
-      "sha256": "4f44b343c067eea8561dc03cce31a53966de6daee81f67ee358f561eef6c23d5"
-    },
-    {
-      "file": "src/SettingsComponent.h",
-      "lines": 135,
-      "bytes": 5435,
-      "sha256": "85dde6b0382e16ffb034f25b325b6ef61b7ce168696c335f3e041853595d55e1"
-    },
-    {
-      "file": "src/SourceWaveformPreview.h",
-      "lines": 108,
-      "bytes": 5771,
-      "sha256": "f9cf8767c18eede2a1ac35d84fb28f8ea52dc5d85dda0e0ee64c631e80f27d30"
-    },
-    {
-      "file": "src/StartupLog.h",
-      "lines": 15,
-      "bytes": 546,
-      "sha256": "c7ee5de9c5c06e97e2b65ca821277e70c9d22e89afc93d1afdf2e4bef1b92bb6"
-    },
-    {
-      "file": "src/TailFadePresetStore.h",
-      "lines": 99,
-      "bytes": 7353,
-      "sha256": "b2b4ace66ed7c4b78d8cb7831cf6884bf6482d3756f9f7c2619e174599484908"
-    },
-    {
-      "file": "src/Theme.cpp",
-      "lines": 512,
-      "bytes": 28780,
-      "sha256": "9242222d2f71eec3da4251d7bd55a12f5d064c4af79f58c39762a1016479c6da"
-    },
-    {
-      "file": "src/Theme.h",
-      "lines": 69,
-      "bytes": 3182,
-      "sha256": "abf186c974083388ea14cf059b7711946bf0a98de1e4bc1a95f80b42c8d5aece"
-    },
-    {
-      "file": "src/TimelineComponent.cpp",
-      "lines": 1187,
-      "bytes": 61250,
-      "sha256": "72b543259e8dba722c205c00646b24fda398ffab75bdf8c4137e6000863ab3d3"
-    },
-    {
-      "file": "src/TimelineComponent.h",
-      "lines": 160,
-      "bytes": 8524,
-      "sha256": "d28019582d51773112610e742b8125b29f932404ae0de3efb820eaec57b6a3a9"
-    },
-    {
-      "file": "src/TimelineGainEnvelope.h",
-      "lines": 150,
-      "bytes": 9073,
-      "sha256": "2ed8027200100ed84a3bad45092f09ebf23950be024152c3cd496ba898324af2"
-    },
-    {
-      "file": "src/TrackGainEnvelope.h",
-      "lines": 98,
-      "bytes": 4928,
-      "sha256": "bf616e4a365948e7fd63d2eb5ad24acdbe698834fd771bcdde109b0fa2df3628"
-    },
-    {
-      "file": "src/TrackListComponent.cpp",
-      "lines": 484,
-      "bytes": 23431,
-      "sha256": "fe43fd2c0ecf1281fc2500b681558770c394e3454b70f58d810c8732a2f76039"
-    },
-    {
-      "file": "src/TrackListComponent.h",
-      "lines": 137,
-      "bytes": 6080,
-      "sha256": "24b606c3b91cd6ecf700e29c4c2615128115d5004aece413e1b4aa1ef7c1b4a4"
-    },
-    {
-      "file": "src/UiLiterals.inc",
-      "lines": 424,
-      "bytes": 16707,
-      "sha256": "c141b06e642398a2e3b8155c89f6d65baa48691d571407ca3928dfd53b357767"
-    },
-    {
-      "file": "src/UtauOutputEnginePanel.h",
-      "lines": 90,
-      "bytes": 4566,
-      "sha256": "62f9b0881ad8932d7b89b0608c77d28615482f3804b79f08b94f17a46f9bd910"
-    },
-    {
-      "file": "src/VoicebankSettingsComponent.cpp",
-      "lines": 712,
-      "bytes": 32613,
-      "sha256": "f23844bce10f8289b9d0586fd5333109bd8ceee85851b7eaf165575005d6592b"
-    },
-    {
-      "file": "src/VoicebankSettingsComponent.h",
-      "lines": 120,
-      "bytes": 5711,
-      "sha256": "38b88d7a331e05be301cf1a3c8a107b90bd70cec7813528430086fb648eddd65"
-    },
-    {
-      "file": "src/WavExportOptions.h",
-      "lines": 26,
-      "bytes": 908,
-      "sha256": "8393b55933f5312691848f5554256eea124525d21884064fbe0d25af6a0debd7"
-    },
-    {
-      "file": "src/ZoomScrollBar.h",
-      "lines": 132,
-      "bytes": 5582,
-      "sha256": "dced7ebbde36d1c3cbdbc40453bfd3029d391f00e6e3bc027427a291534f240f"
-    },
-    {
-      "file": "src/backend/AdvancedEnvelope.h",
+      "file": "juce/src/backend/AdvancedEnvelope.h",
       "lines": 122,
       "bytes": 7358,
       "sha256": "f243f1d80df9a3610761f6244b09482f1174d53e0ce41ff1bfc6449eae351c2e"
     },
     {
-      "file": "src/backend/AmplitudeEnvelopeCurve.h",
+      "file": "juce/src/backend/AmplitudeEnvelopeCurve.h",
       "lines": 53,
       "bytes": 2378,
       "sha256": "779874b68f85d0b919633318cc19a8be7416c34169eac27c727daa32bd9d09d5"
     },
     {
-      "file": "src/backend/AnalysisService.cpp",
+      "file": "juce/src/backend/AnalysisService.cpp",
       "lines": 449,
       "bytes": 20698,
       "sha256": "67753881649ffcc12f4fb94f0087944cb2f0a298966b3a7e920d977c17f2a735"
     },
     {
-      "file": "src/backend/AnalysisService.h",
+      "file": "juce/src/backend/AnalysisService.h",
       "lines": 73,
       "bytes": 2953,
       "sha256": "251207cd14e61f14b993cafdcf03dfb13907a93ec332dc688be0d42121e146d9"
     },
     {
-      "file": "src/backend/AnnotationOrtCancellation.h",
+      "file": "juce/src/backend/AnnotationOrtCancellation.h",
       "lines": 32,
       "bytes": 973,
       "sha256": "efe83e4b181e07a0c7a064415ec6fd19521e3c156dbea56fac4ad6dfe4799447"
     },
     {
-      "file": "src/backend/AudioFileReader.cpp",
+      "file": "juce/src/backend/AudioFileReader.cpp",
       "lines": 91,
       "bytes": 3778,
       "sha256": "4a8442dabe59a3a30b04cd518938ff35b07e758060b1f9464f8588149694e81d"
     },
     {
-      "file": "src/backend/AudioFileReader.h",
+      "file": "juce/src/backend/AudioFileReader.h",
       "lines": 10,
       "bytes": 261,
       "sha256": "c96886af354f0b4a1383511b0eca10506cac39716a32b1ca68f1623f75e47ccd"
     },
     {
-      "file": "src/backend/ChineseCvvcPhonemizer.h",
+      "file": "juce/src/backend/ChineseCvvcPhonemizer.h",
       "lines": 470,
       "bytes": 25457,
       "sha256": "09190447dd847be6ac541d71e9b091d53c1ad6bbed27b0e01af67c548cd4b65f"
     },
     {
-      "file": "src/backend/CvvcEnvelope.h",
+      "file": "juce/src/backend/CvvcEnvelope.h",
       "lines": 143,
       "bytes": 7526,
       "sha256": "4aee01a05f284a902e8851003046f34a26ac6f5e7673af98b73624160b2c2f71"
     },
     {
-      "file": "src/backend/CvvcPhonemeCache.h",
+      "file": "juce/src/backend/CvvcPhonemeCache.h",
       "lines": 73,
       "bytes": 3709,
       "sha256": "1c0e664b9efe8121c6290c74d95d73732c573661c69722fbf96aba4a874d1b2c"
     },
     {
-      "file": "src/backend/CvvcTiming.h",
+      "file": "juce/src/backend/CvvcTiming.h",
       "lines": 56,
       "bytes": 2242,
       "sha256": "ecf01cbec58985883a1531f38649fa3450f6a473f151eda3351a3d71bcae8f35"
     },
     {
-      "file": "src/backend/DiffSingerOptions.h",
+      "file": "juce/src/backend/DiffSingerOptions.h",
       "lines": 53,
       "bytes": 2573,
       "sha256": "3a32adda447c03ce14bcbfd7ce0a52b6cd31c58ceed5ef55e57410fca4ca4924"
     },
     {
-      "file": "src/backend/DiffSingerProjectCache.h",
+      "file": "juce/src/backend/DiffSingerProjectCache.h",
       "lines": 154,
       "bytes": 9789,
       "sha256": "643f115a28169e07699a4ac9232144b6b6ebfe521fd3d45c605755395012d07d"
     },
     {
-      "file": "src/backend/DiffSingerRenderer.cpp",
+      "file": "juce/src/backend/DiffSingerRenderer.cpp",
       "lines": 363,
       "bytes": 17908,
       "sha256": "02fefc855b07e650fe18a54bb6e336d730ba5f43f4ec7f655e0fceebd3eb5db4"
     },
     {
-      "file": "src/backend/DiffSingerRenderer.h",
+      "file": "juce/src/backend/DiffSingerRenderer.h",
       "lines": 24,
       "bytes": 955,
       "sha256": "2739ac254462ea02b6b7ef0a49005524b6a49221800f6f0f0401f869603959b7"
     },
     {
-      "file": "src/backend/DiffSingerTiming.h",
+      "file": "juce/src/backend/DiffSingerTiming.h",
       "lines": 26,
       "bytes": 897,
       "sha256": "635f38e49cc44153b7e91723aca2fa956288f4d366a65e1ed26516bc9b9a8149"
     },
     {
-      "file": "src/backend/FcpeAnalyzer.cpp",
+      "file": "juce/src/backend/FcpeAnalyzer.cpp",
       "lines": 400,
       "bytes": 17165,
       "sha256": "4b046ccb742e1c4e15bb277e56e6e1b02f1ac58fcdb533850552415b064e1b6d"
     },
     {
-      "file": "src/backend/FcpeAnalyzer.h",
+      "file": "juce/src/backend/FcpeAnalyzer.h",
       "lines": 26,
       "bytes": 742,
       "sha256": "033c35cdb617d9b01cee190dce5ba61aa8aea8cf01a81614d88d0f38ddd36788"
     },
     {
-      "file": "src/backend/GameAnalyzer.cpp",
+      "file": "juce/src/backend/GameAnalyzer.cpp",
       "lines": 733,
       "bytes": 33991,
       "sha256": "6229441f1357aa3c4a267be91d12e3e1c92e9520feefaafdc890326bfe1ab3b8"
     },
     {
-      "file": "src/backend/GameAnalyzer.h",
+      "file": "juce/src/backend/GameAnalyzer.h",
       "lines": 40,
       "bytes": 1265,
       "sha256": "54131951dda2d64ec651902bd48ca3cf27f3cffb4d9afb6bb599f2a3cb2a1a5c"
     },
     {
-      "file": "src/backend/HifisamplerDsp.inc",
+      "file": "juce/src/backend/HifisamplerDsp.inc",
       "lines": 596,
       "bytes": 36121,
       "sha256": "38e5288c8025e055ca2cd59db803026e0818577b5cfbe232a29cea056f7c2640"
     },
     {
-      "file": "src/backend/HifisamplerFlags.h",
+      "file": "juce/src/backend/HifisamplerFlags.h",
       "lines": 120,
       "bytes": 5672,
       "sha256": "7733b01317eae90f5f4c75dbd855a1531e3fb94b226511f3a8c5979a43769e15"
     },
     {
-      "file": "src/backend/HnsepDiskCache.inc",
+      "file": "juce/src/backend/HnsepDiskCache.inc",
       "lines": 97,
       "bytes": 4913,
       "sha256": "b2d7fe3c2788b84a3959320df036d092eb484b3318f95c58f5bcfae0c7644864"
     },
     {
-      "file": "src/backend/JapaneseAnnotationAudio.cpp",
+      "file": "juce/src/backend/JapaneseAnnotationAudio.cpp",
       "lines": 100,
       "bytes": 6229,
       "sha256": "72189256d2f432a684fcfec22500bf515d15211045e514c205ecefa5b6a77d9b"
     },
     {
-      "file": "src/backend/JapaneseAnnotationAudio.h",
+      "file": "juce/src/backend/JapaneseAnnotationAudio.h",
       "lines": 24,
       "bytes": 975,
       "sha256": "f0707dc2815d7e190411f8fb184e0f718f0d439a45cfeb89676c9810112b2965"
     },
     {
-      "file": "src/backend/JapanesePhonemeAsr.cpp",
+      "file": "juce/src/backend/JapanesePhonemeAsr.cpp",
       "lines": 122,
       "bytes": 7207,
       "sha256": "5020fc226d79b5231d771c9d5c87f7e9e2182ff29534f5e1143e49573912208a"
     },
     {
-      "file": "src/backend/JapanesePhonemeAsr.h",
+      "file": "juce/src/backend/JapanesePhonemeAsr.h",
       "lines": 21,
       "bytes": 573,
       "sha256": "1093c19e987fa713fbf4b13d86819265ac9c4924550532d7e84600c2c7afbb30"
     },
     {
-      "file": "src/backend/LegacyTextCodec.h",
+      "file": "juce/src/backend/LegacyTextCodec.h",
       "lines": 142,
       "bytes": 10567,
       "sha256": "0962ea9bec930a45a0c2ff378d21a4be9f38c508c4553ace88c807de15f50706"
     },
     {
-      "file": "src/backend/LiveMcpBridge.cpp",
+      "file": "juce/src/backend/LiveMcpBridge.cpp",
       "lines": 164,
       "bytes": 8564,
       "sha256": "9e402fc2d4864b42d607ea05064b70bf6fe38b84f90708e3a70578a9eb611728"
     },
     {
-      "file": "src/backend/LiveMcpBridge.h",
+      "file": "juce/src/backend/LiveMcpBridge.h",
       "lines": 27,
       "bytes": 882,
       "sha256": "87b38f477e61e577abd30fa05af7e906a60a4ff2ae72d8413f1de6fda3eee342"
     },
     {
-      "file": "src/backend/Llsm2Renderer.cpp",
+      "file": "juce/src/backend/Llsm2Renderer.cpp",
       "lines": 374,
       "bytes": 19428,
       "sha256": "f115e4fcceb808ce2717a8958a9f8c1add3ca2314e7e5df0f1c0c213e547ff16"
     },
     {
-      "file": "src/backend/Llsm2Renderer.h",
+      "file": "juce/src/backend/Llsm2Renderer.h",
       "lines": 27,
       "bytes": 903,
       "sha256": "d3a54b15265aee8dc8a359defa2cf445636b7b73e90556117e04e81ac59168d1"
     },
     {
-      "file": "src/backend/McpServer.cpp",
-      "lines": 2164,
-      "bytes": 128054,
-      "sha256": "adacdff1545d59e3b47b0885852922ca270fb20e814965edb3a9978d47316202"
+      "file": "juce/src/backend/McpServer.cpp",
+      "lines": 2168,
+      "bytes": 128214,
+      "sha256": "f90989ff4832f00af131223e5899b059e4f7a5c84cabd6a0b837fe056706f170"
     },
     {
-      "file": "src/backend/McpServer.h",
+      "file": "juce/src/backend/McpServer.h",
       "lines": 67,
       "bytes": 3382,
       "sha256": "e8db23247ccdfdbcb079eb905d514b6c37b0fb2593b95cdd3fcc51bc61894a4b"
     },
     {
-      "file": "src/backend/MelodyneImporter.cpp",
+      "file": "juce/src/backend/MelodyneImporter.cpp",
       "lines": 1207,
       "bytes": 65340,
       "sha256": "94764c2115425cc05823bc80c2c25e1f8f28fc9d7e22d8727d4873e3a6500337"
     },
     {
-      "file": "src/backend/MelodyneImporter.h",
+      "file": "juce/src/backend/MelodyneImporter.h",
       "lines": 84,
       "bytes": 3113,
       "sha256": "6c94f55eb7ffede7b6d1b4a8351dba6af5e104c5b0a0cebb372b221932169dee"
     },
     {
-      "file": "src/backend/MelodyneProvider.cpp",
+      "file": "juce/src/backend/MelodyneProvider.cpp",
       "lines": 153,
       "bytes": 5112,
       "sha256": "a51272337115dda33acf51034f0ab6392d48b8e0b1b00aec3d5f205a3c19c298"
     },
     {
-      "file": "src/backend/MelodyneProvider.h",
+      "file": "juce/src/backend/MelodyneProvider.h",
       "lines": 54,
       "bytes": 1853,
       "sha256": "215eb3cb5eff68c4c743dc68dbb1260331f1432fa5ab766238c97c7e73e2e1ed"
     },
     {
-      "file": "src/backend/MixedEnvelopeIO.h",
+      "file": "juce/src/backend/MixedEnvelopeIO.h",
       "lines": 50,
       "bytes": 2631,
       "sha256": "ebc4043f61efd5cdbc302f21520846019a666afa5afb72e65c347d33676065ba"
     },
     {
-      "file": "src/backend/Mld3Renderer.cpp",
+      "file": "juce/src/backend/Mld3Renderer.cpp",
       "lines": 285,
       "bytes": 14028,
       "sha256": "52b69847e6e0c2ce13bcf8d69bf7d20225b96e33159255c96a63740730b56dd7"
     },
     {
-      "file": "src/backend/Mld3Renderer.h",
+      "file": "juce/src/backend/Mld3Renderer.h",
       "lines": 39,
       "bytes": 1428,
       "sha256": "ec5a67fdd777aad66d26ec5d8deb354cb09141d2775177f2aa4c9d75ddd4f6f9"
     },
     {
-      "file": "src/backend/Mld5NativeControl.h",
+      "file": "juce/src/backend/Mld5NativeControl.h",
       "lines": 249,
       "bytes": 14625,
       "sha256": "636396cafb345977fd2ad33960475541f3fd5d0e749107edea1b4aa631d9fc3c"
     },
     {
-      "file": "src/backend/Mld5Renderer.cpp",
+      "file": "juce/src/backend/Mld5Renderer.cpp",
       "lines": 194,
       "bytes": 16831,
       "sha256": "9ed0ebbe52bce24f78077b22ddb8059e376c5ad94ffa0481976af7d36e1d2c83"
     },
     {
-      "file": "src/backend/Mld5Renderer.h",
+      "file": "juce/src/backend/Mld5Renderer.h",
       "lines": 56,
       "bytes": 2357,
       "sha256": "08e6cb863fa1a48db61805b34ddcd233999d4e439d0c51351715674b64c393e7"
     },
     {
-      "file": "src/backend/Mld5SourcePitchRecovery.h",
+      "file": "juce/src/backend/Mld5SourcePitchRecovery.h",
       "lines": 243,
       "bytes": 12570,
       "sha256": "8ebad135b1b8fcd9d7cd8ab9f7b8e327d783c222182ead37a4b3768b5a617e4b"
     },
     {
-      "file": "src/backend/NativeAnalyzer.cpp",
+      "file": "juce/src/backend/NativeAnalyzer.cpp",
       "lines": 516,
       "bytes": 23633,
       "sha256": "941a0dd25427b2bbebdb231baf39093e90d1a8dd0d0339a8d9d2e8a87bb20223"
     },
     {
-      "file": "src/backend/NativeAnalyzer.h",
+      "file": "juce/src/backend/NativeAnalyzer.h",
       "lines": 36,
       "bytes": 1630,
       "sha256": "bc7789a26210cbd88063c176d7ca3436bc6f0666125998e2c90654d1c36cb05b"
     },
     {
-      "file": "src/backend/NativeEnvelope.h",
+      "file": "juce/src/backend/NativeEnvelope.h",
       "lines": 95,
       "bytes": 6657,
       "sha256": "e70a60f79a4d0e74b29d18da9cc014e50f51bd91819b89a6feb1d7d432bd4e5c"
     },
     {
-      "file": "src/backend/NativeExpression.h",
+      "file": "juce/src/backend/NativeExpression.h",
       "lines": 130,
       "bytes": 6788,
       "sha256": "68baa80267ae1fffa53a144cd60a1087369806d9575b053f96a1187e120aa878"
     },
     {
-      "file": "src/backend/NsfHifiganRenderer.cpp",
-      "lines": 2195,
-      "bytes": 113567,
-      "sha256": "0c70b0feaa57c86cdb3ed55c4f51a873fbcd99832be33dfede165136cd1cbba2"
+      "file": "juce/src/backend/NsfHifiganRenderer.cpp",
+      "lines": 2289,
+      "bytes": 120849,
+      "sha256": "598c7e4b6087976768bfb9fdcb3f8269eb4104e3ccffe7e96b27d1effafc01e5"
     },
     {
-      "file": "src/backend/NsfHifiganRenderer.h",
-      "lines": 224,
-      "bytes": 9920,
-      "sha256": "9bee1ff6fde7325694334ab306838bfddb33670ad46b17684f6761a6eb835dfd"
+      "file": "juce/src/backend/NsfHifiganRenderer.h",
+      "lines": 247,
+      "bytes": 11357,
+      "sha256": "e0543954d83baafd89984b1804716c7416d59dddb88b975ff514bd5221d121b4"
     },
     {
-      "file": "src/backend/NsfRenderChunkCache.h",
+      "file": "juce/src/backend/NsfRenderChunkCache.h",
       "lines": 61,
       "bytes": 2201,
       "sha256": "4484e6ddcbf6d4849a196d897898707479e55f57ce7c5107dc6fb7096ac6e1b4"
     },
     {
-      "file": "src/backend/OrtExecution.cpp",
+      "file": "juce/src/backend/OrtExecution.cpp",
       "lines": 71,
       "bytes": 2966,
       "sha256": "cab00ddffd715419d48357b7ef2d8a6173beb9dcbe719d49eacc3818fc1cca14"
     },
     {
-      "file": "src/backend/OrtExecution.h",
+      "file": "juce/src/backend/OrtExecution.h",
       "lines": 35,
       "bytes": 938,
       "sha256": "03bfaa81d2d4e950eff18d6beb80e93c8646ff9a4aa0fc8aea228675ec8daa29"
     },
     {
-      "file": "src/backend/OtoAudioAnalysis.cpp",
+      "file": "juce/src/backend/OtoAudioAnalysis.cpp",
       "lines": 223,
       "bytes": 10630,
       "sha256": "403ad26d39732ed8941d6a029f7abfddc73f9c45b2fed50f24f197e9faa3a4f8"
     },
     {
-      "file": "src/backend/OtoAudioAnalysis.h",
+      "file": "juce/src/backend/OtoAudioAnalysis.h",
       "lines": 40,
       "bytes": 1156,
       "sha256": "8078e0e975d37a62323f49cc8491e463dd3e0cb26644b331dbf76a6c87cc8bdc"
     },
     {
-      "file": "src/backend/PlaybackRenderPriority.h",
+      "file": "juce/src/backend/PlaybackRenderPriority.h",
       "lines": 54,
       "bytes": 1864,
       "sha256": "4988da2f93999a5d1bf68312989d6aeb07ef0186958d1263efab8a9c0c59c6ba"
     },
     {
-      "file": "src/backend/PlaybackRenderQueue.h",
-      "lines": 158,
-      "bytes": 6235,
-      "sha256": "9cbc2a75ad1b5603c788ddff68c50bf4ec48d1af68e7fe12f3b7f87006da658e"
+      "file": "juce/src/backend/PlaybackRenderQueue.h",
+      "lines": 165,
+      "bytes": 6686,
+      "sha256": "b8eb2c87f95cb21b9e27f5bf99261ac87c82c42ccf8379557c0b1662098a3128"
     },
     {
-      "file": "src/backend/RenderService.cpp",
-      "lines": 1139,
-      "bytes": 60231,
-      "sha256": "f6da5b7b360fa6e6559bf43293fab4a62e9757cdb20ba4394e5191a84b39f4c3"
+      "file": "juce/src/backend/RenderService.cpp",
+      "lines": 1143,
+      "bytes": 60637,
+      "sha256": "807a90a4d7a4697bb07d86263da60eee3c66c72a701768a58b7b168c8186aaf0"
     },
     {
-      "file": "src/backend/RenderService.h",
-      "lines": 130,
-      "bytes": 5610,
-      "sha256": "c32d5a51c1621c6f5723d2ae227d493f9c5dcfc83621ff4b58ebe38b11ce737d"
+      "file": "juce/src/backend/RenderService.h",
+      "lines": 131,
+      "bytes": 5704,
+      "sha256": "257dd1307f4a88cd2423e93f8c44e739193796dda952c4ab095afa14ba369cc4"
     },
     {
-      "file": "src/backend/SourceBreathiness.h",
+      "file": "juce/src/backend/SourceBreathiness.h",
       "lines": 140,
       "bytes": 8055,
       "sha256": "ef077143ba0eb67c63fd416d403ad05a9f9db7e8ab4664e921cfd0456c60809c"
     },
     {
-      "file": "src/backend/SourceVoicing.h",
+      "file": "juce/src/backend/SourceVoicing.h",
       "lines": 105,
       "bytes": 5082,
       "sha256": "4038c84d972a1a0bc5ef48ad437046cf257ba3ddeb8556b237d3dad51cdae6ea"
     },
     {
-      "file": "src/backend/TailFadeSettings.h",
+      "file": "juce/src/backend/TailFadeSettings.h",
       "lines": 114,
       "bytes": 5834,
       "sha256": "a7bfe56cea06a708773c6ecbe46bbff7ff18b33a437a31e5959b1a8e131ec363"
     },
     {
-      "file": "src/backend/TifaJapaneseAligner.cpp",
+      "file": "juce/src/backend/TifaJapaneseAligner.cpp",
       "lines": 313,
       "bytes": 19397,
       "sha256": "71d15bc93605d6b8d085440396c09dce1851f6d1009252efb57f2fdc74467335"
     },
     {
-      "file": "src/backend/TifaJapaneseAligner.h",
+      "file": "juce/src/backend/TifaJapaneseAligner.h",
       "lines": 30,
       "bytes": 839,
       "sha256": "154fb85d8e28409dbebca821de97a7285a54bdb248a1b7b4d456e93ffcfc7d8b"
     },
     {
-      "file": "src/backend/UstExchange.h",
+      "file": "juce/src/backend/UstExchange.h",
       "lines": 204,
       "bytes": 17772,
       "sha256": "b1c2f162f62772bb2f651ded8b55c685ff7afa71811d1268003dc6603586c4e6"
     },
     {
-      "file": "src/backend/UstImporter.cpp",
-      "lines": 407,
-      "bytes": 16304,
-      "sha256": "95f37951e7b655eaf4d1955c7f756333b4cf9b107c05ffd120444ff675f045c1"
+      "file": "juce/src/backend/UstImporter.cpp",
+      "lines": 413,
+      "bytes": 16613,
+      "sha256": "170b8f4c5674d96920becf01934d345cd3a763bdbaa8ad8a500f9f0e249f030c"
     },
     {
-      "file": "src/backend/UstImporter.h",
-      "lines": 153,
-      "bytes": 6821,
-      "sha256": "0f4a1cca4f2e11f6c625024dc64788fd073b7e351f970b6c20774584284ca01e"
+      "file": "juce/src/backend/UstImporter.h",
+      "lines": 161,
+      "bytes": 7341,
+      "sha256": "f91f093468ba4e1f4b14f9ef790f6126aa6e5075ee84d86e650fa47328a61169"
     },
     {
-      "file": "src/backend/UstText.h",
+      "file": "juce/src/backend/UstText.h",
       "lines": 68,
       "bytes": 3016,
       "sha256": "fcdc064d0a422b56ead3a0aeb6d6a0de54e6f80f020491524c5f05a3d6e50452"
     },
     {
-      "file": "src/backend/UstxImporter.cpp",
-      "lines": 496,
-      "bytes": 26888,
-      "sha256": "2080c37b6e1fd3af7d7a1ed8f7d6e05f76c6899d2b00d1d90d1a842d061ace1d"
+      "file": "juce/src/backend/UstxImporter.cpp",
+      "lines": 589,
+      "bytes": 33980,
+      "sha256": "7d88e246e4f84e1ba97e7ee253776e8e533d21136341922ff149f36335d6a4e4"
     },
     {
-      "file": "src/backend/UstxImporter.h",
-      "lines": 25,
-      "bytes": 1105,
-      "sha256": "74c1c1a6ba58d3ef0eb163b8471728da2550bd7d420794d428cdb50717de1ac9"
+      "file": "juce/src/backend/UstxImporter.h",
+      "lines": 30,
+      "bytes": 1515,
+      "sha256": "baebd20e062dc9c3e4147cab632f12a57edb33a2bd1a73e9848d698eaa4883a2"
     },
     {
-      "file": "src/backend/UtauMixEnvelope.h",
+      "file": "juce/src/backend/UtauMixEnvelope.h",
       "lines": 69,
       "bytes": 2917,
       "sha256": "10155ec2208b53857d0081cd6057d7494e6c1145a7d5bde3b8343391690c1a0f"
     },
     {
-      "file": "src/backend/UtauOtoOverride.h",
+      "file": "juce/src/backend/UtauOtoOverride.h",
       "lines": 49,
       "bytes": 1912,
       "sha256": "60cae7ae73f3c1821b47483f72e9a6b4d0b30a8949a0ad72003b910710fbb04c"
     },
     {
-      "file": "src/backend/UtauRenderer.cpp",
+      "file": "juce/src/backend/UtauRenderer.cpp",
       "lines": 2835,
       "bytes": 137908,
       "sha256": "089e3985b385b57c8c7afea1ede8d763ef028600885130a22c3022c109826c09"
     },
     {
-      "file": "src/backend/UtauRenderer.h",
+      "file": "juce/src/backend/UtauRenderer.h",
       "lines": 412,
-      "bytes": 22025,
-      "sha256": "858926b817fa958e91df3e9d47f932fb4b8c709359cf568ebdb3be063c504ffe"
+      "bytes": 22031,
+      "sha256": "430982160641aa971e8bb32d7ce12b9204da4719012b034a46eceb42eeb98b02"
     },
     {
-      "file": "src/backend/WcsNonLoopFeatures.cpp",
+      "file": "juce/src/backend/WcsNonLoopFeatures.cpp",
       "lines": 358,
       "bytes": 17858,
       "sha256": "22f2dfe5443254e638de3b3e475cc2833671cec451c1ba8b5896d8a53e388065"
     },
     {
-      "file": "src/backend/WcsNonLoopFeatures.h",
+      "file": "juce/src/backend/WcsNonLoopFeatures.h",
       "lines": 40,
       "bytes": 1407,
       "sha256": "81774d631bc7fb41442bcb3aae79577e7ac8b1021bcf4432af34e37aaa267002"
     },
     {
-      "file": "src/backend/WorldRenderer.cpp",
-      "lines": 368,
-      "bytes": 22544,
-      "sha256": "f4c36d15dad5e710affe875ad69e3ba0787acf8a10adb80ff13063634fd52fb2"
+      "file": "juce/src/backend/WorldRenderer.cpp",
+      "lines": 367,
+      "bytes": 22465,
+      "sha256": "76e4c02a59f682014f5187a4ed676d2da75f5a57e9e8ac7c6844af10d7028087"
     },
     {
-      "file": "src/backend/WorldRenderer.h",
+      "file": "juce/src/backend/WorldRenderer.h",
       "lines": 39,
       "bytes": 1275,
       "sha256": "ea3f383fa2114f4f71881403ca5bdeb2ffe10e3289c2f71146e3aa0aa741b384"
+    },
+    {
+      "file": "juce/src/CandidateWaveformCache.h",
+      "lines": 114,
+      "bytes": 4803,
+      "sha256": "fcd4c05388c7ce69f339840a0bf87f5c9627b00288c29feb8ea862aa64b06c38"
+    },
+    {
+      "file": "juce/src/ClipParts.h",
+      "lines": 157,
+      "bytes": 8467,
+      "sha256": "b60d1b8e6c4397bd54107afcfe096ef249d3798a946c975d245d0047fb797456"
+    },
+    {
+      "file": "juce/src/CommunityDatasetImportDialog.cpp",
+      "lines": 603,
+      "bytes": 38783,
+      "sha256": "c62f6449416445a14bc7bd984975908bb4534fa1d750fa5d8688925a7f1409a8"
+    },
+    {
+      "file": "juce/src/CommunityDatasetImportDialog.h",
+      "lines": 69,
+      "bytes": 3610,
+      "sha256": "d0d81cd34df1b9c3398fba58ddaeff1cc4fbd2e468cd1420f4ef8b108a7ba4a3"
+    },
+    {
+      "file": "juce/src/CommunityDatasetIO.cpp",
+      "lines": 988,
+      "bytes": 65252,
+      "sha256": "6957223235f080c3e941245df7d6629516a83c6fce6852462577420bf5fde2f4"
+    },
+    {
+      "file": "juce/src/CommunityDatasetIO.h",
+      "lines": 148,
+      "bytes": 7772,
+      "sha256": "a1dc6f454911d1aa107c1085c36676dae71e2df77685d3da787488d735c7da54"
+    },
+    {
+      "file": "juce/src/CvvcPosition.cpp",
+      "lines": 290,
+      "bytes": 14812,
+      "sha256": "ff949ee0a8b29b45ed0f1e6dc129628a8a8f8472f314a63c6370d4a06c5fd8db"
+    },
+    {
+      "file": "juce/src/CvvcPosition.h",
+      "lines": 91,
+      "bytes": 5031,
+      "sha256": "ce092b6ef0967a2ba3c815e3587494433adbcb2c4df9defc7b9907e2b4e0db83"
+    },
+    {
+      "file": "juce/src/DiffSingerParameterCurves.h",
+      "lines": 63,
+      "bytes": 3407,
+      "sha256": "7ded3f0180babf53d27654c3fe0a436127ab9f5bd899d598004c717e7b618c88"
+    },
+    {
+      "file": "juce/src/DiffSingerPhonemeDisplay.h",
+      "lines": 13,
+      "bytes": 430,
+      "sha256": "94ce570ae807359ba09ccaa806ced971446eea5525dc412b6bbfaf2302fe62ac"
+    },
+    {
+      "file": "juce/src/DiffSingerPhonemeEditor.h",
+      "lines": 382,
+      "bytes": 21216,
+      "sha256": "45773143ce51340548c184224c0c06ac1241b0483297d3ad703a901149148dd6"
+    },
+    {
+      "file": "juce/src/DiffSingerPitchHandles.h",
+      "lines": 88,
+      "bytes": 4609,
+      "sha256": "087057fc789112bd591e9c71ebd2adee12562232a345d80bbfa44d023c554990"
+    },
+    {
+      "file": "juce/src/DiffSingerPitchRestore.h",
+      "lines": 89,
+      "bytes": 5196,
+      "sha256": "6a2bee57ad554e24d4693f0dc121589d576c82f44dbf77826aa600c5341e547a"
+    },
+    {
+      "file": "juce/src/DiffSingerPronunciationEditor.h",
+      "lines": 133,
+      "bytes": 7504,
+      "sha256": "edac3497de6282c79cd01b90dab1abef1be7b638e29cb0962ffb829b4b56fab5"
+    },
+    {
+      "file": "juce/src/DiffSingerRequest.h",
+      "lines": 39,
+      "bytes": 1862,
+      "sha256": "6a0bd6e3c45c267d2131ddca1952b4bcc3b86d837fdc8685fa7a1243d84c4f68"
+    },
+    {
+      "file": "juce/src/FlagCurveDrawing.h",
+      "lines": 65,
+      "bytes": 2925,
+      "sha256": "37c23908f5a4cc734d43b8d10136d6f0e36080748b43da9b1a00ad84cfa0acec"
+    },
+    {
+      "file": "juce/src/Hamood.cpp",
+      "lines": 458,
+      "bytes": 27377,
+      "sha256": "d359b45b8f9eaa677b348d9a7bc96625913889cb11b86cd3bbb7a42945425f8f"
+    },
+    {
+      "file": "juce/src/Hamood.h",
+      "lines": 64,
+      "bytes": 2265,
+      "sha256": "469e540f2d4c27c0ea144dacc5b48f3b6106983441dde72f67e4d06a7763a169"
+    },
+    {
+      "file": "juce/src/HamoodAudio.h",
+      "lines": 171,
+      "bytes": 12773,
+      "sha256": "572aab28f7f2ec248fe2211fdbbbebb65f62a6c4320a6526e2c1df52c1ee9490"
+    },
+    {
+      "file": "juce/src/HamoodProject.h",
+      "lines": 152,
+      "bytes": 10912,
+      "sha256": "10f112f6de55de284aa1a178b7cc46dc936ebf3018513eb79cbbc21d51efea3d"
+    },
+    {
+      "file": "juce/src/HamoodTimelinePanel.h",
+      "lines": 112,
+      "bytes": 10781,
+      "sha256": "5cfcd43b7947a6c1e3d5b8173ec1b4f69adf896c04adb15123f5b768a3b5d39e"
+    },
+    {
+      "file": "juce/src/I18n.cpp",
+      "lines": 205,
+      "bytes": 12459,
+      "sha256": "f77dbb21bb298fadbea39405db3733beaa129c401c02dce8e9679c651cd9a7d3"
+    },
+    {
+      "file": "juce/src/I18n.h",
+      "lines": 47,
+      "bytes": 2386,
+      "sha256": "e040738895e5ba9623e81cfe6ca727c75d1c82048e47ced7983ca7582e2eff9e"
+    },
+    {
+      "file": "juce/src/JapaneseAnnotationBatch.cpp",
+      "lines": 129,
+      "bytes": 8218,
+      "sha256": "8c5258da334b2fac52f522c63031a8e68c9a699d6373ad8aeb699a32fb7f95a5"
+    },
+    {
+      "file": "juce/src/JapaneseAnnotationBatch.h",
+      "lines": 42,
+      "bytes": 1803,
+      "sha256": "5bbc4a9fce9f41fe1e3f9a3b57049e74890a1de710914565b25c4928b21642f8"
+    },
+    {
+      "file": "juce/src/JapaneseAutoAnnotation.cpp",
+      "lines": 252,
+      "bytes": 15419,
+      "sha256": "736e8d58645de7211c671cf3f0af090e998d65091c586206cbb6c86552a8c196"
+    },
+    {
+      "file": "juce/src/JapaneseAutoAnnotation.h",
+      "lines": 58,
+      "bytes": 2868,
+      "sha256": "c1163ae2b36f3a61472bfc6eddb9cac6a837e76303d0cbb51c0014bc0d438791"
+    },
+    {
+      "file": "juce/src/JapaneseAutoAnnotationDialog.cpp",
+      "lines": 312,
+      "bytes": 24591,
+      "sha256": "0662caa87a22705e7bb3a34bb90dd518560eab56cc3288b1b74c3a320c611329"
+    },
+    {
+      "file": "juce/src/JapaneseAutoAnnotationDialog.h",
+      "lines": 59,
+      "bytes": 2558,
+      "sha256": "18af6a57181f94887485743c2adcc4c6cd2cdf28cdb7d2c6834c8e97a77ca9d3"
+    },
+    {
+      "file": "juce/src/JapaneseDevoicing.h",
+      "lines": 123,
+      "bytes": 5700,
+      "sha256": "7c85ba4995aea0419e1e619c6cb985f06b8a727253be496be84da1b1aa122388"
+    },
+    {
+      "file": "juce/src/JapanesePronunciation.cpp",
+      "lines": 156,
+      "bytes": 7577,
+      "sha256": "928b18b7bc5b794912f7b4a0c2273dc307c6e7ee47a3a68ea109f9ec073f79c6"
+    },
+    {
+      "file": "juce/src/JapanesePronunciation.h",
+      "lines": 23,
+      "bytes": 1043,
+      "sha256": "5e1e14270a9ecf5384367ea45408631b50a215b333b3a9588af2fc1c2abb139a"
+    },
+    {
+      "file": "juce/src/LegacyNativeSourceUsage.h",
+      "lines": 55,
+      "bytes": 3849,
+      "sha256": "782e5c155ba2474a4601578028926cfc6297a2bad4ebee119aa00a9f4e3f7f78"
+    },
+    {
+      "file": "juce/src/Main.cpp",
+      "lines": 21529,
+      "bytes": 1262714,
+      "sha256": "45304865f6b467dd6a2cce25fed45c0cad53a0562509401e9ad243437a314c0b"
+    },
+    {
+      "file": "juce/src/MainAutoMaterialSelection.cpp",
+      "lines": 531,
+      "bytes": 38618,
+      "sha256": "d63a28ef19e9a8cd7a957954ce698578c374d479bc9e5be9b2fbfe1b40937f1f"
+    },
+    {
+      "file": "juce/src/MainCommunityDatasetImport.cpp",
+      "lines": 285,
+      "bytes": 16312,
+      "sha256": "19ed8b5939d77c1a719f2e5c0df22077ecf28ef1a9198f32de3f6886152427cd"
+    },
+    {
+      "file": "juce/src/MainComponent.cpp",
+      "lines": 8179,
+      "bytes": 446408,
+      "sha256": "3e506c2b0c72f960655411f5c7d51268b275717a03145b55e262028abee6cdde"
+    },
+    {
+      "file": "juce/src/MainComponent.h",
+      "lines": 1093,
+      "bytes": 64315,
+      "sha256": "0616e845222b5ef56aa8fe6b1f82269f0f81fd4db08e2433b66e3668a8a4c67f"
+    },
+    {
+      "file": "juce/src/MainComponentDiffSinger.cpp",
+      "lines": 607,
+      "bytes": 37919,
+      "sha256": "55338bc1273dfe0a6a0a264f2a227abbb5cde04cd349a500e030bcf0558857d0"
+    },
+    {
+      "file": "juce/src/MainComponentHamood.cpp",
+      "lines": 433,
+      "bytes": 36897,
+      "sha256": "32289751b2ad585193f2200626dca247da106b99042bb040e327547f38878fb4"
+    },
+    {
+      "file": "juce/src/MainComponentMcp.cpp",
+      "lines": 783,
+      "bytes": 58586,
+      "sha256": "78731bc20cb02cece2b5d9b838c5cbc9a5e8414b8e071ee7adef57cc3f2e8bc7"
+    },
+    {
+      "file": "juce/src/MainJapaneseAutoAnnotation.cpp",
+      "lines": 249,
+      "bytes": 16460,
+      "sha256": "54deb4819bf8cb2a70c40e65926c3e03d843f08e0fa4ece7dc0c673044c9dba4"
+    },
+    {
+      "file": "juce/src/MainJapanesePronunciation.cpp",
+      "lines": 118,
+      "bytes": 6307,
+      "sha256": "1c99dc9901aa4ba407761670323e816a89bbb03bc1bf7fd7037e178b865867bd"
+    },
+    {
+      "file": "juce/src/MainMaterialSourcePicker.inc",
+      "lines": 944,
+      "bytes": 78740,
+      "sha256": "a98153a88fc2598602eee4f0134831cfea623923e3ff2e1df819cf6dbd658114"
+    },
+    {
+      "file": "juce/src/MainMelodyneWorkflow.cpp",
+      "lines": 69,
+      "bytes": 2925,
+      "sha256": "8015ab203858b3cb93a80e4fc3b9eb60fb2c3efb51000f807109d95f331dbf17"
+    },
+    {
+      "file": "juce/src/MainProjectMaterialRegistration.cpp",
+      "lines": 341,
+      "bytes": 23690,
+      "sha256": "9b00bd5cfaea28b61af7da9d8f8c03d77ed052733b5befee57cace135ca166fb"
+    },
+    {
+      "file": "juce/src/MaterialAnnotationEditor.cpp",
+      "lines": 784,
+      "bytes": 46156,
+      "sha256": "429a6abddcf21ef7b0d026a38caf1ed3eda8b1bb6541c9131a24ab80baa1cb1f"
+    },
+    {
+      "file": "juce/src/MaterialAnnotationEditor.h",
+      "lines": 94,
+      "bytes": 4332,
+      "sha256": "40a8a971f674f98027c650e1a4327aa5b74df1fb17e8683c425403f18706d356"
+    },
+    {
+      "file": "juce/src/MaterialAnnotationSession.cpp",
+      "lines": 711,
+      "bytes": 40978,
+      "sha256": "21735ed16cb90af3f66250be5dbee42a4e5f31f6c5e2a6af96f4cc54602bf38a"
+    },
+    {
+      "file": "juce/src/MaterialAnnotationSession.h",
+      "lines": 104,
+      "bytes": 6704,
+      "sha256": "4b4b1b607d52cef5bd266e773935a6a0f0cf3af4085901a63b52af039c43b984"
+    },
+    {
+      "file": "juce/src/MaterialPreparationTasks.h",
+      "lines": 60,
+      "bytes": 3043,
+      "sha256": "18c3922f8f49d1b7c83e6ca13a9e58b63a822bc67a72d73f45fba10bd9f9f58f"
+    },
+    {
+      "file": "juce/src/MaterialPronunciationCatalog.cpp",
+      "lines": 492,
+      "bytes": 28030,
+      "sha256": "4f1a83dd08169b4d22790a0501355a9939e2d768e1f432481b886d3b961d0422"
+    },
+    {
+      "file": "juce/src/MaterialPronunciationCatalog.h",
+      "lines": 99,
+      "bytes": 5504,
+      "sha256": "e64ca93adb0b2f0e54151b6a91babe86d8086392f3a166c59440ccdbee110f5c"
+    },
+    {
+      "file": "juce/src/MaterialRegistrationAnalysis.cpp",
+      "lines": 167,
+      "bytes": 10541,
+      "sha256": "b46ba3567150793ab3d1623af72cba6ea25138c507e705df91c3ec9adc130150"
+    },
+    {
+      "file": "juce/src/MaterialRegistrationAnalysis.h",
+      "lines": 41,
+      "bytes": 2218,
+      "sha256": "d2d3a0f618caf06c19e40c8bb5ab4dc6914adf9f210d93b48b27c3ef08ebadb2"
+    },
+    {
+      "file": "juce/src/MaterialSourceAnalysisCache.cpp",
+      "lines": 426,
+      "bytes": 26499,
+      "sha256": "b6ec0ff4ea9de07fe26dbe110c292071a279f2a915f6e171c23356168288e361"
+    },
+    {
+      "file": "juce/src/MaterialSourceAnalysisCache.h",
+      "lines": 83,
+      "bytes": 4798,
+      "sha256": "ca4cd557de7763ae469c6289c581a1b54c411925ef87d3ff6e124a445a240b95"
+    },
+    {
+      "file": "juce/src/MelodyneImportOptimization.h",
+      "lines": 41,
+      "bytes": 2439,
+      "sha256": "fb4fc8ee607b2c6a9eb86d9a9846b7d5f9385bc462abc6215de60be4db27d121"
+    },
+    {
+      "file": "juce/src/MelodyneJapaneseSliceBatch.h",
+      "lines": 174,
+      "bytes": 14602,
+      "sha256": "1c75fd3e66ff4faaae2c380cc183906b3e7b7b53316ca6220b5f1a0da24a4fa0"
+    },
+    {
+      "file": "juce/src/MelodyneTrackSelector.h",
+      "lines": 111,
+      "bytes": 5612,
+      "sha256": "8af50b841129e7d7d17c60b802326dc9931860f263b7ccac0225e0ac617ae43a"
+    },
+    {
+      "file": "juce/src/MelodyneWorkflow.cpp",
+      "lines": 109,
+      "bytes": 4936,
+      "sha256": "a19bfa2030accf8054390142f5576af8347e6f9308d9bf5803d66ab03eabca92"
+    },
+    {
+      "file": "juce/src/MelodyneWorkflow.h",
+      "lines": 66,
+      "bytes": 3238,
+      "sha256": "6770d9ed13a802a90f2c6055fda42ae69c0f5ede5731a9329a7be2097c0526c8"
+    },
+    {
+      "file": "juce/src/Mld5ContinuousSource.h",
+      "lines": 248,
+      "bytes": 15347,
+      "sha256": "a8b7d2f0a6f0dce3d9263547a6be1d0600fdf582a22c4053914af11317755048"
+    },
+    {
+      "file": "juce/src/ModelessWindows.h",
+      "lines": 75,
+      "bytes": 3396,
+      "sha256": "d742320ddaa384669fd0da80e8d5751c7d8b0e16fc003db620b034ca3fbaae8c"
+    },
+    {
+      "file": "juce/src/NativeArticulationAudit.h",
+      "lines": 83,
+      "bytes": 6359,
+      "sha256": "aef37f0e381e3c7e40fe63f6438e2b47b64f94e5921a5527d926838967992e40"
+    },
+    {
+      "file": "juce/src/NativeAudioClipboard.h",
+      "lines": 99,
+      "bytes": 5325,
+      "sha256": "2411508494c5b1b263f55362b0907b3d477d7bdde707c5f88d7a90af6ece0622"
+    },
+    {
+      "file": "juce/src/NativeAudioDisconnect.h",
+      "lines": 71,
+      "bytes": 3609,
+      "sha256": "58f70913945a9a36fbcd74811794dd64b70b64ffa129290402ee5729fbd44385"
+    },
+    {
+      "file": "juce/src/NativeAudioFocus.h",
+      "lines": 41,
+      "bytes": 2416,
+      "sha256": "ad84c7107c5fcdf476251d56396fe9d070cf3c7c4fba34ca1da6adfe70fadb64"
+    },
+    {
+      "file": "juce/src/NativeAudioLink.h",
+      "lines": 64,
+      "bytes": 3631,
+      "sha256": "e37a47770926720bcc4698e1f458e35d50f5f71ca8d9cf1e22cfff1d79dbf0ee"
+    },
+    {
+      "file": "juce/src/NativeAudioOverlap.h",
+      "lines": 234,
+      "bytes": 14389,
+      "sha256": "089aec118ac32d07933b54ce6f1886a784fbb62087d88b15505f3d6a4968b6f1"
+    },
+    {
+      "file": "juce/src/NativeAudioTrim.h",
+      "lines": 182,
+      "bytes": 11811,
+      "sha256": "57a926cb639ef4e8912a03cdcf5a6e7391e1c803fcb5da61622f5a31ca9e2475"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialApply.inc",
+      "lines": 1062,
+      "bytes": 81488,
+      "sha256": "f04e1a12e7e2820f3828f1fe3a5f2c02535ec9b48d0e506d51b8547411b9db7d"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialDiagnostics.cpp",
+      "lines": 608,
+      "bytes": 43939,
+      "sha256": "9930a46fe7f688704ed0e3d12483b3e590079981e75e2f96529d1afc834f70ac"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialDiagnostics.h",
+      "lines": 9,
+      "bytes": 325,
+      "sha256": "c85431a46632737fce297c361736e94578b8a09a21fda00b861834a3bddc2a96"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialIndex.cpp",
+      "lines": 2273,
+      "bytes": 177181,
+      "sha256": "3727052ef26d149274a510fb7a7075271e075e641eb8d972e78c4c88bb22a84d"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialIndex.h",
+      "lines": 220,
+      "bytes": 14376,
+      "sha256": "bd415f31433317787436cbb6579273c5afca987396df602de9225db1b548a954"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialPitchModes.cpp",
+      "lines": 1375,
+      "bytes": 104202,
+      "sha256": "6ba245855c919381497e08ec69953919dd983f3c001ec127f397d399cad7697b"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialPitchModes.h",
+      "lines": 140,
+      "bytes": 8644,
+      "sha256": "095d8a9be27ee743496e3329a61f48452543dc4e09c2395713cef394d79b804d"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialPlan.h",
+      "lines": 949,
+      "bytes": 66450,
+      "sha256": "d5e40260546413cedd895627f748a2c9ae55be38162b40180b6f076937df6092"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialProjectBuilder.cpp",
+      "lines": 1080,
+      "bytes": 95409,
+      "sha256": "2c14443cb2defb775f1eb29f14828d2d608f0355a3c7088613ffde5bad83c3dc"
+    },
+    {
+      "file": "juce/src/NativeAutoMaterialProjectBuilder.h",
+      "lines": 98,
+      "bytes": 6284,
+      "sha256": "236ba684110838a622b5c613877c2701876038c8101a0050b1d887021ef3775f"
+    },
+    {
+      "file": "juce/src/NativeAutomaticMaterialQuality.h",
+      "lines": 184,
+      "bytes": 12321,
+      "sha256": "b34022443dfe0133c7aaf61984fb9c8e0d355dec09f8df506c385a2c5b034c56"
+    },
+    {
+      "file": "juce/src/NativeBodyPitchCalibration.h",
+      "lines": 141,
+      "bytes": 8900,
+      "sha256": "f13635cd62bfcbaaa4c9081117aee89a421f02358abb99ca538986fad168d2a5"
+    },
+    {
+      "file": "juce/src/NativeConsonantMergeDetection.h",
+      "lines": 79,
+      "bytes": 5815,
+      "sha256": "56ff757616e4c6d0db94c965116d7f58292f92160d654d8a183a316af5b7bb48"
+    },
+    {
+      "file": "juce/src/NativeConsonantMergeIO.h",
+      "lines": 30,
+      "bytes": 3377,
+      "sha256": "064b5a6718d7cd4a3d1a193ea23c6b2fa5c0b629f9d1c902ad0b09bb8cb2bd57"
+    },
+    {
+      "file": "juce/src/NativeConsonantMergePlan.h",
+      "lines": 105,
+      "bytes": 11016,
+      "sha256": "2a4178cd646162ee0cec6862404026c5d3c778d3f12f43439a35011658d61e87"
+    },
+    {
+      "file": "juce/src/NativeContextMaterialViews.cpp",
+      "lines": 743,
+      "bytes": 55070,
+      "sha256": "8f33bd13170561e9ad34d93c50a99f39ca782ede4b25ee48ef3f6cd10c62bfd5"
+    },
+    {
+      "file": "juce/src/NativeContextMaterialViews.h",
+      "lines": 95,
+      "bytes": 6179,
+      "sha256": "f52be0fa2950da74261a149c0fbad5a49d7906d34c41225c74e0c717e94b3f69"
+    },
+    {
+      "file": "juce/src/NativeCoupledSelectionMove.h",
+      "lines": 203,
+      "bytes": 12950,
+      "sha256": "739584249d70721675efec208a49c2da9ddd80754322a90d59c27b550081f46a"
+    },
+    {
+      "file": "juce/src/NativeCvvcSyllablePlan.h",
+      "lines": 429,
+      "bytes": 29301,
+      "sha256": "6f1f27d9f1859ba5e58d09b8c36da782e244fac97e0df55a56f2640d1dc5f107"
+    },
+    {
+      "file": "juce/src/NativeDatasetAnnotation.h",
+      "lines": 315,
+      "bytes": 19218,
+      "sha256": "7ff9a6300e2f2cf80733313157a29993280e3191a9c872b2f761330e8af61f3d"
+    },
+    {
+      "file": "juce/src/NativeLogicalTransitionIO.h",
+      "lines": 53,
+      "bytes": 5724,
+      "sha256": "e74e41e0713f74c322b5c024b79f03f861a514a79e28c42d1f4862c2d03bde77"
+    },
+    {
+      "file": "juce/src/NativeLogicalTransitionSource.h",
+      "lines": 124,
+      "bytes": 9247,
+      "sha256": "828022f975855ae4203dd57f529dcdf11323916fad5138c7179d25e4d27e9afe"
+    },
+    {
+      "file": "juce/src/NativeManualMaterialBridge.cpp",
+      "lines": 202,
+      "bytes": 11099,
+      "sha256": "61b5b8ab97a9133cebcd07e59ed61b8c886907293fca0d30adc2465e586b34d3"
+    },
+    {
+      "file": "juce/src/NativeManualMaterialBridge.h",
+      "lines": 28,
+      "bytes": 1160,
+      "sha256": "84bf55c40bc305396b1c82876fba4c3533bf4751770689e8580904d55330eb17"
+    },
+    {
+      "file": "juce/src/NativeMaterialAudibility.h",
+      "lines": 73,
+      "bytes": 4064,
+      "sha256": "f681bd0466738f0d96737385a10610a0b3c448ab6610c015ce37ebfa4b1c0c1d"
+    },
+    {
+      "file": "juce/src/NativeMaterialAudibilityCache.h",
+      "lines": 60,
+      "bytes": 3793,
+      "sha256": "3fad57451ea7b13a8c56e0172cd650c0b107f0fe0535def82e956592d1b53fef"
+    },
+    {
+      "file": "juce/src/NativeMaterialContinuity.h",
+      "lines": 95,
+      "bytes": 5475,
+      "sha256": "4a8e64ff07d144162e8d67c2626b21f06f828a6897a325cee6a26a0040375ee4"
+    },
+    {
+      "file": "juce/src/NativeMaterialSelectionPlan.h",
+      "lines": 131,
+      "bytes": 7772,
+      "sha256": "84b3a5e6aaece0d901f89c4142125e9e4cee471555cbc10f635c91a24664dc75"
+    },
+    {
+      "file": "juce/src/NativeMusicalSourceCapability.h",
+      "lines": 252,
+      "bytes": 18199,
+      "sha256": "cddc19506228a70d04d647b95636ac57ac16a0a9d4ed2002b716677d84eb2c05"
+    },
+    {
+      "file": "juce/src/NativeNoteJoin.h",
+      "lines": 126,
+      "bytes": 10012,
+      "sha256": "afc1eef74b749b0af8a0370ae64af6a1860c77979d54ceb7df45bb29dcfe0a08"
+    },
+    {
+      "file": "juce/src/NativeNoteTiming.h",
+      "lines": 652,
+      "bytes": 42524,
+      "sha256": "0e55f93c920ae0c996d346261e02119f390942a6ced96bd7139401e42bced492"
+    },
+    {
+      "file": "juce/src/NativeOverlapConnection.h",
+      "lines": 78,
+      "bytes": 5394,
+      "sha256": "5cc0b52b2fa05849037ab9da437a31b26a98e4496c15b824ae0f0ddf9e78387c"
+    },
+    {
+      "file": "juce/src/NativePitchCurveTimeWarp.h",
+      "lines": 172,
+      "bytes": 10255,
+      "sha256": "8a3202e5201349484549154f2184b71e0f7d1d44afdf812825238f6321c56450"
+    },
+    {
+      "file": "juce/src/NativePitchIdentity.h",
+      "lines": 39,
+      "bytes": 1901,
+      "sha256": "0dad7fed65647eb77204589918a02b2d8b29e9cf5813511003d99ccaff99794d"
+    },
+    {
+      "file": "juce/src/NativePitchVoicingDisplay.cpp",
+      "lines": 310,
+      "bytes": 14265,
+      "sha256": "7d7ad5276e8000fe2326565ef3452b736bbcc792a3b6f78324620746c0c01cdf"
+    },
+    {
+      "file": "juce/src/NativePitchVoicingDisplay.h",
+      "lines": 53,
+      "bytes": 2646,
+      "sha256": "c1fcdd4a0ca416d99c1542f041b90de33b2dba4b56c199aaec8e95201355acf7"
+    },
+    {
+      "file": "juce/src/NativeScoreMaterialReplacement.inc",
+      "lines": 910,
+      "bytes": 82312,
+      "sha256": "0b3d55605fadf154981f79c769d08e36261a00444c05503d1142c5a8928139b0"
+    },
+    {
+      "file": "juce/src/NativeSeamDiagnostics.cpp",
+      "lines": 298,
+      "bytes": 24651,
+      "sha256": "fd453bb032a8b11989e6fa55a3b2ee47a33f1a92273ee161b16b12897a154805"
+    },
+    {
+      "file": "juce/src/NativeSeamDiagnostics.h",
+      "lines": 9,
+      "bytes": 321,
+      "sha256": "0a59a30177e28df3aa747e1e6fb960fe5920e0f9133c968a5a89efdc1791c83a"
+    },
+    {
+      "file": "juce/src/NativeSharedEnvelope.h",
+      "lines": 113,
+      "bytes": 5639,
+      "sha256": "198c52c99438e36d5e9cc178991d7816ed500beb576fd55e7e8100dff270cec9"
+    },
+    {
+      "file": "juce/src/NativeSourceEdgePlan.cpp",
+      "lines": 184,
+      "bytes": 12333,
+      "sha256": "1c76a63fc4225644f9131667297d7a916b42a0212ea9ed3b3665e945596d28ff"
+    },
+    {
+      "file": "juce/src/NativeSourceEdgePlan.h",
+      "lines": 36,
+      "bytes": 1546,
+      "sha256": "0bbbedf0048f533ab34302ea53348cd5578379e9bea303b56aefc781c0684c8a"
+    },
+    {
+      "file": "juce/src/NativeSourceReplacementPlan.h",
+      "lines": 418,
+      "bytes": 30537,
+      "sha256": "df2168debf7654a3520ba4a5b6b243b2b6a8e81cedb91fbe33922795a97e68d0"
+    },
+    {
+      "file": "juce/src/NativeSourceSustain.h",
+      "lines": 419,
+      "bytes": 27584,
+      "sha256": "d5d95149282e58e4eb5f3426797fc0b5ca54c6147c2b17063c03bfd1bed783d8"
+    },
+    {
+      "file": "juce/src/NativeSourceTimeMap.h",
+      "lines": 112,
+      "bytes": 5111,
+      "sha256": "c5556ce3849c9b117b7f9bd6128f8bed37d933ce63539d4eba4c91c2df926056"
+    },
+    {
+      "file": "juce/src/NativeSplitTransitionDetection.h",
+      "lines": 123,
+      "bytes": 9270,
+      "sha256": "109a840d6b34cc0b049200625c68ba636fd088a7450b07900f908eae460e3d46"
+    },
+    {
+      "file": "juce/src/NativeSplitTransitionPlan.h",
+      "lines": 105,
+      "bytes": 9124,
+      "sha256": "863a05928bb95265788e28a33759fe70a03f1ffae2166979021d83a31e5f5b95"
+    },
+    {
+      "file": "juce/src/NativeTransitionDetection.h",
+      "lines": 78,
+      "bytes": 5466,
+      "sha256": "4edfb542b8b5cc6957435e1332ff6c2fb1a13a61bde0f85839d5aa8e53a0b8db"
+    },
+    {
+      "file": "juce/src/NativeTrimSource.h",
+      "lines": 189,
+      "bytes": 10247,
+      "sha256": "db028ae2ac5964a072e37126d1e710f4cd1908c025a8dcac8d96aedaabc5fe59"
+    },
+    {
+      "file": "juce/src/NativeUnpitchedRegions.h",
+      "lines": 118,
+      "bytes": 5797,
+      "sha256": "30639aa5aed0c580f65d8b006306b42c4b6cd23dbd4d43f22b3f50dd5e8f119f"
+    },
+    {
+      "file": "juce/src/NativeUtauIndependentAdapter.h",
+      "lines": 62,
+      "bytes": 3936,
+      "sha256": "623c7f21baac79be60e53728b686c4d7f5b67a91b837439c11b1f505af2d30a7"
+    },
+    {
+      "file": "juce/src/NativeUtauIndependentSelector.h",
+      "lines": 165,
+      "bytes": 14557,
+      "sha256": "e03abf522a237f2197e7e765b7105b54211b4401b1d75ceece4be84855294848"
+    },
+    {
+      "file": "juce/src/NativeUtauIndependentTables.h",
+      "lines": 16,
+      "bytes": 6415,
+      "sha256": "fe6ec6b500b4810352456acd8af3653f9ef10b92185577bbd6cb130f43f03714"
+    },
+    {
+      "file": "juce/src/NativeVirtualAutoConnect.h",
+      "lines": 89,
+      "bytes": 5553,
+      "sha256": "d2e4db44d2c5280f0956b0384e6f29000048f2f21c8635d3f22823475535c78a"
+    },
+    {
+      "file": "juce/src/NativeVirtualChainExtension.h",
+      "lines": 89,
+      "bytes": 5930,
+      "sha256": "80714cf24b4ab48cd5ca98532b79d48e7a79da6fc1590821b0fd3a58cb6683c4"
+    },
+    {
+      "file": "juce/src/NativeVirtualConnectionPlan.h",
+      "lines": 316,
+      "bytes": 19544,
+      "sha256": "539c9a9667b961985c5dfa89570a54e8ca02b7cd69b3126d0fe19b8f5bb96afe"
+    },
+    {
+      "file": "juce/src/NativeVirtualCurveCodec.h",
+      "lines": 113,
+      "bytes": 7323,
+      "sha256": "0a576835dec0534b326962f6403d25d51d81920fbd8735fc25503dfd7a86c79a"
+    },
+    {
+      "file": "juce/src/NativeVirtualGroupIO.h",
+      "lines": 142,
+      "bytes": 11903,
+      "sha256": "86843fa0a213eee70ac96acfcb3095aa5850c8db21b57894a5c54014895cf2cd"
+    },
+    {
+      "file": "juce/src/NativeVirtualGroupPlan.h",
+      "lines": 160,
+      "bytes": 11236,
+      "sha256": "b9681d421a8b3e027f967e82c37e9b76e0cf8d6eb13f246053340f9ba097e160"
+    },
+    {
+      "file": "juce/src/NativeVirtualHandoverWindow.h",
+      "lines": 67,
+      "bytes": 4275,
+      "sha256": "c61c04e59517979502698c78c0b80521d3a4015f10bfc19cede3d89b08f67960"
+    },
+    {
+      "file": "juce/src/NativeVirtualPitchPlan.h",
+      "lines": 750,
+      "bytes": 54583,
+      "sha256": "3ea3820f99d30f32f46e5d531057f1aa962de3b13822c6026eaf79fac42fc33b"
+    },
+    {
+      "file": "juce/src/NativeVirtualRenderPlan.h",
+      "lines": 135,
+      "bytes": 8171,
+      "sha256": "28e91e12e807e7d4f1cdac4f51306207691b042f796a3fec56317c86391e1984"
+    },
+    {
+      "file": "juce/src/NativeVirtualSharedPitch.h",
+      "lines": 53,
+      "bytes": 2964,
+      "sha256": "6a70651fe6e5f2988ebd8bfa14b894908eb66d03000938932bb12b40ae86ab63"
+    },
+    {
+      "file": "juce/src/NativeVirtualSinglePitch.h",
+      "lines": 208,
+      "bytes": 13984,
+      "sha256": "ece0e40f4a7eb87d1a52b3e60b4168211459975b7e713166f25b7a2a33d673c2"
+    },
+    {
+      "file": "juce/src/NativeVirtualWaveformContext.h",
+      "lines": 51,
+      "bytes": 3111,
+      "sha256": "7b82522606276cdc780b66e115a5ae65808bdc2d495aedafc1a4add590753e85"
+    },
+    {
+      "file": "juce/src/NoteDanceAnimation.h",
+      "lines": 65,
+      "bytes": 2418,
+      "sha256": "02a7a616edb556bd64cd6f029dced8dde273f119f3f83201315b998e17a06ad2"
+    },
+    {
+      "file": "juce/src/OtoRegionGuides.h",
+      "lines": 46,
+      "bytes": 1759,
+      "sha256": "42674e976144bbc3ede9cbd642c8f5ca8df3f4de15dd41cf77c8414471b9b3eb"
+    },
+    {
+      "file": "juce/src/OtoWaveformEditorComponent.cpp",
+      "lines": 3081,
+      "bytes": 172150,
+      "sha256": "648a9e018d04cf51912f6def2eb024c2bb504fe1d6960f8c9d53f6b567ceb919"
+    },
+    {
+      "file": "juce/src/OtoWaveformEditorComponent.h",
+      "lines": 621,
+      "bytes": 34230,
+      "sha256": "807c4040fdade34e0c2711ab5bbd2d0ea26af251815c81aa211d399631235406"
+    },
+    {
+      "file": "juce/src/OttoMaterialIO.cpp",
+      "lines": 1068,
+      "bytes": 57909,
+      "sha256": "f8a9e061e11d65f1b4e2ae31c9ed35aa6d6081465257500a2d6043746f8a3e5f"
+    },
+    {
+      "file": "juce/src/OttoMaterialIO.h",
+      "lines": 103,
+      "bytes": 6434,
+      "sha256": "4011a30a059e3998f0aa7f79f1160f0c720a63d38af366c8c19fd28f367dba5c"
+    },
+    {
+      "file": "juce/src/OttoMaterialMigration.cpp",
+      "lines": 636,
+      "bytes": 32072,
+      "sha256": "7dbe093d3f62857027cfb49ed2c2b736621bc19792e92aa4fb319869b06b51ec"
+    },
+    {
+      "file": "juce/src/OttoMaterialMigration.h",
+      "lines": 45,
+      "bytes": 2402,
+      "sha256": "65b040f3d0f4c9abaad64089c5766e0ca749ef5f32655a2b9f97801df924e914"
+    },
+    {
+      "file": "juce/src/PianoRollComponent.cpp",
+      "lines": 12704,
+      "bytes": 679965,
+      "sha256": "03309bad90fad6dde78121cebf1733f7ae457ffa190666517464b5731174d36c"
+    },
+    {
+      "file": "juce/src/PianoRollComponent.h",
+      "lines": 1766,
+      "bytes": 100726,
+      "sha256": "7ad9f012e0fb50d0cc58ecb87b674f5806578c9f96ca13532dc723af4d29adb6"
+    },
+    {
+      "file": "juce/src/PianoRollCvvcEnvelope.h",
+      "lines": 614,
+      "bytes": 35066,
+      "sha256": "0d2f53d89ca38307b092c565fab054d0c32a5e2b4b0e4add6d87b2c3ca6ec572"
+    },
+    {
+      "file": "juce/src/PianoRollDiffSingerOffset.h",
+      "lines": 240,
+      "bytes": 13477,
+      "sha256": "311288f2c2f1f12eb67094c7741ff52a21014a73b1c56c02836de4aec3b1b360"
+    },
+    {
+      "file": "juce/src/PianoRollPointGroup.h",
+      "lines": 277,
+      "bytes": 17551,
+      "sha256": "21310c97069c3bff5a78b29e2a25bf7a4548d7f1c8662e01781e38860a6521c8"
+    },
+    {
+      "file": "juce/src/Pinyin.cpp",
+      "lines": 46,
+      "bytes": 1184,
+      "sha256": "13676e6e32bf67a4a7495fb189e758f34fabf9b82407666ef76121f177cba5bb"
+    },
+    {
+      "file": "juce/src/Pinyin.h",
+      "lines": 18,
+      "bytes": 759,
+      "sha256": "3cf021d36e16aa1ccac7adce8871326358bd78d6ac10e943c5768dc9819ff8bc"
+    },
+    {
+      "file": "juce/src/PinyinTable.inc",
+      "lines": 2709,
+      "bytes": 367401,
+      "sha256": "3f46aa809025f11ce2c352606668f29f1c4d528c5a1e53a37bc74c9d81dbca35"
+    },
+    {
+      "file": "juce/src/PointGroupEdit.h",
+      "lines": 36,
+      "bytes": 1856,
+      "sha256": "bbd93a85e63e1e3cb069c24a2a83eb53339eb5638a618a68236d710a81a8941d"
+    },
+    {
+      "file": "juce/src/ProjectFileIO.h",
+      "lines": 68,
+      "bytes": 3442,
+      "sha256": "5881922f0bd6abb71c690d67584f6c74ac3e8b9622d982f0d278c115bea271fd"
+    },
+    {
+      "file": "juce/src/ProjectMaterialRegistration.cpp",
+      "lines": 626,
+      "bytes": 35480,
+      "sha256": "d26c9281ee031e6e4624a57460436503d988aa0c68d0ee435b34d681e00755f2"
+    },
+    {
+      "file": "juce/src/ProjectMaterialRegistration.h",
+      "lines": 123,
+      "bytes": 5921,
+      "sha256": "fec68e3d0b89243af4d33edd91fb596891400c8b410212c116cc6953088e008b"
+    },
+    {
+      "file": "juce/src/ProjectMaterialRegistrationFacts.cpp",
+      "lines": 265,
+      "bytes": 17534,
+      "sha256": "fbdaa1e6254bdffe51895aa3f25fa50cce2731c50f95c41b572473e6d171f149"
+    },
+    {
+      "file": "juce/src/ProjectMaterialRegistrationFacts.h",
+      "lines": 29,
+      "bytes": 1349,
+      "sha256": "4d313fdd4f500555c733928e53a1307aa1d8afa072480b05e317e37d9516ffab"
+    },
+    {
+      "file": "juce/src/ProjectMaterialRegistrationModel.inc",
+      "lines": 257,
+      "bytes": 14235,
+      "sha256": "fa4f5d6c062df8ce2b6e4da17a88a0f56f64f089a59ffbefe0b4f80dd85e9601"
+    },
+    {
+      "file": "juce/src/ProjectMaterialRegistrationTypes.h",
+      "lines": 32,
+      "bytes": 1199,
+      "sha256": "5b03ac184f7272e21afa93c948fb4c808d8374308bb37e977f0e722a9ba3a872"
+    },
+    {
+      "file": "juce/src/ProjectModel.cpp",
+      "lines": 12843,
+      "bytes": 738305,
+      "sha256": "448f6179bf0c6c7d40d1351e862a6ea8e7fe99629830b625b1c39185612daa90"
+    },
+    {
+      "file": "juce/src/ProjectModel.h",
+      "lines": 1892,
+      "bytes": 113414,
+      "sha256": "7a11db4b5a5a67b842d437dcf03810d6fc49600f18b1730118bec57720aeefb9"
+    },
+    {
+      "file": "juce/src/ProjectRecovery.h",
+      "lines": 114,
+      "bytes": 5017,
+      "sha256": "6f912b3cb3d711ff0045cafe65149a0429ce6a96ec1c130c57e0efa7255cb361"
+    },
+    {
+      "file": "juce/src/PronunciationCandidateBox.cpp",
+      "lines": 409,
+      "bytes": 23184,
+      "sha256": "7465aa55fd78117325b51bebbee66329bd63aa58a3fbd92f7167eee63df6a7ba"
+    },
+    {
+      "file": "juce/src/PronunciationCandidateBox.h",
+      "lines": 139,
+      "bytes": 7950,
+      "sha256": "c6b3938118ce9a659c9b3e1d7f52f73fddbdb269e3bc4c4fcf1f891de113e022"
+    },
+    {
+      "file": "juce/src/PronunciationTiming.cpp",
+      "lines": 537,
+      "bytes": 32036,
+      "sha256": "41844e49be870b5f0f762396bf6298c2e9f6bfb7137378c7720c26afdb84f751"
+    },
+    {
+      "file": "juce/src/PronunciationTiming.h",
+      "lines": 112,
+      "bytes": 6260,
+      "sha256": "30226a7019a8e341b624f548e68156a8454de9aef64990ee40f2fbc3f62c6ed8"
+    },
+    {
+      "file": "juce/src/RenderedWaveformPeaks.h",
+      "lines": 51,
+      "bytes": 2345,
+      "sha256": "bcfa20b9b59478abccb2eca62e13cd33e45df88c59848a0fe6b3da0bae865f72"
+    },
+    {
+      "file": "juce/src/SampleSettings.cpp",
+      "lines": 2076,
+      "bytes": 99072,
+      "sha256": "ec7c08198bfa3a4f4d2d18608ec6cd8c6bbfd1d2cd9655e599a1c7aecbe9293c"
+    },
+    {
+      "file": "juce/src/SampleSettings.h",
+      "lines": 257,
+      "bytes": 14345,
+      "sha256": "3b142a50e179e34bbbfca393c17bd79540b3d278f70b9a951d1ee83076fa5ba4"
+    },
+    {
+      "file": "juce/src/SettingsComponent.cpp",
+      "lines": 696,
+      "bytes": 40235,
+      "sha256": "4f44b343c067eea8561dc03cce31a53966de6daee81f67ee358f561eef6c23d5"
+    },
+    {
+      "file": "juce/src/SettingsComponent.h",
+      "lines": 135,
+      "bytes": 5435,
+      "sha256": "85dde6b0382e16ffb034f25b325b6ef61b7ce168696c335f3e041853595d55e1"
+    },
+    {
+      "file": "juce/src/SourceWaveformPreview.h",
+      "lines": 108,
+      "bytes": 5771,
+      "sha256": "f9cf8767c18eede2a1ac35d84fb28f8ea52dc5d85dda0e0ee64c631e80f27d30"
+    },
+    {
+      "file": "juce/src/StartupLog.h",
+      "lines": 15,
+      "bytes": 546,
+      "sha256": "c7ee5de9c5c06e97e2b65ca821277e70c9d22e89afc93d1afdf2e4bef1b92bb6"
+    },
+    {
+      "file": "juce/src/TailFadePresetStore.h",
+      "lines": 99,
+      "bytes": 7353,
+      "sha256": "b2b4ace66ed7c4b78d8cb7831cf6884bf6482d3756f9f7c2619e174599484908"
+    },
+    {
+      "file": "juce/src/Theme.cpp",
+      "lines": 512,
+      "bytes": 28780,
+      "sha256": "9242222d2f71eec3da4251d7bd55a12f5d064c4af79f58c39762a1016479c6da"
+    },
+    {
+      "file": "juce/src/Theme.h",
+      "lines": 69,
+      "bytes": 3182,
+      "sha256": "abf186c974083388ea14cf059b7711946bf0a98de1e4bc1a95f80b42c8d5aece"
+    },
+    {
+      "file": "juce/src/TimelineComponent.cpp",
+      "lines": 1189,
+      "bytes": 61688,
+      "sha256": "04dc3f4b35446a7afdba7f3e09df56d479e9eac0f82914bd50be8aae697a8a5a"
+    },
+    {
+      "file": "juce/src/TimelineComponent.h",
+      "lines": 160,
+      "bytes": 8524,
+      "sha256": "d28019582d51773112610e742b8125b29f932404ae0de3efb820eaec57b6a3a9"
+    },
+    {
+      "file": "juce/src/TimelineGainEnvelope.h",
+      "lines": 150,
+      "bytes": 9073,
+      "sha256": "2ed8027200100ed84a3bad45092f09ebf23950be024152c3cd496ba898324af2"
+    },
+    {
+      "file": "juce/src/TrackGainEnvelope.h",
+      "lines": 98,
+      "bytes": 4928,
+      "sha256": "bf616e4a365948e7fd63d2eb5ad24acdbe698834fd771bcdde109b0fa2df3628"
+    },
+    {
+      "file": "juce/src/TrackListComponent.cpp",
+      "lines": 500,
+      "bytes": 24217,
+      "sha256": "4aeea684221eac4c0b6f92d884fcdcb7eceb4905f993b82ef5395464d6fc415f"
+    },
+    {
+      "file": "juce/src/TrackListComponent.h",
+      "lines": 141,
+      "bytes": 6344,
+      "sha256": "18d374117671bf735318c622c293295edda4c83bab54e531e5b8c6e78b41239a"
+    },
+    {
+      "file": "juce/src/UiLiterals.inc",
+      "lines": 424,
+      "bytes": 16707,
+      "sha256": "c141b06e642398a2e3b8155c89f6d65baa48691d571407ca3928dfd53b357767"
+    },
+    {
+      "file": "juce/src/UtauOutputEnginePanel.h",
+      "lines": 90,
+      "bytes": 4566,
+      "sha256": "62f9b0881ad8932d7b89b0608c77d28615482f3804b79f08b94f17a46f9bd910"
+    },
+    {
+      "file": "juce/src/VoicebankSettingsComponent.cpp",
+      "lines": 712,
+      "bytes": 32613,
+      "sha256": "f23844bce10f8289b9d0586fd5333109bd8ceee85851b7eaf165575005d6592b"
+    },
+    {
+      "file": "juce/src/VoicebankSettingsComponent.h",
+      "lines": 120,
+      "bytes": 5711,
+      "sha256": "38b88d7a331e05be301cf1a3c8a107b90bd70cec7813528430086fb648eddd65"
+    },
+    {
+      "file": "juce/src/WavExportOptions.h",
+      "lines": 26,
+      "bytes": 908,
+      "sha256": "8393b55933f5312691848f5554256eea124525d21884064fbe0d25af6a0debd7"
+    },
+    {
+      "file": "juce/src/ZoomScrollBar.h",
+      "lines": 132,
+      "bytes": 5582,
+      "sha256": "dced7ebbde36d1c3cbdbc40453bfd3029d391f00e6e3bc027427a291534f240f"
     }
   ]
 }

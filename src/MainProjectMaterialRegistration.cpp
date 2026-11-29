@@ -1,6 +1,7 @@
 #include "MainComponent.h"
 #include "ProjectMaterialRegistrationFacts.h"
 #include "MelodyneJapaneseSliceBatch.h"
+#include "MaterialRegistrationAnalysis.h"
 #include <thread>
 
 namespace hachi
@@ -17,6 +18,8 @@ struct MainComponent::ProjectRegistrationOperation
     bool japanesePronunciation = false;
     MelodyneJapaneseSliceBatch::Options japaneseOptions;
     juce::String japaneseReport;
+    backend::AnalysisConfig analysisConfig;
+    MaterialRegistrationAnalysis::Report analysisReport;
     std::map<juce::String,juce::String> recognizedSourceHashes;
     std::unique_ptr<juce::ToggleButton> japaneseChoice;
     juce::Component::SafePointer<juce::AlertWindow> prompt;
@@ -74,18 +77,22 @@ void MainComponent::offerMaterialFolderForImport(const ProjectData& imported,boo
     auto operation=std::make_shared<ProjectRegistrationOperation>();operation->snapshot=project.snapshot();operation->revision=project.revisionNumber();
     registrationInfoRegister.setButtonText(strings.text("Register copies..."));
     registrationInfoLater.setVisible(true);registrationInfoNever.setVisible(true);
-    operation->fingerprint=ProjectModel::registrationMusicSourceFingerprint(operation->snapshot);projectRegistrationOperation=operation;
+    // Full-source fingerprinting serializes a large project. It belongs to the
+    // owned probe worker, and a fully registered project needs no lease/hash.
+    projectRegistrationOperation=operation;
     projectRegistrationTrace="offer_start revision="+juce::String(static_cast<juce::int64>(operation->revision))+" tracks="+juce::String(static_cast<int>(operation->snapshot.tracks.size()));
     juce::Component::SafePointer<MainComponent> safe(this);
     operation->worker=std::thread([safe,operation,explicitRequest,projectKey]
     {
         operation->owners=unregisteredProjectOwners(operation->snapshot,operation->cancel);
+        if(!operation->cancel&&!operation->owners.empty())
+            operation->fingerprint=ProjectModel::registrationMusicSourceFingerprint(operation->snapshot);
         juce::MessageManager::callAsync([safe,operation,explicitRequest,projectKey]
         {
             if(!safe||safe->closingUI||operation->cancel||safe->projectRegistrationOperation!=operation)return;
             if(operation->worker.joinable())operation->worker.join();
             safe->projectRegistrationTrace+="\nprobe owners="+juce::String(static_cast<int>(operation->owners.size()))+" expected_revision="+juce::String(static_cast<juce::int64>(operation->revision))
-                +" live_revision="+juce::String(static_cast<juce::int64>(safe->project.revisionNumber()))+" music_fp_equal="+juce::String(ProjectModel::registrationMusicSourceFingerprint(safe->project.snapshot())==operation->fingerprint?1:0);
+                +" live_revision="+juce::String(static_cast<juce::int64>(safe->project.revisionNumber()))+" music_fp_check=deferred_to_registration_commit";
             juce::Logger::writeToLog(safe->projectRegistrationTrace);
             if(operation->owners.empty()){safe->projectRegistrationOperation.reset();return;}
             if(safe->project.revisionNumber()!=operation->revision){safe->cancelProjectMaterialRegistration();return;}
@@ -176,15 +183,16 @@ void MainComponent::stageProjectMaterialRegistration(const std::shared_ptr<Proje
         if(root.isNotEmpty())operation->japaneseOptions.modelRoot=juce::File(root);
     }
     if(projectRegistrationJapaneseModelRootForTest)operation->japaneseOptions.modelRoot=projectRegistrationJapaneseModelRootForTest();
-    if(operation->japanesePronunciation)
-    {
-        registrationInfoText.setText(strings.text("registration.recognizing"),juce::dontSendNotification);
-        registrationInfoRegister.setButtonText(strings.text("registration.cancelRecognition"));
-        registrationInfoRegister.onClick=[safe,operation]
-        {if(safe&&safe->projectRegistrationOperation==operation){safe->cancelProjectMaterialRegistration();safe->showStatusText(safe->strings.text("registration.recognitionCancelled"),5000);}};
-        registrationInfoLater.setVisible(false);registrationInfoNever.setVisible(false);
-        registrationInfoBar.setVisible(true);resized();
-    }
+    // Capture settings cheaply on UI; full model/source SHA and GAME/FCPE run
+    // only on this operation's owned worker, before any lease can be staged.
+    operation->analysisConfig=backend::AnalysisService::configFromProperties(preferences.get());
+    operation->analysisConfig.preserveFullSourcePitch=true;
+    registrationInfoText.setText(strings.text(operation->japanesePronunciation?"registration.recognizing":"csv.wait"),juce::dontSendNotification);
+    registrationInfoRegister.setButtonText(strings.text(operation->japanesePronunciation?"registration.cancelRecognition":"csv.ui16"));
+    registrationInfoRegister.onClick=[safe,operation]
+    {if(safe&&safe->projectRegistrationOperation==operation){safe->cancelProjectMaterialRegistration();safe->showStatusText(safe->strings.text("csv.cancelled"),5000);}};
+    registrationInfoLater.setVisible(false);registrationInfoNever.setVisible(false);
+    registrationInfoBar.setVisible(true);resized();
     operation->worker=std::thread([safe,operation,destination,child]
     {
         const auto cancel=[operation]{return operation->cancel.load();};
@@ -222,7 +230,39 @@ void MainComponent::stageProjectMaterialRegistration(const std::shared_ptr<Proje
                     for(const auto& recording:plan.recordings)for(const auto& alias:recording.aliases)
                         if(const auto old=operation->recognizedSourceHashes.find(alias.getFullPathName());old!=operation->recognizedSourceHashes.end()&&old->second!=recording.sha256)
                             operation->error="Source recording changed between Japanese recognition and material staging";
-                    if(operation->error.isEmpty())operation->lease=ProjectMaterialRegistration::stage(plan,operation->error,cancel);
+                    if(operation->error.isEmpty())
+                    {
+                        // Logical paths point into a future NEW folder. Resolve
+                        // strictly through the prepared recording table, never by
+                        // basename or an independently guessed path/variant.
+                        const auto resolveSource=[&plan](const juce::File& logical)->juce::File
+                        {
+                            if(!logical.isAChildOf(plan.publishedFolder))return {};
+                            auto relative=logical.getRelativePathFrom(plan.publishedFolder).replaceCharacter('\\','/');
+                            for(const auto& recording:plan.recordings)
+                            {
+                                const auto recorded=recording.copiedRelativePath.replaceCharacter('\\','/');
+#if JUCE_WINDOWS
+                                if(relative.equalsIgnoreCase(recorded))return recording.original;
+#else
+                                if(relative==recorded)return recording.original;
+#endif
+                            }
+                            return {};
+                        };
+                        const auto progress=[safe,operation](const juce::String& text)
+                        {
+                            if(operation->cancel.load())return;
+                            juce::MessageManager::callAsync([safe,operation,text]
+                            {
+                                if(!safe||safe->closingUI||operation->cancel||safe->projectRegistrationOperation!=operation)return;
+                                safe->registrationInfoText.setText(text,juce::dontSendNotification);
+                            });
+                        };
+                        const bool analysed=MaterialRegistrationAnalysis::prepare(plan.document,plan.publishedFolder.getChildFile("otto.ini"),
+                            operation->analysisConfig,operation->analysisReport,operation->error,cancel,progress,resolveSource);
+                        if(analysed&&!cancel())operation->lease=ProjectMaterialRegistration::stage(plan,operation->error,cancel);
+                    }
                 }
             }
         }
@@ -230,6 +270,9 @@ void MainComponent::stageProjectMaterialRegistration(const std::shared_ptr<Proje
         {
             if(!safe||safe->closingUI||operation->cancel||safe->projectRegistrationOperation!=operation)return;
             if(operation->worker.joinable())operation->worker.join();
+            const auto& analysis=operation->analysisReport;
+            juce::Logger::writeToLog("Project material registration analysis: files="+juce::String(analysis.files)+" cacheHits="+juce::String(analysis.hits)
+                +" analysisCalls="+juce::String(analysis.analysisCalls)+"\n"+analysis.warnings.joinIntoString("\n"));
             if(!operation->lease){const auto error=operation->error;safe->cancelProjectMaterialRegistration();safe->showError(error);return;}
             if(safe->project.revisionNumber()!=operation->revision||ProjectModel::registrationMusicSourceFingerprint(safe->project.snapshot())!=operation->fingerprint)
             {safe->cancelProjectMaterialRegistration();safe->showError(safe->strings.text("The project/source snapshot changed. Only the owned unadopted folder was rolled back."));return;}
@@ -267,7 +310,9 @@ void MainComponent::publishProjectMaterialRegistration(const std::shared_ptr<Pro
             }
             else
             {
-                safe->statusLabel.setText(safe->strings.text("Project source materials registered. Musical edits were preserved; choose Save to persist new references."),juce::dontSendNotification);
+                auto message=safe->strings.text("Project source materials registered. Musical edits were preserved; choose Save to persist new references.");
+                if(!operation->analysisReport.warnings.isEmpty())message+=" | "+operation->analysisReport.warnings.joinIntoString("; ");
+                safe->statusLabel.setText(message,juce::dontSendNotification);
                 if(operation->japaneseReport.isNotEmpty())
                     juce::Logger::writeToLog(operation->japaneseReport);
             }

@@ -1,6 +1,7 @@
 #pragma once
 #include "../AudioEngine.h"
 #include "../NativeVirtualRenderPlan.h"
+#include "../NativeOverlapConnection.h"
 #include <iostream>
 namespace hachi
 {
@@ -64,6 +65,116 @@ inline bool runNativeVirtualPitchRequestSmoke(const juce::File& output)
     const auto same=overlayResolvedConnectionPitchCurves(legacy.tracks[0],sharedPitchLines(legacy.tracks[0]),resolvedConnectionPitchCurves(legacy.tracks[0],legacy.nativeConnections));
     bool equivalent=base.byNote.size()==same.byNote.size();for(const auto& [note,member]:base.byNote){const auto* other=same.memberFor(note);if(!other){equivalent=false;continue;}for(double time=0;time<2.;time+=.005)equivalent&=member.line->midiAt(time)==other->line->midiAt(time);}
     check("legacy_and_virtual_share_exact_same_overlay_authority",equivalent);
+    // Unlike the legacy fixture above, this VC has real voiced F0 and can
+    // contaminate the target if its OWN controls accidentally become authority.
+    auto pitched=withPitch;
+    for(auto& clip:pitched.tracks[0].clips)for(auto& note:clip.notes)
+    {
+        note.nativeUnpitched=false;
+        note.materialTargetPitchLocked=note.nativeSourceTrendTranspose=true;
+        note.drift=0;note.modulation=1;
+        for(auto& point:note.contour)point.voiced=note.id=="bridge"||!(note.id=="left"&&point.timeSeconds>.70&&point.timeSeconds<.74);
+    }
+    const auto samples=[&](const ProjectData& project,const juce::String& note)
+    {return AudioEngine::diagnosticPreparedNativeTargetMidi(project,note);};
+    const auto leftRequest=samples(pitched,"left"),rightRequest=samples(pitched,"right"),vcRequest=samples(pitched,"bridge");
+    projected={};groups.clear();
+    const bool pitchedPrepared=prepareNativeVirtualRender(pitched,projected,groups,error)&&groups.size()==1&&groups[0].pitch.active;
+    check("pitched_VC_prepares_actual_active_request_without_media",pitchedPrepared&&!leftRequest.empty()&&!rightRequest.empty()
+        &&std::count_if(vcRequest.begin(),vcRequest.end(),[](const auto& frame){return frame.second>0;})>20);
+    auto adversarial=pitched;auto& vc=adversarial.tracks[0].clips[1].notes[0];
+    vc.midiNote=109;vc.sourceMidiCenter=35;vc.drift=3.5f;vc.modulation=2.75f;
+    vc.pitchControlPoints={{0,101},{.3,118},{.6,107}};
+    vc.vibratoEnabled=true;vc.vibratoLengthPercent=100;vc.vibratoDepthCents=650;vc.vibratoCycleMs=37;
+    for(auto& point:vc.contour){point.relativeCents+=4300;point.withoutVibratoCents-=2100;point.hasManualTarget=true;point.manualTargetCents=1700;}
+    const auto adversarialLeft=samples(adversarial,"left"),adversarialRight=samples(adversarial,"right");
+    check("pitched_VC_own_pitch_controls_do_not_change_ordinary_prepared_requests",
+        !leftRequest.empty()&&!rightRequest.empty()&&leftRequest==adversarialLeft&&rightRequest==adversarialRight);
+    int uvCount=0;bool uvRetained=leftRequest.size()==adversarialLeft.size();
+    for(std::size_t i=0;i<leftRequest.size()&&i<adversarialLeft.size();++i)
+    {if(leftRequest[i].second==0){++uvCount;uvRetained&=adversarialLeft[i].second==0;}}
+    check("pitched_VC_adversarial_controls_preserve_ordinary_UV_frames",uvRetained&&uvCount>0);
+    // Prove the adversarial controls are meaningful, not a dummy mutation: the
+    // same voiced VC without group authority really does request another pitch.
+    auto vcOwn=pitched,vcOwnEdited=adversarial;vcOwn.nativeVirtualGroups.clear();vcOwnEdited.nativeVirtualGroups.clear();
+    check("pitched_VC_adversarial_own_controls_are_nonvacuous",samples(vcOwn,"bridge")!=samples(vcOwnEdited,"bridge"));
+    auto ordinaryEdit=pitched;ordinaryEdit.tracks[0].clips[2].notes[0].midiNote+=1;
+    check("ordinary_target_edit_changes_actual_prepared_requests",!rightRequest.empty()&&samples(ordinaryEdit,"right")!=rightRequest);
+    auto windowEdit=pitched;windowEdit.nativeVirtualGroups[0].pitchDurationSeconds=.04;
+    check("glide_window_edit_changes_actual_prepared_requests",!leftRequest.empty()&&!rightRequest.empty()
+        &&(samples(windowEdit,"left")!=leftRequest||samples(windowEdit,"right")!=rightRequest));
+    check("prepared_request_lookup_rejects_missing_ID",samples(pitched,"missing").empty());
+    auto duplicate=pitched;duplicate.nativeVirtualGroups.clear();duplicate.tracks[0].clips.push_back(duplicate.tracks[0].clips[0]);
+    check("prepared_request_lookup_rejects_ambiguous_ID",samples(duplicate,"left").empty());
+
+    // Put the same three independent owners inside ONE parent. Index lookup
+    // cannot select right/bridge here; stable IDs must expand to their own clocks.
+    auto compound=pitched;ClipData parent;parent.id="compound";parent.startSeconds=7.;parent.durationSeconds=2.;
+    parent.nativeAudioLinked=false;
+    for(auto clip:pitched.tracks[0].clips)
+    {
+        for(auto note:clip.notes){note.clipPartId=clip.id;note.startSeconds+=clip.startSeconds;parent.notes.push_back(std::move(note));}
+        clip.notes.clear();parent.parts.push_back(std::move(clip));
+    }
+    compound.tracks[0].clips={parent};
+    bool expandedExact=true;
+    for(const auto* note:{"left","bridge","right"})
+    {
+        const auto before=samples(pitched,note),after=samples(compound,note);
+        expandedExact&=!before.empty()&&before.size()==after.size();
+        for(std::size_t i=0;i<before.size()&&i<after.size();++i)
+            expandedExact&=std::abs(after[i].first-before[i].first-7.)<1.e-8&&std::abs(after[i].second-before[i].second)<1.e-4f;
+    }
+    check("stable_note_ID_selects_compound_expanded_physical_request",expandedExact);
+    auto compoundAdversarial=compound;compoundAdversarial.tracks[0].clips[0].notes[1]=vc;
+    compoundAdversarial.tracks[0].clips[0].notes[1].clipPartId=parent.notes[1].clipPartId;
+    compoundAdversarial.tracks[0].clips[0].notes[1].startSeconds=parent.notes[1].startSeconds;
+    check("compound_pitched_VC_own_controls_leave_ordinary_requests_unchanged",
+        !samples(compound,"right").empty()&&samples(compound,"left")==samples(compoundAdversarial,"left")
+        &&samples(compound,"right")==samples(compoundAdversarial,"right"));
+
+    // Independent normalization oracle: extended empty rectangle is not the
+    // physical request's start/duration. Do not infer timestamps from frame index.
+    ProjectData bounds;auto bounded=track;bounded.clips={track.clips[2]};auto& boundedClip=bounded.clips[0];
+    boundedClip.startSeconds=4.;boundedClip.durationSeconds=1.5;boundedClip.audioStartSeconds=.25;boundedClip.audioDurationSeconds=.5;
+    boundedClip.sourceDurationSeconds=.5;boundedClip.sourceTimeMap={{.25,0},{.75,.5}};
+    boundedClip.notes[0].startSeconds=.25;boundedClip.notes[0].durationSeconds=.5;bounds.tracks={bounded};
+    const auto boundedRequest=samples(bounds,"right");
+    check("prepared_request_uses_normalized_audio_bounds_and_absolute_timestamps",boundedRequest.size()==101
+        &&std::abs(boundedRequest.front().first-4.25)<1.e-8&&std::abs(boundedRequest.back().first-4.75)<1.e-8);
+
+    // Native-overlap needs the original compound proof even though requests
+    // themselves consume expanded children. Build the physical fixture directly;
+    // no source files, Model force-connection side effects or renderer needed.
+    ProjectData physical;auto physicalTrack=track;physicalTrack.clips.clear();ClipData linked;
+    linked.id="physical-compound";linked.startSeconds=3.;linked.durationSeconds=1.75;linked.nativeAudioLinked=true;
+    for(int i=0;i<2;++i)
+    {
+        auto part=track.clips[i?2:0];part.id=i?"part-b":"part-a";part.startSeconds=i?.75:0.;
+        part.durationSeconds=part.sourceDurationSeconds=1.;part.sourceTimeMap={{0,0},{1,1}};
+        auto note=part.notes[0];note.id=i?"physical-b":"physical-a";note.clipPartId=part.id;note.startSeconds=part.startSeconds;note.durationSeconds=1.;
+        note.pitchControlPoints={{0,note.midiNote},{1,note.midiNote}};note.contour={{0,0,0,true},{1,0,0,true}};
+        linked.notes.push_back(note);part.notes.clear();linked.parts.push_back(part);
+    }
+    physicalTrack.clips={linked};physical.tracks={physicalTrack};NativeConnection overlap;
+    overlap.id="physical-overlap";overlap.type="native-overlap";overlap.leftNoteId="physical-a";overlap.rightNoteId="physical-b";
+    overlap.boundarySeconds=3.875;overlap.pitchCurveEndpointRelative=true;overlap.pitchCurve={{0,0},{1,0}};
+    // Stored offsets are from left END/right P, not the overlap midpoint. The
+    // default +/-50ms would reverse this overlapping pair's pitch window.
+    overlap.pitchStartOffsetSeconds=-.175;overlap.pitchEndOffsetSeconds=.175;physical.nativeConnections={overlap};
+    ResolvedNativeOverlapBoundary proof;
+    const auto physicalA=samples(physical,"physical-a"),physicalB=samples(physical,"physical-b");
+    const auto at=[](const auto& request,double time)->float
+    {for(const auto& frame:request)if(std::abs(frame.first-time)<1.e-8)return frame.second;return -1;};
+    const auto physicalCurves=resolvedConnectionPitchCurves(physicalTrack,physical.nativeConnections);
+    const bool physicalProof=resolveNativeOverlapBoundary(physicalTrack,overlap,proof,error);
+    error+=" A_mid="+juce::String(at(physicalA,3.875),6)+" B_mid="+juce::String(at(physicalB,3.875),6)
+        +" curves="+juce::String(int(physicalCurves.size()));
+    if(!physicalCurves.empty())error+=" active="+juce::String(physicalCurves[0].active?1:0)+" issue="+physicalCurves[0].issue;
+    check("native_overlap_uses_unexpanded_physical_authority_with_expanded_requests",
+        physicalProof&&physicalCurves.size()==1&&physicalCurves[0].active&&!physicalA.empty()&&!physicalB.empty()
+        &&std::abs(at(physicalA,3.875)-62.f)<1.e-4f&&std::abs(at(physicalB,3.875)-62.f)<1.e-4f
+        &&std::abs(physicalA.front().first-3.)<1.e-8&&std::abs(physicalB.front().first-3.75)<1.e-8);
     output.getChildFile("verification.txt").replaceWithText(log);return ok;
 }
 }

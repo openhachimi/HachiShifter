@@ -8,6 +8,9 @@
 #include <atomic>
 #include <memory>
 #include <optional>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -64,8 +67,18 @@ public:
     void releaseResources() override;
     void getNextAudioBlock(const juce::AudioSourceChannelInfo& bufferToFill) override;
 
+    // Exact, synchronous preparation for CLI/offline callers. GUI edits use the
+    // coalescing API below; both run the same preparation/cache/render authority.
     void syncProject(const ProjectData& project, bool diffSingerExport = false,
                      WavExportComponent component = WavExportComponent::full);
+    void syncProjectAsync(ProjectData project, bool diffSingerExport = false,
+                          WavExportComponent component = WavExportComponent::full);
+    [[nodiscard]] bool preparationPending() const
+    { return completedPreparation.load(std::memory_order_acquire) < requestedPreparation.load(std::memory_order_acquire); }
+    [[nodiscard]] std::uint64_t completedPreparationGeneration() const
+    { return completedPreparation.load(std::memory_order_acquire); }
+    [[nodiscard]] unsigned diagnosticReusedPreparationTracks() const { return reusedPreparationTracks.load(); }
+    [[nodiscard]] unsigned diagnosticBuiltPreparationTracks() const { return builtPreparationTracks.load(); }
     [[nodiscard]] static juce::String componentExportIssue(const ProjectData& project,
         const juce::File& engine, const juce::String& trackId = {},
         const std::vector<juce::String>& noteIds = {}, juce::Range<double> range = {},
@@ -79,6 +92,12 @@ public:
     // this one; stored here and read when the mix is built, so it takes
     // effect at the next syncProject like every other change.
     void setAuditionTrack(const juce::String& trackId);
+    // Local Editing Mix is a separate explicit transport. Preparing the track
+    // or moving the fader cannot change ordinary playback/export. On track ID
+    // changes, resubmit the project through the usual preparation entry point.
+    void setEditingMixTrack(const juce::String& trackId);
+    void setEditingMixPosition(float position01) noexcept;
+    [[nodiscard]] bool playEditingMix();
     // Whether a track is heard at all.  Pure, and public so a check reads the
     // same rule the mixer applies.
     [[nodiscard]] static bool trackIsAudible(bool muted, bool solo, bool anySolo,
@@ -201,6 +220,7 @@ public:
     // How many phrases the last sync decided to decode in one pass.
     [[nodiscard]] int diagnosticMergedPhraseCount() const;
     [[nodiscard]] juce::var diagnosticMld5SourceSessions() const;
+    [[nodiscard]] std::optional<std::uint64_t> diagnosticLoadedNativeWaveformHash(const juce::String& clipId) const;
     [[nodiscard]] std::uint64_t diagnosticScheduledNsfUtauRenders() const { return scheduledNsfUtauRenders.load(); }
     [[nodiscard]] double diagnosticRenderPriorityPosition() const
     { return renderService.playbackPriorityPosition(); }
@@ -226,6 +246,23 @@ public:
     // ONNX model.  Empty when the indices are out of range.
     [[nodiscard]] static std::vector<float> diagnosticNativeTargetMidi(
         const ProjectData& project, int trackIndex, int clipIndex);
+    // Actual prepared physical-owner request, selected by unique stable note ID.
+    // Samples are {absolute timeline seconds, target MIDI}; zero retains UV.
+    // Includes part expansion/audio-bound normalization and physical overlap
+    // authority, but no media IO/NN. Empty for invalid routes or missing/ambiguous IDs.
+    // Unlike the legacy index helper above, timestamps describe the expanded owner.
+    [[nodiscard]] static std::vector<std::pair<double,float>> diagnosticPreparedNativeTargetMidi(
+        const ProjectData& project, const juce::String& noteId);
+    // Same authority as above, prepared ONCE for every native owner. Key = owner
+    // note ID; value = that owner's whole request in absolute seconds plus the
+    // note's own expanded nominal span. Diagnostic only.
+    // noteIds are the notes this owner actually rendered. Auditing must use
+    // this list: matching note-to-owner by clip-id strings breaks once clips
+    // are part-expanded, because the ids the renderer holds differ from the
+    // expanded view's ids (that mismatch silently attributed frames to a
+    // neighbouring owner and under-counted them).
+    struct PreparedOwnerTargets { juce::String trackId, ownerId; std::vector<juce::String> noteIds; std::vector<std::pair<double,float>> frames; };
+    [[nodiscard]] static std::vector<PreparedOwnerTargets> diagnosticPreparedNativeTargetsAll(const ProjectData& project, juce::String& error);
     [[nodiscard]] static backend::Mld5FileRenderRequest diagnosticNativeRequest(const ClipData& clip,const TrackData& track);
 
     // The rendered UTAU notes, as peaks to draw.  Shared and immutable, so the
@@ -246,6 +283,10 @@ public:
     // pass its groups; passing none keeps the plain per-clip identity.
     [[nodiscard]] static std::uint64_t nativeClipWaveformHash(const ClipData&, const TrackData&,
         const std::vector<NativeVirtualGroup>* virtualGroups = nullptr);
+    // Synthetic/offline equivalence probe for operation-local preparation only.
+    // Creates fresh contexts each call; no engine, playback or persistent cache.
+    [[nodiscard]] static juce::var diagnosticNativePreparation(const TrackData&,
+        const std::vector<NativeVirtualGroup>&);
 
     // The note as the render cache sees it, in one number: two notes with the
     // same value render the same audio.  Public because the roll asks it of a
@@ -299,7 +340,7 @@ private:
         std::atomic<bool> ready { false };
         std::atomic<bool> finished { false };
         std::atomic<float> progress { 0.0f };
-        // Computed on the message thread with this immutable render key.
+        // Computed on the preparation lane with this immutable render key.
         bool preservesNativeSource = false;
         // Absolute-timeline window normalization, applied at the mixer sample
         // instead of being baked ahead of fractional source reads.
@@ -332,10 +373,15 @@ private:
         bool entryWindowActive=false,exitWindowActive=false;
         double entryFrom=0,entryTo=0,exitFrom=0,exitTo=0,termination=0;
     };
+    // Render-only routing, never written into the score/graph. NSF/WORLD can
+    // replace a member with one source assembly; MLD5 currently processes each
+    // physical owner through its own real DSP and partitions those outputs.
+    enum class NativeVirtualRoute { assemblyReplace, processedOwnerMix };
     struct NativeVirtualBinding
     {
         std::shared_ptr<const NativeVirtualConnectionPlan> plan;
         std::size_t member=0;
+        NativeVirtualRoute route=NativeVirtualRoute::assemblyReplace;
     };
     struct LoadedClip
     {
@@ -350,6 +396,7 @@ private:
         bool diffSinger = false;
         bool accompaniment = false;
         bool nativeScoreMaterial = false;
+        bool suppressDryFallback = false; // raw PCM would bypass a native note mute
         float trackGain = 1.0f;
         float trackPan = 0.0f;
         std::shared_ptr<std::atomic<float>> meter;
@@ -359,6 +406,18 @@ private:
         juce::AudioBuffer<float> scratch;
     };
 
+    struct PreparedTrack
+    {
+        juce::String dependencyKey;
+        // Playback owns a fresh copy (and its own scratch). These templates are
+        // never exposed to the callback or mutated by waveform refresh.
+        std::vector<LoadedClip> clips;
+        std::vector<std::pair<std::string, std::shared_ptr<RenderedClip>>> renders;
+        juce::Array<juce::var> sourceTrace;
+        juce::String warning;
+    };
+    std::unordered_map<std::string, PreparedTrack> preparedTracks; // preparationMutex
+    std::atomic<unsigned> reusedPreparationTracks { 0 }, builtPreparationTracks { 0 };
     static float fadeEnvelope(const ClipData& clip, double localSeconds);
     static const NativeSourceEdgeSpan* sourceEdgeAt(const LoadedClip&,double localSeconds);
     static const NativeVirtualBinding* virtualBindingAt(const LoadedClip&,double localSeconds,
@@ -367,8 +426,39 @@ private:
     static float fadeEnvelope(const LoadedClip&,double localSeconds,
         double absoluteSeconds=std::numeric_limits<double>::quiet_NaN());
     juce::String nativeSourceEdgeError;
-    void rebuildLoadedClips(const ProjectData& project, bool diffSingerExport);
-    [[nodiscard]] bool pendingAudioInRange(double start, double end) const; // renderLock held
+    struct PreparationRequest
+    {
+        ProjectData project;
+        bool diffSingerExport = false;
+        WavExportComponent component = WavExportComponent::full;
+        std::uint64_t generation = 0;
+    };
+    void prepareProject(const PreparationRequest&);
+    void preparationLoop();
+    bool rebuildLoadedClips(const ProjectData& project, bool diffSingerExport,
+                            WavExportComponent component, std::uint64_t generation);
+    // Only preparation owns caches. Never take this potentially long-running
+    // lane lock from a GUI settings setter, meter query or audio callback.
+    mutable std::mutex preparationMutex;
+    std::mutex preparationRequestMutex;
+    std::condition_variable preparationChanged;
+    std::optional<PreparationRequest> pendingPreparation;
+    std::thread preparationThread;
+    bool preparationStopping = false; // preparationRequestMutex
+    std::atomic<std::uint64_t> requestedPreparation { 0 }, completedPreparation { 0 };
+    std::uint64_t settingsGeneration = 0; // renderLock; settings invalidate snapshots, not active playback
+    std::uint64_t cacheInvalidationGeneration = 0; // renderLock; backend settings only
+    std::uint64_t cacheSettingsGeneration = 0; // preparationMutex
+    std::atomic<int> mergedPhraseCount { 0 };
+    [[nodiscard]] bool pendingAudioInRange(double start, double end, bool localMix = false,
+                                           float mixPosition = 0.f) const; // renderLock held
+    [[nodiscard]] float editingMixGain(const LoadedClip&, float position01) const noexcept; // renderLock held
+    [[nodiscard]] bool startPlayback(bool localMix);
+    static std::vector<LoadedClip> prepareEditingReference(const TrackData&, juce::AudioFormatManager&);
+    // Preparation-lane template cache for at most one bounded reference. It is
+    // never used by the regular render/waveform cache or its fallback readers.
+    juce::String editingReferenceCacheKey;
+    std::vector<LoadedClip> editingReferenceCache;
 
     juce::AudioFormatManager formatManager;
     backend::RenderService renderService;
@@ -382,7 +472,27 @@ private:
     juce::AudioSourcePlayer sourcePlayer;
     mutable juce::ReadWriteLock renderLock;
     std::vector<std::unique_ptr<LoadedClip>> loadedClips;
+    // Extra dry reference only, never visible to global rendering/export.
+    std::vector<LoadedClip> editingMixExtraClips; // renderLock
+    std::string preparedEditingTrack, preparedEditingReference; // renderLock
+    juce::String editingMixTrackId; // renderLock, requests next preparation
+    std::atomic<float> editingMixPosition { .5f };
+    std::atomic<bool> editingMixPlayback { false };
+    std::atomic<float> editingMixLimiterGain { 1.f };
+    bool lastLiveBlockWasEditingMix = false; // callback only
     std::unordered_map<std::string, std::shared_ptr<std::atomic<float>>> trackMeters;
+    // Overlap-normalisation scratch, owned here so getNextAudioBlock reuses its
+    // capacity instead of constructing two maps and zero-filling one vector per
+    // track on every audio block. Audio thread only; not guarded by renderLock.
+    std::unordered_map<std::string, std::vector<float>> overlapEnvelopeSumScratch;
+    std::unordered_map<std::string, std::vector<unsigned short>> overlapCountScratch;
+    // The last block actually mixed for live playback. When a writer holds
+    // renderLock the callback cannot read, and clearing the buffer would drop to
+    // silence mid-phrase; repeating one block is a far smaller artefact.
+    juce::AudioBuffer<float> lastLiveBlock;
+    // Sample position of lastLiveBlock's first frame, so the repeat path only
+    // fires for the block immediately preceding the one being requested.
+    std::int64_t lastLiveBlockStart = 0;
     std::unordered_map<std::string, std::shared_ptr<RenderedClip>> renderCache;
     juce::Array<juce::var> mld5SourceSessionTrace; // final assignment plus rejected candidates, never hidden fallback
     std::unordered_map<std::string, std::shared_ptr<RenderedClip>> playbackFallbackByClip;

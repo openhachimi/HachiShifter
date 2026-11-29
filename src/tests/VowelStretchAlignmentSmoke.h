@@ -194,9 +194,12 @@ inline bool runVowelStretchAlignmentSmoke(const juce::File& output)
     const auto event=juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),at,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),1,0,0,0,0,
         &roll,&roll,juce::Time::getCurrentTime(),at,juce::Time::getCurrentTime(),2,false);
     roll.mouseDoubleClick(event);const auto clicked=model.snapshot();
-    check("actual_note_tool_double_click_aligns_without_flatten_or_semitone_snap",near(clicked.tracks[0].clips[0].startSeconds
-        +nativeNotePreutteranceTarget(clicked.tracks[0].clips[0].notes[0],clicked.tracks[0].clips[0]),1.125)
-        &&localDataKept(base.notes[0],clicked.tracks[0].clips[0].notes[0])&&!clicked.tracks[0].clips[0].notes[0].nativeIndependentPitch);
+    ProjectModel pitchOracle;
+    pitchOracle.resetDocument(data);
+    pitchOracle.quantizeNativeNotesToSemitones({"n"});
+    check("actual_note_tool_double_click_quantizes_without_retiming", pitchOracle.canUndo()
+        && model.contentFingerprint() == pitchOracle.contentFingerprint()
+        && near(clicked.tracks[0].clips[0].startSeconds, base.startSeconds));
     check("actual_double_click_adds_only_one_undo",model.undo()&&model.contentFingerprint()==fingerprint&&!model.canUndo());
     auto report=new juce::DynamicObject();report->setProperty("ok",ok);report->setProperty("checks",checks);report->setProperty("results",juce::var(results));
     const bool written=output.getChildFile("verification.json").replaceWithText(juce::JSON::toString(juce::var(report)));

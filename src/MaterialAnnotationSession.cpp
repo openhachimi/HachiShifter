@@ -68,6 +68,7 @@ std::unique_ptr<MaterialAnnotationSession> MaterialAnnotationSession::open(
         session->audioId = selectedAudioId.isNotEmpty() ? selectedAudioId : variants.front().id;
         if (!OttoMaterialIO::loadAudio(file, audio, session->draft, error,
                                       &session->fingerprint, session->audioId)) return {};
+        session->publishedAudioVariant = true;
     }
     else
     {
@@ -119,8 +120,13 @@ bool MaterialAnnotationSession::encodeDraft(const std::vector<SampleRegionSettin
 
 bool MaterialAnnotationSession::dirty() const
 {
-    juce::String current, baseline, error;
-    return !encodeDraft(draft, current, error) || !encodeDraft(cleanDraft, baseline, error) || current != baseline;
+    if (!dirtyCache)
+    {
+        juce::String current, baseline, error;
+        dirtyCache = !encodeDraft(draft, current, error)
+            || !encodeDraft(cleanDraft, baseline, error) || current != baseline;
+    }
+    return *dirtyCache;
 }
 
 bool MaterialAnnotationSession::enableNoteScope(NoteScopeBinding binding, juce::String& error)
@@ -174,7 +180,7 @@ bool MaterialAnnotationSession::switchScope(EditScope target, bool discard, juce
         // No backing section exists yet. Discard this unpublished draft only;
         // retain its minted identity and original conflict token, never reopen
         // by path or substitute a newly appeared registration.
-        draft = cleanDraft; undoStates.clear(); redoStates.clear();
+        draft = cleanDraft; undoStates.clear(); redoStates.clear(); dirtyCache.reset();
         return true;
     }
     if (target == EditScope::thisNote)
@@ -200,7 +206,7 @@ bool MaterialAnnotationSession::switchScope(EditScope target, bool discard, juce
         fingerprint = fresh->fingerprint; duration = fresh->duration;
         normalizationMessage = fresh->normalizationMessage;
     }
-    cleanDraft = draft; undoStates.clear(); redoStates.clear();
+    cleanDraft = draft; undoStates.clear(); redoStates.clear(); dirtyCache.reset();
     return true;
 }
 
@@ -216,7 +222,7 @@ bool MaterialAnnotationSession::restoreLocal(juce::String& error)
     // The host validates its returned row before committing. Do not create a
     // second project transaction or write a manifest from this callback path.
     noteBinding.localRow = restored; noteBinding.projectRevision = revision;
-    draft = {std::move(restored)}; cleanDraft = draft;
+    draft = {std::move(restored)}; cleanDraft = draft; dirtyCache.reset();
     undoStates.clear(); redoStates.clear();
     return true;
 }
@@ -287,7 +293,7 @@ bool MaterialAnnotationSession::commit(std::vector<SampleRegionSetting> next, ju
     if (!encodeDraft(draft, oldText, error) || !encodeDraft(next, newText, error)) return false;
     if (oldText == newText) return true;
     if (undoStates.size() >= 100) undoStates.erase(undoStates.begin());
-    undoStates.push_back(draft); redoStates.clear(); draft = std::move(next); return true;
+    undoStates.push_back(draft); redoStates.clear(); draft = std::move(next); dirtyCache.reset(); return true;
 }
 
 bool MaterialAnnotationSession::createPronunciation(double start, double end, const juce::String& alias, juce::String& error)
@@ -679,12 +685,12 @@ bool MaterialAnnotationSession::erase(const std::vector<juce::String>& ids, juce
 bool MaterialAnnotationSession::undo()
 {
     if (undoStates.empty()) return false;
-    redoStates.push_back(std::move(draft)); draft = std::move(undoStates.back()); undoStates.pop_back(); return true;
+    redoStates.push_back(std::move(draft)); draft = std::move(undoStates.back()); undoStates.pop_back(); dirtyCache.reset(); return true;
 }
 bool MaterialAnnotationSession::redo()
 {
     if (redoStates.empty()) return false;
-    undoStates.push_back(std::move(draft)); draft = std::move(redoStates.back()); redoStates.pop_back(); return true;
+    undoStates.push_back(std::move(draft)); draft = std::move(redoStates.back()); redoStates.pop_back(); dirtyCache.reset(); return true;
 }
 bool MaterialAnnotationSession::save(juce::String& error)
 {
@@ -699,13 +705,16 @@ bool MaterialAnnotationSession::save(juce::String& error)
         if (!callback(noteBinding, draft.front(), revision, error)) return false;
         noteBinding.projectRevision = revision; noteBinding.localRow = draft.front();
         cleanDraft = draft;
+        dirtyCache.reset();
         return true;
     }
     if (validatePublication && !validatePublication(draft, error)) return false;
     if (!OttoMaterialIO::saveAudio(manifest, audioFile, draft, error, fingerprint, audioId)) return false;
     if (!OttoMaterialIO::loadAudio(manifest, audioFile, draft, error, &fingerprint, audioId)) return false;
     unpublishedEmptySource = false;
+    publishedAudioVariant = true;
     cleanDraft = draft;
+    dirtyCache.reset();
     return true;
 }
 }

@@ -21,7 +21,7 @@ juce::var diffSingerUiError(const char* literal)
 
 void MainComponent::showDiffSingerPronunciationEditor(const juce::String& noteId)
 {
-    if (diffSingerBusy) return;
+    if (diffSingerBusy) { statusLabel.setText(I18n::uiText("DiffSinger 任务进行中，请等待完成后再操作。"), juce::dontSendNotification); return; }
     const auto data = project.snapshot();
     const auto track = std::find_if(data.tracks.begin(), data.tracks.end(), [&](const auto& item)
     {
@@ -147,10 +147,8 @@ void MainComponent::loadDiffSingerVoicebank(const juce::String& trackId, const j
 
 bool MainComponent::refreshDiffSingerFlagContext()
 {
-    const auto data = project.snapshot();
-    const auto track = std::find_if(data.tracks.begin(), data.tracks.end(),
-        [this](const auto& t) { return t.id == selectedTrackId; });
-    const auto enabled = track != data.tracks.end() && trackIsDiffSinger(*track);
+    const auto track = project.trackFlagContext(selectedTrackId, audio.currentUtauOutputEngine());
+    const auto enabled = track.diffSinger;
     flagCurveButton.setButtonText(I18n::uiText(enabled ? "FLAG" : "线性flag"));
     flagEnvelopeButton.setButtonText(I18n::uiText(enabled ? "FLAG曲线" : "flag 包络"));
     flagCurveButton.setClickingTogglesState(!enabled);
@@ -166,8 +164,7 @@ bool MainComponent::refreshDiffSingerFlagContext()
     if (!enabled)
     {
         pianoRoll.setDiffSingerFlagContext(false, {});
-        const auto hifi = track != data.tracks.end() && trackUsesVoicebankSynthesis(*track)
-            && effectiveUtauOutputEngine(*track, audio.currentUtauOutputEngine()) == UtauOutputEngine::pcNsfHifigan;
+        const auto hifi = track.hifisampler;
         pianoRoll.setHifisamplerFlagContext(hifi);
         if (hifi) {
             flagCurveButton.setTooltip(I18n::uiText("启用 HiFisampler 参数曲线：g / Hb / Hv / Ht / HG / P / t / A；G、He 在 FLAG 文本中输入") + modeHelp);
@@ -177,15 +174,15 @@ bool MainComponent::refreshDiffSingerFlagContext()
         return false;
     }
     pianoRoll.setHifisamplerFlagContext(false);
-    const auto key = track->voicebankDirectory.getFullPathName();
+    const auto key = track.voicebankDirectory.getFullPathName();
     const auto found = diffSingerCapabilities.find(key);
     pianoRoll.setDiffSingerFlagContext(true,
         found != diffSingerCapabilities.end() ? found->second : juce::var{});
     if (found != diffSingerCapabilities.end() || diffSingerCapabilityPending.count(key)) return true;
     diffSingerCapabilityPending.insert(key);
     backend::UtauRenderRequest request;
-    request.voicebankDirectory = track->voicebankDirectory;
-    request.diffSingerLanguage = track->diffSingerLanguage;
+    request.voicebankDirectory = track.voicebankDirectory;
+    request.diffSingerLanguage = track.diffSingerLanguage;
     const auto cancel = diffSingerCapabilityCancel;
     const juce::Component::SafePointer<MainComponent> safe(this);
     juce::Thread::launch([safe, cancel, key, json = backend::DiffSingerRenderer::requestJson(request, "inspect")]
@@ -231,7 +228,7 @@ bool MainComponent::refreshDiffSingerFlagContext()
 
 void MainComponent::showDiffSingerPhonemeEditor(const juce::String& trackId, const juce::String& noteId)
 {
-    if (diffSingerBusy) return;
+    if (diffSingerBusy) { statusLabel.setText(I18n::uiText("DiffSinger 任务进行中，请等待完成后再操作。"), juce::dontSendNotification); return; }
     const auto data = project.snapshot();
     const auto wanted = trackId.isEmpty() ? selectedTrackId : trackId;
     const auto track = std::find_if(data.tracks.begin(), data.tracks.end(),
@@ -330,7 +327,7 @@ void MainComponent::showDiffSingerPhonemeEditor(const juce::String& trackId, con
 
 void MainComponent::rememberDiffSingerParameters()
 {
-    if (diffSingerBusy) return;
+    if (diffSingerBusy) { statusLabel.setText(I18n::uiText("DiffSinger 任务进行中，请等待完成后再操作。"), juce::dontSendNotification); return; }
     audio.refreshUtauWaveforms();
     const auto waves=audio.utauNoteWaveforms();
     if (!waves || waves==rememberedParameterWaveforms) return;
@@ -446,7 +443,7 @@ void MainComponent::generateDiffSingerParameters(bool wholeTrack, const juce::St
 
 void MainComponent::generateDiffSingerPitch(bool wholeTrack, const juce::String& noteId)
 {
-    if (diffSingerBusy) return;
+    if (diffSingerBusy) { statusLabel.setText(I18n::uiText("DiffSinger 任务进行中，请等待完成后再操作。"), juce::dontSendNotification); return; }
     auto data = project.snapshot();
     // Retake context must not bake the separate output offset into a new prediction.
     for (auto& t : data.tracks) for (auto& c : t.clips) for (auto& n : c.notes) n.diffSingerPitchOffset.clear();
@@ -553,7 +550,7 @@ void MainComponent::generateDiffSingerPitch(bool wholeTrack, const juce::String&
 
 void MainComponent::showDiffSingerSettings(const TrackData& track)
 {
-    if (diffSingerBusy) return;
+    if (diffSingerBusy) { statusLabel.setText(I18n::uiText("DiffSinger 任务进行中，请等待完成后再操作。"), juce::dontSendNotification); return; }
     diffSingerBusy = true;
     diffSingerCancel = std::make_shared<std::atomic<bool>>(false);
     const auto cancel = diffSingerCancel;

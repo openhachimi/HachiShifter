@@ -57,6 +57,8 @@ public:
     [[nodiscard]] int getRowHeight() const { return rowHeight; }
     [[nodiscard]] int diagnosticRulerHeight() const { return getRulerHeight(); }
     [[nodiscard]] int diagnosticRowHeight() const { return getRowHeight(); }
+    [[nodiscard]] std::size_t diagnosticPendingWaveforms() const { return pendingThumbnails.size(); }
+    [[nodiscard]] std::size_t diagnosticStartedWaveforms() const { return thumbnails.size(); }
     // Takes the model's current state, as a change message would.
     void diagnosticRefresh() { snapshot = model.snapshot(); }
     [[nodiscard]] juce::String clipHeaderText(const TrackData&, const ClipData&, float gain) const;
@@ -119,6 +121,7 @@ private:
     std::unordered_map<std::uint64_t,const NativeRenderedPeaks*> nativePeaksByHash;
     std::unordered_map<std::string,std::uint64_t> nativeClipHashes;
     std::unordered_map<std::string, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
+    std::vector<juce::File> pendingThumbnails;
     std::vector<ClipHit> clipHits;
     float pixelsPerSecond = 140.0f;
     static constexpr int rulerHeight = 24;

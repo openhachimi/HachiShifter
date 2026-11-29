@@ -48,10 +48,17 @@ inline bool MainComponent::diagnosticSingleEntryUi(const juce::File& output)
     project.setNoteLabel(note.id,"renamed");noteLabelCommitted(note.id);
     check("label_edit_never_switches_backend_or_binds_default",project.snapshot().tracks[0].pitchAlgorithm==PitchAlgorithm::nsfHifigan
         &&project.snapshot().tracks[0].voicebankDirectory==juce::File{});
-    wrenchButton.onClick();auto* quickWindow=noteOtoWindows.findVisible<OtoWaveformEditorComponent>();
+    // 242: the wrench edits registration IN the piano roll (Melodyne style);
+    // the original UTAU-style editor class opens on request from that mode.
+    wrenchButton.onClick();
+    check("wrench_enters_piano_roll_registration",pianoRoll.registrationViewActive()&&noteOtoWindows.findVisible<OtoWaveformEditorComponent>()==nullptr);
+    if(pianoRoll.onRegistrationOpenClassic)pianoRoll.onRegistrationOpenClassic();
+    auto* quickWindow=noteOtoWindows.findVisible<OtoWaveformEditorComponent>();
     auto* quick=quickWindow?dynamic_cast<OtoWaveformEditorComponent*>(quickWindow->getContentComponent()):nullptr;
     check("wrench_reuses_original_oto_class",quick&&quick->diagnosticMaterialOverview());
-    wrenchButton.onClick();check("quick_reopen_does_not_duplicate_window",quickWindow&&noteOtoWindows.findVisible<OtoWaveformEditorComponent>()==quickWindow);
+    if(pianoRoll.onRegistrationOpenClassic)pianoRoll.onRegistrationOpenClassic();
+    check("quick_reopen_does_not_duplicate_window",quickWindow&&noteOtoWindows.findVisible<OtoWaveformEditorComponent>()==quickWindow);
+    wrenchButton.onClick();check("wrench_again_returns_to_notes",!pianoRoll.registrationViewActive());
     check("quick_open_does_not_publish_annotations",!file.getSiblingFile("otto.ini").existsAsFile());
     if(quickWindow)quickWindow->setVisible(false);noteOtoWindows.removeClosed();
     {

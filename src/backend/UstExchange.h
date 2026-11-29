@@ -87,12 +87,15 @@ inline juce::var noteState(const NoteData& note,const ProjectData& project,doubl
     put("_envelope",juce::JSON::toString(envelope,true));put("_envelopeBase",number(note.amplitudeEnvelopeBasePercent));
     return result;
 }
-inline juce::var trackState(const TrackData& track,const ProjectData& project)
+inline juce::var trackState(const TrackData& track,const ProjectData& project,const ProjectData* sourceTiming=nullptr)
 {
+    // When importing into an existing timeline, note layout belongs to the
+    // destination, while the baseline tempo fields describe the original score.
+    const auto& tempoState=sourceTiming?*sourceTiming:project;
     auto* o=new juce::DynamicObject();juce::var result(o);
-    o->setProperty("ProjectName",track.name);o->setProperty("Flags",track.utauGlobalFlags);o->setProperty("VoiceDir",track.voicebankDirectory.getFullPathName());o->setProperty("Tempo",number(project.bpm));
+    o->setProperty("ProjectName",track.name);o->setProperty("Flags",track.utauGlobalFlags);o->setProperty("VoiceDir",track.voicebankDirectory.getFullPathName());o->setProperty("Tempo",number(tempoState.bpm));
     juce::Array<juce::var> changes,layout;
-    for(const auto& t:project.tempoChanges){juce::Array<juce::var> a;a.add(number(t.quarterPosition));a.add(number(t.bpm));changes.add(a);}
+    for(const auto& t:tempoState.tempoChanges){juce::Array<juce::var> a;a.add(number(t.quarterPosition));a.add(number(t.bpm));changes.add(a);}
     for(const auto& clip:track.clips)for(const auto& note:clip.notes)
     {juce::Array<juce::var> a;a.add(note.id);a.add(note.ustSourceSectionIndex);a.add((juce::int64)std::llround(project.quarterPositionForSeconds(clip.startSeconds+note.startSeconds)*480));a.add((juce::int64)std::llround(project.quarterPositionForSeconds(clip.startSeconds+note.startSeconds+note.durationSeconds)*480));layout.add(a);}
     o->setProperty("_tempos",juce::JSON::toString(changes,true));o->setProperty("_layout",juce::JSON::toString(layout,true));return result;

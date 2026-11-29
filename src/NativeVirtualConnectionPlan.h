@@ -2,9 +2,37 @@
 #include "NativeNoteTiming.h"
 #include <array>
 #include <set>
+#include <unordered_map>
 
 namespace hachi
 {
+// Opt-in stage accounting for the piano-roll seam refresh. Static lifetime and a
+// one-time environment read keep this out of the per-call cost; nothing is
+// written unless HACHI_SEAM_TRACE names a file. Lives here because both the
+// connection geometry and the shared-pitch projection are below the planner.
+struct NativeVirtualPitchProfile
+{
+    bool enabled=false;
+    int calls=0,decodedCalls=0,sharedCalls=0,automaticCalls=0,anchorSearches=0;
+    double eligibilityMs=0,sharedLinesMs=0,anchorMs=0,hopMs=0,totalMs=0;
+    double sharedProjectionMs=0,sharedBuildMs=0,sharedScanMs=0,sharedExpandMs=0;
+};
+inline NativeVirtualPitchProfile& nativeVirtualPitchProfile()
+{
+    static NativeVirtualPitchProfile profile=[]{
+        NativeVirtualPitchProfile value;
+        value.enabled=juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TRACE",{}).isNotEmpty();
+        return value;
+    }();
+    return profile;
+}
+inline void resetNativeVirtualPitchProfile()
+{
+    auto& profile=nativeVirtualPitchProfile();
+    profile.calls=profile.decodedCalls=profile.sharedCalls=profile.automaticCalls=profile.anchorSearches=0;
+    profile.eligibilityMs=profile.sharedLinesMs=profile.anchorMs=profile.hopMs=profile.totalMs=0.;
+    profile.sharedProjectionMs=profile.sharedBuildMs=profile.sharedScanMs=profile.sharedExpandMs=0.;
+}
 // Derived target geometry for an EXPLICIT ordered selection. This planner never
 // rewrites source identity, C/P, source clocks, pitch voicing or clip envelopes.
 // Automatic candidate discovery must supply the same exact identities and must
@@ -40,12 +68,38 @@ struct NativeVirtualConnectionPlan
     juce::String geometryNotice;
 };
 enum class NativeVirtualResolveMode { newSelection, retainedConnection };
-inline bool resolveNativeVirtualMember(const TrackData& track,const juce::String& id,NativeVirtualMember& output,juce::String& error,bool requireTransitionShape=true)
+struct NativeVirtualEndpointIndex
+{
+    struct Endpoint { const ClipData* parent; const NoteData* note; };
+    std::unordered_map<juce::String, Endpoint> endpoints;
+
+    explicit NativeVirtualEndpointIndex(const TrackData& track)
+    {
+        for (const auto& parent : track.clips)
+            for (const auto& note : parent.notes)
+            {
+                const auto [entry, inserted] = endpoints.try_emplace(note.id, Endpoint{&parent, &note});
+                if (!inserted) entry->second.note = nullptr;
+            }
+    }
+};
+inline bool resolveNativeVirtualMember(const TrackData& track,const juce::String& id,NativeVirtualMember& output,juce::String& error,
+    bool requireTransitionShape=true,const NativeVirtualEndpointIndex* index=nullptr)
 {
     constexpr double epsilon=1.e-7;
     const auto fail=[&](const juce::String& text){error=text;return false;};
         const NoteData* note=nullptr;const ClipData* parent=nullptr;
-        for(const auto& p:track.clips)for(const auto& n:p.notes)if(n.id==id)
+        if (index != nullptr)
+        {
+            const auto entry = index->endpoints.find(id);
+            if (entry != index->endpoints.end())
+            {
+                note = entry->second.note;
+                parent = entry->second.parent;
+                if (!note) return fail("Ambiguous virtual endpoint identity");
+            }
+        }
+        else for(const auto& p:track.clips)for(const auto& n:p.notes)if(n.id==id)
         {if(note)return fail("Ambiguous virtual endpoint identity");note=&n;parent=&p;}
         if(!note)return fail("Missing virtual endpoint: "+id);
         const ClipData* owner=parent->parts.empty()?parent:nullptr;
@@ -61,10 +115,10 @@ inline bool resolveNativeVirtualMember(const TrackData& track,const juce::String
             if(!std::isfinite(clock[i].sourceSeconds)||!std::isfinite(clock[i].targetSeconds)
                 ||(i&&(clock[i].sourceSeconds<=clock[i-1].sourceSeconds||clock[i].targetSeconds<=clock[i-1].targetSeconds)))
                 return fail("Non-monotonic virtual endpoint source clock");
-        auto local=*note;local.startSeconds-=offset;
-        double from=local.startSeconds,to=from+local.durationSeconds;
-        if(local.nativeScoreMaterialAligned)
-        {NativeScoreMaterialSupport support;if(!nativeScoreMaterialAudioSupport(local,*owner,clock,support,error))return false;from=support.targetBegin;to=support.targetEnd;}
+        const auto localStart = note->startSeconds - offset;
+        double from=localStart,to=from+note->durationSeconds;
+        if(note->nativeScoreMaterialAligned)
+        {NativeScoreMaterialSupport support;if(!nativeScoreMaterialAudioSupportAt(*note,localStart,*owner,clock,support,error))return false;from=support.targetBegin;to=support.targetEnd;}
         if(!std::isfinite(from)||!std::isfinite(to)||to-from<.001
             ||from<clock.front().targetSeconds-epsilon||to>clock.back().targetSeconds+epsilon)
             return fail("Virtual endpoint lies outside its actual source support");
@@ -77,7 +131,20 @@ inline bool resolveNativeVirtualMember(const TrackData& track,const juce::String
             if(!note->nativeTransition)return fail("Transition identity needs an explicit middle boundary; no midpoint guess");
             const auto first=owner->sourceOffsetSeconds+nativeSourceTimeAt(clock,from);
             const auto last=owner->sourceOffsetSeconds+nativeSourceTimeAt(clock,to);
-            if(!validateNativeTransitionShape(*note->nativeTransition,first,last,error))return false;
+            if(nativeAutomaticCOnlyMarker(note->nativeProvenance))
+            {
+                // Explicit new automatic playback receipt only. The registered
+                // raw/material transition remains strictly interior; ONLY its
+                // V prefix was cropped. No IO or midpoint guess on render paths.
+                const auto middle=note->nativeTransition->boundarySourceSeconds;
+                if(note->materialAudioId.isEmpty()||note->materialRegionId.isEmpty()
+                    ||owner->materialSourceFingerprint.length()!=64||!owner->materialSourceFingerprint.containsOnly("0123456789abcdef")
+                    ||!validateNativeTransitionShape(*note->nativeTransition,note->materialSourceStartSeconds,note->materialSourceEndSeconds,error)
+                    ||std::abs(first-middle)>epsilon||std::abs(last-note->materialSourceEndSeconds)>epsilon
+                    ||std::abs(note->nativeSourceStartSeconds-first)>epsilon||std::abs(note->nativeSourceEndSeconds-last)>epsilon||last-first<.001)
+                    return fail("Invalid explicit automatic C-only playback/raw material witness");
+            }
+            else if(!validateNativeTransitionShape(*note->nativeTransition,first,last,error))return false;
             member.middle=origin+nativeTargetTimeAt(clock,note->nativeTransition->boundarySourceSeconds-owner->sourceOffsetSeconds);
         }
         output=std::move(member);return true;
@@ -136,6 +203,10 @@ inline bool planNativeVirtualHandovers(const TrackData& track,const std::vector<
             else{from=cutFrom;to=cutTo;}
         }
         result.handovers.push_back({a.noteId,b.noteId,from,std::max(from,to),result.retainedTopology&&reversed});
+        // NOTE: no synthetic overlap is created here. A window wider than the
+        // window BOTH members actually support would make the contribution law
+        // output silence, which is audible as a sudden dropout. UTAU-like
+        // overlap must be produced by extending real source support instead.
     }
     // An explicit group must not swallow another unselected voice. Only reject
     // when it crosses a handover, not when it is elsewhere on the same track.
@@ -152,7 +223,8 @@ inline bool planNativeVirtualHandovers(const TrackData& track,const std::vector<
 inline bool planNativeVirtualConnection(const TrackData& track,
     const std::vector<juce::String>& orderedIds,NativeVirtualConnectionPlan& output,juce::String& error,
     NativeVirtualResolveMode mode=NativeVirtualResolveMode::newSelection,
-    const std::set<juce::String>* knownRouteMembers=nullptr)
+    const std::set<juce::String>* knownRouteMembers=nullptr,
+    const NativeVirtualEndpointIndex* endpointIndex=nullptr)
 {
     error.clear();constexpr double epsilon=1.e-7;
     const auto fail=[&](const juce::String& text){error=text;return false;};
@@ -166,7 +238,7 @@ inline bool planNativeVirtualConnection(const TrackData& track,
     if(std::set<juce::String>(orderedIds.begin(),orderedIds.end()).size()!=orderedIds.size())return fail("Duplicate virtual endpoint identity");
     NativeVirtualConnectionPlan result;result.retainedTopology=mode==NativeVirtualResolveMode::retainedConnection;
     for(const auto& id:orderedIds)
-    {NativeVirtualMember member;if(!resolveNativeVirtualMember(track,id,member,error))return false;result.members.push_back(std::move(member));}
+    {NativeVirtualMember member;if(!resolveNativeVirtualMember(track,id,member,error,true,endpointIndex))return false;result.members.push_back(std::move(member));}
     if(!planNativeVirtualHandovers(track,orderedIds,result,error,knownRouteMembers))return false;
     output=std::move(result);return true;
 }
@@ -191,10 +263,10 @@ inline bool nativeVirtualOwnersIndependentlyRenderable(const TrackData& track,
         for(const auto& note:parent->notes)
         {
             if(note.id==member.noteId||(!parent->parts.empty()&&note.clipPartId!=member.ownerId))continue;
-            auto local=note;local.startSeconds-=offset;
-            double from=local.startSeconds,to=from+local.durationSeconds;
-            if(local.nativeScoreMaterialAligned)
-            {NativeScoreMaterialSupport support;if(!nativeScoreMaterialAudioSupport(local,*owner,clock,support,error))return false;from=support.targetBegin;to=support.targetEnd;}
+            const auto localStart = note.startSeconds - offset;
+            double from=localStart,to=from+note.durationSeconds;
+            if(note.nativeScoreMaterialAligned)
+            {NativeScoreMaterialSupport support;if(!nativeScoreMaterialAudioSupportAt(note,localStart,*owner,clock,support,error))return false;from=support.targetBegin;to=support.targetEnd;}
             from+=parent->startSeconds+offset;to+=parent->startSeconds+offset;
             if(from<member.to-1.e-7&&to>member.from+1.e-7)
             {error="Virtual connection needs independent source support; another note overlaps inside the same rendered owner";return false;}
@@ -295,5 +367,29 @@ inline std::array<double,4> nativeVirtualContributions(const NativeVirtualConnec
         }
     }
     return weights;
+}
+// Read-only verification utility for tests/audits: a route must never fall
+// silent inside its own audible span. This is exactly the failure mode of a
+// contained transition that ends before the following ordinary note starts --
+// the monotonic handover product cannot restore an ordinary weight, so the tail
+// would drop out. Nothing here changes rendering.
+inline bool nativeVirtualContributionsStayAudible(const NativeVirtualConnectionPlan& plan,
+    double from,double to,int steps,juce::String& error,double minimumWeight=1.e-9)
+{
+    error.clear();
+    if(!std::isfinite(from)||!std::isfinite(to)||to<=from||steps<1)
+    {error="Invalid audibility verification range";return false;}
+    // Member windows are half-open ([from,to)), so the route's own right edge is
+    // legitimately silent by definition: sample [from,to) only.
+    for(int i=0;i<steps;++i)
+    {
+        const auto time=from+(to-from)*double(i)/double(steps);
+        double sum=0;
+        for(std::size_t m=0;m<(plan.contributionMembers.empty()?plan.members.size():plan.contributionMembers.size());++m)
+            sum+=nativeVirtualMemberContribution(plan,m,time);
+        if(!std::isfinite(sum)||sum<minimumWeight)
+        {error="Route falls silent at "+juce::String(time,9)+"s (weight="+juce::String(sum,12)+")";return false;}
+    }
+    return true;
 }
 }

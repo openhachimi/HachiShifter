@@ -90,7 +90,7 @@ nativeVirtualContributions 为规划测试的权重分配工具，不是新增 D
 
 ## 第三阶段基础：可靠有声锚点（仅规划，尚未接播放）
 
-[NativeVirtualPitchPlan.h](../src/NativeVirtualPitchPlan.h) 从实际目标曲线取锚点与局部斜率，使用相邻稳定有声帧作为证据；空轮廓、孤立有声尖点、明确无声端点均不作为有声锚点。三素材先生成一条组级参考曲线，避免两个成对曲线争抢同一重叠区；参考可以跨过无声衔接音，但规划不改 voicing。手工 note handles、手工 dense target、显式 pitch support 均受保护，自动流程跳过并保留说明。
+[NativeVirtualPitchPlan.h](../juce/src/NativeVirtualPitchPlan.h) 从实际目标曲线取锚点与局部斜率，使用相邻稳定有声帧作为证据；空轮廓、孤立有声尖点、明确无声端点均不作为有声锚点。三素材先生成一条组级参考曲线，避免两个成对曲线争抢同一重叠区；参考可以跨过无声衔接音，但规划不改 voicing。手工 note handles、手工 dense target、显式 pitch support 均受保护，自动流程跳过并保留说明。
 
 专项 `--smoke-native-virtual-pitch-plan out` 的 16 项规划断言已通过。后续已将规划接入 AudioEngine 原有 shared pitch overlay/request 路径，并将作用于本片段的组曲线摘要加入请求缓存键；默认关闭/不受影响片段不添加摘要。`--smoke-native-virtual-pitch-request out` 已验证目标有声帧改变、原 UV mask 与远端走势不变、关闭恢复请求逐位一致及缓存分离。这仍不是演唱 PCM 或感知质量验收，波形预览摘要和可编辑组曲线还需补齐。
 

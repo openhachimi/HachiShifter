@@ -43,9 +43,48 @@ bool MainComponent::diagnosticEngineViewCapabilities(const juce::File& output)
         check("actual_menu_phoneme_" + juce::String(i), enabled(609) == std::optional<bool>(i != 0));
         check("actual_menu_native_wave_" + juce::String(i), enabled(605) == std::optional<bool>(i == 0));
         check("actual_menu_consonant_dash_" + juce::String(i), enabled(608) == std::optional<bool>(i == 0));
+        check("actual_menu_intended_frames_" + juce::String(i), enabled(614) == std::optional<bool>(i == 0));
         check("common_pitch_and_envelope_" + juce::String(i), enabled(602).value_or(false) && enabled(604).value_or(false) && enabled(607).value_or(false));
     }
     choose(0);
+    // Exercise the actual View command, checkmark and roll, not just the settings codec.
+    const auto intendedTick = [&]() -> std::optional<bool>
+    {
+        auto menu = getMenuForIndex(3, {});
+        for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+            if (item.getItem().itemID == 614 && item.getItem().text == strings.text("view.showIntendedNotes"))
+                return item.getItem().isTicked;
+        return {};
+    };
+    juce::PropertySet clean;
+    check("intended_frames_default_on", viewOptionsFrom(clean).intendedNotes);
+    const bool wasShown = viewOptions.intendedNotes;
+    menuItemSelected(614, 3);
+    check("intended_command_updates_checkmark_roll_and_preference", intendedTick() == std::optional<bool>(!wasShown)
+        && pianoRoll.showsIntendedNotes() == !wasShown && preferences
+        && preferences->containsKey("ui.showIntendedNotes") && viewOptionsFrom(*preferences).intendedNotes == !wasShown);
+    menuItemSelected(614, 3);
+    check("intended_command_reversible_without_music_edit", intendedTick() == std::optional<bool>(wasShown)
+        && pianoRoll.showsIntendedNotes() == wasShown && project.revisionNumber() == revision
+        && project.contentFingerprint() == fingerprint);
+    const auto scoreTick = [&]() -> std::optional<bool>
+    {
+        auto menu = getMenuForIndex(3, {});
+        for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+            if (item.getItem().itemID == 615 && item.getItem().text == strings.text("view.showScoreReference"))
+                return item.getItem().isTicked;
+        return {};
+    };
+    const bool referenceWasShown = viewOptions.scoreReference;
+    check("score_reference_default_on", viewOptionsFrom(clean).scoreReference && enabled(615).value_or(false));
+    menuItemSelected(615, 3);
+    check("score_reference_command_updates_roll_and_preference", scoreTick() == std::optional<bool>(!referenceWasShown)
+        && pianoRoll.showsScoreReferenceGhosts() == !referenceWasShown && preferences
+        && preferences->containsKey("ui.showScoreReference") && viewOptionsFrom(*preferences).scoreReference == !referenceWasShown);
+    menuItemSelected(615, 3);
+    check("score_reference_command_reversible_without_music_edit", scoreTick() == std::optional<bool>(referenceWasShown)
+        && pianoRoll.showsScoreReferenceGhosts() == referenceWasShown && pianoRoll.showsIntendedNotes() == wasShown
+        && project.revisionNumber() == revision && project.contentFingerprint() == fingerprint);
     // A stale UTAU picker cannot grant a semantic Hachi feature.
     pitchAlgorithm.addItem("stale UTAU", 7); pitchAlgorithm.setSelectedId(7, juce::dontSendNotification);
     check("stale_picker_cannot_enable_Hachi_spelling", !enabled(609).value_or(true));
@@ -83,7 +122,7 @@ bool MainComponent::diagnosticEngineViewCapabilities(const juce::File& output)
     {
         Palette::applyTheme(theme, juce::Colour(0xff7f69ca), juce::Colour(0xffcbcbfa), juce::Colour(0xff269b9b));
         HachiLookAndFeel look;
-        juce::Image image(juce::Image::RGB, 1020, 380, true);
+        juce::Image image(juce::Image::RGB, 1020, 410, true);
         { // Flush deferred native graphics before encoding the evidence PNG.
         juce::Graphics graphics(image);
         graphics.fillAll(Palette::panelRaised);
@@ -95,7 +134,7 @@ bool MainComponent::diagnosticEngineViewCapabilities(const juce::File& output)
             for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
             {
                 const auto& entry = item.getItem();
-                if (entry.itemID < 601 || entry.itemID > 609) continue;
+                if ((entry.itemID < 601 || entry.itemID > 609) && entry.itemID != 614) continue;
                 look.drawPopupMenuItem(graphics, { i * 340, 40 + row++ * 36, 338, 36 }, false,
                     entry.isEnabled, false, entry.isTicked, false, entry.text, {}, nullptr, nullptr);
             }

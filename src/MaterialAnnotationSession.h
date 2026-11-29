@@ -80,6 +80,7 @@ public:
     bool save(juce::String& error);
     const juce::File& sourceAudio() const { return audioFile; }
     const juce::String& audioVariantId() const { return audioId; }
+    bool hasPublishedAudioVariant() const { return publishedAudioVariant; }
     const juce::File& manifestFile() const { return manifest; }
     const juce::String& revisionToken() const { return fingerprint; }
     // Called before publication, e.g. to reject an unsafe project remapping.
@@ -93,10 +94,12 @@ private:
     bool switchScope(EditScope, bool discard, juce::String& error);
     EditScope scope = EditScope::source;
     NoteScopeBinding noteBinding;
+    mutable std::optional<bool> dirtyCache;
     std::vector<SampleRegionSetting> cleanDraft;
     juce::File audioFile, manifest;
     juce::String audioId, fingerprint, normalizationMessage, noteScopeRefreshError;
     bool unpublishedEmptySource = false;
+    bool publishedAudioVariant = false;
     double duration = 0;
     std::vector<SampleRegionSetting> draft;
     std::vector<std::vector<SampleRegionSetting>> undoStates, redoStates;

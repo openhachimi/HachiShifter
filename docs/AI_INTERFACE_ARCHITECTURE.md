@@ -1,5 +1,68 @@
 # 实际功能主入口、数据流与架构审计
 
+## 240：选择事件幂等与“可听音核”资格权威
+
+[240实现与交付](<character-articulation-240.md>)。**选择通知只能是状态变化**：PianoRollComponent::setSelectedNoteIds 对相同集合+相同首音直接返回，MainComponent::focusNote/focusClip 另有同 id 重入守卫，防止 onNoteSelected → focusNote → focusClip → refreshProjectControls → refreshTrackEditingInterface → setSelectedNoteIds 自激（真实点选即栈耗尽 0xC0000409）。刷新函数不得把“重设一次选择”当刷新手段。
+
+自动选材资格：连续性只在逐音 
+ativeScoreArticulationBudget（真实时钟映射后的连续V/已有PCM支持/随音长缩放阈值）通过时局部启用，适配度优先于连续边数；缺料兜底仅允许同发音完整CV，不把V-body/错音当覆盖。音高侧：
+ativeBodyPitch::measure/projected 是唯一音身校准权威（prepare 与冷读 verify 共用），只施加一个常量，禁止以 drift0/压 mod 换取音准，也不得把报告的校准量当已证明事实（verify 从 raw+clock 重算）。
+
+布局：编辑栏控件必须属于某个 required 组，或同时注册到溢出菜单的类型分支；可 setVisible(true) 却不进入任何组会产生保留旧 bounds 的幽灵可点击控件。
+## 239：同一桥writer与后台准备权威
+
+[239实现与实测](<material-bridge-async-239.md>)。手动替换只把原来真实直连的相邻边界送入`NativeManualMaterialBridge`，复用Index/Catalog候选和`applyAutomaticMaterialSources(...,preserveExistingSources=true)`；后一模式要求精确live端点见证，跳过解绑/换源/重拉伸，但保留phone/row/manifest/WAV-SHA与真实右CV clock证明。已有两侧VC按原ordered IDs恢复，不能用preuttered起点猜邻音。原普通音高线适用于VC，不新增第三个owner。
+
+`AudioEngine::syncProjectAsync`为GUI提交不可变快照的唯一入口，单worker/latest-only，昂贵重建不持renderLock；短锁接受最新generation/设置epoch后发布，旧资源后台回收。同步API/导出走同一准备lane和mixer。按轨artifact缓存以完整author+derived codec、rawF0内容摘要、运行态/外部stamp/本轨图等为依赖；不可用source-layout-only摘要短路。Main工程打开另用owned I/O pool，revision/document/token防旧请求覆盖新编辑；注册提示fingerprint后台化。实测不等于绝对零延迟，见报告。
+
+## 217：有素材却不覆盖的四类根因与 Mod100 语义
+
+[覆盖与跑调](<coverage-pitch-217.md>)。覆盖不足**不是**“库里没素材”：①`setNativeVirtualConnectionForNotes` 曾一律按回放起点排序，丢掉自动 `{左,VC,右}` 语义，右 CV 先行早于 VC 时被判反向/分叉——现仅对**显式自动三连**保留调用方顺序，所有真实交接/有向图守卫不变；②完整右 CV 的 C 属该音自身，不得从前音分数尾上限扣除，分数上限只约束附加 V 前缀，完整重叠只受真实前音支撑与非负起点约束（不裁 C/不压 C）；③原 OTO 无行或原生不可达时走**显式** `recoverAvailablePronunciations`，用同库可证单一规范发音补位并逐音写恢复见证，绝不冒充 UTAU 同源；④`br3`/`br2` 原 OTO 本身无行，保持显式未覆盖、不猜成 AP。跑调根因是 `sourceTrendMod100` 的 `drift=1,modulation=1` 把录音整段慢趋势当新旋律（无二次移调）；新 `Mode::sourceModulation100` 取 drift0/mod1，源 F0/UV/center/clock/SHA 与渲染器均不改。自动选材 GUI 与 producer 默认采用，`--retain-source-macro-drift` 显式回到旧行为。`NativeScoreMaterialReplacement.inc` 曾无条件重置 `drift=modulation=1`，会抹掉已准备策略，现只对锁定源趋势的自动绑定保留既有因子。**moresampler 实测 Mod100 仍保留部分宏观（同素材起音 64.75 vs 原生旧 70.20、目标 61），两者不等价，不得称等价或听感验收。**
+
+## 216：独立原OTO选择与完整自然C重叠
+
+[导入/连续/滑音说明](<import-selection-glide-216.md>)。`NativeUtauIndependentSelector`只做元数据决策，原生Catalog/完整CVVC clock/虚拟组仍各自唯一权威。关闭连续不使用新声学/长度taste重选。原OTO/原生P偏移只允许在同SHA、同一原始元音区间内映射；完整辅音时钟与实际至少4ms交接/有向图不放宽，原赢家不可达时必须显式披露，不能暗换源。曾试验扩大重叠预算但真实图拒绝，已撤回。Index与Model均使用同一CVVC时钟helper；不得只让Index看似可达而Model改选。canonical单音高线先取半开名义普通音身owner，音频贡献权重不再抢占音乐target；显式局部曲线仍覆盖。
+
+## 216：参考谱面驱动调音输出（2026-11-16）
+
+参考只读不等于无法驱动调音。GUI 原生导入默认配对参考层/空调音层，参考右键自动选材使用既有 Main 控制器。Model 的 `projectScoreReferenceTargets` 纯快照投影负责稳定身份与原父片段连续关系；点击输入由 `materializeScoreReferenceNote` 复用，自动 apply 在原 staged transaction 中复用。不要在打开面板/预览/取消时 live 建音符，不要复制另一套 Catalog/placer/bridge writer。完整来源/clock/NN/音高策略不变。历史 v52/v53 默认关闭与禁用右键的实现不符合用户意图，已纠正。
+
+## 215：逐边完整C与真实多轨（实现/中央验证中）
+
+[215契约/证据边界](<material-repair-215.md>)：自动非连续普通edge不得CV/VCV/VV静默降级；Index和Model都证明三端raw phones/完整C/manifest digest及真正虚拟组，连续链仍non-full-cut。choice只携带manifest路径+SHA，禁止每桥复制大manifest。真实clock仍唯一；明确UST/X速度不暗改，缺省用自然C+已有目标预算，不声称未知Melodyne预测器；`NativePitchCurveTimeWarp`仅精确组合时间，不新增renderer/源F0估计器。UI保留单一替换权威与owned debounce，SourceEdit/取消/late result安全保留。多轨producer复用原单轨Index/Model/NN/pitch策略，Model自身codec的`canonicalStateFingerprint`验证完整合并而非64bit quick hash或会清reference的registration fingerprint；冷读/逐边/逐轨音频仍须实际执行。
+
+## 214：源事实与异步完成边界（已部署，非任意大工程响应保证）
+
+[214说明](<material-interaction-214.md>)：VC 显示别名只是由精确 phone 符号产生的文字；是否真桥接仍需原始索引/timeline/inventory/几何证明，不能由名称、confidence 或 `physicalContext=true` 自证。右端 V-body 只供原有组装去重 C，不为素材树添加 VCV。真实物理 owner 的本次临时根在 Main-owned worker 发现，不强制注册。原物理源 replacement 的 preserveLabel 保留歌词/作者目标，不把普通音符强设为 score。分析 runtime documentIdentity 不持久化，exact/trim 由 owned stage+完整 SHA+revision/derived-pointer CAS 只合并派生字段；禁止后台任务直接触碰 UI，关闭必须 join。不可用任意 bell warp 冒称 Melodyne 或以小 synthetic dispatch 时长外推真实整段 UI 响应。
+
+## 211新增边界（已部署）
+
+[工作流](<native-material-workflow-211.md>) / [mod和读音工具](<native-modulation-pronunciation-211.md>)：推荐只物化同音Index原序，GUI不另做打分；自动动作显式选择已注册标注根，missing使用既有无source owner、一次staged事务，不全局裁邻音C。批mod与显式自动线Generate复用Model唯一writer/编码、既有最终线；日本语单表复用原alias映射，可选系统读音不冒充声库phonemizer。旧显式曲线、分析票据及已编辑音符的优先权不因UI假显示被绕过。
+
+## 210新增边界（基线，整曲主观听验待验收）
+
+- source truth身份经完整会话/逐字节核验；最新CSV已经含自动4150＋21修复/后7人工overlay及278保留，不能按文件名重导旧OTO或重引人工拒绝音频。WORLD历史可用性是有scope的派生证据，不是全后端物理真值。
+- sourceSustain证据只派生原clock内固定attack／弹性body／固定release，不改源F0、幅度、P或作者V切分；未知不造核。原始时间Map仍唯一，raw vib与slow baseline分清。更长素材若有实质多音高/slur，必须按当前音乐意图验证资格，不能叫作更清晰或让duration覆盖已证不兼容。
+- 推荐、手动单音picker、Alt滚轮与自动DP复用同一Catalog/metric比较/Model原子替换；cache仅owned快照，外部变化失效，UI-dismiss绝不计成source commit。实际成功一次undo，stale分析票据仍旧权威。
+- 源标注注册是显式发布，不是导入录音/分析的副作用。原生项目根临时显示不迁移/持久注册；投影VC的顺序/颜色是display-only，不把跨variant选中偷偷合成一份源链。逻辑过渡别名需显式或完整真实绑定证据，原始歌词与源发布意图分开。
+- native混合音频组的F0参与者不能包含无音源rest/br协议PB；纯host原协议与真实音频breath、音量分组仍保留。完整实测全UV域确实没有可估中心时保UV，不编造pitch；缺数据/有声负中心仍拒绝。
+- NSF模型分析窗的相邻PCM与可听支持两层分清：默认半个实际model window，新增缓存epoch5；不是提前发声/双C或改最终音高。音质与真实长音逐窗F0仍须另验，见 [210说明](<native-material-clarity-210.md>)。
+
+## 用户真实反馈修正的权威边界（209，验收中）
+
+- HNSEP分离由显式default-OFF独立字段控制；旧UV保护不是HNSEP opt-in。UV标记及decoder策略保留，但不再默认向处理后音频硬插原PCM；legacy carrier仅诊断显式ON。存储/Model/UI/request/cache同字段，renderer唯一分离入口。
+- 原生画线、scope切换、point与设置滑音面向resolved最终有效F0域，复用`planTrackPitchStroke`/`setPointCurves`与Model portamento，不让隐含底线writer被上层graph覆盖。HiFiShifter式一条有效线不要求内部丢弃note/hop/source分段。
+- 虚拟真实支持与贡献的absolute时间是一次权威；NN/WORLD不得用逆origin local支持再作冲突门禁而打穿单sample，外部无该契约的part仍严格半开。作者fade/gain不可借修接缝任意抹除；内部legacy join与作者显式fade分清。
+- source-mod100自动滑音须用有可靠时间支持的普通音身锚，不能把短高起音残差经Hermite扩散成整音跑调；typed VC不是第三个音高。旧saved manual曲线不因automaticPitch标志被覆盖；实际输出FCPE与用户参考另验，不只豁免window外数值。
+- MLD5不支持NSF式source assembly并不允许吞组成员：既有逐owner DSP/同一最终F0/贡献混合单独声明，非single-decoder。每sync准备缓存只复用同一snapshot的canonical字节，不用revision掩盖late-analysis/source-reference变动。详细事实/尚未听验见 [209说明](native-seam-repair-209.md)。
+
+## 原生自动选素材与数据集事实权威（208，实施/验证中）
+
+- 原始CSV音素/词/音符/自定义字段是source truth，不等同native播放zones；OTTO v2同一writer事务保留，两层不可互相覆写。辅助VCV/VC/vowelBody有独立annotation variant和完整生成签名，不能污染base source chain或按e_g名字猜过渡身份。
+- Catalog仍唯一索引/resolve，原生score-clock仍唯一时间规划；DP只负责选哪段以及真实bridge引用，上一candidate必须在状态里，Top-K不是绝对全局最优。未知pitch/quality/stable显式惩罚，不能捏造F0或质量通过real gates。
+- `applyAutomaticMaterialSources`通过staged snapshot复用原score replacement、material clip builder、virtual setter；不另造placer/图writer。最后live revision及无revision分析指针重验后一次undo提交，普通手动picker策略不变。完整g属bridge，右main是真实P起点的vowelBody，不叠两个fullC。
+- Main-owned worker处理prepare/resolve/IO/Model验证；GUI只呈现和确认，commit gate独立于panel生命周期回收。只有真实提交tickets可scheduleAnalysis；取消预览不改源文件/工程，st1首轨双音高新HJPX已生成，源F0实际推断、曲线/UV保真、冷读与默认NSF全长导出已通过；听感仍由用户验收。
+
 ## MLD5音高／voicing／连接贡献权威（207）
 
 - 声学voicing缺失不等于作者要求无音高：fresh Melodyne source support由item真实样本范围权威给出，property格覆盖仅采样数据范围；显式silent仍优先。旧HJPX保存数据不被替写，MLD5请求另外传同note source hint和target intent，仅强PCM周期证据可恢复未知pair，target仍由原编辑曲线决定。
@@ -117,14 +180,14 @@
 
 ### 新模块与事务边界（2026-10-22，仍在集成）
 
-- [ProjectModel.h](../src/ProjectModel.h) 的 `TrackType` 明确区分 Hachi／UTAU／DiffSinger；`effectiveTrackType` 兼容旧工程，新建／UST 导入缺省 Hachi。轨道类型、伴奏与输出引擎是不同维度；[MainComponent.cpp](../src/MainComponent.cpp) 只在既有编辑器上切换类型界面，不能靠选择另一个轨道提交旧轨未确认文本。`cancelPendingEditingForTrackChange` 是无模型写入的放弃入口。
-- [UtauRenderer.h](../src/backend/UtauRenderer.h) 的 `RequestedVoicebankFamily` 是请求契约，`resolveRequestedVoicebankFamily` 是调度／工作线程的共同家族检查。禁止把错误家族的银行交给另一个渲染器来掩盖失败。家族拒绝专项通过不等于真实 DiffSinger 模型正向神经测试通过。
-- [UstxImporter.h](../src/backend/UstxImporter.h) 只负责严格 YAML 格式边界，进入既有 `UstProject` 和公共工程映射，不新增平行谱面模型／渲染器。保留不支持字段及警告不代表完整 OpenUTAU 保真。
-- [OttoMaterialIO.h](../src/OttoMaterialIO.h) 的音频 ID 是“注音登记变体”身份，不是物理文件身份。同路径可以多 ID；必须显式传所选 ID，缺少 ID 的歧义查找拒绝。模型／目录／拖放都应保持这层身份，不能靠文件名或行序重绑定。
-- [CommunityDatasetIO.h](../src/CommunityDatasetIO.h) 是社区 CSV 读取、显式分组、P/C 确认、规划与冲突保护发布的唯一业务权威。[CommunityDatasetImportDialog.h](../src/CommunityDatasetImportDialog.h) 只是导入选择向导，不是第三个注音编辑器；任务由宿主管理的 worker 执行，发布前由宿主取得修订门闩并调用既有预检。新向导当前宿主模拟 GUI 测试在运行、未报告通过，生产 Main 接线也未验收；已通过的是服务与合成数据集真实渲染链。
-- [ProjectMaterialRegistration.h](../src/ProjectMaterialRegistration.h) 规划／暂存／发布文件，[ProjectMaterialRegistrationFacts.h](../src/ProjectMaterialRegistrationFacts.h) 只在用户确认携带摆放解释后提供事实；默认拒绝，不由音符数或 F0 帧猜音节。复制一次物理录音，按独立变体生成稳定 ID。`ProjectModel::adoptRegisteredMaterialBindings` 只改引用与绑定，一次撤销，保留音乐、源时钟和原始分区；`registrationMusicSourceFingerprint` 是这种保留的校验，不能替代实际导出音频比较。
+- [ProjectModel.h](../juce/src/ProjectModel.h) 的 `TrackType` 明确区分 Hachi／UTAU／DiffSinger；`effectiveTrackType` 兼容旧工程，新建／UST 导入缺省 Hachi。轨道类型、伴奏与输出引擎是不同维度；[MainComponent.cpp](../juce/src/MainComponent.cpp) 只在既有编辑器上切换类型界面，不能靠选择另一个轨道提交旧轨未确认文本。`cancelPendingEditingForTrackChange` 是无模型写入的放弃入口。
+- [UtauRenderer.h](../juce/src/backend/UtauRenderer.h) 的 `RequestedVoicebankFamily` 是请求契约，`resolveRequestedVoicebankFamily` 是调度／工作线程的共同家族检查。禁止把错误家族的银行交给另一个渲染器来掩盖失败。家族拒绝专项通过不等于真实 DiffSinger 模型正向神经测试通过。
+- [UstxImporter.h](../juce/src/backend/UstxImporter.h) 只负责严格 YAML 格式边界，进入既有 `UstProject` 和公共工程映射，不新增平行谱面模型／渲染器。保留不支持字段及警告不代表完整 OpenUTAU 保真。
+- [OttoMaterialIO.h](../juce/src/OttoMaterialIO.h) 的音频 ID 是“注音登记变体”身份，不是物理文件身份。同路径可以多 ID；必须显式传所选 ID，缺少 ID 的歧义查找拒绝。模型／目录／拖放都应保持这层身份，不能靠文件名或行序重绑定。
+- [CommunityDatasetIO.h](../juce/src/CommunityDatasetIO.h) 是社区 CSV 读取、显式分组、P/C 确认、规划与冲突保护发布的唯一业务权威。[CommunityDatasetImportDialog.h](../juce/src/CommunityDatasetImportDialog.h) 只是导入选择向导，不是第三个注音编辑器；任务由宿主管理的 worker 执行，发布前由宿主取得修订门闩并调用既有预检。新向导当前宿主模拟 GUI 测试在运行、未报告通过，生产 Main 接线也未验收；已通过的是服务与合成数据集真实渲染链。
+- [ProjectMaterialRegistration.h](../juce/src/ProjectMaterialRegistration.h) 规划／暂存／发布文件，[ProjectMaterialRegistrationFacts.h](../juce/src/ProjectMaterialRegistrationFacts.h) 只在用户确认携带摆放解释后提供事实；默认拒绝，不由音符数或 F0 帧猜音节。复制一次物理录音，按独立变体生成稳定 ID。`ProjectModel::adoptRegisteredMaterialBindings` 只改引用与绑定，一次撤销，保留音乐、源时钟和原始分区；`registrationMusicSourceFingerprint` 是这种保留的校验，不能替代实际导出音频比较。
 - 登记事务边界不是分布式原子提交：先预检修订与来源指纹，再发布租约、模型收纳；收纳成功即 `retainAfterAdoption()`，之后偏好登记失败仅警告／重试，不允许析构回滚删除项目已采用的录音。未收纳的暂存目录才能按所有权凭据安全清理。
-- 局部编辑以 [MaterialAnnotationSession.h](../src/MaterialAnnotationSession.h) 的 `EditScope::thisNote`／`NoteScopeBinding` 及模型局部应用／恢复接口为权威，必须同时检查稳定 ID、修订与源指纹；源范围、局部基线 `-1` 哨兵及第三方调音字段不得自行归一化。28b 已验证基线哨兵保留／指纹修正及真实 teio 登记三阶段实际 PCM 一致（[23 项输出](<G:/hjs-tc/tmp/teio-reg28/stdout.txt>)），但不代表局部两个生产入口或 Main 登记控制器已全面验收。
+- 局部编辑以 [MaterialAnnotationSession.h](../juce/src/MaterialAnnotationSession.h) 的 `EditScope::thisNote`／`NoteScopeBinding` 及模型局部应用／恢复接口为权威，必须同时检查稳定 ID、修订与源指纹；源范围、局部基线 `-1` 哨兵及第三方调音字段不得自行归一化。28b 已验证基线哨兵保留／指纹修正及真实 teio 登记三阶段实际 PCM 一致（[23 项输出](<G:/hjs-tc/tmp/teio-reg28/stdout.txt>)），但不代表局部两个生产入口或 Main 登记控制器已全面验收。
 - View 菜单的 `ui.pitchScope`／`ui.showOverlap` 只影响编辑范围或显示，不做音乐撤销或重渲染。重叠显示缺省关闭，只有音符内黄色交叠线，无整高竖带；素材选择器仍由右键显式打开一个目标，与显示开关独立。
 
 最新已运行与待运行事项分别见 [实现状态](native-material-implementation.md)，命令和模块见 [逐文件索引](AI_SOURCE_INDEX.md)。接口声明清单和源码指纹待可变头文件稳定后重生成；本次不以静态清单作为运行通过证据。
@@ -225,13 +288,13 @@
 
 ## 核对范围
 
-静态清点 `src` 的自有非测试 `.cpp/.h/.inc` 共 **143 个文件、91,708 行**，含注释和空行；`Main.cpp` 仍包含内联诊断，因此并非纯产品代码行数。另核对 DiffSinger Python 桥、HAMOOD/曲速任务入口、现有维护文档与测试入口。第三方算法实现按适配边界归类，不逐个列其内部函数。
+静态清点 `juce/src` 的自有非测试 `.cpp/.h/.inc` 共 **143 个文件、91,708 行**，含注释和空行；`Main.cpp` 仍包含内联诊断，因此并非纯产品代码行数。另核对 DiffSinger Python 桥、HAMOOD/曲速任务入口、现有维护文档与测试入口。第三方算法实现按适配边界归类，不逐个列其内部函数。
 
 [接口清单](AI_API_REFERENCE.md) 覆盖 11 个边界类的 **342 个公开声明**（重载和生命周期分别计数），其中 `ProjectModel` 162 个；列出 **71 个 MCP 注册命令**及 Main.cpp 中 **243 个启动参数字面量**。数字不是功能数，也不代表 243 项测试已通过。源码指纹和统计口径见 [扫描记录](interface-audit-inventory.json)。UI 私有事件和数学辅助函数不作为额外产品接口；重要辅助规则在下表标出唯一归属。
 
 ## 功能到主入口的对应
 
-以下 `PM` 表示 [ProjectModel](../src/ProjectModel.h)，`AE` 表示 [AudioEngine](../src/AudioEngine.h)。每行是一项业务能力；“主入口”是当前实际存在且应优先复用的实现，不是已经完成接口收敛的承诺。为避免重复目录，详细字段、重载和辅助查询集中在接口清单。
+以下 `PM` 表示 [ProjectModel](../juce/src/ProjectModel.h)，`AE` 表示 [AudioEngine](../juce/src/AudioEngine.h)。每行是一项业务能力；“主入口”是当前实际存在且应优先复用的实现，不是已经完成接口收敛的承诺。为避免重复目录，详细字段、重载和辅助查询集中在接口清单。
 
 ### 工程、交换格式与轨道
 
@@ -388,7 +451,7 @@
 | DS 单点恢复 | `PM::restoreDiffSingerPitchPoint` | 修订、点位置 → 还原预测参考 |
 | DS 合成 | `DiffSingerRenderer::render` | UtauRenderRequest → C++/Python 桥 → PCM；没有必要再建一套通用 RPC 层 |
 
-DS Python 桥的实际操作是 `inspect / phonemize / timing / pitch / parameters / render`，见 [bridge.py](../engines/diffsinger/bridge.py#L427)。同一个 `invoke` 是进程适配边界，操作枚举有业务区别，不能因“只有一个接口”而隐藏这些区别。
+DS Python 桥的实际操作是 `inspect / phonemize / timing / pitch / parameters / render`，见 [bridge.py](../juce/engines/diffsinger/bridge.py#L427)。同一个 `invoke` 是进程适配边界，操作枚举有业务区别，不能因“只有一个接口”而隐藏这些区别。
 
 ### 分析、播放、导出、素材与自动化
 
@@ -493,7 +556,7 @@ DS -> UtauRenderRequest -> JSON request -> Python worker
 
 ### A01 · P1 · 音频回调等待工程重建使用的同一把锁
 
-证据：[AudioEngine.cpp:1853](../src/AudioEngine.cpp#L1853) 的 `syncProject` 持有 `ScopedWriteLock(renderLock)` 调用整个 `rebuildLoadedClips`；[2787](../src/AudioEngine.cpp#L2787) 的实时回调获取 `ScopedReadLock`。重建内包含排序、共享曲线、文件 reader 创建、缓存键构造及任务组织。读锁是等待型，不是实时安全的无等待读取。
+证据：[AudioEngine.cpp:1853](../juce/src/AudioEngine.cpp#L1853) 的 `syncProject` 持有 `ScopedWriteLock(renderLock)` 调用整个 `rebuildLoadedClips`；[2787](../juce/src/AudioEngine.cpp#L2787) 的实时回调获取 `ScopedReadLock`。重建内包含排序、共享曲线、文件 reader 创建、缓存键构造及任务组织。读锁是等待型，不是实时安全的无等待读取。
 
 最小改法：在非音频线程构建下一份播放计划和 reader/PCM 引用，准备好后短暂发布；回调只持有本轮不可变播放计划。旧计划和大 buffer 的释放也放在非音频线程，避免“用了 shared_ptr 就认为实时安全”。不在回调里加 sleep、重试、超时兜底。
 
@@ -501,7 +564,7 @@ DS -> UtauRenderRequest -> JSON request -> Python worker
 
 ### A02 · P1 · 实时路径仍有磁盘读取和动态分配
 
-证据：[AudioEngine.cpp:2826](../src/AudioEngine.cpp#L2826) 素材试听 `setSize + reader->read`；[2858](../src/AudioEngine.cpp#L2858) 每块创建重叠归一用 unordered_map/vector 并 assign；[3001](../src/AudioEngine.cpp#L3001) 普通源播放也 `scratch.setSize + reader->read`。已有 capacity 可能让部分 setSize 不分配，但容器构造和 I/O 仍在回调中。
+证据：[AudioEngine.cpp:2826](../juce/src/AudioEngine.cpp#L2826) 素材试听 `setSize + reader->read`；[2858](../juce/src/AudioEngine.cpp#L2858) 每块创建重叠归一用 unordered_map/vector 并 assign；[3001](../juce/src/AudioEngine.cpp#L3001) 普通源播放也 `scratch.setSize + reader->read`。已有 capacity 可能让部分 setSize 不分配，但容器构造和 I/O 仍在回调中。
 
 最小改法：准备阶段按设备 block 上限预分配混音 scratch；以已知轨道索引替代每块字符串哈希表；普通源播放加后台预读，回调只消费已就绪样本。WAV 导出可以继续离线读取，不必把实时限制强加给离线路径。
 
@@ -509,9 +572,9 @@ DS -> UtauRenderRequest -> JSON request -> Python worker
 
 ### A03 · P1 · 一次变更多份整工程快照，通知不区分影响范围
 
-证据：[ProjectModel.cpp:1071](../src/ProjectModel.cpp#L1071) 返回 ProjectData 值；[MainComponent.cpp:3723](../src/MainComponent.cpp#L3723)、[PianoRollComponent.cpp:4984](../src/PianoRollComponent.cpp#L4984)、[TimelineComponent.cpp:213](../src/TimelineComponent.cpp#L213)、[TrackListComponent.cpp:112](../src/TrackListComponent.cpp#L112) 分别读取。Main 内部刷新控件还会调用其他 snapshot。不是每次鼠标移动都一定发生，但每个被提交并广播的工程变更会进入这些路径。
+证据：[ProjectModel.cpp:1071](../juce/src/ProjectModel.cpp#L1071) 返回 ProjectData 值；[MainComponent.cpp:3723](../juce/src/MainComponent.cpp#L3723)、[PianoRollComponent.cpp:4984](../juce/src/PianoRollComponent.cpp#L4984)、[TimelineComponent.cpp:213](../juce/src/TimelineComponent.cpp#L213)、[TrackListComponent.cpp:112](../juce/src/TrackListComponent.cpp#L112) 分别读取。Main 内部刷新控件还会调用其他 snapshot。不是每次鼠标移动都一定发生，但每个被提交并广播的工程变更会进入这些路径。
 
-证据：[AudioEngine.cpp:2010](../src/AudioEngine.cpp#L2010) 在存在音频窗口或 parts 时另拷贝工程；[ClipParts.h:17](../src/ClipParts.h#L17) 再复制 parts、分发 notes、改写坐标。轨道名称和显示开关也走同一工程通知，缓存可避免重推理，但无法避免前面的同步工作。
+证据：[AudioEngine.cpp:2010](../juce/src/AudioEngine.cpp#L2010) 在存在音频窗口或 parts 时另拷贝工程；[ClipParts.h:17](../juce/src/ClipParts.h#L17) 再复制 parts、分发 notes、改写坐标。轨道名称和显示开关也走同一工程通知，缓存可避免重推理，但无法避免前面的同步工作。
 
 最小改法：每修订发布一份只读快照，视图共用；变更附带受影响 ID 和简单的 metadata/geometry/mix/render/source 分类。在现有 sync 路径做选择性更新，不另造多个消息总线。正式编辑用局部草稿，不能把共享快照改成多个消费者都可写。
 
@@ -519,15 +582,15 @@ DS -> UtauRenderRequest -> JSON request -> Python worker
 
 ### A04 · P2 · 全工程撤销成本与重复 no-op 提交
 
-证据：[ProjectModel.cpp:1083](../src/ProjectModel.cpp#L1083) 每次 `pushUndoLocked` 复制完整工程；上限 [ProjectModel.h:1277](../src/ProjectModel.h#L1277) 为 24，不是无限增长。密集源 F0／多曲线随之重复保存。某些 setter 无变化检查，如 [setTrackVolume:2652](../src/ProjectModel.cpp#L2652) 在查 ID 前先 pushUndo；[setNoteModulation:4900](../src/ProjectModel.cpp#L4900) 找到对象便提交相同值也会产生修订。
+证据：[ProjectModel.cpp:1083](../juce/src/ProjectModel.cpp#L1083) 每次 `pushUndoLocked` 复制完整工程；上限 [ProjectModel.h:1277](../juce/src/ProjectModel.h#L1277) 为 24，不是无限增长。密集源 F0／多曲线随之重复保存。某些 setter 无变化检查，如 [setTrackVolume:2652](../juce/src/ProjectModel.cpp#L2652) 在查 ID 前先 pushUndo；[setNoteModulation:4900](../juce/src/ProjectModel.cpp#L4900) 找到对象便提交相同值也会产生修订。
 
 最小改法：先统一“找到对象且规范化后的值确实不同才提交”；保留批量一次撤销。下一步只把大、不可变源分析块共享，再按实际瓶颈考虑局部轨道／区域历史。不要第一步重写整套通用命令／事件溯源框架，也不要为省内存取消撤销。
 
 ### A05 · P1/P2 · 缓存键重复序列化整轨依赖
 
-证据：[AudioEngine.cpp:824](../src/AudioEngine.cpp#L824) 每个音源 clip 的 `renderKey` 都遍历轨道所有 clip/notes 并写入完整音符渲染字段；[906](../src/AudioEngine.cpp#L906) 返回的是序列化字节构成的 string，不是固定长度摘要。设 C 为区域数，S 为全轨这些字段字节数，该段建键工作约 O(C×S)，并在缓存 key 中持有这些字节。
+证据：[AudioEngine.cpp:824](../juce/src/AudioEngine.cpp#L824) 每个音源 clip 的 `renderKey` 都遍历轨道所有 clip/notes 并写入完整音符渲染字段；[906](../juce/src/AudioEngine.cpp#L906) 返回的是序列化字节构成的 string，不是固定长度摘要。设 C 为区域数，S 为全轨这些字段字节数，该段建键工作约 O(C×S)，并在缓存 key 中持有这些字节。
 
-原生路径 [writeNativePitchContext:785](../src/AudioEngine.cpp#L785) 与 [nativeClipWaveformHash:1726](../src/AudioEngine.cpp#L1726) 又做共享上下文／字段遍历；音频键和波形键应共享依赖描述，但不能简单判定两种键完全等价。
+原生路径 [writeNativePitchContext:785](../juce/src/AudioEngine.cpp#L785) 与 [nativeClipWaveformHash:1726](../juce/src/AudioEngine.cpp#L1726) 又做共享上下文／字段遍历；音频键和波形键应共享依赖描述，但不能简单判定两种键完全等价。
 
 最小改法：一次更新先计算每个音符／共享组／语句的声学摘要，clip 键组合源版本、编辑摘要和必要上下文摘要。跨区共享音高、CVVC、DS 整句上下文仍须计入；不能为了缓存命中只保留 clip 自身字段。仅把整个长字符串最终 hash 一次只能省存储，不能消除每 clip 重复遍历。
 
@@ -535,7 +598,7 @@ DS -> UtauRenderRequest -> JSON request -> Python worker
 
 ### A06 · P2 · 目标采样器按“每帧扫所有音符”工作
 
-证据：[AudioEngine.cpp:186](../src/AudioEngine.cpp#L186) 分配 5 ms 密集曲线；[197](../src/AudioEngine.cpp#L197) 外层 frame、内层 clip.notes 搜索，基础定位为 O(F×N)，连接邻居另有遍历。无音高间隔仍要扫描；这是前端请求生成，后端块缓存命中也不能省掉全部成本。
+证据：[AudioEngine.cpp:186](../juce/src/AudioEngine.cpp#L186) 分配 5 ms 密集曲线；[197](../juce/src/AudioEngine.cpp#L197) 外层 frame、内层 clip.notes 搜索，基础定位为 O(F×N)，连接邻居另有遍历。无音高间隔仍要扫描；这是前端请求生成，后端块缓存命中也不能省掉全部成本。
 
 最小改法：为已排序不重叠音符使用游标；允许重叠时使用活动区间列表并保留当前覆盖优先规则。必要的密集 F0 留到渲染准备阶段生成，UI 继续用稀疏编辑点。不要用同一算法强行处理不重叠和多声部重叠。
 
@@ -543,19 +606,19 @@ DS -> UtauRenderRequest -> JSON request -> Python worker
 
 ### A07 · P2 · 合成整句随后复制成各区域 buffer
 
-证据：[AudioEngine.cpp:2083](../src/AudioEngine.cpp#L2083) `sliceInto` 给每个目标重新分配 buffer、copyFrom、扫描可听边界并计算峰值。整句声学上下文必要，但每片段都持有重复 PCM 不一定必要。
+证据：[AudioEngine.cpp:2083](../juce/src/AudioEngine.cpp#L2083) `sliceInto` 给每个目标重新分配 buffer、copyFrom、扫描可听边界并计算峰值。整句声学上下文必要，但每片段都持有重复 PCM 不一定必要。
 
 最小改法：区域持有共享整句 PCM + 样本起点／长度，边界和峰值按 slice 求；后处理会改写样本时才物化副本。不要把这一优化误写成“取消整句渲染”，否则破坏拼接和相位连续性。统计峰值生成次数和相同 PCM 的实际持有字节数。
 
 ### A08 · P2 · Live MCP 的小操作也经过整工程事务草稿
 
-证据：[MainComponentMcp.cpp:637](../src/MainComponentMcp.cpp#L637) 创建 draft 并 replace(snapshot)，再做 contentFingerprint；[688](../src/MainComponentMcp.cpp#L688) 每条命令又 snapshot 校验目标；[728](../src/MainComponentMcp.cpp#L728) 批量允许 128 命令；[747](../src/MainComponentMcp.cpp#L747) 比较指纹，再 snapshot 回写。草稿 ProjectModel 的普通 setter 也会走全量撤销，仅正式文档最终一次撤销不等于草稿无成本。
+证据：[MainComponentMcp.cpp:637](../juce/src/MainComponentMcp.cpp#L637) 创建 draft 并 replace(snapshot)，再做 contentFingerprint；[688](../juce/src/MainComponentMcp.cpp#L688) 每条命令又 snapshot 校验目标；[728](../juce/src/MainComponentMcp.cpp#L728) 批量允许 128 命令；[747](../juce/src/MainComponentMcp.cpp#L747) 比较指纹，再 snapshot 回写。草稿 ProjectModel 的普通 setter 也会走全量撤销，仅正式文档最终一次撤销不等于草稿无成本。
 
 最小改法：直接只读查询用同一共享快照；短小写命令在消息线程校验修订后走已有模型动作；长操作捕获最小输入并提交结果。原子 batch 保留事务语义，但草稿阶段禁用内部历史、一次验证 ID 集、最后提交一次。不要另写一份与 GUI 不同的编辑算法。
 
 ### A09 · P2/P3 · 单项／批量与多字段 setter 不一致
 
-已正确复用的例子：[transposeNote:3707](../src/ProjectModel.cpp#L3707) 调用 transposeNotes，`setNoteUtauFlagCurve` 调用批量曲线入口。未统一例子：[setNoteLabel:5239](../src/ProjectModel.cpp#L5239) 与 setNoteLabels、[setNoteUtauFlags:5261](../src/ProjectModel.cpp#L5261) 与 setNotesUtauFlags 有独立遍历／提交；removeNote(s)、removeClip(s) 也应逐项核对差异后收敛。
+已正确复用的例子：[transposeNote:3707](../juce/src/ProjectModel.cpp#L3707) 调用 transposeNotes，`setNoteUtauFlagCurve` 调用批量曲线入口。未统一例子：[setNoteLabel:5239](../juce/src/ProjectModel.cpp#L5239) 与 setNoteLabels、[setNoteUtauFlags:5261](../juce/src/ProjectModel.cpp#L5261) 与 setNotesUtauFlags 有独立遍历／提交；removeNote(s)、removeClip(s) 也应逐项核对差异后收敛。
 
 最小改法：每个动作保留一份批量实现，单项只包装；相关的多字段一次用户操作在同一事务中提交。`set_track`／`set_note` 是协议聚合入口，不能因 schema 是一个调用就假定内部只有一次扫描／撤销。不同作用域（全工程、轨道默认、音符覆盖）不直接合并。
 
@@ -584,11 +647,11 @@ DS -> UtauRenderRequest -> JSON request -> Python worker
 
 ## 回退与兼容收敛
 
-实际代码 [AnalysisService.cpp:234](../src/backend/AnalysisService.cpp#L234) 在 GAME 无结果时会走 NativeAnalyzer，包括模型缺失和 GAME 返回空音符。该策略存在后端／warning 输出，不能描述为一定静默；但“合法空结果”和“模型失败”共用条件值得明确。
+实际代码 [AnalysisService.cpp:234](../juce/src/backend/AnalysisService.cpp#L234) 在 GAME 无结果时会走 NativeAnalyzer，包括模型缺失和 GAME 返回空音符。该策略存在后端／warning 输出，不能描述为一定静默；但“合法空结果”和“模型失败”共用条件值得明确。
 
 建议让分析结果明确区分 success-with-notes、success-empty、unavailable、failed、cancelled；自动模式才按一个明确策略选可用分析器，显式选择失败就返回错误。不要 GAME→FCPE→native→再造占位音高这种多层补猜。
 
-当前 [RenderService.cpp:915](../src/backend/RenderService.cpp#L915) NSF 缺模型直接返回错误，LLSM2 失败也拒绝替换；末尾还保留 `nsf-hifigan-fallback` 等文案，并不能据字符串证明实际走过该路径。应以分支可达性清理历史文案。
+当前 [RenderService.cpp:915](../juce/src/backend/RenderService.cpp#L915) NSF 缺模型直接返回错误，LLSM2 失败也拒绝替换；末尾还保留 `nsf-hifigan-fallback` 等文案，并不能据字符串证明实际走过该路径。应以分支可达性清理历史文案。
 
 `AE::resolveUtauResampler` 对不存在的配置路径选择随包 WCSNDM，是便携迁移策略。若要严格遵循“不兜底”：区分“未配置，可用默认”与“用户显式路径失效，报错”；不要一刀切移除随包默认，导致正常完整包无法首次使用。
 

@@ -22,6 +22,7 @@ public:
         const std::vector<float>& formantSemitones,
         const std::vector<float>& tension,
         const std::vector<TimeMapPoint>& timeMap,
-        juce::AudioBuffer<float>* noiseOutput = nullptr);
+        juce::AudioBuffer<float>* noiseOutput = nullptr,
+        double referencePitchHz = 440.0);
 };
 }

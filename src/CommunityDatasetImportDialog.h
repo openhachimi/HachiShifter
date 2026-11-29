@@ -31,6 +31,10 @@ public:
         // this import does not rewrite or rebind existing project notes.
         // This wizard performs NO model mutation, registration or PCM copy.
         std::function<void(const CommunityDatasetIO::Plan&, const CommunityDatasetIO::Report&)> published;
+        // Optional worker-only augmentation before the SAME IO::publish. Main
+        // always supplies registration analysis; generic codec-only hosts can
+        // omit it. Failure/cancellation must leave the owned plan unpublished.
+        std::function<bool(CommunityDatasetIO::Plan&, juce::String&, CommunityDatasetIO::Cancel)> preparePublication;
     };
     struct Input
     {
@@ -40,6 +44,8 @@ public:
         // primaryAliases is entered in visible mappingJson/mappingFile only;
         // a nonempty hidden Options::primaryAliases map is rejected.
         CommunityDatasetIO::Options options;
+        bool includeContextViews = false; // interactive UI opts in visibly
+        bool projectPhysicalTail = false; // explicit opt-in; raw labels remain exact
     };
     CommunityDatasetImportDialog(I18n&, Host, const juce::File& initialRoot = {});
     ~CommunityDatasetImportDialog() override;

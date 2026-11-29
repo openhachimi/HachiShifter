@@ -62,10 +62,39 @@ inline double nativeCollisionScale(const std::vector<NativeAudioWindow>& before,
 inline double constrainedNativeNoteDelta(const TrackData& track,const std::vector<juce::String>& ids,double delta,
                                          NativeNoteTimeEdit edit=NativeNoteTimeEdit::move,const std::vector<NativeVirtualGroup>* groups=nullptr)
 {
-    // Native sources may overlap freely when they are not connected. Shared
-    // source / virtual seams are constrained by the common positive clock,
-    // never by treating a neighbour's old rectangle as an immovable obstacle.
-    juce::ignoreUnused(track,ids,edit,groups);return delta;
+    if(!trackShowsAllNativeRegions(track)||track.allowNativeAudioOverlap)return delta;
+    auto candidate=track;const auto authoringLines=sharedPitchLines(track);
+    for(auto& clip:candidate.clips)
+        if(auto plan=planNativeNoteMove(clip,ids,delta,0,edit,false,&authoringLines))clip=std::move(plan->clip);
+    // A neighbour's audio window is an immovable obstacle unless overlap was
+    // explicitly enabled. Group members are exempt because their shared clock
+    // already constrains them.
+    const auto exempt=nativeVirtualOverlapExemptions(track,groups);
+    const auto before=nativeAudioWindows(track),after=nativeAudioWindows(candidate);
+    if(before.size()!=after.size())return delta;
+    if(edit==NativeNoteTimeEdit::move)return delta*nativeCollisionScale(before,after,&exempt);
+    // An edge stretch legitimately grows the edited window. Clamp only against
+    // collisions with OTHER owners: the growing window must not be treated as
+    // its own obstacle, while a neighbour's window remains immovable.
+    std::set<juce::String> moving;
+    for(std::size_t i=0;i<before.size();++i)
+        if(std::abs(before[i].start-after[i].start)>1.e-9||std::abs(before[i].end-after[i].end)>1.e-9)
+            moving.insert(before[i].owner);
+    double scale=1;
+    for(std::size_t i=0;i<before.size();++i)
+    {
+        if(!moving.count(before[i].owner))continue;
+        for(std::size_t j=0;j<before.size();++j)
+        {
+            if(i==j||moving.count(before[j].owner))continue;
+            if(exempt.count({before[i].owner,before[j].owner}))continue;
+            const auto constrain=[&](double gap,double nextGap){if(gap>=-1.e-7&&nextGap< -1.e-9)
+                scale=std::min(scale,std::max(0.0,gap)/(gap-nextGap));};
+            if(before[i].end<=before[j].start+1.e-7)constrain(before[j].start-before[i].end,after[j].start-after[i].end);
+            if(before[j].end<=before[i].start+1.e-7)constrain(before[i].start-before[j].end,after[i].start-after[j].end);
+        }
+    }
+    return delta*juce::jlimit(0.0,1.0,scale);
 }
 inline double constrainedNativeClipDelta(const TrackData& track,const std::vector<juce::String>& ids,double delta)
 {
@@ -110,6 +139,21 @@ inline bool nativeMovingClipsCollide(const ProjectData& data,const std::vector<j
 }
 inline double constrainedNativeClipMoves(const ProjectData& data,const std::vector<juce::String>& ids,double delta,int& rows)
 {
+    const auto count = static_cast<int>(data.tracks.size());
+    for (int row = 0; row < count; ++row)
+    {
+        const auto& source = data.tracks[static_cast<std::size_t>(row)];
+        if (!std::any_of(source.clips.begin(), source.clips.end(), [&](const auto& clip) {
+                return std::find(ids.begin(), ids.end(), clip.id) != ids.end();
+            })) continue;
+        const auto target = static_cast<long long>(row) + rows;
+        if (source.scoreReferenceOnly || (target >= 0 && target < count
+            && data.tracks[static_cast<std::size_t>(target)].scoreReferenceOnly))
+        {
+            rows = 0;
+            return 0.0;
+        }
+    }
     if(rows!=0&&!nativeMovingClipsCollide(data,ids,delta,rows))return delta;
     rows=0;
     for(const auto& track:data.tracks){const auto safe=constrainedNativeClipDelta(track,ids,delta);delta=delta<0?std::max(delta,safe):std::min(delta,safe);}

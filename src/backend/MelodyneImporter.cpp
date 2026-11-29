@@ -1,5 +1,6 @@
 #include "MelodyneImporter.h"
 #include "../NativeSourceTimeMap.h"
+#include "../Mld5OriginalAnalysis.h"
 
 #include <juce_core/juce_core.h>
 #include <algorithm>
@@ -115,7 +116,7 @@ std::optional<std::vector<std::uint8_t>> decodeGraph(const juce::File& file, juc
 }
 
 struct FieldSchema { std::string name; std::uint32_t type = 0; };
-struct ClassSchema { std::string name; std::vector<FieldSchema> fields; };
+struct ClassSchema { std::string name; std::uint32_t version = 0; std::vector<FieldSchema> fields; };
 
 struct RawValue
 {
@@ -173,7 +174,9 @@ public:
             ClassSchema schema;
             schema.name.assign(reinterpret_cast<const char*>(data.data() + offset), *nameLength);
             offset += *nameLength;
-            if (!takeU32()) { error = "Truncated MPD class version"; return false; }
+            const auto version = takeU32();
+            if (!version) { error = "Truncated MPD class version"; return false; }
+            schema.version = *version;
             const auto fieldCount = takeU32();
             if (!fieldCount || *fieldCount > 16384) { error = "Invalid MPD fields"; return false; }
             for (std::uint32_t field = 0; field < *fieldCount; ++field)
@@ -216,6 +219,7 @@ public:
             const auto start = offset;
             const auto length = takeU32();
             if (!length || offset + *length > data.size()) { error = "Truncated MPD object"; return false; }
+            if (records[id]) duplicateRecords.insert(id);
             records[id] = std::pair<std::size_t, std::size_t> { start, offset + *length };
             offset += *length;
         }
@@ -322,6 +326,49 @@ public:
         for (const auto* field : fields)
             if (boolean(id, field)) return true;
         return false;
+    }
+    bool hasUniqueRecord(std::uint32_t id) const
+    {
+        return id<records.size() && records[id].has_value() && duplicateRecords.count(id)==0;
+    }
+    std::optional<std::int64_t> rawInteger(std::uint32_t id,const char* field) const
+    {
+        const auto raw=value(id,field);
+        return raw && raw->kind==RawValue::Kind::integer ? std::optional<std::int64_t>(raw->integer) : std::nullopt;
+    }
+    std::optional<Mld5OriginalSampledFunction> originalSampledFunction(std::uint32_t id,bool period) const
+    {
+        const auto matchSchema=[&](std::uint32_t object,const char* name,std::initializer_list<std::pair<const char*,std::uint32_t>> fields)
+        {
+            const auto* schema=objectClass(object);
+            if(!hasUniqueRecord(object)||!schema||schema->name!=name||schema->version!=0||schema->fields.size()!=fields.size())return false;
+            return std::equal(schema->fields.begin(),schema->fields.end(),fields.begin(),[](const auto& field,const auto& expected)
+            {return field.name==expected.first&&field.type==expected.second;});
+        };
+        if(!matchSchema(id,"MUSampledFunction",{{"floatData",0x85e},{"mustBeInvertible",0x162},{"polarity",0x469},{"resolution",0x864},{"cachesDerivedFunctions",0x162}}))return {};
+        const auto resolution=number(id,"resolution");
+        const auto dataId=reference(id,"floatData");
+        if(!resolution||*resolution<=0.||!dataId
+            ||!matchSchema(*dataId,"GNData",{{"isMutable",0x162},{"length",0x469},{"endian",0x469},{"encoding",0x469}}))return {};
+
+        // Only the witnessed v0 layout, little-endian binary32 (encoding 2).
+        // Bound every descriptor/payload read by this record, not the graph's end.
+        constexpr std::size_t fixedBytes=13, descriptorBytes=20;
+        const auto [start,end]=*records[*dataId];
+        if(end-start<8u+fixedBytes+descriptorBytes||readLittle<std::uint32_t>(data,start+4u)!=fixedBytes)return {};
+        const auto declared=rawInteger(*dataId,"length");
+        if(!declared||*declared<=0||rawInteger(*dataId,"endian")!=0||rawInteger(*dataId,"encoding")!=2)return {};
+        const auto length=std::size_t(*declared);
+        const auto descriptor=start+8u+fixedBytes;
+        const auto payload=descriptor+descriptorBytes;
+        if(length%4u!=0||length/4u>mld5_original_analysis_detail::maxSamples||length!=end-payload
+            ||readLittle<std::uint32_t>(data,descriptor)!=1u||readLittle<std::uint64_t>(data,descriptor+4u)!=7u
+            ||readLittle<std::uint32_t>(data,descriptor+12u)!=length||readLittle<std::uint32_t>(data,descriptor+16u)!=length)return {};
+        Mld5OriginalSampledFunction result;
+        result.functionObject=id;result.dataObject=*dataId;result.resolution=*resolution;
+        // This schema has no stored origin. Do not derive one from the item offset.
+        if(!mld5_original_analysis_detail::decodeFloats(data.data()+payload,length,period,result.values))return {};
+        return result;
     }
     std::vector<std::uint32_t> list(std::uint32_t id) const
     {
@@ -479,6 +526,7 @@ private:
     std::vector<ClassSchema> classes;
     std::vector<std::uint32_t> objectClasses;
     std::vector<std::optional<std::pair<std::size_t, std::size_t>>> records;
+    std::set<std::uint32_t> duplicateRecords;
 };
 
 juce::String makeId(const char* prefix)
@@ -504,6 +552,55 @@ sourceChain(const Graph& graph, std::uint32_t element)
     const auto source = graph.reference(*description, "audioSource");
     if (!source) return std::nullopt;
     return std::tuple { *source, *item, *description };
+}
+
+std::shared_ptr<Mld5OriginalAnalysis> originalPrincipalAnalysis(
+    const Graph& graph,std::uint32_t element,std::uint32_t source,std::uint32_t item,
+    std::uint32_t description,const juce::String& mpdSha)
+{
+    if(mpdSha.isEmpty()||!graph.hasUniqueRecord(element))return {};
+    const auto is=[&](std::uint32_t id,const char* type){return graph.hasUniqueRecord(id)&&graph.className(id)==type;};
+    const auto principal=graph.reference(element,"principalAudioComponent");
+    if(!principal||!is(*principal,"MUAudioComponent")||graph.reference(*principal,"element")!=element)return {};
+    const auto component=graph.reference(*principal,"audioSourceComponent");
+    if(!component||!is(*component,"MUAudioSourceComponent")||graph.reference(*component,"audioSourceItem")!=item)return {};
+    const auto sourceElement=graph.reference(*component,"audioSourceElement");
+    if(!sourceElement||!is(*sourceElement,"MUAudioSourceElement")
+        ||graph.reference(*sourceElement,"principalAudioSourceComponent")!=*component
+        ||graph.reference(*sourceElement,"audioSourceDescription")!=description
+        ||!is(item,"MUAudioSourcePrincipalItem")||graph.reference(item,"audioSourceDescription")!=description
+        ||!is(description,"MUAudioSourceDescription")||graph.reference(description,"audioSource")!=source
+        ||!is(source,"MUAudioFileSource"))return {};
+    const auto sourceRate=graph.number(source,"sampleRate");
+    const auto start=graph.rawInteger(item,"startSampleIndex"),count=graph.rawInteger(item,"sampleCount");
+    const auto periodsId=graph.reference(item,"periods"),amplitudeId=graph.reference(item,"amplitudeEnvelope");
+    if(!sourceRate||*sourceRate<=0.||!start||*start<0||!count||*count<=0
+        ||*start>std::numeric_limits<std::int64_t>::max()-*count||!periodsId||!amplitudeId)return {};
+    auto periods=graph.originalSampledFunction(*periodsId,true);
+    if(!periods)return {};
+    auto amplitude=graph.originalSampledFunction(*amplitudeId,false);
+    if(!amplitude)return {};
+    auto a=std::make_shared<Mld5OriginalAnalysis>();
+    a->mpdSha256=mpdSha;
+    a->elementObject=element;a->principalComponentObject=*principal;a->sourceComponentObject=*component;
+    a->sourceElementObject=*sourceElement;a->sourceItemObject=item;a->sourceDescriptionObject=description;a->sourceObject=source;
+    a->sourceSampleRate=*sourceRate;a->sourceItemStartSample=*start;a->sourceItemSampleCount=*count;
+    a->periods=std::move(*periods);a->amplitudeEnvelope=std::move(*amplitude);
+    return validMld5OriginalAnalysis(*a)?a:nullptr;
+}
+
+juce::String hashObservedFile(const juce::File& file,juce::int64& budget)
+{
+    const auto bytes=file.getSize();
+    if(bytes<=0||bytes>budget)return {};
+    budget-=bytes;
+    const auto modified=file.getLastModificationTime();
+    juce::FileInputStream stream(file);
+    if(!stream.openedOk()||stream.getTotalLength()!=bytes)return {};
+    const auto digest=juce::SHA256(stream,bytes).toHexString();
+    if(stream.getPosition()!=bytes||stream.getStatus().failed()
+        ||file.getSize()!=bytes||file.getLastModificationTime()!=modified)return {};
+    return digest;
 }
 
 juce::File resolveMedia(const juce::String& stored, const juce::File& projectDirectory,
@@ -757,8 +854,15 @@ std::optional<MelodyneImportResult> MelodyneImporter::importProject(
     MelodyneImportOptions options)
 {
     if (progress) progress(0.01, "open");
+    // Provenance is optional. A hash I/O failure or an oversized original does
+    // not change the existing MPD graph/clip import result.
+    auto mpdHashBudget=juce::int64(512)*1024*1024;
+    const auto mpdSize=file.getSize();
+    const auto mpdModified=file.getLastModificationTime();
+    auto mpdSha=hashObservedFile(file,mpdHashBudget);
     auto bytes = decodeGraph(file, error, progress);
     if (!bytes) return std::nullopt;
+    if(file.getSize()!=mpdSize||file.getLastModificationTime()!=mpdModified)mpdSha.clear();
     Graph graph;
     if (!graph.parse(std::move(*bytes), error)) return std::nullopt;
     if (progress) progress(0.25, "read_tracks");
@@ -787,6 +891,10 @@ std::optional<MelodyneImportResult> MelodyneImporter::importProject(
         ? buildMediaIndex(file.getParentDirectory())
         : std::map<juce::String, juce::File>{};
     std::map<std::uint32_t, juce::File> resolved;
+    std::map<juce::String, juce::String> mediaDigests;
+    auto mediaHashBudget=juce::int64(512)*1024*1024;
+    std::size_t analysisBytesRemaining=64u*1024u*1024u;
+    std::size_t analysisRecordsRemaining=32768;
     MelodyneImportResult result;
     result.project.name = file.getFileNameWithoutExtension();
     result.project.bpm = projectBpm(graph);
@@ -872,6 +980,20 @@ std::optional<MelodyneImportResult> MelodyneImporter::importProject(
             ClipData clip;
             clip.id = makeId("clip");
             clip.sourceFile = media->second;
+            if(analysisRecordsRemaining!=0&&analysisBytesRemaining>=8u)
+                if(auto fact=originalPrincipalAnalysis(graph,element,source,item,description,mpdSha))
+                {
+                    const auto bytesUsed=4u*(fact->periods.values.size()+fact->amplitudeEnvelope.values.size());
+                    if(bytesUsed<=analysisBytesRemaining)
+                    {
+                        const auto [digest,inserted]=mediaDigests.try_emplace(clip.sourceFile.getFullPathName());
+                        if(inserted)digest->second=hashObservedFile(clip.sourceFile,mediaHashBudget);
+                        fact->resolvedMediaSha256=digest->second;
+                        clip.mld5OriginalAnalysis=std::move(fact);
+                        analysisBytesRemaining-=bytesUsed;
+                        --analysisRecordsRemaining;
+                    }
+                }
             clip.startSeconds = start;
             clip.durationSeconds = duration;
             clip.sourceOffsetSeconds = sourceStart;

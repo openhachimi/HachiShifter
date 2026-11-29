@@ -1041,6 +1041,25 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     }
     if (name == "project_snapshot")
         return toolResult(juce::JSON::toString(projectJson(), false));
+    const auto importScore = [&](bool replace, auto&& parse) {
+        const auto document = project.documentIdentity();
+        const auto revision = project.revisionNumber();
+        ProjectModel staged;
+        std::vector<juce::String> previousIds, tuningIds;
+        if (!replace)
+        {
+            auto previous = project.snapshot();
+            for (const auto& track : previous.tracks) previousIds.push_back(track.id);
+            staged.resetDocument(std::move(previous));
+        }
+        if (!parse(staged) || !staged.layerImportedScore(previousIds, tuningIds, error)) return false;
+        if (!project.replaceIfCurrent(staged.snapshot(), document, revision))
+        {
+            error = "The project changed during score import";
+            return false;
+        }
+        return true;
+    };
     if (name == "project_save")
     {
         const juce::File file(string(args, "path"));
@@ -1069,8 +1088,8 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         }
         else if (file.hasFileExtension("mid;midi"))
         {
-            project.clear();
-            if (project.addMidiFile(file, error)) return toolResult(summary(project.snapshot()));
+            if (importScore(true, [&](ProjectModel& staged) { return staged.addMidiFile(file, error); }))
+                return toolResult(summary(project.snapshot()));
         }
         else if (file.hasFileExtension("hjpx;hspx"))
         {
@@ -1122,7 +1141,9 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     }
     else if (name == "import_midi")
     {
-        if (project.addMidiFile(juce::File(string(args, "path")), error)) return toolResult("ok");
+        const juce::File file(string(args, "path"));
+        if (importScore(false, [&](ProjectModel& staged) { return staged.addMidiFile(file, error); }))
+            return toolResult("ok");
     }
     else if (name == "export_midi")
     {
@@ -1137,7 +1158,10 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         if(cp==0&&encoding.isNotEmpty()&&!encoding.equalsIgnoreCase("auto"))return toolResult("Unsupported encoding: "+encoding,true);
         juce::StringArray warnings;
         const bool ok=name=="export_ust"?project.exportUst(juce::File(string(args,"path")),string(args,"track_id"),error,warnings,cp)
-            :project.addUstFile(juce::File(string(args,"path")),error,warnings,ProjectModel::UstImportMode::addTrack,nullptr,cp);
+            : importScore(false, [&](ProjectModel& staged) {
+                return staged.addUstFile(juce::File(string(args, "path")), error, warnings,
+                    ProjectModel::UstImportMode::addTrack, nullptr, cp);
+            });
         if (ok)
             return toolResult(warnings.isEmpty()
                 ? juce::String("ok")
@@ -1492,8 +1516,12 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             project.setNoteUtauFlagCurve(id, "g", std::move(points));
         }
         if (args.hasProperty("utau_consonant_velocity"))
+        {
+            juce::String velocityError;
             project.setNotesUtauConsonantVelocity({ id },
-                static_cast<int>(number(args, "utau_consonant_velocity", 100)));
+                static_cast<int>(number(args, "utau_consonant_velocity", 100)),&velocityError);
+            if(velocityError.isNotEmpty())return toolResult(velocityError,true);
+        }
         if (args.hasProperty("amplitude_envelope"))
         {
             // Pairs of [seconds, dB], relative to the note start.

@@ -30,13 +30,20 @@ inline juce::ValueTree nativeLogicalTransitionTree(const NativeLogicalTransition
     juce::ValueTree tree("LogicalTransition");tree.setProperty("version",1,nullptr);
     tree.setProperty("sourceFrom",annotation.sourceFromSeconds,nullptr);tree.setProperty("sourceTo",annotation.sourceToSeconds,nullptr);
     tree.setProperty("middle",annotation.middleSourceSeconds,nullptr);tree.setProperty("confidence",annotation.confidence,nullptr);
+    if(annotation.pronunciation.isNotEmpty())tree.setProperty("pronunciation",annotation.pronunciation,nullptr);
     tree.addChild(nativeSplitTransitionEvidenceTree(annotation.evidence),-1,nullptr);return tree;
 }
 inline bool nativeLogicalTransitionFromTree(const juce::ValueTree& tree,NativeLogicalTransition& output,juce::String& error)
 {
     const auto fail=[&](const juce::String& why){error=why;return false;};
-    if(!tree.hasType("LogicalTransition")||tree.getNumProperties()!=5||tree.getNumChildren()!=1||!tree.getProperty("version").isInt()||int(tree.getProperty("version"))!=1)return fail("Invalid logical transition version or schema");
+    if(!tree.hasType("LogicalTransition")||tree.getNumProperties()!=(tree.hasProperty("pronunciation")?6:5)||tree.getNumChildren()!=1||!tree.getProperty("version").isInt()||int(tree.getProperty("version"))!=1)return fail("Invalid logical transition version or schema");
     NativeLogicalTransition annotation;
+    if(tree.hasProperty("pronunciation"))
+    {
+        const auto alias=tree.getProperty("pronunciation");
+        if(!alias.isString()||alias.toString().length()>16384||alias.toString().containsAnyOf("\r\n"))return fail("Invalid logical transition pronunciation name");
+        annotation.pronunciation=alias.toString();
+    }
     if(!nativeSplitTransitionEvidenceFromTree(tree.getChild(0),annotation.evidence,error))return false;
     for(const char* key:{"sourceFrom","sourceTo","middle","confidence"}){const auto value=tree.getProperty(key);if(!(value.isDouble()||value.isInt()||value.isInt64())||!std::isfinite(double(value)))return fail("Invalid logical source annotation number");}
     annotation.sourceFromSeconds=double(tree.getProperty("sourceFrom"));annotation.sourceToSeconds=double(tree.getProperty("sourceTo"));annotation.middleSourceSeconds=double(tree.getProperty("middle"));annotation.confidence=float(tree.getProperty("confidence"));

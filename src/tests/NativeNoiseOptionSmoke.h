@@ -3,12 +3,32 @@
 #include "../backend/RenderService.h"
 #include <atomic>
 #include <iostream>
+#include <cstdlib>
+#include <string>
 
 namespace hachi
 {
 inline bool runNativeNoiseOptionSmoke(const juce::File& folder, const juce::File& directory)
 {
     using namespace backend;
+    // This historical oracle tests explicitly requested H/N + raw carrier
+    // reconstruction. Production native rendering no longer enables that
+    // carrier implicitly. Keep the exact legacy PCM assertions, not a weaker
+    // default-on test for the newly corrected path.
+    struct ExplicitLegacyCarrier
+    {
+        std::string previous;bool existed=false;
+        ExplicitLegacyCarrier(){if(const auto* p=std::getenv("HACHI_NSF_ASSEMBLY_RAW_CARRIER")){previous=p;existed=true;}set("on");}
+        static void set(const char* value)
+        {
+#if JUCE_WINDOWS
+            ::_putenv_s("HACHI_NSF_ASSEMBLY_RAW_CARRIER",value);
+#else
+            if(*value)::setenv("HACHI_NSF_ASSEMBLY_RAW_CARRIER",value,1);else ::unsetenv("HACHI_NSF_ASSEMBLY_RAW_CARRIER");
+#endif
+        }
+        ~ExplicitLegacyCarrier(){set(existed?previous.c_str():"");}
+    } explicitLegacyCarrier;
     folder.createDirectory(); bool ok = true; juce::Array<juce::var> checks;
     const auto check = [&](const char* name, bool pass)
     {
@@ -30,7 +50,7 @@ inline bool runNativeNoiseOptionSmoke(const juce::File& folder, const juce::File
     {
         return NsfHifiganRenderer::render(source, rate, int(targetSeconds * rate), 5,
             std::vector<float>(std::size_t(targetSeconds * 200) + 1, 69), {}, map, directory, execution,
-            NsfHifiganStretchOrder::hifiShifterMel, false, {}, {}, protect, false, true);
+            NsfHifiganStretchOrder::hifiShifterMel, false, {}, {}, protect, false, true, {}, nullptr, protect); // explicit separation A/B, never an implicit default
     };
     const auto valid = [](const auto& r, int samples)
     {
@@ -83,7 +103,7 @@ inline bool runNativeNoiseOptionSmoke(const juce::File& folder, const juce::File
     request.inference = execution; request.stretchAlgorithm = 5; request.nsfSmoothPitchTransitions = false;
     const auto runService = [&](bool protect, bool original)
     {
-        auto req = request; req.nsfNoiseProtection = protect; req.preserveUneditedSource = original;
+        auto req = request; req.nsfNoiseProtection = protect; req.nsfHnsepEnabled = protect; req.preserveUneditedSource = original;
         if (original) req.targetMidi = req.sourceMidi;
         std::atomic<bool> done{false}; RenderedAudio result;
         service.renderMld5File(req, [&](auto audio) { result = std::move(audio); done.store(true, std::memory_order_release); });

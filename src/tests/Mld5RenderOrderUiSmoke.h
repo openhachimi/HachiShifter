@@ -22,6 +22,8 @@ bool MainComponent::diagnosticMld5RenderOrderUi(const juce::File& output)
     };
     project.resetDocument(ProjectData{});
     const auto other = project.addTypedTrack(TrackType::hachi, "Untouched NSF");
+    project.setTrackPitchAlgorithm(other,PitchAlgorithm::nsfHifigan);
+    project.setTrackRenderOrder(other,RenderOrder::stretchSpliceThenPitch,false);
     const auto selected = project.addTypedTrack(TrackType::hachi, "MLD5 render order");
     project.dispatchPendingMessages();
     setSize(1280, 760); setTrackSettingsVisible(true);
@@ -131,6 +133,42 @@ bool MainComponent::diagnosticMld5RenderOrderUi(const juce::File& output)
     diagnosticSelectTrack(selected); refreshProjectControls();
     check("final_MLD5_choice_and_NSF_default_are_retained", renderOrder.getSelectedId() == 3
         && hasOrder(project.snapshot(), selected, 3) && untouched(project.snapshot()));
+    const auto gridMenuState=[&]() -> std::optional<std::pair<bool,bool>>
+    {
+        auto menu=getMenuForIndex(2,{});
+        for(juce::PopupMenu::MenuItemIterator item(menu);item.next();)
+            if(item.getItem().itemID==mld5NativeGridMenuItem)return std::pair{item.getItem().isEnabled,item.getItem().isTicked};
+        return {};
+    };
+    const auto gridOn=[&](const ProjectData& data){const auto* t=findTrack(data,selected);return t&&t->mld5UseNativeGrid;};
+    const auto gridInitial=project.contentFingerprint();const auto gridRevision=project.revisionNumber();
+    check("native_grid_menu_defaults_on_for_new_mld5_track",gridOn(project.snapshot())&&gridMenuState()==std::pair{true,true});
+    menuItemSelected(mld5NativeGridMenuItem,2);project.dispatchPendingMessages();
+    const auto gridCompatible=project.contentFingerprint();
+    check("native_grid_menu_switch_is_one_track_local_revision",!gridOn(project.snapshot())&&untouched(project.snapshot())
+        &&hasOrder(project.snapshot(),selected,3)&&project.revisionNumber()==gridRevision+1&&gridMenuState()==std::pair{true,false});
+    const auto noOpRevision=project.revisionNumber();
+    project.setTrackMld5UseNativeGrid(selected,false);
+    check("native_grid_noop_does_not_push_history",project.revisionNumber()==noOpRevision&&project.contentFingerprint()==gridCompatible);
+    check("native_grid_undo_restores_exact_content",project.undo()&&project.contentFingerprint()==gridInitial);
+    project.dispatchPendingMessages();
+    check("native_grid_menu_checked_after_undo",gridMenuState()==std::pair{true,true});
+    check("native_grid_redo_restores_compatible_policy",project.redo()&&project.contentFingerprint()==gridCompatible);
+    project.dispatchPendingMessages();
+    {
+        ProjectModel cold;
+        const auto file=output.getChildFile("mld5-compatible-grid.hjpx");
+        const bool loaded=project.save(file,error)&&cold.load(file,error);
+        check("native_grid_compatibility_cold_load",loaded&&findTrack(cold.snapshot(),selected)!=nullptr
+            &&!gridOn(cold.snapshot())&&untouched(cold.snapshot())&&hasOrder(cold.snapshot(),selected,3));
+    }
+    diagnosticSelectTrack(world);
+    const auto worldBefore=project.contentFingerprint();const auto worldRevision=project.revisionNumber();
+    check("non_mld5_cannot_choose_native_grid",!gridMenuState().value_or(std::pair{false,false}).first);
+    menuItemSelected(mld5NativeGridMenuItem,2);project.setTrackMld5UseNativeGrid(world,false);
+    check("non_mld5_grid_dispatch_and_model_are_noops",project.revisionNumber()==worldRevision&&project.contentFingerprint()==worldBefore);
+    diagnosticSelectTrack(selected);menuItemSelected(mld5NativeGridMenuItem,2);project.dispatchPendingMessages();
+    check("native_grid_menu_can_opt_in_again",gridOn(project.snapshot())&&gridMenuState()==std::pair{true,true}&&untouched(project.snapshot()));
     return output.getChildFile("verification.txt").replaceWithText(log) && ok;
 }
 }

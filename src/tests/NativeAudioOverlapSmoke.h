@@ -75,9 +75,15 @@ inline bool runNativeAudioOverlapSmoke(const juce::File& folder)
         model.undo();sync();
         check("marker_keep_crossfade_keeps_audio",roll.applyNativeOverlapOrganize(0,1,organizeError)&&model.contentFingerprint()==before);
         image("overlap-enabled.png");
+        int replacementRequests=0;juce::String replacementTarget;bool emptyQuery=true;
+        roll.onRequestMaterialSourceInput=[&](const auto& target,const auto& query){++replacementRequests;replacementTarget=target;emptyQuery&=query.isEmpty();};
         const auto pos=roll.diagnosticOverlapMarker(0);
         if(pos){roll.mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),*pos,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),1,0,0,0,0,&roll,&roll,juce::Time::getCurrentTime(),*pos,juce::Time::getCurrentTime(),1,false));}
-        image("overlap-enabled.png");check("marker_click_opens_exactly_one_selector_card",pos&&roll.diagnosticOverlapCardCount()==1);
+        image("overlap-enabled.png");check("marker_requests_the_single_replacement_ui_not_retired_inline_card",pos&&replacementRequests==1&&replacementTarget=="B-note"&&emptyQuery&&roll.diagnosticOverlapCardCount()==0);
+        roll.setTool(PianoRollComponent::Tool::points);image("overlap-points.png");
+        if(pos){const auto event=juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),*pos,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),1,0,0,0,0,&roll,&roll,juce::Time::getCurrentTime(),*pos,juce::Time::getCurrentTime(),1,false);roll.mouseDown(event);roll.mouseUp(event);}
+        check("overlap_badge_does_not_steal_point_tool_clicks",replacementRequests==1&&roll.diagnosticOverlapSelectorTarget().isEmpty());
+        roll.setTool(PianoRollComponent::Tool::note);roll.onRequestMaterialSourceInput={};
     }
     check("closing_overlap_crops_later_head",model.setNativeAudioOverlap("native",false));const auto cropped=model.snapshot();const auto a=get(cropped,"A"),b=get(cropped,"B");
     check("earlier_duration_source_and_end_unchanged",near(a.startSeconds,1)&&near(a.durationSeconds,1)&&near(a.sourceOffsetSeconds,0)&&near(a.sourceDurationSeconds,1));

@@ -30,10 +30,10 @@ float curveAt(const std::vector<float>& curve, double frame, float fallback = 0.
     return std::isfinite(a) && std::isfinite(b) ? a + (b - a) * amount : fallback;
 }
 
-float midiToHz(float midi)
+float midiToHz(float midi, double referencePitchHz)
 {
-    return midi > 0.0f && std::isfinite(midi)
-        ? 440.0f * std::exp2((midi - 69.0f) / 12.0f) : 0.0f;
+    return midi > 0.0f && std::isfinite(midi) && std::isfinite(referencePitchHz)
+        ? float(referencePitchHz * std::exp2((midi - 69.0f) / 12.0f)) : 0.0f;
 }
 
 bool validF0(float f0, double sampleRate)
@@ -205,7 +205,7 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
     double framePeriodMs, const std::vector<float>& sourceMidi,
     const std::vector<float>& targetMidi, const std::vector<float>& formantSemitones,
     const std::vector<float>& tension, const std::vector<TimeMapPoint>& timeMap,
-    juce::AudioBuffer<float>* noiseOutput)
+    juce::AudioBuffer<float>* noiseOutput, double referencePitchHz)
 {
     juce::AudioBuffer<float> empty;
     if (noiseOutput != nullptr) noiseOutput->setSize(0, 0);
@@ -265,7 +265,7 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
         const auto sourceTime = std::min(sourceDuration, frame * hopSeconds);
         const auto targetTime = targetTimeAtSource(timeMap, sourceTime, sourceDuration, targetDuration);
         analysisF0[static_cast<std::size_t>(frame)] = midiToHz(
-            curveAt(sourceMidi, targetTime / hopSeconds));
+            curveAt(sourceMidi, targetTime / hopSeconds), referencePitchHz);
         if (!validF0(analysisF0[static_cast<std::size_t>(frame)], sampleRate)) return empty;
     }
 
@@ -274,7 +274,7 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
     {
         const auto targetTime = std::min(targetDuration, frame * hopSeconds);
         auto& targetF0 = targetF0Curve[static_cast<std::size_t>(frame)];
-        targetF0 = midiToHz(curveAt(targetMidi, targetTime / hopSeconds));
+        targetF0 = midiToHz(curveAt(targetMidi, targetTime / hopSeconds), referencePitchHz);
         if (!validF0(targetF0, sampleRate)) return empty;
     }
 

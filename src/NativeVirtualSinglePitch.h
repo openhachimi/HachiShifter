@@ -1,21 +1,32 @@
 #pragma once
 #include "NativeVirtualPitchPlan.h"
+#include <set>
 // Derived target data only: never a second stored source/curve or DSP backend.
 namespace hachi
 {
 inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(const TrackData& track,
     const juce::String& groupId,const NativeVirtualConnectionPlan& plan,const SharedPitchLines& lines,
-    const juce::String& replacedNoteId={},const std::vector<PitchCurveEditPoint>* replacedPoints=nullptr)
+    const juce::String& replacedNoteId={},const std::vector<PitchCurveEditPoint>* replacedPoints=nullptr,
+    const NativeVirtualEndpointIndex* endpoints=nullptr)
 {
-    struct Source {const NoteData* note=nullptr;double origin=0,from=0,to=0;std::vector<PitchCurveEditPoint> own;};
+    struct Source {const NoteData* note=nullptr;const SharedPitchLineMember* shared=nullptr;double origin=0,from=0,to=0;std::vector<PitchCurveEditPoint> own;};
     const auto count=plan.members.size();if(count<2)return {};
     std::vector<Source> sources(count);double from=std::numeric_limits<double>::infinity(),to=-from;
     for(std::size_t i=0;i<count;++i)
     {
         auto& s=sources[i];const auto& member=plan.members[i];
-        for(const auto& parent:track.clips)for(const auto& note:parent.notes)if(note.id==member.noteId)
+        if(endpoints)
+        {
+            const auto found=endpoints->endpoints.find(member.noteId);
+            if(found!=endpoints->endpoints.end()&&found->second.note)
+            {s.note=found->second.note;s.origin=found->second.parent->startSeconds+s.note->startSeconds;}
+        }
+        else for(const auto& parent:track.clips)for(const auto& note:parent.notes)if(note.id==member.noteId)
         {s.note=&note;s.origin=parent.startSeconds+note.startSeconds;}
         if(!s.note)return {};
+        // Immutable input for this calculation: resolve once, not in every
+        // ownership/window query for every 1ms sample of a long connection.
+        s.shared=lines.memberFor(s.note->id);
         s.from=std::min(member.from,s.origin);s.to=std::max(member.to,s.origin+s.note->durationSeconds);
         s.own=replacedPoints&&s.note->id==replacedNoteId&&!replacedPoints->empty()?*replacedPoints:ownPitchPoints(*s.note);for(auto& point:s.own)point.timeSeconds+=s.origin;
         from=std::min(from,s.from);to=std::max(to,s.to);
@@ -26,7 +37,7 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
         if(plan.contributionMembers[role].transition)for(std::size_t i=plan.contributionRanges[role].first;i<=plan.contributionRanges[role].second&&i<count;++i)transition[i]=true;
     const auto eligible=[&](std::size_t i){return !sources[i].note->nativeUnpitched&&!sources[i].own.empty()&&!transition[i];};
     const auto baseAt=[&](std::size_t i,double t)
-    {if(const auto* member=lines.memberFor(sources[i].note->id);member&&member->line)return member->line->midiAt(t);return evaluatePitchCurve(sources[i].own,t);};
+    {if(const auto* member=sources[i].shared;member&&member->line)return member->line->midiAt(t);return evaluatePitchCurve(sources[i].own,t);};
     const auto vibrato=[&](std::size_t i,double t){return float(vibratoCentsAt(*sources[i].note,juce::jlimit(0.,sources[i].note->durationSeconds,t-sources[i].origin))/100.);};
     ResolvedConnectionPitchCurve curve;curve.connectionId=groupId+"/single-target";curve.active=true;curve.virtualSinglePitch=true;
     for(const auto& member:plan.members)curve.affectedNoteIds.push_back(member.noteId);
@@ -35,15 +46,144 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
     // Samples are the final request target, including ONE owner's vibrato. The
     // authoritative group/hop curves take precedence; typed bridges never add
     // their unrelated source pitch as a third musical line.
-    const auto steps=std::clamp(int(std::ceil((to-from)/.001)),1,200000);
-    for(int step=0;step<=steps;++step)
+    // Prepared-render work, never the audio callback. Preserve the existing
+    // <=1ms sampling PLUS every actual target corner and ownership boundary.
+    // A uniform grid alone may miss .8 in [.4,1.2000000000000002] (ceil=801),
+    // interpolating a real score step or a source UV corner into a new ramp.
+    constexpr std::size_t maximumPoints=200001;
+    const auto rejected=[&](const juce::String& issue)
+    {curve.active=false;curve.issue=issue;curve.points.clear();return std::vector<ResolvedConnectionPitchCurve>{std::move(curve)};};
+    // Keep the exact sample times, including the neighbours of each corner.
+    // Batch their deduplication to avoid one tree allocation per sample.
+    std::vector<double> sampleTimes;
+    const auto compactTimes = [&]
     {
-        const auto t=from+(to-from)*step/steps;std::optional<std::size_t> owner;double best=-1.;
-        for(std::size_t i=0;i<count;++i)if(eligible(i)&&t>=sources[i].from-1.e-9&&t<=sources[i].to+1.e-9)
+        std::sort(sampleTimes.begin(), sampleTimes.end());
+        sampleTimes.erase(std::unique(sampleTimes.begin(), sampleTimes.end()), sampleTimes.end());
+        return sampleTimes.size() <= maximumPoints;
+    };
+    const auto addTime=[&](double t)
+    {
+        if(!std::isfinite(t))return false;
+        if(t<from||t>to)return true;
+        sampleTimes.push_back(t);
+        return sampleTimes.size() < 2 * maximumPoints || compactTimes();
+    };
+    const auto addCorner=[&](double t)
+    {
+        if(!std::isfinite(t))return false;
+        if(t<from||t>to)return true;
+        return addTime(t)&&addTime(std::max(from,std::nextafter(t,-std::numeric_limits<double>::infinity())))
+            &&addTime(std::min(to,std::nextafter(t,std::numeric_limits<double>::infinity())));
+    };
+    const auto steps=int(std::clamp(std::ceil((to-from)/.001-1.e-9),1.,200000.));
+    for(int step=0;step<=steps;++step)if(!addTime(from+(to-from)*step/steps))
+        return rejected("Virtual single-target sampling point budget exceeded");
+    std::set<const SharedPitchLine*> visitedLines;std::size_t inspectedPoints=0;
+    constexpr std::size_t maximumInspectedPoints=maximumPoints*16;
+    for(const auto& s:sources)
+    {
+        if(!addCorner(s.origin)||!addCorner(s.origin+s.note->durationSeconds)||!addCorner(s.from)||!addCorner(s.to))
+            return rejected("Invalid or oversized virtual single-target boundaries");
+        double previous=-std::numeric_limits<double>::infinity();
+        for(const auto& point:s.own)
         {
-            const auto weight=nativeVirtualMemberContribution(plan,i,t);
-            if(weight>best+1.e-12){best=weight;owner=i;}
+            if(++inspectedPoints>maximumInspectedPoints||!std::isfinite(point.timeSeconds)||!std::isfinite(point.targetMidi)||point.timeSeconds<previous||!addCorner(point.timeSeconds))
+                return rejected("Invalid or oversized virtual single-target source target corners");
+            previous=point.timeSeconds;
         }
+        if(const auto* member=s.shared;member&&member->line&&visitedLines.insert(member->line.get()).second)
+        {
+            // The same active-piece domains as SharedPitchLine::cornersBetween,
+            // collected incrementally so an oversized line cannot allocate an
+            // unbounded intermediate corner vector before the budget check.
+            const auto& pieces=member->line->pieces;
+            for(std::size_t pi=0;pi<pieces.size();++pi)
+            {
+                if(!std::isfinite(pieces[pi].from)&&!(pi==0&&pieces[pi].from==-std::numeric_limits<double>::infinity()))
+                    return rejected("Nonfinite virtual single-target piece boundary");
+                const auto start=pi==0?-std::numeric_limits<double>::infinity():pieces[pi].from;
+                const auto end=pi+1<pieces.size()?pieces[pi+1].from:std::numeric_limits<double>::infinity();
+                if(pi&&(!std::isfinite(start)||start>end||!addCorner(start)))
+                    return rejected("Invalid or oversized virtual single-target piece boundaries");
+                previous=-std::numeric_limits<double>::infinity();
+                for(const auto& point:pieces[pi].points)
+                {
+                    if(++inspectedPoints>maximumInspectedPoints||!std::isfinite(point.timeSeconds)||!std::isfinite(point.targetMidi)||point.timeSeconds<previous)
+                        return rejected("Invalid virtual single-target resolved corners");
+                    previous=point.timeSeconds;
+                    if(point.timeSeconds>std::max(from,start)&&point.timeSeconds<std::min(to,end)&&!addCorner(point.timeSeconds))
+                        return rejected("Virtual single-target resolved-corner budget exceeded");
+                }
+            }
+            for(const auto& window:member->connectionPitchWindows)
+                if(!addCorner(window.getStart())||!addCorner(window.getEnd()))return rejected("Virtual single-target window budget exceeded");
+        }
+    }
+    for(const auto& handover:plan.handovers)if(!addCorner(handover.from)||!addCorner(handover.to))
+        return rejected("Invalid or oversized virtual single-target handovers");
+    if (!compactTimes()) return rejected("Virtual single-target sampling point budget exceeded");
+    curve.points.reserve(sampleTimes.size());
+    std::vector<std::size_t> nominal;
+    bool orderedDisjoint=true;
+    double previousEnd=-std::numeric_limits<double>::infinity();
+    for(std::size_t i=0;i<count;++i)if(eligible(i))
+    {
+        const auto end=sources[i].origin+sources[i].note->durationSeconds;
+        orderedDisjoint &= sources[i].origin>=previousEnd && end>=sources[i].origin;
+        previousEnd=end;nominal.push_back(i);
+    }
+    // Keep source order: the first active explicit window has precedence.
+    std::vector<const SharedPitchLineMember*> overrides;
+    for(std::size_t i=0;i<count;++i)
+        if(const auto* member=sources[i].shared;!transition[i]&&member&&member->line&&!member->connectionPitchWindows.empty())
+            overrides.push_back(member);
+    struct OverrideWindow { double from,to; const SharedPitchLineMember* member; };
+    std::vector<OverrideWindow> windows;
+    for(const auto* member:overrides)
+        for(const auto& window:member->connectionPitchWindows)
+            if(window.getStart()<window.getEnd())
+                windows.push_back({window.getStart(),window.getEnd(),member});
+    std::stable_sort(windows.begin(),windows.end(),[](const auto& a,const auto& b){return a.from<b.from;});
+    // Identical intervals always go to the earliest source in the original
+    // traversal. For partially overlapping intervals retain that traversal.
+    windows.erase(std::unique(windows.begin(),windows.end(),[](const auto& a,const auto& b)
+        {return a.from==b.from&&a.to==b.to;}),windows.end());
+    const bool disjointWindows=std::adjacent_find(windows.begin(),windows.end(),[](const auto& a,const auto& b)
+        {return a.to>b.from;})==windows.end();
+    std::size_t nominalCursor=0,windowCursor=0;
+    for(const auto t:sampleTimes)
+    {
+        std::optional<std::size_t> owner;double best=-1.;
+        // Physical contribution selects audio, not the musical target owner.
+        // A next CV's preutterance can outweigh the current vowel well before
+        // its score start. Keep the ordinary nominal body authoritative there;
+        // otherwise that next member's held edge erases real Mod100 source
+        // detail even when no optional glide was generated. Half-open score
+        // ownership hands the exact seam to the right note. Explicit local
+        // pitch windows still override this baseline below.
+        // Most samples lie in exactly one ordinary score body. Contribution
+        // weights only affect the winner when two eligible owners compete.
+        const auto weigh = [&](std::size_t i)
+        {
+            if (!owner) { owner = i; return; }
+            if (best < 0.) best = nativeVirtualMemberContribution(plan, *owner, t);
+            const auto weight = nativeVirtualMemberContribution(plan, i, t);
+            if (weight > best + 1.e-12) { best = weight; owner = i; }
+        };
+        if(orderedDisjoint)
+        {
+            while(nominalCursor<nominal.size())
+            {
+                const auto i=nominal[nominalCursor];
+                if(t<sources[i].origin)break;
+                if(t<sources[i].origin+sources[i].note->durationSeconds){owner=i;break;}
+                ++nominalCursor;
+            }
+        }
+        else for(const auto i:nominal)if(t>=sources[i].origin
+            &&t<sources[i].origin+sources[i].note->durationSeconds) weigh(i);
+        if(!owner)for(std::size_t i=0;i<count;++i)if(eligible(i)&&t>=sources[i].from-1.e-9&&t<=sources[i].to+1.e-9) weigh(i);
         float pitch=0,modulation=0;
         if(owner){pitch=baseAt(*owner,t);modulation=vibrato(*owner,t);}
         else
@@ -59,7 +199,11 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
             if(left&&right)
             {
                 const auto a=sources[*left].to,b=sources[*right].from;
-                const std::vector<PitchCurveEditPoint> reference{{a,baseAt(*left,a),PitchCurveShape::linear},{b,baseAt(*right,b),PitchCurveShape::linear}};
+                // The transition is treated as ABSENT for pitch: the line here is
+                // exactly what these two ordinary notes would produce if they were
+                // connected directly. A natural (monotone cubic) segment is that
+                // glide; a straight line was a different, harsher shape.
+                const std::vector<PitchCurveEditPoint> reference{{a,baseAt(*left,a),PitchCurveShape::natural},{b,baseAt(*right,b),PitchCurveShape::natural}};
                 pitch=evaluatePitchCurve(reference,t);
                 modulation=std::lerp(vibrato(*left,a),vibrato(*right,b),float(b>a?std::clamp((t-a)/(b-a),0.,1.):0.));
             }
@@ -67,33 +211,65 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
             else if(right){pitch=baseAt(*right,t);modulation=vibrato(*right,t);}
             else return {}; // all members unvoiced: no invented pitch evidence
         }
-        for(const auto& source:sources)
-            if(const auto* member=lines.memberFor(source.note->id);member&&member->line&&std::any_of(member->connectionPitchWindows.begin(),member->connectionPitchWindows.end(),[&](const auto& w){return t>=w.getStart()-1.e-9&&t<=w.getEnd()+1.e-9;}))
+        // Match SharedPitchLine's piece ownership: at the exact right endpoint
+        // it has already restored the base. The former inclusive +epsilon test
+        // could borrow the LEFT restored line and inject an endpoint spike.
+        // A typed transition never overrides the two ordinary notes' glide: it is
+        // present as AUDIO only, so its own measured source curve must not become
+        // a third musical line here.
+        if(disjointWindows)
+        {
+            while(windowCursor<windows.size()&&t>=windows[windowCursor].to)++windowCursor;
+            if(windowCursor<windows.size()&&t>=windows[windowCursor].from)
+                pitch=windows[windowCursor].member->line->midiAt(t);
+        }
+        else for(const auto* member:overrides)
+        {
+            if(std::any_of(member->connectionPitchWindows.begin(),member->connectionPitchWindows.end(),[&](const auto& w){return t>=w.getStart()&&t<w.getEnd();}))
             {pitch=member->line->midiAt(t);break;}
+        }
+        if(!std::isfinite(pitch)||!std::isfinite(modulation))return rejected("Nonfinite virtual single-target evaluation");
         curve.points.push_back({t,juce::jlimit(0.f,127.f,pitch+modulation),PitchCurveShape::linear});
     }
-    return {std::move(curve)};
+    std::vector<ResolvedConnectionPitchCurve> result;
+    result.push_back(std::move(curve));
+    return result;
 }
 // Pointer identity and non-overlapping draw spans: each connected target is
 // rendered once, not a stack of per-member paths at the same screen pixels.
 inline void bindNativeVirtualSinglePitch(SharedPitchLines& lines,const TrackData& track,const juce::String& groupId,
-    const NativeVirtualConnectionPlan& plan)
+    const NativeVirtualConnectionPlan& plan,const NativeVirtualEndpointIndex* endpoints=nullptr)
 {
     juce::ignoreUnused(groupId);if(plan.members.empty())return;
     const SharedPitchLineMember* first=nullptr;
     for(const auto& member:plan.members)if(const auto* entry=lines.memberFor(member.noteId);entry&&entry->virtualSinglePitch){first=entry;break;}
     if(!first||!first->line)return;
-    auto common=std::make_shared<SharedPitchLine>(*first->line);
-    double end=-std::numeric_limits<double>::infinity();for(const auto& source:plan.members)end=std::max(end,source.to);
-    for(const auto& clip:track.clips)for(const auto& note:clip.notes)if(std::find_if(plan.members.begin(),plan.members.end(),[&](const auto& m){return m.noteId==note.id;})!=plan.members.end())end=std::max(end,clip.startSeconds+note.startSeconds+note.durationSeconds);
-    std::erase_if(common->pieces,[&](const auto& piece){return piece.from>=end-1.e-9;}); // keep the final common endpoint, not the first member's restore
     struct Draw {juce::String id;double from,to;};std::vector<Draw> temporal;
-    for(const auto& member:plan.members)
+    std::map<juce::String, std::size_t> memberIndex;
+    for (const auto& member : plan.members)
     {
-        double from=member.from,to=member.to;
-        for(const auto& clip:track.clips)for(const auto& note:clip.notes)if(note.id==member.noteId){from=std::min(from,clip.startSeconds+note.startSeconds);to=std::max(to,clip.startSeconds+note.startSeconds+note.durationSeconds);}
-        temporal.push_back({member.noteId,from,to});
+        memberIndex.emplace(member.noteId, temporal.size());
+        temporal.push_back({member.noteId, member.from, member.to});
     }
+    const auto extend=[](Draw& span,const ClipData& clip,const NoteData& note)
+    {
+        const auto start=clip.startSeconds+note.startSeconds;
+        span.from=std::min(span.from,start);
+        span.to=std::max(span.to,start+note.durationSeconds);
+    };
+    if(endpoints)
+    {
+        for(auto& span:temporal)
+            if(const auto found=endpoints->endpoints.find(span.id);found!=endpoints->endpoints.end()&&found->second.note)
+                extend(span,*found->second.parent,*found->second.note);
+    }
+    else for(const auto& clip:track.clips)for(const auto& note:clip.notes)
+        if(const auto index=memberIndex.find(note.id);index!=memberIndex.end())extend(temporal[index->second],clip,note);
+    const auto end = std::max_element(temporal.begin(), temporal.end(),
+        [](const auto& a, const auto& b) { return a.to < b.to; })->to;
+    auto common = std::make_shared<SharedPitchLine>();
+    for (const auto& piece : first->line->pieces)
+        if (piece.from < end - 1.e-9) common->pieces.push_back(piece);
     std::stable_sort(temporal.begin(),temporal.end(),[](const auto& a,const auto& b){return a.from<b.from;});
     double drawnTo=-std::numeric_limits<double>::infinity();
     for(std::size_t i=0;i<temporal.size();++i)

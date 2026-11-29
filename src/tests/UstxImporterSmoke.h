@@ -75,8 +75,28 @@ phoneme_overrides: []
             && n.positionQuarterNotes == 0.25 && n.durationQuarterNotes == 0.125);
         check("upstream_control_units", n.hasPitchBend && n.pitchStartMs == -5
             && n.widthsMs.size() == 1 && n.widthsMs[0] == 10 && n.shapes[0].isEmpty());
-        check("upstream_expression_retained_not_faked", upstream->sourceText.contains("abbr: vel, value: 123")
-            && !n.velocity && warnings.joinIntoString("\n").contains("phoneme_expressions"));
+        check("upstream_explicit_velocity_semantics_preserved", upstream->sourceText.contains("abbr: vel, value: 123")
+            && n.velocity==123 && n.velocityExact==123.0 && !n.velocityAmbiguous
+            && warnings.joinIntoString("\n").contains("phoneme_expressions"));
+    }
+    {
+        const std::string defaults=R"USTX(ustx_version: '0.10'
+expressions:
+  vel: {abbr: vel, type: Numerical, min: 0, max: 200, default_value: 100, _custom_default_value: 145.5}
+tracks:
+- {track_name: ProjectDefault}
+- {track_name: TrackOverride, track_expressions: [{abbr: vel, type: Numerical, min: 0, max: 200, default_value: 100, _custom_default_value: 167.25}]}
+- {track_name: ExplicitNeutralTrack, track_expressions: [{abbr: vel, type: Numerical, min: 0, max: 200, default_value: 100}]}
+voice_parts:
+- {track_no: 0, notes: [{position: 0, duration: 480, tone: 60, lyric: a}, {position: 480, duration: 480, tone: 60, lyric: a, phoneme_expressions: [{index: 0, abbr: vel, value: 198.125}]}]}
+- {track_no: 1, notes: [{position: 0, duration: 480, tone: 60, lyric: a}]}
+- {track_no: 2, notes: [{position: 0, duration: 480, tone: 60, lyric: a}]}
+)USTX";
+        juce::String e;juce::StringArray w;const auto value=UstxImporter::parse(defaults,e,w);
+        check("project_custom_velocity_default_is_authored_exact",value&&value->orderedTracks.size()==3&&value->orderedTracks[0].notes[0].velocityExact==145.5);
+        check("track_velocity_descriptor_overrides_project",value&&value->orderedTracks.size()==3&&value->orderedTracks[1].notes[0].velocityExact==167.25);
+        check("explicit_neutral_track_override_is_not_unknown",value&&value->orderedTracks.size()==3&&value->orderedTracks[2].notes[0].velocityExact==100.0);
+        check("note_velocity_overrides_descriptor_without_rounding",value&&value->orderedTracks.size()==3&&value->orderedTracks[0].notes[1].velocityExact==198.125);
     }
     const std::string synthetic = R"USTX(# Synthetic UTF-8/multipart/control test, not an external composition.
 ustx_version: '0.10'

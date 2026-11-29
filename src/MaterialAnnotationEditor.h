@@ -1,11 +1,14 @@
 #pragma once
+#include "MaterialMeasuredPitch.h"
 #include "SampleSettings.h"
 #include "I18n.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace hachi
 {
@@ -46,6 +49,22 @@ private:
     void cancelAlias();
     void listBoxItemDoubleClicked(int, const juce::MouseEvent&) override;
     class Waveform;
+    // Melodyne-style registration view: the SAME session rows drawn as note
+    // blobs (time x measured pitch). It owns no data and no writer: clicking a
+    // blob selects the same list row, double-clicking opens the same detail
+    // editor, so both views stay equivalent by construction.
+    class NoteView;
+    using MeasuredPitchPoint = MaterialMeasuredPitchPoint; // one shared registered-pitch authority
+    void setNoteViewVisible(bool);
+    void requestMeasuredPitch();
+    // Median measured MIDI of one row's voiced frames; empty if none measured.
+    std::optional<float> measuredRowPitch(const SampleRegionSetting&) const;
+    // Thin wrappers so the owning editor can drive the view in tests.
+    int noteViewBlobCount() const;
+    std::optional<juce::Point<float>> noteViewBlobCentre(int row) const; // noteView-local
+    std::optional<float> noteViewBlobPitch(int row) const;
+    juce::Component* noteViewComponent();
+    bool noteViewHasMeasuredPitch() const { return measuredPitch && !measuredPitch->empty(); }
     int getNumRows() override;
     void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
     void selectedRowsChanged(int) override;
@@ -73,6 +92,14 @@ private:
     juce::AudioThumbnailCache thumbnailCache { 4 };
     juce::AudioThumbnail thumbnail { 512, formats, thumbnailCache };
     std::unique_ptr<Waveform> waveform;
+    std::unique_ptr<NoteView> noteView;
+    juce::TextButton noteViewToggle;
+    bool noteViewVisible = false;
+    // Registered GAME/FCPE contour, read through the validated analysis cache
+    // (full source SHA). Empty = not measured; never replaced by a guess.
+    std::shared_ptr<const std::vector<MeasuredPitchPoint>> measuredPitch;
+    juce::String measuredPitchStatus;
+    std::shared_ptr<std::atomic<int>> measuredPitchGeneration = std::make_shared<std::atomic<int>>(0);
     juce::ListBox list;
     juce::Label title, status, aliasLabel, extraLabel, cutLabel, batchLabel, segmentLabel, pronunciationKindLabel;
     juce::TextEditor alias, extraAliases, cuts, batchAliases, segmentEditor;

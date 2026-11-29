@@ -14,7 +14,11 @@ inline bool runGraphPitchEditBatchSmoke(const juce::File& output)
     for(int i=0;i<3;++i)
     {
         ClipData clip;clip.id="clip-"+juce::String(i);clip.startSeconds=i;clip.durationSeconds=clip.sourceDurationSeconds=1;
-        clip.sourceFile=output.getChildFile("distinct-source-"+juce::String(i)+".wav");clip.sourceTimeMap={{0,0},{.4,.3},{1,1}};
+        // This suite exercises explicit NativeConnection graphs. Independent
+        // source files now correctly route setNotesPortamento to a virtual group;
+        // use contiguous slices of one recording to reach the legacy graph writer.
+        clip.sourceFile=output.getChildFile("continuous-source.wav");clip.sourceOffsetSeconds=i;
+        clip.materialSourceUsageGroupId="graph-batch-contiguous-fixture";clip.sourceTimeMap={{0,0},{.4,.3},{1,1}};
         NoteData note;note.id=juce::String::charToString(static_cast<juce::juce_wchar>('A'+i));note.label="voice";
         note.midiNote=note.sourceMidiCenter=i==0?57.f:i==1?64.f:69.f;note.durationSeconds=1;note.sourcePitchMeasured=true;note.nativePitchHandlesPlaced=true;
         note.pitchControlPoints={{0,note.midiNote,PitchCurveShape::linear},{1,note.midiNote,PitchCurveShape::linear}};

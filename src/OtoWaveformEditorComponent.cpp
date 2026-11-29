@@ -1466,6 +1466,35 @@ void OtoWaveformEditorComponent::diagnosticMaterialAdjacent(bool enabled)
 }
 juce::Component* OtoWaveformEditorComponent::diagnosticMaterialOverviewWaveform()
 { return materialOverview ? &materialOverview->overviewWaveform() : nullptr; }
+void OtoWaveformEditorComponent::diagnosticSetNoteView(bool visible)
+{ if (materialOverview) materialOverview->setNoteViewVisible(visible); }
+bool OtoWaveformEditorComponent::diagnosticNoteViewVisible() const
+{ return materialOverview && materialOverview->noteViewVisible && materialOverview->noteViewComponent()
+    && materialOverview->noteViewComponent()->isVisible() && !materialOverview->noteViewComponent()->getBounds().isEmpty(); }
+int OtoWaveformEditorComponent::diagnosticNoteViewBlobCount() const
+{ return materialOverview ? materialOverview->noteViewBlobCount() : 0; }
+bool OtoWaveformEditorComponent::diagnosticNoteViewMeasured() const
+{ return materialOverview && materialOverview->noteViewHasMeasuredPitch(); }
+std::optional<float> OtoWaveformEditorComponent::diagnosticNoteViewBlobPitch(int row) const
+{ return materialOverview ? materialOverview->noteViewBlobPitch(row) : std::nullopt; }
+std::vector<juce::String> OtoWaveformEditorComponent::diagnosticOverviewSelectedIds() const
+{ return materialOverview ? materialOverview->selectedIds() : std::vector<juce::String>{}; }
+bool OtoWaveformEditorComponent::diagnosticNoteViewClick(int row, bool doubleClick, bool toggle)
+{
+    if (!materialOverview) return false;
+    auto* view = materialOverview->noteViewComponent();
+    const auto centre = materialOverview->noteViewBlobCentre(row);
+    if (!view || !centre) return false;
+    // Real component handlers, real event: same path as a user's click.
+    const auto mods = juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | (toggle ? juce::ModifierKeys::ctrlModifier : 0));
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent event(juce::Desktop::getInstance().getMainMouseSource(), *centre, mods, 0, 0, 0, 0, 0,
+        view, view, now, *centre, now, doubleClick ? 2 : 1, false);
+    view->mouseDown(event);
+    view->mouseUp(event);
+    if (doubleClick) view->mouseDoubleClick(event);
+    return true;
+}
 void OtoWaveformEditorComponent::diagnosticMaterialAliasText(const juce::String& text)
 { if (materialOverview) materialOverview->alias.setText(text, false); }
 void OtoWaveformEditorComponent::diagnosticCreateSelectedMaterialAlias()

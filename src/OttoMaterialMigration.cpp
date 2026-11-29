@@ -33,6 +33,55 @@ bool fail(String& error, const String& message, const File& file)
     return false;
 }
 
+// Header-only acceptance of an existing native manifest. This is the same
+// [otto]/version/unit contract the full decoder enforces, read from the first
+// few kilobytes, so registration never blocks on decoding a large manifest.
+bool cheapManifestHeaderAccepted(const File& manifest, String& error)
+{
+    error.clear();
+    juce::FileInputStream input(manifest);
+    if (!input.openedOk()) return fail(error, "Manifest is unreadable", manifest);
+    // Bounded prefix only: the header is a handful of lines at the top.
+    constexpr int prefixBytes = 64 * 1024;
+    juce::HeapBlock<char> buffer(prefixBytes + 1, true);
+    const auto read = input.read(buffer.getData(), prefixBytes);
+    if (read <= 0) return fail(error, "Manifest is empty", manifest);
+    buffer[read] = 0;
+    juce::String text(juce::CharPointer_UTF8(buffer.getData()), read);
+    bool header = false, version = false, unit = false;
+    juce::StringArray lines;
+    lines.addLines(text);
+    for (const auto& raw : lines)
+    {
+        const auto line = raw.trim();
+        if (line.isEmpty() || line.startsWithChar('#') || line.startsWithChar(';')) continue;
+        if (line.startsWithChar('@')) break; // metadata payload: not needed here
+        if (line.startsWithChar('['))
+        {
+            if (!line.endsWithChar(']')) return fail(error, "Malformed section", manifest);
+            if (line.substring(1, line.length() - 1) != "otto") break; // a recording section begins
+            header = true;
+            continue;
+        }
+        const auto eq = line.indexOfChar('=');
+        if (eq < 1) return fail(error, "Expected key=value", manifest);
+        const auto key = line.substring(0, eq).trim(), value = line.substring(eq + 1);
+        if (key == "version")
+        {
+            if (version || (value != "1" && value != "2")) return fail(error, "Duplicate/unsupported version", manifest);
+            version = true;
+        }
+        else if (key == "unit")
+        {
+            if (unit || value != "ms") return fail(error, "Duplicate/unsupported unit", manifest);
+            unit = true;
+        }
+        else return fail(error, "Unknown header key (writes refused)", manifest);
+        if (header && version && unit) return true;
+    }
+    return fail(error, "Missing [otto], version or unit=ms", manifest);
+}
+
 bool durationOf(juce::AudioFormatManager& formats, const File& audio,
                 double& duration, String& error)
 {
@@ -51,7 +100,10 @@ bool durationRanges(const std::vector<SampleRegionSetting>& rows, double duratio
     for (const auto& row : rows)
         if (!std::isfinite(row.regionStartSeconds) || !std::isfinite(row.regionEndSeconds)
             || row.regionStartSeconds < 0 || row.regionEndSeconds <= row.regionStartSeconds
-            || row.regionEndSeconds > duration)
+            // Same sub-sample roundoff allowance as native Model insertion.
+            // Raw CSV decimal sums may encode 9.620000000000001 for 9.62s;
+            // this is NOT the millisecond tail-projection policy.
+            || row.regionEndSeconds > duration + 1.e-8)
             return fail(error, "Pronunciation range is outside the recording (" + row.name + ")", audio);
     return true; // Remaining model invariants are checked by the native codec.
 }
@@ -353,13 +405,18 @@ bool OttoMaterialMigration::readAudioAnnotations(const File& audio, const File& 
     return true;
 }
 
-bool OttoMaterialMigration::ensureNativeFolder(const File& root, String& error)
-{
+bool OttoMaterialMigration::ensureNativeFolder(const File& root, String& error){
     error.clear();
     if (!root.isDirectory()) return fail(error, "Material root is not a directory", root);
     const auto manifest = root.getChildFile("otto.ini");
-    OttoMaterialIO::Document document;
-    if (manifest.exists()) return OttoMaterialIO::loadDocument(manifest, document, error);
+    if (manifest.exists())
+    {
+        // Registration only needs to know the folder IS annotated. The full
+        // authoritative decode happens when the tree/catalog/index actually
+        // reads it (on a worker, shared once). Decoding a 50 MB manifest here
+        // would block the UI for many seconds for no additional guarantee.
+        return cheapManifestHeaderAccepted(manifest, error);
+    }
     // Filename-only early-exit discovery: never inventory/decode audio or seed
     // fabricated aliases while registering an existing material folder.
     for (const auto& entry : juce::RangedDirectoryIterator(root, true,
@@ -368,6 +425,7 @@ bool OttoMaterialMigration::ensureNativeFolder(const File& root, String& error)
         juce::ignoreUnused(entry);
         return true;
     }
+    OttoMaterialIO::Document document;
     return OttoMaterialIO::saveDocument(manifest, document, error);
 }
 

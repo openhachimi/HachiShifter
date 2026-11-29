@@ -1,5 +1,7 @@
 #pragma once
 #include "../backend/Mld5Renderer.h"
+#include <cstdint>
+#include <cstring>
 #include <iostream>
 namespace hachi
 {
@@ -24,6 +26,26 @@ inline bool runMld5FalseUvAudioSmoke(const juce::File& out)
     auto unpitched=request;unpitched.sourceMidi.assign(201,0);unpitched.targetMidi.assign(201,0);unpitched.sourceMidiHint.clear();unpitched.targetMidiIntent.clear();unpitched.sourceRecoveryObserver={};
     const auto dry=renderer.render(unpitched,&error);bool identical=dry.getNumSamples()==source.getNumSamples();if(identical)for(int i=0;i<48000;++i)identical&=dry.getSample(0,i)==source.getSample(0,i);
     check("explicit_unpitched_without_intent_stays_original_PCM",identical);
+    // A8: a genuine unpitched excitation under a non-identity clock is
+    // sensitive to timing, but must ignore different intended note centres.
+    // Noise seed and filter are fixed so this fixture is repeatable.
+    juce::AudioBuffer<float> sibilant(1,48000);std::uint32_t rng=0x243f6a88u;float previous=0;
+    for(int i=0;i<sibilant.getNumSamples();++i){rng=rng*1664525u+1013904223u;const auto x=float(rng>>8)*(1.f/8388608.f)-1.f;sibilant.setSample(0,i,.08f*(x-previous));previous=x;}
+    unpitched.input=&sibilant;unpitched.targetSamples=72000;
+    unpitched.timeMap={{0,0},{.31,.17},{.85,.66},{1.5,1.}};
+    for(bool native:{false,true})
+    {
+        unpitched.mld5UseNativeGrid=native;
+        auto neutral=unpitched;neutral.sourceMidi.assign(301,0);neutral.targetMidi.assign(301,0);
+        // Intention is not measured voicing. A typed fricative supplies no source hint.
+        auto low=neutral,high=neutral;low.targetMidiIntent.assign(301,53.f);high.targetMidiIntent.assign(301,67.f);
+        const auto zero=renderer.render(neutral,&error),down=renderer.render(low,&error),up=renderer.render(high,&error);
+        const bool same=zero.getNumChannels()==1&&down.getNumChannels()==1&&up.getNumChannels()==1&&zero.getNumSamples()==72000&&down.getNumSamples()==72000&&up.getNumSamples()==72000
+            &&std::memcmp(zero.getReadPointer(0),down.getReadPointer(0),72000*sizeof(float))==0
+            &&std::memcmp(zero.getReadPointer(0),up.getReadPointer(0),72000*sizeof(float))==0;
+        check(native?"A8_native_sibilant_centres_bit_exact_under_warp":"A8_legacy_sibilant_centres_bit_exact_under_warp",same);
+        check(native?"A8_native_warped_sibilant_audible":"A8_legacy_warped_sibilant_audible",same&&zero.getRMSLevel(0,3000,65000)>.01f);
+    }
     return out.getChildFile("verification.txt").replaceWithText(log)&&ok;
 }
 }

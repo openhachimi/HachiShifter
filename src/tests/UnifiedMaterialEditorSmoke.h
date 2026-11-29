@@ -7,6 +7,26 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include "../MaterialSourceAnalysisCache.h"
+#include <juce_cryptography/juce_cryptography.h>
+#if JUCE_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifdef near
+#undef near
+#endif
+#ifdef far
+#undef far
+#endif
+#ifdef small
+#undef small
+#endif
+#endif
 
 namespace hachi
 {
@@ -343,6 +363,111 @@ inline bool runUnifiedMaterialEditorSmoke(const juce::File& output)
     check("closing_precise_unsaved_detail_never_saves", callbacks == 1 && manifest.loadFileAsString() == savedBytes);
     auto reopened = OtoWaveformEditorComponent::forMaterial(audio, manifest, strings, {}, false, &error);
     check("reopen_keeps_saved_only_not_cancelled_changes", reopened && encodeRows(reopened->diagnosticMaterialRows()) == beforeModes);
+    // ---- 242: Melodyne-style registration note view over the SAME session ----
+    // Dispatch JUCE async callbacks the way the other offline smokes do (modal
+    // loops are disabled in this build).
+    const auto pumpUntil = [&](const std::function<bool()>& done, int milliseconds)
+    {
+        const auto until = juce::Time::getMillisecondCounterHiRes() + milliseconds;
+        while (!done() && juce::Time::getMillisecondCounterHiRes() < until)
+        {
+#if JUCE_WINDOWS
+            MSG message {};
+            for (int i = 0; i < 128 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++i)
+            { TranslateMessage(&message); DispatchMessageW(&message); }
+#endif
+            juce::Thread::sleep(5);
+        }
+        return done();
+    };
+    if (reopened)
+    {
+        reopened->setLookAndFeel(&look); reopened->setVisible(true); reopened->setSize(1000, 780);
+        const auto rowsBefore = encodeRows(reopened->diagnosticMaterialRows());
+        const auto manifestBefore = manifest.loadFileAsString();
+        check("note_view_hidden_by_default", !reopened->diagnosticNoteViewVisible());
+        reopened->diagnosticSetNoteView(true);
+        check("note_view_shows_on_toggle", reopened->diagnosticNoteViewVisible());
+        check("one_blob_per_registered_pronunciation", reopened->diagnosticNoteViewBlobCount() == 2);
+        // No @analysis in this manifest: the view must say so and invent no pitch.
+        pumpUntil([&] { return false; }, 1500);
+        check("unregistered_pitch_is_not_invented", !reopened->diagnosticNoteViewMeasured()
+            && !reopened->diagnosticNoteViewBlobPitch(0) && !reopened->diagnosticNoteViewBlobPitch(1));
+        snapshot(*reopened, "note-view-unmeasured");
+        // Selection authority is the list: a blob click selects the same row.
+        check("blob_click_selects_same_list_row", reopened->diagnosticNoteViewClick(1, false)
+            && reopened->diagnosticOverviewSelectedIds() == std::vector<juce::String>{second}
+            && reopened->diagnosticMaterialOverview());
+        check("ctrl_blob_click_extends_selection", reopened->diagnosticNoteViewClick(0, false, true)
+            && reopened->diagnosticOverviewSelectedIds().size() == 2);
+        check("list_selection_drives_blob_highlight", reopened->selectMaterialPronunciation(first, false)
+            && reopened->diagnosticOverviewSelectedIds() == std::vector<juce::String>{first});
+        check("blob_double_click_opens_same_detail_editor", reopened->diagnosticNoteViewClick(0, true)
+            && !reopened->diagnosticMaterialOverview());
+        check("detail_return_restores_overview", reopened->diagnosticMaterialBack());
+        // A draft edit made through the existing editor appears in the note view
+        // immediately (one session), and removing it takes it away again.
+        check("shared_draft_create_visible_in_note_view", reopened->diagnosticCreateMaterialAlias(.94, 1.04, "mid", error)
+            && reopened->diagnosticNoteViewBlobCount() == 3);
+        juce::String mid;
+        for (const auto& row : reopened->diagnosticMaterialRows()) if (row.name == "mid") mid = row.materialRegionId;
+        check("shared_draft_remove_visible_in_note_view", mid.isNotEmpty()
+            && reopened->diagnosticRemoveMaterialAlias(mid, "mid", error) && reopened->diagnosticNoteViewBlobCount() == 2);
+        check("note_view_interaction_changes_no_rows", encodeRows(reopened->diagnosticMaterialRows()) == rowsBefore);
+        check("note_view_interaction_writes_nothing", manifest.loadFileAsString() == manifestBefore);
+        reopened->diagnosticSetNoteView(false);
+        check("note_view_hides_again", !reopened->diagnosticNoteViewVisible());
+        reopened.reset();
+    }
+    // Measured fixture: register a real @analysis payload for this exact WAV
+    // (two plateaus: 64 for "ka", 69 for "ki") and require the blobs to sit at
+    // those pitches, read through the validated cache path.
+    {
+        const auto models = root.getChildFile("fixture-models-NOT-REAL-NN");
+        bool modelFixtures = models.createDirectory().wasOk();
+        for (const auto* name : {"encoder.onnx", "segmenter.onnx", "estimator.onnx", "bd2dur.onnx", "config.json"})
+            modelFixtures &= models.getChildFile(name).replaceWithText(juce::String(name) + "-fixture-not-loadable");
+        const auto fcpe = root.getChildFile("fixture-fcpe-NOT-REAL-NN.onnx");
+        modelFixtures &= fcpe.replaceWithText("fixture-not-loadable");
+        backend::AnalysisConfig config; config.gameModelDirectory = models; config.fcpeModelPath = fcpe; config.preserveFullSourcePitch = true;
+        const auto signature = MaterialSourceAnalysisCache::signature(config, error);
+        backend::AnalysisResult facts;
+        NoteData full; full.id = "fixture-full-source"; full.label = "fixture"; full.startSeconds = 0; full.durationSeconds = 2.0;
+        full.sourcePitchMeasured = true; full.sourceMidiCenter = full.midiNote = 60;
+        for (int i = 0; i <= 200; ++i)
+        {
+            PitchPoint p; p.timeSeconds = i * .01;
+            p.relativeCents = p.withoutVibratoCents = p.timeSeconds < 1.0 ? 400.f : 900.f;
+            p.voiced = !(p.timeSeconds > .48 && p.timeSeconds < .55); // a real UV gap stays a gap
+            full.contour.push_back(p);
+        }
+        facts.notes = {full}; facts.sourcePitchNotes = {full};
+        facts.sourcePitchVoicedPoints = int(std::count_if(full.contour.begin(), full.contour.end(), [](const auto& p) { return p.voiced; }));
+        facts.status.activeBackend = "fixture-NO-INFERENCE";
+        juce::String encoded;
+        OttoMaterialIO::Document doc;
+        const bool built = modelFixtures && signature.isNotEmpty()
+            && MaterialSourceAnalysisCache::encode(audio, juce::SHA256(audio).toHexString(), signature, facts, encoded, error)
+            && OttoMaterialIO::loadDocument(manifest, doc, error)
+            && MaterialSourceAnalysisCache::store(doc, manifest, audio, encoded, error);
+        juce::String text;
+        const bool written = built && OttoMaterialIO::encode(doc, text, error) && manifest.replaceWithText(text);
+        OttoMaterialIO::clearSharedDocuments(); // the view must read the rewritten manifest
+        check("measured_fixture_registered", written);
+        auto measured = written ? OtoWaveformEditorComponent::forMaterial(audio, manifest, strings, {}, false, &error) : nullptr;
+        if (measured)
+        {
+            measured->setLookAndFeel(&look); measured->setVisible(true); measured->setSize(1000, 780);
+            measured->diagnosticSetNoteView(true);
+            check("measured_pitch_arrives_async", pumpUntil([&] { return measured->diagnosticNoteViewMeasured(); }, 8000));
+            const auto ka = measured->diagnosticNoteViewBlobPitch(0), ki = measured->diagnosticNoteViewBlobPitch(1);
+            check("blobs_placed_at_registered_pitch", ka && ki && std::abs(*ka - 64.f) < .01f && std::abs(*ki - 69.f) < .01f);
+            check("measured_view_is_read_only", encodeRows(measured->diagnosticMaterialRows()) == beforeModes);
+            snapshot(*measured, "note-view-measured");
+            measured.reset();
+        }
+        else check("measured_editor_opened", false);
+    }
     juce::MemoryBlock sourceAfter;
     check("source_wav_bytes_exactly_unchanged", audio.loadFileAsData(sourceAfter) && sourceAfter == sourceBefore);
     return finish();

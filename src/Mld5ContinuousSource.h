@@ -49,7 +49,8 @@ inline double sourceAt(const Request& r, double local)
 }
 inline bool optionsMatch(const Request& a, const Request& b)
 {
-    return a.pitchBackend == b.pitchBackend && a.mld5SpliceBeforePitch == b.mld5SpliceBeforePitch && a.stretchAlgorithm == b.stretchAlgorithm
+    return a.pitchBackend == b.pitchBackend && a.mld5UseNativeGrid == b.mld5UseNativeGrid
+        && a.mld5SpliceBeforePitch == b.mld5SpliceBeforePitch && a.stretchAlgorithm == b.stretchAlgorithm
         && a.framePeriodMs == b.framePeriodMs && a.sourceRate == b.sourceRate
         && a.sourceBuffer == b.sourceBuffer && a.sourceAssembly == b.sourceAssembly
         && a.normalizeVolume == b.normalizeVolume && a.nsfSmoothPitchTransitions == b.nsfSmoothPitchTransitions

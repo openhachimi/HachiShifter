@@ -17,6 +17,11 @@ public:
     // <=10,000 combined voice/wave parts and <=100,000 notes; BPM 1..1000.
     // Generic numeric metadata must be finite and within +/-1e12; warnings
     // are capped at 1,000 plus a truncation notice. Failure returns no partial score.
+    // Pitch X is nondecreasing: equal-X differing values/shapes are retained in
+    // order as zero-width native Mode-2 corners (OpenUtau right-continuous render
+    // semantics). Only exact redundant X/Y/shape copies are deduplicated, except
+    // raw point 0 while snap_first may still change its Y. Descending X rejects
+    // with exact point/note diagnostics. Complete original bytes stay sourceText.
     [[nodiscard]] static std::optional<UstProject> parse(
         std::string_view utf8, juce::String& error, juce::StringArray& warnings);
     [[nodiscard]] static std::optional<UstProject> read(

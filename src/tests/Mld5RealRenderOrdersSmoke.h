@@ -5,7 +5,7 @@
 #include <iostream>
 namespace hachi
 {
-inline bool renderMld5RealOrders(const juce::File& source,const juce::File& output)
+inline bool renderMld5RealOrders(const juce::File& source,const juce::File& output,int soloTrackIndex=-1)
 {
     output.createDirectory();juce::String error,log;const auto sourceHash=juce::SHA256(source).toHexString();
     const auto record=[&](const juce::String& message){log+=message+"\n";std::cout<<message<<std::endl;output.getChildFile("stages.txt").replaceWithText(log);};
@@ -17,14 +17,27 @@ inline bool renderMld5RealOrders(const juce::File& source,const juce::File& outp
         prepareMelodyneImportOptimization(original,imported->continuousSourceJoins,policy);juce::StringArray warnings;SampleSettings::convertMelodyneProject(original,warnings,true,false);finishMelodyneImportOptimization(original,imported->continuousSourceJoins,policy);
     }
     else{ProjectModel model;if(!model.load(source,error))return fail(error);original=model.snapshot();}
-    int disabled=0;for(auto& group:original.nativeVirtualGroups){disabled+=group.enabled;group.enabled=false;}
-    record("Read-only real source="+source.getFullPathName()+"; diagnostic disables "+juce::String(disabled)+" unsupported virtual assemblies, retaining physical joins");
+    int disabled=0,retained=0;
+    for(auto& group:original.nativeVirtualGroups)
+    {
+        const auto owner=std::find_if(original.tracks.begin(),original.tracks.end(),[&](const auto& t){return t.id==group.trackId;});
+        NativeVirtualConnectionPlan geometry;juce::String groupError;
+        const bool target=soloTrackIndex<0||owner!=original.tracks.end()&&std::distance(original.tracks.begin(),owner)==soloTrackIndex;
+        if(!target||owner==original.tracks.end()||!resolveNativeVirtualGroup(*owner,group,geometry,groupError)){disabled+=group.enabled;group.enabled=false;}else retained+=group.enabled;
+    }
+    if(soloTrackIndex>=0){if(soloTrackIndex>=static_cast<int>(original.tracks.size()))return fail("Invalid solo track index");for(int i=0;i<static_cast<int>(original.tracks.size());++i)original.tracks[static_cast<std::size_t>(i)].muted=i!=soloTrackIndex;original.tracks[static_cast<std::size_t>(soloTrackIndex)].solo=true;}
+    record("Read-only real source="+source.getFullPathName()+"; diagnostic disables "+juce::String(disabled)+" unsupported virtual assemblies and retains "+juce::String(retained)+" valid target groups");
     std::map<juce::String,juce::String> media;double end=0;
     for(auto& track:original.tracks)
     {
         if(!trackShowsAllNativeRegions(track)||track.accompaniment)continue;
-        track.pitchAlgorithm=PitchAlgorithm::mld5;track.mld5RenderPolicyInitialized=true;track.normalizeVolume=false;track.volume*=.25f;
-        for(auto& parent:track.clips){end=std::max(end,parent.startSeconds+parent.durationSeconds);for(auto& note:parent.notes)note.midiNote+=3;for(const auto& owner:expandedClipParts(parent)){if(!owner.sourceFile.existsAsFile())return fail("Missing original recording: "+owner.sourceFile.getFullPathName());const auto path=owner.sourceFile.getFullPathName();if(!media.count(path))media[path]=juce::SHA256(owner.sourceFile).toHexString();}}
+        track.pitchAlgorithm=PitchAlgorithm::mld5;track.mld5RenderPolicyInitialized=true;track.mld5UseNativeGrid=true;track.normalizeVolume=false;track.volume*=.25f;
+        for(auto& parent:track.clips){end=std::max(end,parent.startSeconds+parent.durationSeconds);for(auto& note:parent.notes)note.midiNote+=3;for(const auto& owner:expandedClipParts(parent))
+            {
+                const auto hasAudibleMaterial=std::any_of(owner.notes.begin(),owner.notes.end(),[](const auto& n){return n.materialAudioId.isNotEmpty()||n.materialRegionId.isNotEmpty();})||owner.nativeSourcePitchComplete;
+                if(!owner.sourceFile.existsAsFile()){if(!hasAudibleMaterial)continue;return fail("Missing original recording: "+owner.sourceFile.getFullPathName());}
+                const auto path=owner.sourceFile.getFullPathName();if(!media.count(path))media[path]=juce::SHA256(owner.sourceFile).toHexString();
+            }}
     }
     if(end<=0)return fail("No native audio in provided project");juce::Array<juce::var> results;
     const std::array<juce::String,3> labels{"01-per-note","02-splice-before-pitch","03-continuous-source"};int continuousGroups=0;

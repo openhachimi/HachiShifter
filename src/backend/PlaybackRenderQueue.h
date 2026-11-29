@@ -107,8 +107,15 @@ private:
     { if (item.schedule.discarded) item.schedule.discarded(); }
     bool eligible(const Item& item) const
     {
-        return item.lane == RenderLane::parallel || std::none_of(active.begin(), active.end(),
-            [&](const auto* other) { return other->lane == item.lane; });
+        // GPU/vocoder lanes are limited by DEVICE MEMORY, not by CPU cores.
+        // Running several neural jobs at once multiplies activation and model
+        // residency and can exhaust VRAM, so every heavy lane is exclusive.
+        if(item.lane==RenderLane::neural||item.lane==RenderLane::llsm
+           ||item.lane==RenderLane::diffSinger||item.lane==RenderLane::classicUtau)
+            return std::none_of(active.begin(),active.end(),
+                [&](const auto* other){return other->lane==item.lane;});
+        // Parallel (CPU) work scales with the worker count.
+        return true;
     }
     void run()
     {

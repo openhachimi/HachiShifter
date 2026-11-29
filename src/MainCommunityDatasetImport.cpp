@@ -3,6 +3,7 @@
 #include "MainComponent.h"
 #include "CommunityDatasetImportDialog.h"
 #include "OtoWaveformEditorComponent.h"
+#include "MaterialRegistrationAnalysis.h"
 #include "backend/UtauRenderer.h"
 #include <algorithm>
 #include <atomic>
@@ -153,6 +154,8 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
     if (!communityDatasetImportState) communityDatasetImportState = std::make_shared<CommunityDatasetImportState>();
     const auto state = communityDatasetImportState;
     juce::Component::SafePointer<MainComponent> safe(this);
+    const auto analysisConfig=std::make_shared<backend::AnalysisConfig>();
+    const auto analysisReport=std::make_shared<MaterialRegistrationAnalysis::Report>();
     CommunityDatasetImportDialog::Host host;
     host.runOnWorker = ownedAnnotationExecutor();
     host.publishing = [safe,state](bool acquiring)
@@ -160,7 +163,7 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
         if (!safe || safe->communityDatasetImportState != state || (acquiring && state->stopping)) return;
         safe->setAnnotationPublicationGate("community-dataset-import", acquiring);
     };
-    host.preflight = [safe,state](const CommunityDatasetIO::Plan& plan, juce::String& error)
+    host.preflight = [safe,state,analysisConfig](const CommunityDatasetIO::Plan& plan, juce::String& error)
     {
         error.clear();
         const auto reject = [&](const juce::String& message) { error = message; return false; };
@@ -212,9 +215,29 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
         // applySourceSettingsWithReport with only these newly imported rows.
         state->expectedRevision = revision;
         state->expectedRoot = plan.dataset.root;
+        // Cheap properties capture on UI, once for this explicit publication.
+        // The worker/controller owns all model/source hashing and NN execution.
+        *analysisConfig=backend::AnalysisService::configFromProperties(safe->preferences.get());
+        analysisConfig->preserveFullSourcePitch=true;
         return true; // service still owns source hashes + cooperative manifest token checks
     };
-    host.published = [safe,state](const CommunityDatasetIO::Plan& plan, const CommunityDatasetIO::Report& report)
+    host.preparePublication=[safe,state,analysisConfig,analysisReport](CommunityDatasetIO::Plan& plan,juce::String& error,CommunityDatasetIO::Cancel cancel)
+    {
+        // Runs only inside the existing Main-owned publication job. Controller
+        // changes a transactional candidate; the SAME IO::publish remains the
+        // sole atomic writer, with original source/manifest checks and UI gate.
+        const auto progress=[safe,state](const juce::String& text)
+        {
+            juce::MessageManager::callAsync([safe,state,text]
+            {
+                if(!safe||safe->closingUI||state->stopping||safe->communityDatasetImportState!=state
+                    ||!safe->annotationPublicationGateHeldBy("community-dataset-import"))return;
+                safe->statusLabel.setText(text,juce::dontSendNotification);
+            });
+        };
+        return MaterialRegistrationAnalysis::prepare(plan.document,plan.manifest,*analysisConfig,*analysisReport,error,std::move(cancel),progress);
+    };
+    host.published = [safe,state,analysisReport](const CommunityDatasetIO::Plan& plan, const CommunityDatasetIO::Report& report)
     {
         if (!report.published || !plan.published) return;
         if (!safe || safe->closingUI || state->stopping || safe->communityDatasetImportState != state)
@@ -239,7 +262,11 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
         else
         {
             safe->materialSourcesChanged({ plan.dataset.root.getFullPathName() }, true);
-            safe->statusLabel.setText(safe->strings.text("csv.success") + " (" + juce::String(report.recordings) + "/" + juce::String(report.pronunciations) + ")", juce::dontSendNotification);
+            auto message=safe->strings.text("csv.success") + " (" + juce::String(report.recordings) + "/" + juce::String(report.pronunciations) + ")";
+            if(!analysisReport->warnings.isEmpty())message+=" | "+analysisReport->warnings.joinIntoString("; ");
+            safe->statusLabel.setText(message,juce::dontSendNotification);
+            juce::Logger::writeToLog("Material registration analysis: files="+juce::String(analysisReport->files)+" cacheHits="+juce::String(analysisReport->hits)
+                +" analysisCalls="+juce::String(analysisReport->analysisCalls)+"\n"+analysisReport->warnings.joinIntoString("\n"));
         }
         if (revisionDrift)
             safe->showError(safe->strings.text("csv.drift"));

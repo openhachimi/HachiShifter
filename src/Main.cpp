@@ -19,6 +19,8 @@
 #include "tests/AdjacentPronunciationSmoke.h"
 #include "tests/VowelStretchAlignmentSmoke.h"
 #include "tests/MaterialSourceReplacementSmoke.h"
+#include "tests/NativeManualMaterialBridgeSmoke.h"
+#include "tests/NativeAsyncPreparationSmoke.h"
 #include "tests/NamedVowelSmoke.h"
 #include "tests/VowelTimingAudioSmoke.h"
 #include "tests/ForcedPortamentoSmoke.h"
@@ -30,9 +32,18 @@
 #include "tests/ConnectionPitchUiSmoke.h"
 #include "tests/HostPitchProjectionSmoke.h"
 #include "tests/MainSourceReplacementUiSmoke.h"
+#include "tests/MainMaterialCycleSmoke.h"
+#include "tests/MainNativeThreeSliderUi.h"
+#include "tests/MainContinuousMiddleReplaceUi.h"
+#include "tests/MainNativePitchEditingUi.h"
+#include "tests/MainAsyncProjectOpenSmoke.h"
+#include "tests/DatasetAnnotationImport.h"
+#include "tests/MainMaterialPickerScopeSmoke.h"
+#include "tests/MaterialPerformanceProfile.h"
 #include "tests/LocalMaterialScopeSmoke.h"
 #include "tests/NoteMaterialLocalOverrideSmoke.h"
 #include "tests/CommunityDatasetSmoke.h"
+#include "NativeAutoMaterialDiagnostics.h"
 #include "tests/UstxImporterSmoke.h"
 #include "tests/ProjectMaterialRegistrationSmoke.h"
 #include "tests/ProjectMaterialRegistrationModelSmoke.h"
@@ -57,6 +68,8 @@
 #include "tests/NativeEdgeProfileGuiSmoke.h"
 #include "tests/NativeForceConnectionSmoke.h"
 #include "tests/NativeNoteClickInteractionSmoke.h"
+#include "tests/ProjectPitchAudit.h"
+#include "tests/TuningFragmentStoreSmoke.h"
 #include "tests/NativeMaterialAppearanceSmoke.h"
 #include "tests/NativeMidiMaterialSmoke.h"
 #include "tests/NativeTransitionShapeSmoke.h"
@@ -110,6 +123,7 @@
 #include "tests/TransitionPairAndImportOptionsSmoke.h"
 #include "tests/FocusedDefaultsSmoke.h"
 #include "tests/Mld5RecoveredSmoke.h"
+#include "tests/Mld5LiveViewAcceptance.h"
 #include "tests/Mld5NativeControlSmoke.h"
 #include "tests/Mld5SourcePitchRecoverySmoke.h"
 #include "tests/Mld5FalseUvAudioSmoke.h"
@@ -117,6 +131,7 @@
 #include "tests/Mld5ContinuousSourcePlanSmoke.h"
 #include "tests/Mld5ContinuousAudioSmoke.h"
 #include "tests/Mld5RealRenderOrdersSmoke.h"
+#include "tests/ReferenceLayeredRealProjectSmoke.h"
 #include "tests/Mld5OriginalAuthoringRender.h"
 #include "MelodyneJapaneseSliceBatch.h"
 #include "tests/MelodyneJapaneseSliceBatchSmoke.h"
@@ -269,6 +284,8 @@ public:
     {
         startupLog("Application: initialise " + getApplicationVersion());
         auto arguments = juce::StringArray::fromTokens(commandLine, true);
+        if(const auto result=runNativeAutoMaterialDiagnostic(arguments))
+        {setApplicationReturnValue(*result);juce::MessageManager::callAsync([this]{quit();});return;}
         if(!arguments.isEmpty()&&arguments[0]=="--version")
         {std::cout<<getApplicationVersion()<<std::endl;juce::MessageManager::callAsync([]{quit();});return;}
         if (arguments.size() >= 2 && (arguments[0] == "--migrate-otto-folder"
@@ -294,6 +311,97 @@ public:
                       << "|error=" << error << std::endl;
             setApplicationReturnValue(ok ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); });
+            return;
+        }
+        if(arguments.size()>=1&&arguments[0]=="--list-material-roots")
+        {
+            auto component=std::make_unique<MainComponent>();
+            component->diagnosticPrintRegisteredMaterialRoots();
+            setApplicationReturnValue(0);component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=3&&arguments[0]=="--profile-interaction")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticInteractionProfile(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()))?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=3&&arguments[0]=="--profile-material-performance")
+        {
+            setApplicationReturnValue(runMaterialPerformanceProfile(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()))?0:4);
+            juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=4&&arguments[0]=="--smoke-main-continuous-middle-replace")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticContinuousMiddleReplaceUi(juce::File(arguments[1].unquoted()),
+                juce::File(arguments[2].unquoted()),juce::File(arguments[3].unquoted()))?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=4&&arguments[0]=="--smoke-main-native-three-slider")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticNativeThreeSliderUi(juce::File(arguments[1].unquoted()),
+                juce::File(arguments[2].unquoted()),juce::File(arguments[3].unquoted()))?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=4&&arguments[0]=="--smoke-native-manual-material-bridge-real")
+        {
+            setApplicationReturnValue(runNativeManualMaterialBridgeRealSmoke(juce::File(arguments[2].unquoted()),juce::File(arguments[1].unquoted()),juce::File(arguments[3].unquoted()))?0:4);
+            juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-native-manual-material-bridge")
+        {
+            setApplicationReturnValue(runNativeManualMaterialBridgeSmoke(juce::File(arguments[1].unquoted()))?0:4);
+            juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-native-async-preparation")
+        {
+            setApplicationReturnValue(runNativeAsyncPreparationSmoke(juce::File(arguments[1].unquoted()),
+                arguments.size()>2?juce::File(arguments[2].unquoted()):juce::File{})?0:4);
+            juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-main-material-picker-scope")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticMaterialPickerScopeUi(juce::File(arguments[1].unquoted()),arguments.size()>2?juce::File(arguments[2].unquoted()):juce::File{})?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&(arguments[0]=="--smoke-native-modulation-inspector"||arguments[0]=="--smoke-japanese-pronunciation"))
+        {
+            auto component=std::make_unique<MainComponent>();const auto out=juce::File(arguments[1].unquoted());
+            const bool ok=arguments[0]=="--smoke-native-modulation-inspector"?component->diagnosticNativeModulationInspectorUi(out):component->diagnosticJapanesePronunciationUi(out);
+            setApplicationReturnValue(ok?0:4);component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=3&&arguments[0]=="--smoke-main-async-project-open")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticAsyncProjectOpenUi(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()))?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=3&&arguments[0]=="--profile-main-native-pitch-editing")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticNativePitchEditingUi(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()))?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-main-material-cycle")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticMaterialCycleUi(juce::File(arguments[1].unquoted()))?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=3&&arguments[0]=="--profile-material-operations")
+        {
+            auto component=std::make_shared<MainComponent>();
+            component->diagnosticMaterialOperationsProfile(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),[this,component](bool ok)
+            {setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this,component]{quit();});});
+            return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-main-auto-material-ui")
+        {
+            auto component=std::make_shared<MainComponent>();
+            component->diagnosticAutomaticMaterialSelectionUi(juce::File(arguments[1].unquoted()),[this,component](bool ok)
+            {setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this,component]{quit();});});
             return;
         }
         if (arguments.size() >= 2 && arguments[0] == "--smoke-main-project-registration-ui")
@@ -355,6 +463,12 @@ public:
         {
             setApplicationReturnValue(runMaterialVariantSmoke(juce::File(arguments[1].unquoted())) ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); }); return;
+        }
+        if(arguments.size()>=4&&arguments[0]=="--import-dataset-annotations")
+        {
+            setApplicationReturnValue(runDatasetAnnotationImport(juce::File(arguments[1].unquoted()),
+                juce::File(arguments[2].unquoted()),juce::File(arguments[3].unquoted()))?0:4);
+            juce::MessageManager::callAsync([this]{quit();});return;
         }
         if (arguments.size() >= 2 && arguments[0] == "--smoke-community-dataset")
         {
@@ -427,7 +541,7 @@ public:
         if(arguments.size()>=3&&arguments[0]=="--render-mld5-original-authoring")
         {setApplicationReturnValue(renderMld5OriginalAuthoring(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=3&&arguments[0]=="--render-mld5-orders")
-        {setApplicationReturnValue(renderMld5RealOrders(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        {setApplicationReturnValue(renderMld5RealOrders(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),arguments.size()>3?arguments[3].getIntValue():-1)?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-melodyne-pitch-support")
         {setApplicationReturnValue(hachi::tests::runMelodynePitchSupportSmoke(juce::File(arguments[1].unquoted()),arguments.size()>2?juce::File(arguments[2].unquoted()):juce::File{}));juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-false-uv-audio")
@@ -440,9 +554,15 @@ public:
         {setApplicationReturnValue(runMld5ContinuousAudioSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-continuous-plan")
         {setApplicationReturnValue(runMld5ContinuousSourcePlanSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=3&&arguments[0]=="--smoke-editing-mix-menu")
+        {MainComponent component;setApplicationReturnValue(component.diagnosticEditingMixMenu(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-render-order-ui")
         {MainComponent component;setApplicationReturnValue(component.diagnosticMld5RenderOrderUi(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
-        if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-recovered")
+        if(arguments[0]=="--smoke-mld5-live-view")
+        {setApplicationReturnValue(arguments.size()>=3 && runMld5LiveViewAcceptance(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+         if(arguments.size()>=3&&arguments[0]=="--smoke-reference-layered-real-project")
+         {setApplicationReturnValue(arguments.size()>=4 && hachi::runReferenceLayeredRealProjectSmoke(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),juce::File(arguments[3].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-recovered")
         {setApplicationReturnValue(runMld5RecoveredSmoke(juce::File(arguments[1].unquoted()),arguments.size()>=3?juce::File(arguments[2].unquoted()):juce::File{})?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-focused-defaults")
         {setApplicationReturnValue(runFocusedDefaultsSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
@@ -761,10 +881,34 @@ public:
             setApplicationReturnValue(runNativeMaterialAppearanceSmoke(juce::File(arguments[1].unquoted()))?0:4);
             juce::MessageManager::callAsync([this]{quit();});return;
         }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-tuning-fragment-store")
+        {
+            setApplicationReturnValue(runTuningFragmentStoreSmoke(juce::File(arguments[1].unquoted()))?0:4);
+            juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=3&&arguments[0]=="--audit-project-pitch")
+        {
+            setApplicationReturnValue(hachi::runProjectPitchAudit(juce::File(arguments[1].unquoted()),
+                juce::File(arguments[2].unquoted()),{},
+                arguments.size()>=4?juce::File(arguments[3].unquoted()):juce::File{})?0:4);
+            juce::MessageManager::callAsync([this]{quit();});return;
+        }
         if(arguments.size()>=2&&arguments[0]=="--smoke-native-note-clicks")
         {
             setApplicationReturnValue(runNativeNoteClickInteractionSmoke(juce::File(arguments[1].unquoted()))?0:4);
             juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=3&&arguments[0]=="--smoke-main-deliverable-window")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticDeliverableWindow(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()))?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-main-tuning-fragment-ui")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticTuningFragmentUi(juce::File(arguments[1].unquoted()))?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
         }
         if(arguments.size()>=2&&arguments[0]=="--smoke-native-force-connection-ui")
         {
@@ -20421,7 +20565,7 @@ public:
             juce::MessageManager::callAsync([this] { quit(); });
             return;
         }
-        if (arguments.size() >= 3 && arguments[0] == "--render-project")
+        if (arguments.size() >= 3 && (arguments[0] == "--render-project" || arguments[0] == "--render-project-world"))
         {
             // Headless render of a UTAU project through the same AudioEngine +
             // RenderService the GUI uses, so a consistency check renders exactly
@@ -20477,6 +20621,10 @@ public:
             }
             // Explicit diagnostic ablations, never written into the source
             // project and never counted as acceptance at different settings.
+            if (arguments[0] == "--render-project-world")
+                for (auto& track : data.tracks)
+                    if (trackShowsAllNativeRegions(track) && !track.accompaniment && !track.scoreReferenceOnly && track.compose)
+                        track.pitchAlgorithm = PitchAlgorithm::world;
             const auto nsfDiagnostic = arguments.size() > 8 ? arguments[8].unquoted().toLowerCase() : juce::String();
             const bool hostPitSharedNominal = nsfDiagnostic == "host-pit-shared-nominal-bridge";
             const bool hostPitNominalBridge = hostPitSharedNominal || nsfDiagnostic == "host-pit-own-nominal-bridge";
