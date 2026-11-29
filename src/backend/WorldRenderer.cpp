@@ -86,7 +86,7 @@ bool hasPitchDifference(const std::vector<float>& sourceMidi,
 juce::AudioBuffer<float> WorldRenderer::renderAssembly(
     const std::vector<NsfHifiganSourcePart>& assembly, int targetSamples,
     double sampleRate, double framePeriodMs, const std::vector<float>& targetMidi,
-    const std::vector<float>& formantSemitones, juce::AudioBuffer<float>* noiseOutput)
+    const std::vector<float>& formantSemitones, juce::AudioBuffer<float>* noiseOutput, double referencePitchHz)
 {
     if (noiseOutput != nullptr) noiseOutput->setSize(0, 0);
     if (assembly.empty() || targetSamples <= 0 || sampleRate <= 0.0) return {};
@@ -194,7 +194,7 @@ juce::AudioBuffer<float> WorldRenderer::renderAssembly(
         if (f0Weights[static_cast<size_t>(tf)] > 0.0) targetF0[static_cast<size_t>(tf)] /= f0Weights[static_cast<size_t>(tf)];
         const auto tm = curveAt(targetMidi, t*1000.0/period, 0.0);
         if (targetF0[static_cast<size_t>(tf)] > 0.0 && tm > 0.0)
-            targetF0[static_cast<size_t>(tf)] = 440.0 * std::pow(2.0, (tm-69.0)/12.0);
+            targetF0[static_cast<size_t>(tf)] = referencePitchHz * std::pow(2.0, (tm-69.0)/12.0);
         if (!active[static_cast<size_t>(tf)]) targetF0[static_cast<size_t>(tf)] = 0.0;
     }
     const int fft = outputCheapTrick.fft_size; std::vector<std::vector<double>> spec(targetFrames, std::vector<double>(outBins)), ap(targetFrames, std::vector<double>(outBins));
@@ -217,7 +217,7 @@ juce::AudioBuffer<float> WorldRenderer::render(
     const std::vector<float>& targetMidi,
     const std::vector<float>& formantSemitones,
     const std::vector<WorldTimeMapPoint>& timeMap,
-    juce::AudioBuffer<float>* noiseOutput)
+    juce::AudioBuffer<float>* noiseOutput, double referencePitchHz)
 {
     if (noiseOutput != nullptr) noiseOutput->setSize(0, 0);
     const auto sourceSamples = source.getNumSamples();
@@ -234,7 +234,7 @@ juce::AudioBuffer<float> WorldRenderer::render(
             - point.targetSeconds / std::max(1.0e-9, targetDuration)) > 1.0e-6;
     const auto formantChanged = std::any_of(formantSemitones.begin(), formantSemitones.end(),
         [](float value) { return std::abs(value) > 1.0e-4f; });
-    if (noiseOutput == nullptr && !timeChanged && !formantChanged && !hasPitchDifference(sourceMidi, targetMidi))
+    if (noiseOutput == nullptr && !timeChanged && !formantChanged && referencePitchHz == 440.0 && !hasPitchDifference(sourceMidi, targetMidi))
         return source;
 
     const auto fs = std::max(8'000, static_cast<int>(std::llround(sampleRate)));
@@ -287,7 +287,7 @@ juce::AudioBuffer<float> WorldRenderer::render(
         // spans them.  Voiced frames follow the imported/edited contour exactly.
         if (sourceF0 > 0.0 && desiredMidi > 0.0)
             targetF0[static_cast<std::size_t>(frame)] =
-                440.0 * std::pow(2.0, (desiredMidi - 69.0) / 12.0);
+                referencePitchHz * std::pow(2.0, (desiredMidi - 69.0) / 12.0);
         else
             targetF0[static_cast<std::size_t>(frame)] = sourceF0 > 0.0 ? sourceF0 : 0.0;
     }

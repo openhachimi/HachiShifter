@@ -1218,6 +1218,7 @@ std::string renderKey(const ClipData& clip, const TrackData& track,
         stream.writeDouble(point.sourceSeconds);
     }
     stream.writeInt(static_cast<int>(track.pitchAlgorithm));
+    if (!trackUsesVoicebankSynthesis(track) && track.referencePitchHz != 440.0) { stream.writeString("native-reference-pitch-v1"); stream.writeDouble(track.referencePitchHz); }
     stream.writeInt(static_cast<int>(track.stretchAlgorithm));
     stream.writeBool(track.normalizeVolume);
     stream.writeBool(track.nsfSmoothPitchTransitions);
@@ -2335,6 +2336,7 @@ static std::uint64_t nativeClipWaveformHashPrepared(const ClipData& viewClip, co
     stream.writeDouble(clip.startSeconds); stream.writeDouble(clip.sourceOffsetSeconds);
     stream.writeDouble(clip.sourceDurationSeconds); stream.writeDouble(clip.durationSeconds);
     stream.writeInt(static_cast<int>(track.pitchAlgorithm));
+    if (!trackUsesVoicebankSynthesis(track) && track.referencePitchHz != 440.0) { stream.writeString("native-reference-pitch-v1"); stream.writeDouble(track.referencePitchHz); }
     stream.writeInt(static_cast<int>(track.stretchAlgorithm));
     stream.writeInt(static_cast<int>(track.renderOrder)); stream.writeBool(track.mergeContiguousSource); stream.writeBool(track.normalizeVolume);
     stream.writeBool(track.nsfSmoothPitchTransitions);
@@ -4249,6 +4251,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             const bool worldAssembly=track.pitchAlgorithm==PitchAlgorithm::world;
             request.pitchBackend=worldAssembly?backend::PitchRenderBackend::world:backend::PitchRenderBackend::nsfHifigan;
             request.targetDurationSeconds=to-from;request.framePeriodMs=5.;request.stretchAlgorithm=worldAssembly?0:1;
+            request.referencePitchHz=std::clamp(track.referencePitchHz,300.0,600.0);
             request.hifiganModelDirectory=hifiganModelDirectory;request.inference=inferenceConfiguration;
             request.nsfNoiseProtection=track.nsfNoiseProtection;request.nsfSmoothPitchTransitions=track.nsfSmoothPitchTransitions;
             request.nsfHnsepEnabled=track.nsfHnsepEnabled;

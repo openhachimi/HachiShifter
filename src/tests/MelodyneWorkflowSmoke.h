@@ -1,5 +1,6 @@
 #pragma once
 #include "../MelodyneWorkflow.h"
+#include "../AudioEngine.h"
 #include "../PianoRollComponent.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
@@ -202,9 +203,28 @@ inline bool runMelodyneWorkflowSmoke(const juce::File& output)
         trillNote.id = "trill"; trillNote.durationSeconds = 1.2; trillNote.consonantSeconds = .05;
         trillNote.materialAudioId.clear(); trillNote.materialRegionId.clear();
         trillNote.contour = {{0., 0.f, 0.f, true}, {.2, 40.f, 40.f, true}, {.4, -35.f, -35.f, true}, {.6, 45.f, 45.f, true}, {.8, -40.f, -40.f, true}, {1.2, 0.f, 0.f, true}};
+        auto& trillClip = trill.tracks[1].clips[0];
+        trillClip.notes.resize(1);
+        trillClip.notes.front().connectedToNext = false;
+        trillClip.notes.front().connectedToPrevious = false;
+        trill.tracks[1].volume = 1.f;
+        const auto renderTrill = [&](const ProjectData& data, const char* name) {
+            AudioEngine engine; engine.syncProject(data);
+            for (int i = 0; i < 1500 && engine.renderProgress(); ++i) juce::Thread::sleep(10);
+            const auto start = trillClip.startSeconds + trillClip.notes.front().startSeconds;
+            const auto dest = output.getChildFile(name);
+            if (!engine.exportWav(dest,error,"tuned",start,start+1.2,{48000,1,24})) return false;
+            juce::WavAudioFormat wav; auto stream = dest.createInputStream();
+            std::unique_ptr<juce::AudioFormatReader> reader(stream ? wav.createReaderFor(stream.release(),true) : nullptr);
+            juce::AudioBuffer<float> pcm(1,57600);
+            return reader && reader->lengthInSamples == 57600
+                && reader->read(&pcm,0,57600,0,true,false) && pcm.getRMSLevel(0,0,57600) > .001f;
+        };
         ProjectModel trillModel; trillModel.resetDocument(trill);
+        check("trill_audio_before", renderTrill(trillModel.snapshot(),"trill-before.wav"));
         const auto trillBefore = trillModel.contentFingerprint(); const auto trillRevision = trillModel.revisionNumber();
         const auto trillCreated = trillModel.separateNotesAsTrills({"trill"});
+        check("trill_audio_after", !trillCreated.empty() && renderTrill(trillModel.snapshot(),"trill-after.wav"));
         check("separate_notes_as_trills_finds_pitch_peaks_and_valleys", trillCreated.size() >= 3
             && trillModel.revisionNumber() == trillRevision + 1
             && trillModel.undo() && trillModel.contentFingerprint() == trillBefore);

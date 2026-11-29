@@ -126,7 +126,7 @@ public:
         const std::vector<float>& sourceMidi = {},
         const NsfHifiganSourceAssembly* sourceAssembly = nullptr,
         // HNSEP inference is independent of clear-UV protection/chunk reuse.
-        bool enableHnsep = false);
+        bool enableHnsep = false, double referencePitchHz = 440.0);
 };
 
 // UTAU voicebank synthesis on the one NSF-HiFiGAN renderer (no separate

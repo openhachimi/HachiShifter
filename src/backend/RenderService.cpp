@@ -33,6 +33,9 @@ bool canPreserveNativeSource(const Mld5FileRenderRequest& request,
         return std::all_of(values.begin(), values.end(), [&](float value)
         { return std::isfinite(value) && std::abs(value - expected) <= 1.0e-4f; });
     };
+    if ((request.pitchBackend == PitchRenderBackend::world || request.pitchBackend == PitchRenderBackend::nsfHifigan)
+        && request.referencePitchHz != 440.0
+        && std::any_of(request.targetMidi.begin(), request.targetMidi.end(), [](float midi) { return midi > 0.f; })) return false;
     const auto pitchUnchanged = request.sourceMidi.size() == request.targetMidi.size()
         && std::equal(request.sourceMidi.begin(), request.sourceMidi.end(), request.targetMidi.begin(),
             [](float sourcePitch, float targetPitch)
@@ -885,11 +888,11 @@ public:
                 worldTimeMap.push_back({ point.targetSeconds, point.sourceSeconds });
             if(request.sourceAssembly)
                 rendered = WorldRenderer::renderAssembly(*request.sourceAssembly,targetSamples,sourceRate,
-                    request.framePeriodMs,request.targetMidi,request.formantSemitones,noiseOutput);
+                    request.framePeriodMs,request.targetMidi,request.formantSemitones,noiseOutput,request.referencePitchHz);
             else
                 rendered = WorldRenderer::render(source, targetSamples, sourceRate,
                     request.framePeriodMs, request.sourceMidi, request.targetMidi,
-                    request.formantSemitones, worldTimeMap, noiseOutput);
+                    request.formantSemitones, worldTimeMap, noiseOutput, request.referencePitchHz);
             // A malformed or exceptionally constrained source still remains
             // playable through the established model-free route.
             if (rendered.getNumSamples() != targetSamples)
@@ -1033,7 +1036,7 @@ public:
                 targetSamples, request.framePeriodMs, request.targetMidi,
                 request.formantSemitones, neuralTimeMap, request.hifiganModelDirectory,
                 request.inference, stretchOrder, request.normalizeVolume, edgeGuard,
-                [this] { return shouldExit(); }, request.nsfNoiseProtection, request.nsfSmoothPitchTransitions, request.nsfIncrementalRender, request.sourceMidi, request.sourceAssembly.get(), request.nsfHnsepEnabled);
+                [this] { return shouldExit(); }, request.nsfNoiseProtection, request.nsfSmoothPitchTransitions, request.nsfIncrementalRender, request.sourceMidi, request.sourceAssembly.get(), request.nsfHnsepEnabled, request.referencePitchHz);
             if (shouldExit()) return jobHasFinished;
             if (neural.usedModel && neural.buffer.getNumSamples() == targetSamples)
             {

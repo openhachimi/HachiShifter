@@ -19,7 +19,7 @@ inline bool runWorldSourceAssemblySmoke(const juce::File& folder)
     auto a = std::make_shared<juce::AudioBuffer<float>>(1, n);
     auto b = std::make_shared<juce::AudioBuffer<float>>(1, n);
     for (int i = 0; i < n; ++i) {
-        a->setSample(0, i, 0.22f * std::sin(float(juce::MathConstants<double>::twoPi * 220.0 * i / rate)));
+        const double phase = juce::MathConstants<double>::twoPi * 220.0 * i / rate; float value = 0; for (int h = 1; h <= 9; ++h) value += float(.18 * std::sin(h * phase) / h); a->setSample(0, i, value);
         b->setSample(0, i, 0.13f * std::sin(float(juce::MathConstants<double>::twoPi * 330.0 * i / rate)));
     }
     const auto hash = [](const juce::AudioBuffer<float>& x) {
@@ -48,6 +48,30 @@ inline bool runWorldSourceAssemblySmoke(const juce::File& folder)
     }
     check(gap < 1.0e-7, "unsupported group gap is true silence");
     check(voiced > 1.0e-5, "overlap/source contributions reach one synthesis");
+    const std::vector<float> a4(240, 57.0f);
+    const auto single = backend::WorldRenderer::render(*a, n, rate, 5.0, a4, a4, {}, {}, nullptr, 480.0);
+    const auto assembled = backend::WorldRenderer::renderAssembly({ first, second }, 50400, rate, 5.0, a4, {}, nullptr, 480.0);
+    const auto measuredHz = [](const juce::AudioBuffer<float>& pcm) {
+        constexpr int from = 12000, to = 19200;
+        if (pcm.getNumChannels() == 0 || pcm.getNumSamples() < to) return 0.0;
+        double bestPower = 0.0, bestHz = 0.0;
+        for (int hz = 200; hz <= 540; ++hz) {
+            const auto radians = juce::MathConstants<double>::twoPi * hz / 48000.;
+            double re = 0.0, im = 0.0;
+            for (int i = from; i < to; ++i) {
+                const auto phase = radians * (i - from);
+                const auto weight = .5 - .5 * std::cos(juce::MathConstants<double>::twoPi * (i - from) / (to - from));
+                re += weight * pcm.getSample(0, i) * std::cos(phase);
+                im += weight * pcm.getSample(0, i) * std::sin(phase);
+            }
+            if (re * re + im * im > bestPower) { bestPower = re * re + im * im; bestHz = hz; }
+        }
+        return bestHz;
+    };
+    const auto singleHz = measuredHz(single), assembledHz = measuredHz(assembled);
+    check(std::abs(singleHz - 240.) < 8., "Single-source WORLD applies non-default A4: " + juce::String(singleHz));
+    check(std::abs(assembledHz - 240.) < 8., "Assembled WORLD applies non-default A4: " + juce::String(assembledHz));
+    folder.getChildFile("world-reference-pitch.txt").replaceWithText("A4=480 Hz; single=" + juce::String(singleHz) + "; assembly=" + juce::String(assembledHz));
     check(ah == hash(*a) && bh == hash(*b), "source PCM remains immutable");
     folder.getChildFile("world-source-assembly-result.txt").replaceWithText(failures.isEmpty() ? "PASS\n" : failures.joinIntoString("\n"));
     return failures.isEmpty();

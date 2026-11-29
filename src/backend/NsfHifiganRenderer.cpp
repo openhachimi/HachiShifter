@@ -185,10 +185,10 @@ float scalarCurveAt(const std::vector<float>& curve, double position, float fall
     return std::isfinite(a) && std::isfinite(b) ? a + (b - a) * amount : fallback;
 }
 
-float midiToHz(float midi)
+float midiToHz(float midi, double referencePitchHz = 440.0)
 {
     return std::isfinite(midi) && midi > 0.0f
-        ? 440.0f * std::pow(2.0f, (midi - 69.0f) / 12.0f) : 0.0f;
+        ? static_cast<float>(referencePitchHz) * std::pow(2.0f, (midi - 69.0f) / 12.0f) : 0.0f;
 }
 
 std::optional<ModelFiles> modelFiles(const juce::File& configured)
@@ -1237,7 +1237,7 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
     bool normalizeVolume, const NsfHifiganEdgeGuard& edgeGuard,
     const std::function<bool()>& cancelled, bool protectNativeNoise, bool smoothPitchTransitions,
     bool incrementalNativeRender, const std::vector<float>& sourceMidi,
-    const NsfHifiganSourceAssembly* sourceAssembly, bool enableHnsep)
+    const NsfHifiganSourceAssembly* sourceAssembly, bool enableHnsep, double referencePitchHz)
 {
     NsfHifiganRenderResult result;
 #if defined(HACHI_HAS_ONNX_ANALYSIS) && HACHI_HAS_ONNX_ANALYSIS
@@ -1409,7 +1409,7 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
             const auto hopSeconds = double(config->hop) / config->sampleRate;
             wcsF0.resize(targetFrames);
             for (std::size_t i = 0; i < targetFrames; ++i)
-                wcsF0[i] = midiToHz(curveAt(targetMidi, i * hopSeconds * 1000. / std::max(.1, framePeriodMs)));
+                wcsF0[i] = midiToHz(curveAt(targetMidi, i * hopSeconds * 1000. / std::max(.1, framePeriodMs)), referencePitchHz);
             const auto requested = wcsF0;
             conditionNsfPitchTransitions(wcsF0, smoothPitchTransitions);
             for (std::size_t i = 0; i < targetFrames; ++i)
@@ -1517,7 +1517,7 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
         {
             const auto seconds = static_cast<double>(frame) * hopSeconds;
             f0[frame] = midiToHz(curveAt(targetMidi,
-                seconds * 1000.0 / framePeriod));
+                seconds * 1000.0 / framePeriod), referencePitchHz);
         }
         const auto requestedF0 = f0;
         if (!wcsNonLoop) conditionNsfPitchTransitions(f0, smoothPitchTransitions);
@@ -1694,7 +1694,7 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
     juce::ignoreUnused(source, sampleRate, targetSamples, framePeriodMs, targetMidi,
                        formantSemitones, timeMap, configuredModelDirectory, execution,
                        stretchOrder, normalizeVolume, edgeGuard, cancelled, protectNativeNoise, smoothPitchTransitions,
-                       incrementalNativeRender, sourceMidi, sourceAssembly, enableHnsep);
+                       incrementalNativeRender, sourceMidi, sourceAssembly, enableHnsep, referencePitchHz);
     result.error = "NSF-HiFiGAN ONNX runtime is not included";
 #endif
     if (!result.usedModel) result.buffer.setSize(0, 0);
