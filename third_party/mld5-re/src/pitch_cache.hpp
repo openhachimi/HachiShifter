@@ -45,4 +45,9 @@ bool smooth_pitch_cache_mode1(std::vector<float>& values,float coefficient,
 PitchCacheResult build_pitch_cache_unit_factors(const std::vector<float>& periods,
     const std::vector<float>& amplitude,const PitchCacheParameters& parameters,
     const PitchCacheMath& math = {});
+// Reference-default isolated element: modulation first, then tapered drift;
+// optional robust re-anchor and joined cache derivation are not admitted.
+PitchCacheResult build_pitch_cache_reference_unjoined(const std::vector<float>& periods,
+    const std::vector<float>& amplitude,const PitchCacheParameters& parameters,
+    const PitchCacheMath& math = {});
 } // namespace melodyne_re

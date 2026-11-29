@@ -56,22 +56,6 @@ if(WIN32 AND CMAKE_TOOLCHAIN_FILE)
         file(WRITE "${HACHI_JUCEAIDE_FILE}" "${HACHI_JUCEAIDE_SOURCE}")
     endif()
 endif()
-# Native cloud builds use Clang-CL with the Visual Studio SDK, without xwin.
-# juceaide configures independently, so explicitly retain the selected compiler.
-if(WIN32 AND NOT CMAKE_TOOLCHAIN_FILE AND CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
-    set(HACHI_JUCEAIDE_FILE "${juce_SOURCE_DIR}/extras/Build/juceaide/CMakeLists.txt")
-    file(READ "${HACHI_JUCEAIDE_FILE}" HACHI_JUCEAIDE_SOURCE)
-    if(NOT HACHI_JUCEAIDE_SOURCE MATCHES "HachiShifter passes native compilers")
-        string(REPLACE
-            "\"-DCMAKE_BUILD_TYPE=Custom\""
-            "\"-DCMAKE_BUILD_TYPE=Custom\"\n            \"-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}\"\n            \"-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}\" # HachiShifter passes native compilers"
-            HACHI_JUCEAIDE_SOURCE "${HACHI_JUCEAIDE_SOURCE}")
-        if(NOT HACHI_JUCEAIDE_SOURCE MATCHES "HachiShifter passes native compilers")
-            message(FATAL_ERROR "JUCE juceaide compiler propagation patch no longer matches")
-        endif()
-        file(WRITE "${HACHI_JUCEAIDE_FILE}" "${HACHI_JUCEAIDE_SOURCE}")
-    endif()
-endif()
 # Clang-CL 22 no longer accepts JUCE 8.0.8's pointer-to-array to
 # initializer_list conversion in AudioPluginInstance. Use JUCE's existing
 # array conversion helper explicitly; this is ABI-neutral and also works with
@@ -100,19 +84,30 @@ if(WIN32)
 endif()
 add_subdirectory("${juce_SOURCE_DIR}" "${juce_BINARY_DIR}" EXCLUDE_FROM_ALL)
 
-# JUCE 8.0.8 creates Windows peers with Direct2D before application code can
-# choose an engine. Start with software rendering to avoid driver-dependent
-# hangs during DocumentWindow construction (reproduced with Wine/WSLg).
+# Initial Windows peer engine; MainComponent::applyRenderingPreference also
+# selects the runtime engine after peer creation. This is not performance proof:
+# CPU-side curve planning must be measured separately from native GPU painting.
 if(WIN32)
     set(HACHI_WINDOWING_FILE "${juce_SOURCE_DIR}/modules/juce_gui_basics/native/juce_Windowing_windows.cpp")
     file(READ "${HACHI_WINDOWING_FILE}" HACHI_WINDOWING_SOURCE)
     set(HACHI_WINDOWING_ORIGINAL "${HACHI_WINDOWING_SOURCE}")
-    string(REPLACE
-        "new HWNDComponentPeer { *this, styleFlags, (HWND) parentHWND, false, 1 }"
-        "new HWNDComponentPeer { *this, styleFlags, (HWND) parentHWND, false, 0 }"
-        HACHI_WINDOWING_SOURCE "${HACHI_WINDOWING_SOURCE}")
-    if(NOT HACHI_WINDOWING_SOURCE MATCHES "parentHWND, false, 0")
-        message(FATAL_ERROR "JUCE Windows software-peer patch no longer matches")
+    # Engine 1 is Direct2D, engine 0 is GDI on this pinned JUCE version.
+    # Keep an explicit software startup escape hatch for driver/headless issues.
+    # No Windows engine index is applied to Linux/macOS/Android peers.
+    set(HACHI_WINDOWS_START_ENGINE 1 CACHE STRING "Windows starting rendering engine (1=Direct2D, 0=GDI software)")
+    set_property(CACHE HACHI_WINDOWS_START_ENGINE PROPERTY STRINGS 0 1)
+    if(NOT HACHI_WINDOWS_START_ENGINE MATCHES "^[01]$")
+        message(FATAL_ERROR "HACHI_WINDOWS_START_ENGINE must be 0 or 1")
+    endif()
+    # Accept pristine JUCE and a cache patched by either earlier engine choice.
+    foreach(HACHI_PREVIOUS_ENGINE IN ITEMS 0 1)
+        string(REPLACE
+            "new HWNDComponentPeer { *this, styleFlags, (HWND) parentHWND, false, ${HACHI_PREVIOUS_ENGINE} }"
+            "new HWNDComponentPeer { *this, styleFlags, (HWND) parentHWND, false, ${HACHI_WINDOWS_START_ENGINE} }"
+            HACHI_WINDOWING_SOURCE "${HACHI_WINDOWING_SOURCE}")
+    endforeach()
+    if(NOT HACHI_WINDOWING_SOURCE MATCHES "parentHWND, false, ${HACHI_WINDOWS_START_ENGINE}")
+        message(FATAL_ERROR "JUCE Windows peer-engine patch no longer matches")
     endif()
     # Restore the original site in caches patched by older releases, then
     # subscribe only Direct2D peers. Software fallback must not wait on DXGI.
@@ -299,20 +294,49 @@ target_sources(HachiShifterNext PRIVATE
     src/SettingsComponent.h
     src/SampleSettings.cpp
     src/PronunciationTiming.cpp
+    src/CvvcPosition.cpp
+    src/CvvcPosition.h
+    src/MelodyneWorkflow.cpp
+    src/MelodyneWorkflow.h
+    src/MainMelodyneWorkflow.cpp
     src/PronunciationTiming.h
     src/NativeSourceEdgePlan.cpp
     src/NativeSourceEdgePlan.h
     src/OttoMaterialIO.cpp
     src/OttoMaterialIO.h
+    src/MaterialSourceAnalysisCache.cpp
+    src/MaterialSourceAnalysisCache.h
+    src/MaterialRegistrationAnalysis.cpp
+    src/MaterialRegistrationAnalysis.h
     src/OttoMaterialMigration.cpp
     src/OttoMaterialMigration.h
     src/MaterialPronunciationCatalog.cpp
     src/MaterialPronunciationCatalog.h
     src/CommunityDatasetIO.cpp
     src/CommunityDatasetIO.h
+    src/NativeDatasetAnnotation.h
+    src/NativeContextMaterialViews.cpp
+    src/NativeContextMaterialViews.h
+    src/NativeAutoMaterialPlan.h
+    src/NativeAutoMaterialIndex.cpp
+    src/NativeAutoMaterialIndex.h
+    src/NativeManualMaterialBridge.cpp
+    src/NativeManualMaterialBridge.h
+    src/NativeAutoMaterialDiagnostics.cpp
+    src/NativeAutoMaterialDiagnostics.h
+    src/NativeSeamDiagnostics.cpp
+    src/NativeSeamDiagnostics.h
+    src/NativeAutoMaterialPitchModes.cpp
+    src/NativeAutoMaterialPitchModes.h
+    src/NativeAutoMaterialProjectBuilder.cpp
+    src/NativeAutoMaterialProjectBuilder.h
     src/CommunityDatasetImportDialog.cpp
     src/CommunityDatasetImportDialog.h
     src/MainCommunityDatasetImport.cpp
+    src/MainAutoMaterialSelection.cpp
+    src/JapanesePronunciation.cpp
+    src/JapanesePronunciation.h
+    src/MainJapanesePronunciation.cpp
     src/JapaneseAutoAnnotation.cpp
     src/JapaneseAutoAnnotation.h
     src/JapaneseAnnotationBatch.cpp
@@ -449,6 +473,10 @@ target_link_libraries(HachiShifterNext PRIVATE
     llsm
 )
 
+if(WIN32)
+    target_link_libraries(HachiShifterNext PRIVATE ole32 oleaut32)
+endif()
+
 if(TARGET hachi_onnxruntime)
     target_link_libraries(HachiShifterNext PRIVATE hachi_onnxruntime)
     target_compile_definitions(HachiShifterNext PRIVATE HACHI_HAS_ONNX_ANALYSIS=1)
@@ -499,25 +527,21 @@ add_custom_command(TARGET HachiShifterNext POST_BUILD
 add_custom_target(HachiTranslations ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HachiShifterNext>/lang"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/resources/lang/translations.tsv"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../resources/lang/translations.tsv"
         "$<TARGET_FILE_DIR:HachiShifterNext>/lang/translations.tsv"
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/lang/translations.tsv")
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../resources/lang/translations.tsv")
 add_dependencies(HachiShifterNext HachiTranslations)
 
-# Model staging is explicit: ordinary application builds never copy weights.
-set(HACHI_MODEL_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/models" CACHE PATH
-    "Prepared analysis model directory (used only when model copying is enabled)")
-option(HACHI_COPY_ANALYSIS_MODELS "Stage prepared GAME/FCPE weights beside the executable" OFF)
-if(HACHI_COPY_ANALYSIS_MODELS)
-    foreach(analysis_pack game/medium fcpe)
-        if(EXISTS "${HACHI_MODEL_SOURCE_DIR}/${analysis_pack}")
-            add_custom_command(TARGET HachiShifterNext POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_directory
-                    "${HACHI_MODEL_SOURCE_DIR}/${analysis_pack}"
-                    "$<TARGET_FILE_DIR:HachiShifterNext>/models/${analysis_pack}")
-        endif()
-    endforeach()
-endif()
+# Keep locally prepared analysis weights beside the binary, so builds and
+# portable packages use the same default without absolute machine paths.
+foreach(analysis_pack game/medium fcpe)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../models/${analysis_pack}")
+        add_custom_command(TARGET HachiShifterNext POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/../models/${analysis_pack}"
+                "$<TARGET_FILE_DIR:HachiShifterNext>/models/${analysis_pack}")
+    endif()
+endforeach()
 add_custom_command(TARGET HachiShifterNext POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/pronunciation-data"
