@@ -245,17 +245,6 @@ juce::String analysisSummary(const AnalysisStatus& status)
         + "; message=" + status.message;
 }
 
-juce::String pitchAlgorithmText(PitchAlgorithm value)
-{
-    if (value == PitchAlgorithm::nsfHifigan) return "nsf-hifigan";
-    if (value == PitchAlgorithm::world) return "world";
-    if (value == PitchAlgorithm::vocalShifter) return "vslib";
-    if (value == PitchAlgorithm::mld3) return "mld3";
-    if (value == PitchAlgorithm::llsm2) return "llsm2";
-    if (value == PitchAlgorithm::utau) return "utau";
-    return "mld5";
-}
-
 juce::String stretchAlgorithmText(StretchAlgorithm value)
 {
     if (value == StretchAlgorithm::variableMelHop) return "variable-mel-hop";
@@ -574,9 +563,9 @@ juce::var McpServer::diagnosticTools()
                 { .name = "normalize_volume", .type = "boolean",
                   .description = "Even out the level across the track" },
                 { .name = "pitch_algorithm", .type = "string",
-                  .description = "What sings the notes.  utau is a plain UTAU track; utau4 (jie) "
-                                 "and utaumou (mou) are the four-region modes.",
-                  .choices = { "mld5", "mld3", "llsm2", "world", "vslib", "nsf-hifigan",
+                  .description = "What sings the notes. mld3 selects MLD3 Crisp; mld3-smooth selects MLD3 Smooth. "
+                                 "utau is a plain UTAU track; utau4 (jie) and utaumou (mou) are the four-region modes.",
+                  .choices = { "mld5", "mld3", "mld3-smooth", "llsm2", "world", "vslib", "nsf-hifigan",
                                "utau", "utau4", "jie", "utaumou", "mou" } },
                 { .name = "output_engine", .type = "string",
                   .description = "UTAU output backend, independent of classic/jie/mou editing mode. pc-nsf-hifigan selects HiFisampler (PC-NSF-HiFiGAN); inherit follows Settings; DiffSinger keeps its own renderer.",
@@ -1230,16 +1219,18 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
                     || args.hasProperty("utau_global_flags") || args.hasProperty("output_engine")
                     || args.hasProperty("output_resampler") || args.hasProperty("output_wavtool")))
                 return toolResult("Accompaniment tracks play original audio and cannot enable tuning engines", true);
+        std::optional<PitchAlgorithm> pitch;
+        juce::String pitchKey;
         if (args.hasProperty("pitch_algorithm"))
         {
-            const auto chosen = string(args, "pitch_algorithm").toLowerCase();
-            if (chosen == "mld3")
-                return toolResult(chosen + " is disabled (incomplete algorithm)", true);
-            if (chosen == "vslib")
+            pitchKey = string(args, "pitch_algorithm").toLowerCase();
+            pitch = parsePitchAlgorithm(pitchKey);
+            if (pitchKey == "utau4" || pitchKey == "utaumou")
+                pitch = PitchAlgorithm::utau;
+            if (!pitch)
+                return toolResult("Unknown pitch algorithm: " + pitchKey, true);
+            if (*pitch == PitchAlgorithm::vocalShifter)
                 return toolResult("vslib native implementation is not integrated", true);
-            if (chosen != "mld5" && chosen != "nsf-hifigan" && chosen != "world" && chosen != "llsm2"
-                && chosen != "utau" && chosen != "utau4" && chosen != "utaumou")
-                return toolResult("Unknown pitch algorithm: " + chosen, true);
         }
         if (args.hasProperty("name")) project.setTrackName(id, string(args, "name"));
         if (args.hasProperty("utau_global_flags"))
@@ -1260,18 +1251,10 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             project.setTrackNsfNoiseProtection(id, static_cast<bool>(args["nsf_noise_protection"]));
         if (args.hasProperty("normalize_volume"))
             project.setTrackNormalizeVolume(id, static_cast<bool>(args["normalize_volume"]));
-        if (args.hasProperty("pitch_algorithm"))
+        if (pitch)
         {
-            const auto value = string(args, "pitch_algorithm").toLowerCase();
-            project.setTrackPitchAlgorithm(id,
-                value == "nsf-hifigan" ? PitchAlgorithm::nsfHifigan
-                : value == "world" ? PitchAlgorithm::world
-                : value == "vslib" ? PitchAlgorithm::vocalShifter
-                : value == "mld3" ? PitchAlgorithm::mld3
-                : value == "llsm2" ? PitchAlgorithm::llsm2
-                : value.startsWith("utau") ? PitchAlgorithm::utau
-                : PitchAlgorithm::mld5);
-            project.setTrackUtauMode(id, parseUtauMode(value));
+            project.setTrackPitchAlgorithm(id, *pitch);
+            project.setTrackUtauMode(id, parseUtauMode(pitchKey));
         }
         if (args.hasProperty("output_engine") || args.hasProperty("output_resampler") || args.hasProperty("output_wavtool"))
         {
@@ -2065,7 +2048,7 @@ juce::var McpServer::projectJson() const
         set(trackValue, "pitch_algorithm",
             track.accompaniment ? juce::String("none") : track.pitchAlgorithm == PitchAlgorithm::utau
                 ? utauModeKey(track.utauMode)
-                : pitchAlgorithmText(track.pitchAlgorithm));
+                : pitchAlgorithmName(track.pitchAlgorithm));
         set(trackValue, "stretch_algorithm", track.accompaniment ? juce::String("none") : stretchAlgorithmText(track.stretchAlgorithm));
         set(trackValue, "render_order", renderOrderText(track.renderOrder));
         set(trackValue, "merge_contiguous_source", track.mergeContiguousSource);

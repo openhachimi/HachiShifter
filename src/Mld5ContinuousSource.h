@@ -1,6 +1,7 @@
 #pragma once
 #include "NativeSourceTimeMap.h"
 #include "backend/RenderService.h"
+#include "backend/Mld5PiecewisePitch.h"
 #include <array>
 #include <map>
 #include <numeric>
@@ -243,6 +244,20 @@ inline void uniqueTimes(std::vector<double>& times)
         const auto i = ownerAt(t);
         for (std::size_t lane = 0; lane < curves.size(); ++lane)
             (merged.*curves[lane]).push_back(control(result.requests[i],lane,t-result.clips[i]->startSeconds));
+    }
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TEST_PIECEWISE_PITCH",{})=="1"
+        && merged.mld5UseNativeGrid && merged.targetDurationSeconds<=10.)
+    {
+        auto exact=std::make_shared<backend::Mld5PiecewisePitch>();
+        const auto positive=[](const auto& lane){return !lane.empty()&&std::all_of(lane.begin(),lane.end(),[](float f){return f>0.f;});};
+        for(std::size_t i=0;i<result.clips.size();++i)
+        {
+            const auto& clip=*result.clips[i];const auto& request=result.requests[i];
+            if(!positive(request.sourceMidi)||!positive(request.targetMidi)){exact->sections.clear();break;}
+            exact->sections.push_back({clip.startSeconds-result.startSeconds,
+                clip.startSeconds+clip.durationSeconds-result.startSeconds,step,request.sourceMidi,request.targetMidi});
+        }
+        if(exact->valid())merged.diagnosticPiecewisePitch=std::move(exact);
     }
     result.ready = true; return result;
 }

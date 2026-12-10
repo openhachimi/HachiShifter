@@ -4,6 +4,7 @@
 #include <vector>
 #include <functional>
 #include <span>
+#include <memory>
 
 namespace hachi::backend
 {
@@ -23,6 +24,8 @@ struct TimeMapPoint
 // Tension and breath remain RenderService-level expression controls applied
 // after the algorithm output (kept identical across all backends).
 
+struct Mld5PiecewisePitch;
+
 struct Mld5RenderRequest
 {
     const juce::AudioBuffer<float>* input = nullptr;
@@ -30,12 +33,16 @@ struct Mld5RenderRequest
     // this grid; F0/gesture lanes remain spaced by framePeriodMs (seconds map).
     double sampleRate = 48'000.0;
     double framePeriodMs = 5.0;
+    std::shared_ptr<const Mld5PiecewisePitch> diagnosticPiecewisePitch;
     std::vector<float> sourceMidi;
     std::vector<float> targetMidi;
     std::vector<float> formantSemitones;
     std::vector<float> noteGain;
     std::vector<float> sourceMidiHint,targetMidiIntent;
     std::function<void(int)> sourceRecoveryObserver;
+    // Actual periodic path eligibility, after PCM-backed recovery. The span
+    // is borrowed only for this call and uses the request's target frame grid.
+    std::function<void(std::span<const unsigned char>)> periodicFrameObserver;
     std::vector<TimeMapPoint> timeMap;        // empty -> no time warp
     int targetSamples = 0;                     // 0 -> output length = input length
     // Scheduler facts only. Reader/file EOF does not establish an empty queue.

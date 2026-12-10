@@ -645,13 +645,7 @@ void MainComponent::showMaterialPronunciationInput(MaterialInputAction action,co
         if(!trackShowsAllNativeRegions(*owner)||owner->pitchAlgorithm==PitchAlgorithm::utau)
         {finishMaterialPronunciationInput(false,"This renderer has no explicit physical-recording adapter. Its engine and voicebank were left unchanged.");return;}
         session->trackId=owner->id;
-        // Renderer label for the "why are there no candidates" explanation. Kept
-        // local to the picker so no second algorithm-name authority is added.
-        {
-            const char* const names[]={"mld5","mld3","nsf-hifigan","world","vslib","llsm2","utau"};
-            const auto index=static_cast<int>(owner->pitchAlgorithm);
-            session->rendererName=(index>=0&&index<int(std::size(names)))?juce::String(names[index]):juce::String("unknown");
-        }
+        session->rendererName = pitchAlgorithmName(owner->pitchAlgorithm);
         session->noteIds=sequenceNoteIds.empty()?std::vector<juce::String>{noteId}:sequenceNoteIds;
         std::map<juce::String,std::pair<double,const NoteData*>> selected;
         for(const auto& parent:owner->clips)for(const auto& note:parent.notes)

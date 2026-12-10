@@ -740,6 +740,8 @@ MainComponent::MainComponent()
     pianoViewport.onWheel = wheelFor(pianoViewport);
 
     pitchAlgorithm.addItem("MLD5", 1);
+    pitchAlgorithm.addItem(strings.text("algo.pitch.mld3Crisp"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3));
+    pitchAlgorithm.addItem(strings.text("algo.pitch.mld3Smooth"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth));
     pitchAlgorithm.addItem("nsf-hifigan", 2);
     pitchAlgorithm.addItem("WORLD", 3);
     pitchAlgorithm.addItem("llsm2", 6);
@@ -788,6 +790,8 @@ MainComponent::MainComponent()
             : nsfPickerItem(id) ? PitchAlgorithm::nsfHifigan
             : id == 3 ? PitchAlgorithm::world
             : id == 4 ? PitchAlgorithm::vocalShifter
+            : id == pitchAlgorithmPickerItem(PitchAlgorithm::mld3) ? PitchAlgorithm::mld3
+            : id == pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth) ? PitchAlgorithm::mld3Smooth
             : id == 6 ? PitchAlgorithm::llsm2
             : utauItem ? PitchAlgorithm::utau : PitchAlgorithm::llsm2;
         const auto utauMode = chosenUtau.value_or(UtauMode::classic);
@@ -1815,7 +1819,14 @@ void MainComponent::refreshTrackPitchItems(const TrackData* track)
     const auto type=track?effectiveTrackType(*track):TrackType::hachi;
     const auto previous=pitchAlgorithm.getSelectedId();pitchAlgorithm.clear(juce::dontSendNotification);
     if(type==TrackType::hachi)
-    {pitchAlgorithm.addItem("MLD5",1);pitchAlgorithm.addItem("nsf-hifigan",2);pitchAlgorithm.addItem("WORLD",3);pitchAlgorithm.addItem("llsm2",6);}
+    {
+        pitchAlgorithm.addItem("MLD5", 1);
+        pitchAlgorithm.addItem(strings.text("algo.pitch.mld3Crisp"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3));
+        pitchAlgorithm.addItem(strings.text("algo.pitch.mld3Smooth"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth));
+        pitchAlgorithm.addItem("nsf-hifigan", 2);
+        pitchAlgorithm.addItem("WORLD", 3);
+        pitchAlgorithm.addItem("llsm2", 6);
+    }
     else if(type==TrackType::utau)
     {pitchAlgorithm.addItem("UTAU",7);pitchAlgorithm.addItem(utf8("界•UTAU"),8);pitchAlgorithm.addItem(utf8("谋•UTAU"),9);}
     else pitchAlgorithm.addItem("DiffSinger",10);

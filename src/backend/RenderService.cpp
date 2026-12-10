@@ -332,13 +332,6 @@ juce::AudioBuffer<float> renderFormantPreserved(const juce::AudioBuffer<float>& 
         stretch.configure(channels,
             std::max(512, static_cast<int>(std::llround(sampleRate * 0.055))),
             std::max(96, static_cast<int>(std::llround(sampleRate * 0.012))), false);
-    else if (pitchBackend == PitchRenderBackend::mld3)
-        // Melodyne 3's editor exposes pitch/formant ratios and explicit note
-        // transition adaptation.  Its older renderer uses a coarser periodic
-        // clock than the later component engine.
-        stretch.configure(channels,
-            std::max(1'024, static_cast<int>(std::llround(sampleRate * 0.072))),
-            std::max(96, static_cast<int>(std::llround(sampleRate * 0.0075))), false);
     else if (pitchBackend == PitchRenderBackend::llsm2)
         // Used only if libllsm2 rejects an exceptional input.  Keep its
         // fallback route distinct from every other selectable algorithm.
@@ -350,10 +343,7 @@ juce::AudioBuffer<float> renderFormantPreserved(const juce::AudioBuffer<float>& 
     else
         stretch.presetDefault(channels, static_cast<float>(sampleRate), false);
     const auto initialFormant = valueAt(formantSemitones, 0.0, 0.0f);
-    if (pitchBackend == PitchRenderBackend::mld3)
-        stretch.setFormantFactor(std::exp2(initialFormant / 12.0f), true);
-    else
-        stretch.setFormantSemitones(initialFormant, true);
+    stretch.setFormantSemitones(initialFormant, true);
     stretch.setFormantBase(200.0f / static_cast<float>(sampleRate));
 
     const auto inputLatency = stretch.inputLatency();
@@ -405,14 +395,7 @@ juce::AudioBuffer<float> renderFormantPreserved(const juce::AudioBuffer<float>& 
     {
         const auto semitones = juce::jlimit(-24.0f, 24.0f,
             initialPitch->second - initialPitch->first);
-        if (pitchBackend == PitchRenderBackend::mld3)
-            // Melodyne 3 exposes this parameter as an explicit multiplicative
-            // _setPitchRatio rather than the later component-cent interface.
-            stretch.setTransposeFactor(std::exp2(semitones / 12.0f),
-                                       8'000.0f / static_cast<float>(sampleRate));
-        else
-            stretch.setTransposeSemitones(semitones,
-                                          8'000.0f / static_cast<float>(sampleRate));
+        stretch.setTransposeSemitones(semitones, 8'000.0f / static_cast<float>(sampleRate));
         const auto sourceHz = referencePitchHz * std::pow(2.0f, (initialPitch->first - 69.0f) / 12.0f);
         stretch.setFormantBase(juce::jlimit(45.0, 1'200.0, sourceHz)
                                / static_cast<float>(sampleRate));
@@ -460,12 +443,7 @@ juce::AudioBuffer<float> renderFormantPreserved(const juce::AudioBuffer<float>& 
         if (pitch)
         {
             const auto semitones = juce::jlimit(-24.0f, 24.0f, pitch->second - pitch->first);
-            if (pitchBackend == PitchRenderBackend::mld3)
-                stretch.setTransposeFactor(std::exp2(semitones / 12.0f),
-                                           8'000.0f / static_cast<float>(sampleRate));
-            else
-                stretch.setTransposeSemitones(semitones,
-                                              8'000.0f / static_cast<float>(sampleRate));
+            stretch.setTransposeSemitones(semitones, 8'000.0f / static_cast<float>(sampleRate));
             const auto sourceHz = referencePitchHz * std::pow(2.0f, (pitch->first - 69.0f) / 12.0f);
             stretch.setFormantBase(juce::jlimit(45.0, 1'200.0, sourceHz)
                                    / static_cast<float>(sampleRate));
@@ -476,14 +454,7 @@ juce::AudioBuffer<float> renderFormantPreserved(const juce::AudioBuffer<float>& 
             stretch.setTransposeSemitones(0.0f);
         }
         const auto formant = valueAt(formantSemitones, curvePosition, 0.0f);
-        if (pitchBackend == PitchRenderBackend::mld3)
-            // The M3 binary keeps _setFormantRatio independent from pitch.
-            // Compensate the pitch move first, then apply this independent
-            // ratio; disabling compensation would reintroduce child/elder
-            // vocal-tract shifts even when the stored ratio is neutral.
-            stretch.setFormantFactor(std::exp2(formant / 12.0f), true);
-        else
-            stretch.setFormantSemitones(formant, true);
+        stretch.setFormantSemitones(formant, true);
 
         std::vector<const float*> inputPointers(static_cast<std::size_t>(channels));
         std::vector<std::vector<float>> blockBuffers(static_cast<std::size_t>(channels));
@@ -760,8 +731,7 @@ public:
         }
         // Preserve the local MLD5 renderer for existing projects. This is an
         // independent experimental renderer, never the official Melodyne provider.
-        if (request.pitchBackend == PitchRenderBackend::mld3
-            || request.pitchBackend == PitchRenderBackend::vslib)
+        if (request.pitchBackend == PitchRenderBackend::vslib)
         {
             RenderedAudio failure;
             failure.warning = "Selected backend is disabled or has no native implementation";
@@ -769,7 +739,9 @@ public:
             return jobHasFinished;
         }
         if (request.sourceAssembly && (request.sourceAssembly->empty()
-            || (request.pitchBackend != PitchRenderBackend::nsfHifigan && request.pitchBackend != PitchRenderBackend::world)
+            || (request.pitchBackend != PitchRenderBackend::nsfHifigan && request.pitchBackend != PitchRenderBackend::world
+                 && !((request.pitchBackend==PitchRenderBackend::mld3||request.pitchBackend==PitchRenderBackend::mld5)
+                      &&request.sourceBuffer&&juce::SystemStats::getEnvironmentVariable("HACHI_MLD_ASSEMBLY_ACCEPTANCE",{})=="1"))
             || separate || request.stretchAlgorithm == 5 || request.stretchAlgorithm == 6))
         {
             RenderedAudio failure;
@@ -876,6 +848,7 @@ public:
                                   request.robustPitchCurve);
         juce::AudioBuffer<float> rendered, noise;
         int mld5RecoveredSourceFrames=0;
+        std::vector<unsigned char> mld5PeriodicFrames;
         auto* noiseOutput = separate ? &noise : nullptr;
         auto usedNsfModel = false;
         auto usedLlsm2 = false;
@@ -917,12 +890,16 @@ public:
             mld5Request.mld5UseNativeGrid = request.mld5UseNativeGrid;
              mld5Request.referencePitchHz = request.referencePitchHz;
             mld5Request.framePeriodMs = request.framePeriodMs;
+            mld5Request.diagnosticPiecewisePitch=request.diagnosticPiecewisePitch;
             mld5Request.sourceMidi = request.sourceMidi;
             mld5Request.targetMidi = request.targetMidi;
             mld5Request.formantSemitones = request.formantSemitones;
             mld5Request.noteGain = request.noteGain;
             mld5Request.sourceMidiHint=request.mld5SourceMidiHint;mld5Request.targetMidiIntent=request.mld5TargetMidiIntent;
             mld5Request.sourceRecoveryObserver=[&](int count){mld5RecoveredSourceFrames=count;};
+             if(request.observeMld5PeriodicFrames)
+                 mld5Request.periodicFrameObserver=[&](std::span<const unsigned char> frames)
+                 {mld5PeriodicFrames.assign(frames.begin(),frames.end());};
             for (const auto& point : request.timeMap)
                 mld5Request.timeMap.push_back({ point.targetSeconds, point.sourceSeconds });
             mld5Request.targetSamples = targetSamples;
@@ -944,15 +921,21 @@ public:
             applyExpressionAndTension(rendered, sourceRate, request.framePeriodMs,
                 request.targetMidi, {}, request.tension, request.breath);
         }
-        else if (request.pitchBackend == PitchRenderBackend::mld3)
+        else if (request.pitchBackend == PitchRenderBackend::mld3 || request.pitchBackend == PitchRenderBackend::mld3Smooth)
         {
-            // The independent Melodyne algorithms are intentionally disabled
-            // until their quality is validated. Never silently route mld3 to a
-            // different backend.
-            RenderedAudio disabled;
-            disabled.warning = "mld3 backend is disabled";
-            if (completion) completion(std::move(disabled));
-            return jobHasFinished;
+            Mld3RenderRequest m3;
+            m3.input=&source; m3.sampleRate=sourceRate; m3.targetSamples=targetSamples;
+            m3.framePeriodMs=request.framePeriodMs; m3.referencePitchHz=request.referencePitchHz;
+            m3.sourceMidi=request.sourceMidi; m3.targetMidi=request.targetMidi;
+            m3.formantSemitones=request.formantSemitones; m3.noteGain=request.noteGain; m3.timeMap=request.timeMap;
+            m3.mode=request.pitchBackend==PitchRenderBackend::mld3Smooth?Mld3Mode::smooth:Mld3Mode::crisp;
+            rendered=Mld3Renderer{}.render(m3);
+            if(rendered.getNumSamples()!=targetSamples)
+            {
+                RenderedAudio failed;failed.warning="MLD3 melodic renderer rejected PCM or controls";
+                if(completion)completion(std::move(failed));return jobHasFinished;
+            }
+            applyExpressionAndTension(rendered,sourceRate,request.framePeriodMs,request.targetMidi,{},request.tension,request.breath);
         }
         else if (request.pitchBackend == PitchRenderBackend::llsm2)
         {
@@ -1093,7 +1076,9 @@ public:
         auto backend = request.pitchBackend == PitchRenderBackend::mld5
             ? juce::String(Mld5Renderer::implementationIdFor(request.mld5UseNativeGrid))+(request.mld5SpliceBeforePitch?"-graph-first":"-source-first")+"-source-recovered:"+juce::String(mld5RecoveredSourceFrames)
             : request.pitchBackend == PitchRenderBackend::mld3
-                ? juce::String("mld3-period-transition-clock")
+                ? juce::String("mld3-melodic-crisp-case5-v1")
+             : request.pitchBackend == PitchRenderBackend::mld3Smooth
+                 ? juce::String("mld3-melodic-smooth-case6-v1")
             : request.pitchBackend == PitchRenderBackend::nsfHifigan
                 ? (usedNsfModel ? juce::String("nsf-hifigan-onnx")
                                 : juce::String("nsf-hifigan-fallback"))
@@ -1129,6 +1114,11 @@ public:
             backend += request.exportComponent == WavExportComponent::breath ? "+breath" : "+non-breath";
         }
         RenderedAudio result { std::move(rendered), sourceRate, backend };
+        if (!mld5PeriodicFrames.empty())
+        {
+            result.mld5PeriodicFrames = std::move(mld5PeriodicFrames);
+            result.mld5PeriodicFrameSeconds = request.framePeriodMs * .001;
+        }
         if (shouldExit()) return jobHasFinished;
         // AudioEngine publishes the completed buffer through release/acquire
         // atomics, so this completion is thread-safe and does not need the GUI

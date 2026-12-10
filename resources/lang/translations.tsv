@@ -312,6 +312,8 @@ algo.order.processMergeContiguous	先合成后拼接（同源连续组）	先合
 algo.order.processThenSplice	先合成后拼接	先合成後拼接	合成後結合	합성 후 연결	Process then Splice		["Process then Splice","algo.order.processThenSplice","先合成后拼接"]
 algo.order.stretchSpliceThenPitch	先拼接后合成	先拼接後合成	結合後合成	연결 후 합성	Splice then Pitch		["Splice then Pitch","algo.order.stretchSpliceThenPitch","先拼接后合成"]
 algo.pitch	变调算法	變調演算法	ピッチアルゴリズム	피치 알고리즘	Pitch Algorithm		["Pitch Algorithm","algo.pitch","变调算法"]
+algo.pitch.mld3Crisp	MLD3 清脆	MLD3 清脆	MLD3 クリスプ	MLD3 크리스프	MLD3 Crisp		[]
+algo.pitch.mld3Smooth	MLD3 平滑	MLD3 平滑	MLD3 スムーズ	MLD3 스무스	MLD3 Smooth		[]
 algo.stretch	拉伸算法	拉伸演算法	タイムアルゴリズム	타임 알고리즘	Stretch Algorithm		["Stretch Algorithm","algo.stretch","拉伸算法"]
 algo.stretch.hifiShifterMel	HiFiShifter Mel 线性拉伸	HiFiShifter Mel 線性拉伸	HiFiShifter Mel 線形伸縮	HiFiShifter Mel 선형 스트레치	HiFiShifter linear Mel stretch		["HiFiShifter Mel 线性拉伸","HiFiShifter linear Mel stretch","algo.stretch.hifiShifterMel"]
 algo.stretch.loop	循环拉伸	循環拉伸	ループストレッチ	루프 스트레치	Loop Stretch		["Loop Stretch","algo.stretch.loop","循环拉伸"]

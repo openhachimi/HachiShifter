@@ -187,8 +187,36 @@ inline bool runMld5RecoveredSmoke(const juce::File& root,const juce::File& proje
     backend::McpServer mcp(model,nullptr);auto* args=new juce::DynamicObject();args->setProperty("track_id",selected);args->setProperty("pitch_algorithm","mld5");const auto accepted=mcp.executeTool("set_track",juce::var(args));bool selectedMld5=false,otherDefault=false;
     for(const auto& track:model.snapshot().tracks){if(track.id==selected)selectedMld5=track.pitchAlgorithm==PitchAlgorithm::mld5;if(track.id==other)otherDefault=beforeOther&&track.pitchAlgorithm==*beforeOther;}
     check("MCP_selects_MLD5_without_changing_default_or_other_track",!bool(accepted.getProperty("isError",false))&&selectedMld5&&otherDefault);
-    const auto selectedFingerprint=model.contentFingerprint();auto* denied=new juce::DynamicObject();denied->setProperty("track_id",selected);denied->setProperty("pitch_algorithm","mld3");const auto refusal=mcp.executeTool("set_track",juce::var(denied));check("MLD3_stays_disabled",bool(refusal.getProperty("isError",false))&&model.contentFingerprint()==selectedFingerprint);
     ProjectModel cold;const auto saved=root.getChildFile("mld5-selected.hjpx");bool persisted=model.save(saved,error)&&cold.load(saved,error);for(const auto& track:cold.snapshot().tracks)if(track.id==selected)persisted&=track.pitchAlgorithm==PitchAlgorithm::mld5;check("MLD5_saved_algorithm_string_remains_loadable",persisted);
+    for (const auto algorithm : {PitchAlgorithm::mld3, PitchAlgorithm::mld3Smooth})
+    {
+        const auto crisp = algorithm == PitchAlgorithm::mld3;
+        auto* variant = new juce::DynamicObject();
+        const auto key = crisp ? "mld3" : "mld3-smooth";
+        variant->setProperty("track_id", selected);
+        variant->setProperty("pitch_algorithm", key);
+        const auto result = mcp.executeTool("set_track", juce::var(variant));
+        const auto snapshot = mcp.executeTool("project_snapshot", juce::var{});
+        const auto content = snapshot.getProperty("content", {});
+        bool reportedVariant = false;
+        if (const auto* items = content.getArray(); items != nullptr && !items->isEmpty())
+        {
+            const auto decoded = juce::JSON::parse(items->getFirst().getProperty("text", {}).toString());
+            const auto tracks = decoded.getProperty("tracks", {});
+            if (const auto* entries = tracks.getArray())
+                for (const auto& entry : *entries)
+                    if (entry.getProperty("id", {}).toString() == selected)
+                        reportedVariant = entry.getProperty("pitch_algorithm", {}).toString() == key;
+        }
+        bool selectedVariant = false, otherUnchanged = false;
+        for (const auto& track : model.snapshot().tracks)
+        {
+            if (track.id == selected) selectedVariant = track.pitchAlgorithm == algorithm;
+            if (track.id == other) otherUnchanged = beforeOther && track.pitchAlgorithm == *beforeOther;
+        }
+        check(crisp ? "MCP_selects_MLD3_Crisp" : "MCP_selects_MLD3_Smooth",
+              !bool(result.getProperty("isError", false)) && selectedVariant && reportedVariant && otherUnchanged);
+    }
     if(projectFile!=juce::File{})
     {
         const auto before=juce::SHA256(projectFile).toHexString();ProjectModel actual;const bool loaded=actual.load(projectFile,error);check("provided_project_loads_read_only",loaded);bool exercised=false;

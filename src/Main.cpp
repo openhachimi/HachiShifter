@@ -122,6 +122,7 @@
 #include "tests/LegacyNativeUsageSmoke.h"
 #include "tests/TransitionPairAndImportOptionsSmoke.h"
 #include "tests/FocusedDefaultsSmoke.h"
+#include "tests/Mld3MelodicSmoke.h"
 #include "tests/Mld5RecoveredSmoke.h"
 #include "tests/Mld5LiveViewAcceptance.h"
 #include "tests/Mld5NativeControlSmoke.h"
@@ -564,6 +565,8 @@ public:
          {setApplicationReturnValue(arguments.size()>=4 && hachi::runReferenceLayeredRealProjectSmoke(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),juce::File(arguments[3].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
          if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-recovered")
         {setApplicationReturnValue(runMld5RecoveredSmoke(juce::File(arguments[1].unquoted()),arguments.size()>=3?juce::File(arguments[2].unquoted()):juce::File{})?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
+        if(arguments.size()>=2&&arguments[0]=="--smoke-mld3-melodic")
+        {setApplicationReturnValue(runMld3MelodicSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-focused-defaults")
         {setApplicationReturnValue(runFocusedDefaultsSmoke(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}
         if(arguments.size()>=2&&arguments[0]=="--smoke-transition-pair-import-options")
@@ -20565,7 +20568,9 @@ public:
             juce::MessageManager::callAsync([this] { quit(); });
             return;
         }
-        if (arguments.size() >= 3 && (arguments[0] == "--render-project" || arguments[0] == "--render-project-world"))
+        if (arguments.size() >= 3 && (arguments[0] == "--render-project" || arguments[0] == "--render-project-world"
+            || arguments[0] == "--render-project-mld3" || arguments[0] == "--render-project-mld5"
+            || arguments[0] == "--render-project-mld3-splice" || arguments[0] == "--render-project-mld5-splice"))
         {
             // Headless render of a UTAU project through the same AudioEngine +
             // RenderService the GUI uses, so a consistency check renders exactly
@@ -20621,10 +20626,18 @@ public:
             }
             // Explicit diagnostic ablations, never written into the source
             // project and never counted as acceptance at different settings.
-            if (arguments[0] == "--render-project-world")
+            if (arguments[0] != "--render-project")
                 for (auto& track : data.tracks)
                     if (trackShowsAllNativeRegions(track) && !track.accompaniment && !track.scoreReferenceOnly && track.compose)
-                        track.pitchAlgorithm = PitchAlgorithm::world;
+                    {
+                        if(arguments[0]=="--render-project-world") track.pitchAlgorithm=PitchAlgorithm::world;
+                        else
+                        {
+                            track.pitchAlgorithm=arguments[0].startsWith("--render-project-mld3")?PitchAlgorithm::mld3:PitchAlgorithm::mld5;
+                            track.renderOrder=arguments[0].endsWith("-splice")?RenderOrder::stretchSpliceThenPitch:RenderOrder::processThenSplice;
+                            track.mergeContiguousSource=false;
+                        }
+                    }
             const auto nsfDiagnostic = arguments.size() > 8 ? arguments[8].unquoted().toLowerCase() : juce::String();
             const bool hostPitSharedNominal = nsfDiagnostic == "host-pit-shared-nominal-bridge";
             const bool hostPitNominalBridge = hostPitSharedNominal || nsfDiagnostic == "host-pit-own-nominal-bridge";
@@ -20680,6 +20693,10 @@ public:
                 juce::Thread::sleep(200);
             }
             juce::String exportError;
+            if(arguments[0]=="--render-project-mld5" &&
+                juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TEST_HANDOVER_SUPPORT",{})=="1")
+                for(const auto& [time,frames]:cliAudioEngine->diagnosticInstallAllMld5HandoverSupport())
+                    std::cout<<"handover_support|time="<<juce::String(time,15)<<"|frames="<<frames<<std::endl;
             const auto ok = cliAudioEngine->exportWav(juce::File(arguments[2].unquoted()),
                 exportError);
             std::cout << "rendered=" << (ok ? 1 : 0)
@@ -20722,7 +20739,8 @@ public:
                     : track.pitchAlgorithm == PitchAlgorithm::world ? "world"
                     : track.pitchAlgorithm == PitchAlgorithm::llsm2 ? "llsm2"
                     : track.pitchAlgorithm == PitchAlgorithm::mld5 ? "mld5"
-                    : track.pitchAlgorithm == PitchAlgorithm::mld3 ? "mld3" : "other";
+                    : track.pitchAlgorithm == PitchAlgorithm::mld3Smooth ? "mld3-smooth"
+                     : track.pitchAlgorithm == PitchAlgorithm::mld3 ? "mld3" : "other";
                 std::cout << "track|name=" << track.name
                           << "|pitchAlgo=" << algo
                           << "|voicebank=" << track.voicebankDirectory.getFullPathName()
@@ -20890,7 +20908,8 @@ public:
                     ? backend::PitchRenderBackend::nsfHifigan
                     : backendName == "world" ? backend::PitchRenderBackend::world
                     : backendName.contains("vslib") ? backend::PitchRenderBackend::vslib
-                     : backendName == "mld3" ? backend::PitchRenderBackend::mld3
+                     : backendName == "mld3-smooth" ? backend::PitchRenderBackend::mld3Smooth
+                      : backendName == "mld3" || backendName == "mld3-crisp" ? backend::PitchRenderBackend::mld3
                      : backendName == "mld5" ? backend::PitchRenderBackend::mld5
                      : backendName == "llsm2" ? backend::PitchRenderBackend::llsm2
                      : backend::PitchRenderBackend::llsm2;

@@ -840,10 +840,62 @@ juce::var MelodyneImporter::inspectJoinGraph(const juce::File& file,juce::String
             }
             fields->setProperty(juce::Identifier(juce::String(field.name)),decoded);
         }
+        if(schema->name=="MUElement")if(const auto chain=sourceChain(graph,id))
+        {
+            const auto [source,item,description]=*chain;
+            record->setProperty("sourceObjectId",int(source));record->setProperty("sourceItemObjectId",int(item));
+            record->setProperty("sourceDescriptionObjectId",int(description));
+            if(const auto path=graph.reference(source,"filePath"))
+                record->setProperty("storedMediaPath",graph.stringField(*path,"posixPath"));
+            const auto rate=graph.number(source,"sampleRate"), first=graph.number(item,"startSampleIndex");
+            const auto duration=graph.number(id,"duration");
+            if(rate&&*rate>0.&&first&&duration&&*duration>0.)
+            {
+                const auto map=graph.reference(id,"sourceTimeForElementTimeFunction");
+                const auto projectTime=[&](double t){return map?graph.inverse(*map,t):t;};
+                const auto sourceTime=[&](double t){return map?graph.evaluate(*map,t):t;};
+                const auto itemStart=*first / *rate;
+                record->setProperty("fileTimeAtStart",itemStart+sourceTime(0.));
+                record->setProperty("fileTimeAtEnd",itemStart+sourceTime(*duration));
+                if(const auto value=graph.number(id,"amplitudeFadeInEndSourceTime"))
+                    record->setProperty("sourceFadeInEndOnElementClock",std::clamp(projectTime(*value-itemStart),0.,*duration));
+                if(const auto value=graph.number(id,"amplitudeFadeOutStartSourceTime"))
+                    record->setProperty("sourceFadeOutStartOnElementClock",std::clamp(projectTime(*value-itemStart),0.,*duration));
+            }
+        }
         record->setProperty("fields",juce::var(fields));records.add(juce::var(record));++classes[schema->name];
         if(records.size()>20000){error="Join diagnostic record limit exceeded";return {};}
     }
+    // Report source IDs through the component graph, not filenames or timing.
+    // A serialized edge is evidence of authoring, not proof of runtime reuse.
+    juce::Array<juce::var> distinctSourceEdges;
+    int sameSource=0,distinctSource=0,unresolved=0;
+    for(const auto& record:records)
+    {
+        if(record.getProperty("class",{}).toString()!="MUSuccessiveJoin")continue;
+        const auto id=std::uint32_t(int(record.getProperty("objectId",0)));
+        const auto a=graph.reference(id,"precedingElement"),b=graph.reference(id,"followingElement");
+        if(!a||!b){++unresolved;continue;}
+        const auto left=sourceChain(graph,*a),right=sourceChain(graph,*b);
+        if(!left||!right){++unresolved;continue;}
+        const auto [aSource,aItem,aDescription]=*left;
+        const auto [bSource,bItem,bDescription]=*right;
+        if(aSource==bSource){++sameSource;continue;}
+        ++distinctSource;
+        if(distinctSourceEdges.size()>=128)continue;
+        juce::var edge(new juce::DynamicObject());auto* v=edge.getDynamicObject();
+        v->setProperty("join",int(id));v->setProperty("leftElement",int(*a));v->setProperty("rightElement",int(*b));
+        v->setProperty("leftSource",int(aSource));v->setProperty("rightSource",int(bSource));
+        v->setProperty("leftItem",int(aItem));v->setProperty("rightItem",int(bItem));
+        v->setProperty("leftStart",graph.number(*a,"startTime").value_or(0.));
+        v->setProperty("rightStart",graph.number(*b,"startTime").value_or(0.));
+        distinctSourceEdges.add(edge);
+    }
     auto* output=new juce::DynamicObject;auto* counts=new juce::DynamicObject;
+    juce::var relationships(new juce::DynamicObject());auto* relation=relationships.getDynamicObject();
+    relation->setProperty("sameSource",sameSource);relation->setProperty("distinctSource",distinctSource);
+    relation->setProperty("unresolved",unresolved);relation->setProperty("distinctExamples",distinctSourceEdges);
+    output->setProperty("successiveJoinSourceRelations",relationships);
     for(const auto& [name,count]:classes)counts->setProperty(juce::Identifier(juce::String(name)),count);
     output->setProperty("readOnly",true);output->setProperty("classification","raw facts only; no partial-cut semantics inferred");
     output->setProperty("counts",juce::var(counts));output->setProperty("records",juce::var(records));return juce::var(output);
@@ -1117,18 +1169,11 @@ std::optional<MelodyneImportResult> MelodyneImporter::importProject(
                 graph.number(element, "sibilantBalance").value_or(0.0), 0.0, 1.0));
             note.attackSpeed = static_cast<float>(std::max(1.0e-6,
                 graph.number(element, "sourceTimeForElementTimeFunctionAttackSlope").value_or(1.0)));
-            // Melodyne stores its element gain and fade limits separately from
-            // the pitch object.  Carry the simple envelope into the native
-            // layer so the HJM conversion does not lose note-level decay.
-            const auto gainDb = note.gain > 1.0e-6f
-                ? juce::jlimit(-60.0f, 12.0f,
-                    static_cast<float>(20.0 * std::log10(note.gain))) : -60.0f;
-            const auto fadeIn = juce::jlimit(0.0, duration, clip.fadeInSeconds);
-            const auto fadeOut = juce::jlimit(0.0, duration, clip.fadeOutSeconds);
-            note.amplitudeEnvelope = { { 0.0, fadeIn > 1.0e-9 ? -60.0f : gainDb },
-                { fadeIn, gainDb },
-                { std::max(fadeIn, duration - fadeOut), gainDb },
-                { duration, fadeOut > 1.0e-9 ? -60.0f : gainDb } };
+            // The imported element gain/fades already belong to its clip.
+            // A second note envelope here multiplies the same fade into the
+            // independently synthesised owner before the mixer applies it again.
+            // Leave the editable note gain/envelope independent and neutral.
+            note.amplitudeEnvelope = { { 0.0, 0.0f }, { duration, 0.0f } };
             const auto robustFields = { "robustPitchCurve", "robustPitchCurveSwitch",
                 "robustPitchCurveEnabled", "useRobustPitchCurve",
                 "usesRobustPitchCurve", "isRobustPitchCurveEnabled" };

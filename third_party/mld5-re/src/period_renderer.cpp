@@ -131,6 +131,8 @@ PeriodRendererResult detail::render_period_component_controlled(const std::vecto
     clock.bridge_on_nonunit_hop=false;clock.do_resample=false;
     clock.do_fft=p.probe_ratio<.999f || p.probe_ratio>1.001f;
     out.samples.reserve(p.output_count);
+    std::vector<float> latest;
+    std::int64_t previous_right=-1;
     for(std::size_t n=0;n<p.output_count;++n) {
         if(rate_control) {
             const char* error=nullptr;
@@ -150,7 +152,30 @@ PeriodRendererResult detail::render_period_component_controlled(const std::vecto
                 static_cast<std::size_t>(capacity-shift+1)*sizeof(float));
             std::fill(rolling.begin()+(capacity-shift+1),rolling.end(),0.0f);
             std::vector<float> processed;bool right_done=false;
-            const char* error=frame(event.fetch_source_origin,event.fetch_count,event.fetch_destination_offset,
+            auto origin=event.fetch_source_origin;
+            if(p.diagnostic_fetch_anchor>=0.&&event.full_rebuild&&(p.diagnostic_fetch_pair||event.source_hop_count!=1)
+                &&std::abs(double(n)/p.output_sample_rate-p.diagnostic_fetch_anchor)<.003
+                &&previous_right>=0&&previous_right+event.left_length<=static_cast<std::int64_t>(pcm.size())
+                &&origin>=16&&origin+event.fetch_count+16<=static_cast<std::int64_t>(pcm.size()))
+            {
+                const auto correlation=[&](int shift)
+                {
+                    double a=0,b=0,aa=0,bb=0,ab=0;
+                    for(int i=0;i<event.left_length;++i)
+                    {
+                        const double u=pcm[std::size_t(previous_right+i)],v=pcm[std::size_t(origin+shift+i)];
+                        a+=u;b+=v;aa+=u*u;bb+=v*v;ab+=u*v;
+                    }
+                    const double inv=1./event.left_length;
+                    const double norm=(aa-a*a*inv)*(bb-b*b*inv);
+                    return norm>1.e-14?(ab-a*b*inv)/std::sqrt(norm):0.;
+                };
+                const auto baseline=correlation(0);double best=baseline;int offset=0;
+                for(int s=-16;s<=16;++s)if(const auto v=correlation(s);v>best){best=v;offset=s;}
+                if(baseline>.85&&best>.985&&best-baseline>.04&&std::abs(offset)<16)origin+=offset;
+            }
+            if(p.diagnostic_fetch_anchor>=0.)previous_right=event.full_rebuild?(p.diagnostic_fetch_pair?event.fetch_source_origin:origin)+event.left_length:-1;
+            const char* error=frame(origin,event.fetch_count,event.fetch_destination_offset,
                 event.left_length,event.right_length,event.source_hz,frame_q,clock.do_fft,
                 event.new_left_window_requested,event.new_right_window_requested,processed,right_done);
             if(error)return fail(error);
@@ -171,17 +196,37 @@ PeriodRendererResult detail::render_period_component_controlled(const std::vecto
             set_period_frame_right_window_done(event,right_done);
             state=event.next_state;
             PeriodRendererEvent e;e.output_index=n;e.full_rebuild=event.full_rebuild;
-            e.fetch_origin=event.fetch_source_origin;e.fetch_count=event.fetch_count;
+            e.fetch_origin=origin;e.fetch_count=event.fetch_count;
             e.left_length=event.left_length;e.right_length=event.right_length;
             e.add_count=event.add_prefix_count;e.copy_count=event.copy_tail_count;
             e.source_hops=event.source_hop_count;e.source_position=state.source_position;
             e.read_position=state.read_position;out.events.push_back(e);
+            if(p.observe_overlap)
+            {
+                latest.assign(static_cast<std::size_t>(capacity)+1,0.f);
+                for(int j=0;j<event.add_prefix_count;++j)latest[std::size_t(j+1)]=processed[std::size_t(j)];
+                for(int j=0;j<event.copy_tail_count;++j)
+                {
+                    const auto at=std::size_t(event.copy_tail_offset+j);
+                    latest[at+1]=processed[at];
+                }
+            }
         }
         if(!std::isfinite(state.read_position) || state.read_position<0 || state.read_position>=capacity-2)
             return fail("cubic emission outside guarded rolling support");
         const int i=static_cast<int>(state.read_position);
         const float fraction=static_cast<float>(state.read_position-static_cast<double>(i));
         float value=lagrange_cubic(at(i-1),at(i),at(i+1),at(i+2),fraction);
+        if(!latest.empty())
+        {
+            const auto j=static_cast<std::size_t>(i);
+            const double fresh=lagrange_cubic(latest[j],latest[j+1],latest[j+2],latest[j+3],fraction);
+            const double prior=double(value)-fresh;
+            auto& e=out.events.back();
+            ++e.overlap_samples;
+            e.old_power+=prior*prior; e.new_power+=fresh*fresh; e.cross_power+=prior*fresh;
+            if(p.output_count<=4800)out.overlap_trace.push_back({n,float(fresh),value});
+        }
         if(p.clip_output)value=std::fmax(-p.clip_limit,std::fmin(p.clip_limit,value));
         if(!std::isfinite(value))return fail("nonfinite emitted sample");
         out.samples.push_back(value);

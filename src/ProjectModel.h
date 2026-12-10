@@ -117,8 +117,13 @@ enum class PitchAlgorithm
     world,
     vocalShifter,
     llsm2,
-    utau
+    utau,
+    mld3Smooth
 };
+
+// Canonical keys shared by the project codec and MCP.
+[[nodiscard]] juce::String pitchAlgorithmName(PitchAlgorithm algorithm);
+[[nodiscard]] std::optional<PitchAlgorithm> parsePitchAlgorithm(const juce::String& name);
 
 // The two NSF-exclusive variable-hop Mel stretch orders.  Melodyne5 applies
 // its pitch/frequency-domain mask to each element before the time-domain
@@ -764,9 +769,8 @@ struct TrackData
     // Opt-in lyric phonemizer; old projects retain literal OTO aliases.
     bool chineseCvvc = false;
     bool cvvcCurveCrossfade = false;
-    // MLD5 is selectable through the recovered period DSP; MLD3 remains legacy
-    // load-only/disabled. New tracks still default to NSF-HiFiGAN, with missing
-    // models reported rather than silently substituted.
+    // New native tracks default to MLD5. MLD3 Crisp retains the legacy mld3
+    // identity, while Smooth is a separate, explicit engine choice.
     PitchAlgorithm pitchAlgorithm = defaultPitchAlgorithm();
     // Explicit native picker selection must not reactivate legacy NSF+OTO
     // synthesis merely because a previously selected voicebank is remembered.

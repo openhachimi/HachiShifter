@@ -757,6 +757,9 @@ bool NativeAutoMaterialProjectBuilder::buildWithSignature(const Input& input,Out
     put(evidence,"scoreImportWarnings",strings(importWarnings));put(evidence,"scoreTrackId",trackId);put(evidence,"scoreNotes",result.scoreNotes);
     tell("Planning materials for first voice track: "+String(result.scoreNotes)+" notes");
     NativeAutoMaterialIndex::Prepared selected;NativeAutoMaterialIndex::Options selectionOptions;selectionOptions.policy.allOrNone=false;
+    // Offline whole-lane production can carry a larger bounded bridge graph
+    // than the interactive picker; keep the UI's latency bound unchanged.
+    selectionOptions.policy.maxBridges = 524288;
     selectionOptions.useAudibleMaterialQualification=true;
     selectionOptions.coverEveryScoredNote=input.coverEveryScoredNote;
     selectionOptions.honourAuthoredPreutterance=input.bodyCenteredSourcePitch;

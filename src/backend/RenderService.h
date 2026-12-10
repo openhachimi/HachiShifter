@@ -21,7 +21,8 @@ enum class PitchRenderBackend
     nsfHifigan = 2,
     world = 3,
     vslib = 4,
-    llsm2 = 5
+    llsm2 = 5,
+    mld3Smooth = 6
 };
 
 // Explicit qualification supplied by a caller with original element evidence.
@@ -100,6 +101,8 @@ struct Mld5FileRenderRequest
     std::vector<float> mld5SourceMidiHint, mld5TargetMidiIntent;
     bool mld5SpliceBeforePitch = false; // order2 graph-first scheduling; time stretch stays inside native S/dS
     bool mld5UseNativeGrid = false; // explicit track policy, never inferred from source rate
+    bool observeMld5PeriodicFrames = false; // processed virtual owners only
+    std::shared_ptr<const Mld5PiecewisePitch> diagnosticPiecewisePitch;
     double referencePitchHz = 440.0;
     WavExportComponent exportComponent = WavExportComponent::full;
     // Transient per-render diagnostic switch, never a project preference.
@@ -114,6 +117,8 @@ struct RenderedAudio
     double sampleRate = 0.0;
     juce::String backend;
     juce::String warning;
+    std::vector<unsigned char> mld5PeriodicFrames;
+    double mld5PeriodicFrameSeconds = 0.;
 };
 
 // Shared with the mixer so preserving source PCM also preserves its edges.

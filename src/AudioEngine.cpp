@@ -1,6 +1,7 @@
 #include "backend/MixedEnvelopeIO.h"
 #include "NativeSourceTimeMap.h"
 #include "Mld5ContinuousSource.h"
+#include "backend/Mld5OverlapPhase.h"
 #include "NativePitchIdentity.h"
 #include "NativeSharedEnvelope.h"
 #include "AudioEngine.h"
@@ -8,6 +9,8 @@
 #include "NativeSourceEdgePlan.h"
 #include "NativeOverlapConnection.h"
 #include "NativeVirtualRenderPlan.h"
+#include "backend/MldSourceAssemblyTrial.h"
+#include "NativeMld5HandoverSupport.h"
 #include "NativeVirtualWaveformContext.h"
 #include "ClipParts.h"
 #include "TrackGainEnvelope.h"
@@ -280,6 +283,9 @@ backend::Mld5FileRenderRequest makeRenderRequest(const ClipData& clip, const Tra
             break;
         case PitchAlgorithm::mld3:
             request.pitchBackend = backend::PitchRenderBackend::mld3;
+            break;
+        case PitchAlgorithm::mld3Smooth:
+            request.pitchBackend = backend::PitchRenderBackend::mld3Smooth;
             break;
         case PitchAlgorithm::world:
             request.pitchBackend = backend::PitchRenderBackend::world;
@@ -1166,6 +1172,8 @@ std::string renderKey(const ClipData& clip, const TrackData& track,
     writeNativePitchContext(stream, clip, track, preparation);
     if(track.pitchAlgorithm==PitchAlgorithm::mld5)
     {stream.writeString(backend::Mld5Renderer::implementationIdFor(track.mld5UseNativeGrid));stream.writeString("mld5-virtual-processed-owner-mix-v1");}
+    if(track.pitchAlgorithm==PitchAlgorithm::mld3||track.pitchAlgorithm==PitchAlgorithm::mld3Smooth)
+        stream.writeString("mld3-melodic-periodic-v1");
     writeMld5SourceSessionContext(stream,clip,track);
     if (connections != nullptr && !connections->empty())
     {
@@ -2331,6 +2339,8 @@ static std::uint64_t nativeClipWaveformHashPrepared(const ClipData& viewClip, co
     writeNativePitchContext(stream, clip, track, preparation);
     if(track.pitchAlgorithm==PitchAlgorithm::mld5)
     {stream.writeString(backend::Mld5Renderer::implementationIdFor(track.mld5UseNativeGrid));stream.writeString("mld5-virtual-processed-owner-mix-v1");}
+    if(track.pitchAlgorithm==PitchAlgorithm::mld3||track.pitchAlgorithm==PitchAlgorithm::mld3Smooth)
+        stream.writeString("mld3-melodic-periodic-v1");
     writeMld5SourceSessionContext(stream,clip,track);
     stream.writeString(track.id); stream.writeString(clip.sourceFile.getFullPathName());
     stream.writeDouble(clip.startSeconds); stream.writeDouble(clip.sourceOffsetSeconds);
@@ -3216,7 +3226,10 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
         // the common target F0 could be prepared (diagnostics did not move it).
         const auto plan=std::make_shared<const NativeVirtualConnectionPlan>(group.plan);
         const auto track=std::find_if(sourceProject.tracks.begin(),sourceProject.tracks.end(),[&](const auto& t){return t.id==group.trackId;});
-        const bool processOwners=track!=sourceProject.tracks.end()&&(track->pitchAlgorithm==PitchAlgorithm::mld5
+        const bool mldAssemblyTrial=track!=sourceProject.tracks.end()&&track->renderOrder==RenderOrder::stretchSpliceThenPitch
+            &&(track->pitchAlgorithm==PitchAlgorithm::mld3||track->pitchAlgorithm==PitchAlgorithm::mld5)
+            &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD_ASSEMBLY_ACCEPTANCE",{})=="1";
+        const bool processOwners=track!=sourceProject.tracks.end()&&!mldAssemblyTrial&&(track->pitchAlgorithm==PitchAlgorithm::mld5
             ||track->renderOrder==RenderOrder::processThenSplice);
         const auto route=processOwners?NativeVirtualRoute::processedOwnerMix:NativeVirtualRoute::assemblyReplace;
         for(std::size_t i=0;i<plan->members.size();++i)virtualBindings.emplace(plan->members[i].noteId,NativeVirtualBinding{plan,i,route});
@@ -3635,6 +3648,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 {
                     const auto& request=bucket.plan.ready?bucket.plan.merged:bucket.requests.front();auto* control=new juce::DynamicObject();
                     control->setProperty("sourceOffset",request.sourceOffsetSeconds);control->setProperty("sourceDuration",request.sourceDurationSeconds);control->setProperty("targetDuration",request.targetDurationSeconds);control->setProperty("framePeriodMs",request.framePeriodMs);
+                     control->setProperty("diagnosticPiecewisePitch",bool(request.diagnosticPiecewisePitch));
                     const auto lane=[](const std::vector<float>& values){juce::Array<juce::var> result;for(float value:values)result.add(value);return juce::var(result);};
                     control->setProperty("sourceMidi",lane(request.sourceMidi));control->setProperty("targetMidi",lane(request.targetMidi));control->setProperty("formant",lane(request.formantSemitones));control->setProperty("gain",lane(request.noteGain));control->setProperty("robust",lane(request.robustPitchCurve));control->setProperty("sourceMidiHint",lane(request.mld5SourceMidiHint));control->setProperty("targetMidiIntent",lane(request.mld5TargetMidiIntent));
                     juce::Array<juce::var> clock;for(const auto& p:request.timeMap){juce::Array<juce::var> pair;pair.add(p.targetSeconds);pair.add(p.sourceSeconds);clock.add(juce::var(pair));}control->setProperty("timeMap",juce::var(clock));row->setProperty("request",juce::var(control));
@@ -3747,6 +3761,38 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                     nativeRequest=makeRenderRequest(clip,track,hifiganModelDirectory,inferenceConfiguration,
                         joinedStart,joinedEnd,&nativePitchLines,&nativeEnvelopes);
                     nativeRequest->exportComponent=renderComponent;
+                     nativeRequest->observeMld5PeriodicFrames=true;
+                    if(juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_VOICED_OVERLAP",{})=="1"
+                        && clip.nativeSourcePitchComplete&&clip.notes.size()==1&&loaded->virtualBindings.size()==1)
+                    {
+                        const auto& note=clip.notes.front();const auto& binding=loaded->virtualBindings.front();
+                        const auto& plan=*binding.plan;const auto index=binding.member;
+                        const auto* pitch=nativePitchLines.memberFor(note.id);
+                        const auto n=nativeRequest->sourceMidi.size();
+                        if(pitch&&pitch->line&&pitch->virtualSinglePitch&&!note.nativeUnpitched&&note.nativeScoreMaterialAligned
+                            &&note.pronunciationKind==PronunciationKind::normal&&index>0&&index<plan.members.size()
+                            &&plan.contributionRanges.empty()&&plan.contributionMembers.empty()&&plan.handovers.size()+1==plan.members.size()
+                            &&nativeRequest->mld5SourceMidiHint.size()==n&&nativeRequest->mld5TargetMidiIntent.size()==n)
+                        {
+                            const auto& handover=plan.handovers[index-1];const auto& peer=plan.members[index-1];
+                            const auto clock=nativeClipClock(clip);const auto dt=nativeRequest->framePeriodMs*.001;
+                            const auto at=[&](double t){return nativeReferencePitchAt(clip,clip.sourceOffsetSeconds+nativeSourceTimeAt(clock,t));};
+                            for(std::size_t i=1;i+1<n;++i)
+                            {
+                                const auto t=i*dt,absolute=clip.startSeconds+t;
+                                if(absolute<handover.from||absolute>=handover.to||absolute<peer.from||absolute>=peer.to
+                                    ||nativeRequest->sourceMidi[i]!=0.f||nativeRequest->targetMidi[i]!=0.f)continue;
+                                const auto a=at(t-dt),f=at(t),b=at(t+dt);
+                                if(!a||!f||!b||!a->voiced||!f->voiced||!b->voiced||f->midi<30.f||f->midi>100.f
+                                    ||std::abs(a->midi-f->midi)>1.f||std::abs(b->midi-f->midi)>1.f)continue;
+                                const auto target=pitch->line->midiAt(absolute);
+                                if(!(target>0.f&&std::abs(target-f->midi)<8.f))continue;
+                                nativeRequest->mld5SourceMidiHint[i]=f->midi;
+                                nativeRequest->mld5TargetMidiIntent[i]=target;
+                            }
+                            if(nativeCacheKey)*nativeCacheKey+="|diagnostic-overlap-recovery-v1";
+                        }
+                    }
                     if(nativeCacheKey)
                     {
                         juce::MemoryOutputStream controls;
@@ -3798,8 +3844,43 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             if (!preservesSource)
             {
                 const auto compactDeclick = std::min(0.0025, loaded->clip.durationSeconds * 0.5);
-                if(!mld5InnerStart[clipIndex]&&!profiledStart&&!(explicitAssembly&&clip.crossfadeInSeconds>1.e-6))loaded->clip.fadeInSeconds = std::max(loaded->clip.fadeInSeconds, compactDeclick);
-                if(!mld5InnerEnd[clipIndex]&&!profiledEnd&&!(explicitAssembly&&clip.crossfadeOutSeconds>1.e-6))loaded->clip.fadeOutSeconds = std::max(loaded->clip.fadeOutSeconds, compactDeclick);
+                const auto touchingHandover = [&](bool entry)
+                {
+                    if(loaded->virtualBindings.size()!=1)return false;
+                    const auto& binding=loaded->virtualBindings.front();
+                    if(binding.route!=NativeVirtualRoute::processedOwnerMix)return false;
+                    const auto& plan=*binding.plan;
+                    const auto i=binding.member;
+                    if(!plan.contributionRanges.empty()||!plan.contributionMembers.empty()
+                        ||plan.handovers.size()+1!=plan.members.size()||(entry?i==0:i+1==plan.members.size()))return false;
+                    const auto& handover=plan.handovers[entry?i-1:i];
+                    const auto& left=plan.members[entry?i-1:i];const auto& right=plan.members[entry?i:i+1];
+                    const auto edge=entry?clip.startSeconds:clip.startSeconds+clip.durationSeconds;
+                    return std::abs(left.to-edge)<1.e-8&&std::abs(right.from-edge)<1.e-8
+                        &&std::abs(handover.from-edge)<1.e-8&&std::abs(handover.to-edge)<1.e-8;
+                };
+                const auto edgeDeclick=[&](bool entry){return touchingHandover(entry)?std::min(compactDeclick,.0006):compactDeclick;};
+                const auto handoverAlreadyTapers = [&](bool entry)
+                {
+                    if(loaded->virtualBindings.size()!=1)return false;
+                    const auto& binding=loaded->virtualBindings.front();
+                    if(binding.route!=NativeVirtualRoute::processedOwnerMix)return false;
+                    const auto& plan=*binding.plan;
+                    const auto& member=plan.members[binding.member];
+                    const auto edge=entry?clip.startSeconds:clip.startSeconds+clip.durationSeconds;
+                    if(std::abs(edge-(entry?member.from:member.to))>1.e-8)return false;
+                    const auto t=edge+(entry?1.:-1.)*1.e-9;
+                    if(nativeVirtualMemberContribution(plan,binding.member,t)>1.e-7)return false;
+                    double peerWeight=0.;
+                    for(std::size_t i=0;i<plan.members.size();++i)if(i!=binding.member)
+                        peerWeight+=nativeVirtualMemberContribution(plan,i,t);
+                    return peerWeight>.999;
+                };
+                // Do not multiply a proven smooth handover by a second taper.
+                // Exposed edges and zero-width cuts still need their declick,
+                // and author fades are untouched in all cases.
+                if(!mld5InnerStart[clipIndex]&&!profiledStart&&!handoverAlreadyTapers(true)&&!(explicitAssembly&&clip.crossfadeInSeconds>1.e-6))loaded->clip.fadeInSeconds = std::max(loaded->clip.fadeInSeconds, edgeDeclick(true));
+                if(!mld5InnerEnd[clipIndex]&&!profiledEnd&&!handoverAlreadyTapers(false)&&!(explicitAssembly&&clip.crossfadeOutSeconds>1.e-6))loaded->clip.fadeOutSeconds = std::max(loaded->clip.fadeOutSeconds, edgeDeclick(false));
             }
             if(mld5TouchIn[clipIndex])loaded->clip.crossfadeInSeconds=0;
             if(mld5TouchOut[clipIndex])loaded->clip.crossfadeOutSeconds=0;
@@ -4046,6 +4127,8 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                         }
                         state->buffer = std::move(result.buffer);
                         state->sampleRate = result.sampleRate;
+                        state->mld5PeriodicFrames = std::move(result.mld5PeriodicFrames);
+                        state->mld5PeriodicFrameSeconds = result.mld5PeriodicFrameSeconds;
                         state->firstAudibleSample = firstAudible;
                         state->lastAudibleSample = lastAudible;
                         state->backend = std::move(result.backend);
@@ -4242,15 +4325,20 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             double from=std::numeric_limits<double>::infinity(),to=-from;
             for(const auto& member:plan->members){from=std::min(from,member.from);to=std::max(to,member.to);}
             juce::String issue;
-            if((track.pitchAlgorithm!=PitchAlgorithm::nsfHifigan&&track.pitchAlgorithm!=PitchAlgorithm::world)||trackUsesVoicebankSynthesis(track)
+            const bool mldAssemblyTrial=(track.pitchAlgorithm==PitchAlgorithm::mld3||track.pitchAlgorithm==PitchAlgorithm::mld5)
+                &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD_ASSEMBLY_ACCEPTANCE",{})=="1";
+            if((track.pitchAlgorithm!=PitchAlgorithm::nsfHifigan&&track.pitchAlgorithm!=PitchAlgorithm::world&&!mldAssemblyTrial)||trackUsesVoicebankSynthesis(track)
                 ||track.stretchAlgorithm==StretchAlgorithm::wcsNonLoop || static_cast<int>(track.stretchAlgorithm)==5
                 ||renderComponent!=WavExportComponent::full)
                 issue="Virtual source assembly is unsupported for this backend or export component";
             auto parts=std::make_shared<backend::NsfHifiganSourceAssembly>();
             backend::Mld5FileRenderRequest request;
             const bool worldAssembly=track.pitchAlgorithm==PitchAlgorithm::world;
-            request.pitchBackend=worldAssembly?backend::PitchRenderBackend::world:backend::PitchRenderBackend::nsfHifigan;
-            request.targetDurationSeconds=to-from;request.framePeriodMs=5.;request.stretchAlgorithm=worldAssembly?0:1;
+            request.pitchBackend=mldAssemblyTrial?(track.pitchAlgorithm==PitchAlgorithm::mld3
+                ?backend::PitchRenderBackend::mld3:backend::PitchRenderBackend::mld5)
+                :worldAssembly?backend::PitchRenderBackend::world:backend::PitchRenderBackend::nsfHifigan;
+            request.mld5UseNativeGrid=mldAssemblyTrial;
+            request.targetDurationSeconds=to-from;request.framePeriodMs=5.;request.stretchAlgorithm=(worldAssembly||mldAssemblyTrial)?0:1;
             request.referencePitchHz=std::clamp(track.referencePitchHz,300.0,600.0);
             request.hifiganModelDirectory=hifiganModelDirectory;request.inference=inferenceConfiguration;
             request.nsfNoiseProtection=track.nsfNoiseProtection;request.nsfSmoothPitchTransitions=track.nsfSmoothPitchTransitions;
@@ -4368,6 +4456,9 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 for(int i=0;i<frames;++i)request.targetMidi.push_back(hasGroupTarget?pitch->line->midiAt(std::min(to,from+i*.005)):0.f);
                 request.sourceAssembly=parts;request.sourceBuffer=parts->front().source;request.sourceRate=parts->front().sampleRate;
                 request.sourceDurationSeconds=request.sourceBuffer->getNumSamples()/request.sourceRate;
+                if(mldAssemblyTrial&&!backend::prepareMldSourceAssemblyTrial(*parts,request))
+                    issue="Cannot prepare the MLD splice-first diagnostic source";
+                if(mldAssemblyTrial)key+="|mld-assembled-pcm-v1";
                 juce::MemoryOutputStream targetStamp;for(float value:request.targetMidi)targetStamp.writeFloat(value);
                 key+="|target="+juce::SHA256(targetStamp.getData(),targetStamp.getDataSize()).toHexString().toStdString();
             }
@@ -4727,7 +4818,14 @@ float AudioEngine::virtualContribution(const LoadedClip& loaded,double local,dou
         bound=true;weight+=nativeVirtualMemberContribution(*binding.plan,binding.member,time);
     }
     // Outside exact selected support, da in da_re keeps its original owner PCM.
-    return bound?float(std::clamp(weight,0.,1.)):1.f;
+    if(!bound)return 1.f;
+    const auto& trial=loaded.handoverTrial;
+    if(trial.length>0&&time>=trial.start&&time<trial.start+trial.length/48000.)
+    {
+        const auto w=NativeMld5HandoverSupport{trial.length}.outgoingShare(int(std::llround((time-trial.start)*48000.)));
+        weight=weight*(1.-w)+(trial.outgoing?w:0.f);
+    }
+    return float(std::clamp(weight,0.,1.));
 }
 float AudioEngine::fadeEnvelope(const LoadedClip& loaded,double local,double absolute)
 {
@@ -4750,6 +4848,368 @@ std::optional<float> AudioEngine::diagnosticNativeSourceEdgeGain(const juce::Str
     const juce::ScopedReadLock guard(renderLock);
     const auto found=std::find_if(loadedClips.begin(),loadedClips.end(),[&](const auto& loaded){return loaded->clip.id==clipId;});
     if(found==loadedClips.end())return {};return fadeEnvelope(**found,local);
+}
+
+std::vector<std::pair<double,int>> AudioEngine::diagnosticInstallAllMld5HandoverSupport()
+{
+    struct Trio { double time; juce::String a,b,c; };
+    std::vector<Trio> pending;
+    {
+        const juce::ScopedReadLock guard(renderLock);
+        std::map<const NativeVirtualConnectionPlan*,std::map<std::size_t,juce::String>> owners;
+        for(const auto& clip:loadedClips)
+            if(clip->virtualBindings.size()==1)
+            {
+                const auto& b=clip->virtualBindings.front();
+                if(b.plan&&b.route==NativeVirtualRoute::processedOwnerMix)
+                {
+                    auto& group=owners[b.plan.get()];
+                    if(!group.emplace(b.member,clip->clip.id).second)group[b.member].clear();
+                }
+            }
+        for(const auto& [plan,group]:owners)
+        {
+            if(plan->members.size()<3||plan->handovers.size()+1!=plan->members.size()||!plan->contributionRanges.empty())continue;
+            for(std::size_t i=1;i+1<plan->members.size();++i)
+            {
+                if(!plan->members[i].transition||plan->members[i-1].transition||plan->members[i+1].transition
+                    ||!group.count(i-1)||!group.count(i)||!group.count(i+1))continue;
+                if(group.at(i-1).isEmpty()||group.at(i).isEmpty()||group.at(i+1).isEmpty())continue;
+                if(std::abs(plan->handovers[i-1].to-plan->handovers[i].from)>1.e-8)continue;
+                pending.push_back({plan->handovers[i-1].to,group.at(i-1),group.at(i),group.at(i+1)});
+            }
+        }
+    }
+    std::sort(pending.begin(),pending.end(),[](const auto& a,const auto& b){return std::tie(a.time,a.a)<std::tie(b.time,b.a);});
+    std::vector<std::pair<double,int>> installed;
+    for(const auto& p:pending)
+        if(const auto n=diagnosticInstallMld5HandoverSupport(p.a,p.b,p.c,p.time);n>0)installed.emplace_back(p.time,n);
+    return installed;
+}
+
+int AudioEngine::diagnosticInstallMld5HandoverSupport(const juce::String& outgoing,const juce::String& bridge,const juce::String& incoming,double at)
+{
+    if(!std::isfinite(at)||at<0.||at>86400.||outgoing==bridge||bridge==incoming||outgoing==incoming)return 0;
+    const double start=std::ceil(at*48000.-1.e-7)/48000.;
+    const auto a=diagnosticWeightedOwnerWindow(outgoing,start,2880,false);
+    const auto b=diagnosticWeightedOwnerWindow(bridge,start,2880,false);
+    const auto c=diagnosticWeightedOwnerWindow(incoming,start,2880,false);
+    const auto support=planNativeMld5HandoverSupport(a,b,c);
+    if(!support.endSample)return 0;
+    const juce::ScopedWriteLock guard(renderLock);
+    const auto lookup=[&](const auto& id)->LoadedClip*
+    {
+        for(const auto& clip:loadedClips)if(clip->clip.id==id)return clip.get();
+        return nullptr;
+    };
+    auto* left=lookup(outgoing);auto* middle=lookup(bridge);auto* right=lookup(incoming);
+    const auto end=start+support.endSample/48000.;
+    for(const auto* clip:{left,middle,right})
+    {
+        if(!clip||clip->virtualBindings.size()!=1||clip->handoverTrial.length||clip->clip.muted)return 0;
+        const auto& bind=clip->virtualBindings.front();
+        const auto& member=bind.plan->members[bind.member];
+        if(bind.route!=NativeVirtualRoute::processedOwnerMix||member.from>start||member.to<end)return 0;
+    }
+    const auto& x=left->virtualBindings.front();const auto& y=middle->virtualBindings.front();const auto& z=right->virtualBindings.front();
+    if(x.plan!=y.plan||x.plan!=z.plan||x.member+1!=y.member||y.member+1!=z.member)return 0;
+    for(auto* clip:{left,middle,right})clip->handoverTrial={start,support.endSample,clip==left};
+    return support.endSample;
+}
+
+bool AudioEngine::diagnosticInstallMld5PhasePair(const juce::String& left,const juce::String& right,double from,double to)
+{
+    if(left==right||!std::isfinite(from)||!std::isfinite(to)||to<=from||to-from>.1)return false;
+    const auto start=std::ceil(from*48000.)/48000.;
+    const auto count=int(std::floor((to-start)*48000.));
+    if(count<900||count>4800)return false;
+    const auto l=diagnosticWeightedOwnerWindow(left,start,count,false),r=diagnosticWeightedOwnerWindow(right,start,count,false);
+    const auto lp=diagnosticPeriodicOwnerWindow(left,start,count),rp=diagnosticPeriodicOwnerWindow(right,start,count);
+    const auto lw=diagnosticWeightedOwnerWindow(left,start,count),rw=diagnosticWeightedOwnerWindow(right,start,count);
+    if(l.size()!=std::size_t(count)||r.size()!=l.size()||lw.size()!=l.size()||rw.size()!=l.size())return false;
+    std::vector<float> lg(l.size()),rg(l.size());
+    const auto gain=[](float a,float b,float previous){return std::abs(a)>.001f?std::clamp(b/a,0.f,4.f):previous;};
+    for(std::size_t i=0;i<l.size();++i){lg[i]=gain(l[i],lw[i],i?lg[i-1]:0.f);rg[i]=gain(r[i],rw[i],i?rg[i-1]:0.f);}
+    const auto plan=backend::planMld5OverlapPhase(l,r,lp,rp,lg,rg);
+    if(plan.knots.empty())return false;
+    std::vector<float> lo(l.size()),ro(l.size());
+    const bool fixed=juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_FIXED_PHASE",{})=="1";
+    float fixedLeft=0.f,fixedRight=0.f;
+    std::size_t next=1;
+    for(int i=1;i<count-1;++i)
+    {
+        while(i>plan.knots[next].sample)++next;
+        const auto a=plan.knots[next-1],b=plan.knots[next];
+        const auto lag=a.lag+(b.lag-a.lag)*float(i-a.sample)/float(b.sample-a.sample);
+        const auto span=int(std::ceil(std::abs(lag)))+1;
+        if(lag==0||i-span<0||i+span>=count||lg[i]<.02f||rg[i]<.02f)continue;
+        bool wet=true;for(int j=i-span;j<=i+span;++j)wet=wet&&lp[j]&&rp[j];
+        if(!wet)continue;
+        const auto w=rg[i]/(lg[i]+rg[i]);lo[i]=-w*lag;ro[i]=(1.f-w)*lag;
+    }
+    if(fixed)
+    {
+        // Unlike wavtool's whole-segment placement, keep authored clocks.
+        // Blend two fixed-rate reads locally, only inside certified wet support.
+        const auto peak=std::max_element(ro.begin(),ro.end(),[](float a,float b){return std::abs(a)<std::abs(b);});
+        const auto at=std::size_t(peak-ro.begin());
+        fixedLeft=lo[at];fixedRight=ro[at];
+        const auto span=int(std::ceil(std::max(std::abs(fixedLeft),std::abs(fixedRight))))+2;
+        for(int i=0;i<count;++i)
+        {
+            bool admitted=i-span>=0&&i+span<count;
+            for(int j=i-span;admitted&&j<=i+span;++j)admitted=lp[j]&&rp[j];
+            const auto mix=admitted&&fixedRight!=0.f?std::clamp(ro[i]/fixedRight,0.f,1.f):0.f;
+            lo[i]=ro[i]=mix;
+        }
+        // No hard switch at the edge of a certified run (48 samples each side).
+        int distance=0;
+        for(int i=0;i<count;++i){distance=lo[i]>0.f?distance+1:0;ro[i]*=std::min(1.f,distance/48.f);}
+        distance=0;
+        for(int i=count-1;i>=0;--i){distance=lo[i]>0.f?distance+1:0;lo[i]=ro[i]*std::min(1.f,distance/48.f);ro[i]=lo[i];}
+    }
+    // Offset slope is instantaneous playback-rate modulation. The planner's
+    // knot slew alone does not bound it after gain splitting and UV gating.
+    // Bound each fully evaluated owner trajectory, not the fitted pair lag.
+    if(!fixed&&juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_PHASE_PITCH_GUARD",{})=="1")
+    {
+        constexpr float maxRateDeviation=.017f; // about 30 cents in either direction
+        float steepest=0.f;
+        for(const auto* offsets:{&lo,&ro})
+            for(std::size_t i=1;i<offsets->size();++i)
+                steepest=std::max(steepest,std::abs((*offsets)[i]-(*offsets)[i-1]));
+        if(steepest>maxRateDeviation)
+        {
+            const auto scale=maxRateDeviation/steepest;
+            for(auto* offsets:{&lo,&ro})for(auto& offset:*offsets)offset*=scale;
+        }
+    }
+    if(std::none_of(lo.begin(),lo.end(),[](float x){return x!=0.f;}))return false;
+    // Audition the candidate with the same interpolation and owner gains before
+    // publishing it. A local rise in energy is not enough if a new step or
+    // a deeper neighbouring notch is introduced. Work stays off the audio thread.
+    const auto read=[](const std::vector<float>& pcm,float position)
+    {
+        const auto i=std::size_t(position);
+        const auto next=std::min(i+1,pcm.size()-1);
+        return pcm[i]+(pcm[next]-pcm[i])*(position-float(i));
+    };
+    std::vector<double> beforePower(l.size()+1),afterPower(l.size()+1);
+    constexpr int window=192;
+    const auto passesPairGuard=[&](float strength)
+    {
+        float beforeStep=0,afterStep=0,lastBefore=lw.front()+rw.front(),lastAfter=lastBefore;
+        for(int i=0;i<count;++i)
+        {
+            const auto before=lw[i]+rw[i];
+            const auto correction=[&](const auto& pcm,float offset,float fixedOffset)
+            {
+                if(offset==0.f)return 0.f;
+                return fixed?offset*strength*(read(pcm,float(i)+fixedOffset)-pcm[i])
+                    :read(pcm,float(i)+offset*strength)-pcm[i];
+            };
+            const auto after=before+lg[i]*correction(l,lo[i],fixedLeft)+rg[i]*correction(r,ro[i],fixedRight);
+            if(!std::isfinite(before)||!std::isfinite(after))return false;
+            beforeStep=std::max(beforeStep,std::abs(before-lastBefore));
+            afterStep=std::max(afterStep,std::abs(after-lastAfter));lastBefore=before;lastAfter=after;
+            beforePower[i+1]=beforePower[i]+double(before)*before;
+            afterPower[i+1]=afterPower[i]+double(after)*after;
+        }
+        if(afterStep>beforeStep*1.05f+.003f||afterPower.back()<beforePower.back()*.95)return false;
+        for(int i=0;i+window<=count;i+=48)
+        {
+            const auto before=beforePower[i+window]-beforePower[i],after=afterPower[i+window]-afterPower[i];
+            if(before>.0001&&after<before*.631)return false;
+        }
+        return true;
+    };
+    // The diagnostic command owns an isolated, stopped engine. Run one bounded
+    // block through the real mixer, so third owners, stereo and final gain are
+    // included in this guard. This is not a live playback entry point.
+    if(playing.load()||auditionMode.load()||offlineRendering.load()||deviceManager.getCurrentAudioDevice()!=nullptr)return false;
+    constexpr int contextSamples=402;
+    const auto startSample=juce::int64(std::llround(start*48000.));
+    const int lead=fixed?int(std::clamp(startSample,juce::int64(0),juce::int64(contextSamples))):0;
+    const int captureCount=count+lead+(fixed?contextSamples:0);
+    const auto capture=[&](juce::AudioBuffer<float>& pcm)
+    {
+        const auto position=timelineSample.exchange(startSample-lead);
+        const auto rate=outputSampleRate.exchange(48000.);
+        const auto end=playUntilSeconds.exchange(0.);
+        const auto limiter=masterLimiterGain.exchange(1.f);
+        offlineRendering.store(true);playing.store(true);
+        juce::AudioSourceChannelInfo info(&pcm,0,captureCount);getNextAudioBlock(info);
+        playing.store(false);offlineRendering.store(false);
+        masterLimiterGain.store(limiter);playUntilSeconds.store(end);outputSampleRate.store(rate);timelineSample.store(position);
+    };
+    juce::AudioBuffer<float> mixBefore(2,captureCount),mixAfter(2,captureCount);
+    capture(mixBefore);
+    const auto setOffsets=[&](float strength)
+    {
+        const juce::ScopedWriteLock guard(renderLock);
+        LoadedClip* a=nullptr;LoadedClip* b=nullptr;
+        for(const auto& clip:loadedClips){if(clip->clip.id==left)a=clip.get();if(clip->clip.id==right)b=clip.get();}
+        if(!a||!b||a->trackId!=b->trackId)return false;
+        if(strength>0.f)
+        {
+            // The full-mix guard certifies a single interval. Do not stack
+            // corrections on that interval, even for a different owner pair.
+            const auto end=start+count/48000.;
+            for(const auto& clip:loadedClips)
+                for(const auto& window:clip->phaseTrialWindows)
+                    if(window.start<end&&start<window.start+window.offsets48k.size()/48000.)return false;
+            a->phaseTrialWindows.push_back({start,lo,fixedLeft});
+            b->phaseTrialWindows.push_back({start,ro,fixedRight});
+            for(auto* clip:{a,b})for(auto& offset:clip->phaseTrialWindows.back().offsets48k)offset*=strength;
+        }
+        else {a->phaseTrialWindows.pop_back();b->phaseTrialWindows.pop_back();}
+        return true;
+    };
+    // A half-strength path retains timing bounds and can pass where the full
+    // correction creates a new transient. Retest actual stereo at each step.
+    const auto backoff=juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_PHASE_BACKOFF",{})=="1";
+    for(const float strength:{1.f,.5f,.25f})
+    {
+    if(!backoff&&strength<1.f)break;
+    if(!passesPairGuard(strength))continue;
+    if(!setOffsets(strength))return false;
+    capture(mixAfter);
+    float actualBeforeStep=0,actualAfterStep=0;
+    for(int c=0;c<2;++c)for(int i=1;i<count;++i)
+    {
+        actualBeforeStep=std::max(actualBeforeStep,std::abs(mixBefore.getSample(c,lead+i)-mixBefore.getSample(c,lead+i-1)));
+        actualAfterStep=std::max(actualAfterStep,std::abs(mixAfter.getSample(c,lead+i)-mixAfter.getSample(c,lead+i-1)));
+    }
+    bool accepted=actualAfterStep<=actualBeforeStep*1.05f+.003f;
+    for(int i=0;accepted&&i+window<=count;i+=48)
+    {
+        double before=0.,after=0.;
+        for(int j=i;j<i+window;++j)for(int c=0;c<2;++c)
+        {
+            const double x=mixBefore.getSample(c,lead+j),y=mixAfter.getSample(c,lead+j);
+            before+=x*x;after+=y*y;
+        }
+        accepted=before<=.0001||after>=before*.631;
+    }
+    if(accepted&&fixed)
+    {
+        // Fixed-rate reads can still exchange the dominant mixed period.
+        // Compare the same windows in the actual before/after stereo mix;
+        // ambiguous or unsupported frames are not inferred to be pitch.
+        const auto period=[](const juce::AudioBuffer<float>& pcm,int i)->double
+        {
+            constexpr int half=240;
+            std::array<double,322> scores{};
+            for(int lag=88;lag<322;++lag)
+            {
+                double x=0,y=0,xx=0,yy=0,xy=0;
+                for(int j=i-half;j<i+half;++j)
+                {
+                    const int a=j-lag/2,b=a+lag;
+                    const double u=.5*(pcm.getSample(0,a)+pcm.getSample(1,a));
+                    const double v=.5*(pcm.getSample(0,b)+pcm.getSample(1,b));
+                    x+=u;y+=v;xx+=u*u;yy+=v*v;xy+=u*v;
+                }
+                xx-=x*x/(2*half);yy-=y*y/(2*half);
+                if(std::min(xx,yy)>1.e-4)scores[lag]=(xy-x*y/(2*half))/std::sqrt(xx*yy);
+            }
+            const auto peak=[&](int k){return scores[k]>scores[k-1]&&scores[k]>=scores[k+1];};
+            double best=.8;
+            for(int k=89;k<=320;++k)if(peak(k))best=std::max(best,scores[k]);
+            for(int k=89;k<=320;++k)if(peak(k)&&scores[k]>=.8&&scores[k]>=best-.025)
+            {
+                const auto d=scores[k-1]-2*scores[k]+scores[k+1];
+                return k+(d< -1.e-9 ? .5*(scores[k-1]-scores[k+1])/d : 0.);
+            }
+            return 0.;
+        };
+        double previousBefore=0.,previousAfter=0.;
+        for(int i=lead;i<lead+count;i+=96)
+        {
+            if(i<401||i+401>=captureCount)continue;
+            const auto before=period(mixBefore,i),after=period(mixAfter,i);
+            if(before>0.&&after>0.&&previousBefore>0.&&previousAfter>0.)
+            {
+                const auto originalJump=1200.*std::abs(std::log2(before/previousBefore));
+                const auto candidateJump=1200.*std::abs(std::log2(after/previousAfter));
+                if(candidateJump>80.&&candidateJump>originalJump+40.){accepted=false;break;}
+            }
+            previousBefore=before;previousAfter=after;
+        }
+    }
+    if(accepted)return true;
+    if(!setOffsets(0.f))return false;
+    }
+    return false;
+}
+
+std::vector<unsigned char> AudioEngine::diagnosticPeriodicOwnerWindow(const juce::String& clipId,double start,int samples) const
+{
+    const juce::ScopedReadLock guard(renderLock);
+    if(!std::isfinite(start)||samples<=0||samples>4800)return {};
+    for(const auto& loaded:loadedClips) if(loaded->clip.id==clipId)
+    {
+        const auto state=loaded->rendered;
+        if(!state||!state->ready.load(std::memory_order_acquire))return {};
+        std::vector<unsigned char> result(static_cast<std::size_t>(samples),0);
+        const auto dt=state->mld5PeriodicFrameSeconds;
+        const auto& frames=state->mld5PeriodicFrames;
+        if(!(dt>0)||frames.size()<2)return result;
+        for(int i=0;i<samples;++i)
+        {
+            const auto local=start+i/48000.-loaded->clip.startSeconds;
+            const auto frame=(local-state->timelineOffsetSeconds)/dt;
+            if(local<0||local>=loaded->clip.durationSeconds||frame<0||frame>=double(frames.size()-1))continue;
+            const auto at=static_cast<std::size_t>(frame);
+            result[std::size_t(i)]=frames[at]&&frames[at+1];
+        }
+        return result;
+    }
+    return {};
+}
+
+std::vector<float> AudioEngine::diagnosticWeightedOwnerWindow(const juce::String& clipId,double start,int samples,bool weighted) const
+{
+    const juce::ScopedReadLock guard(renderLock);
+    if(!std::isfinite(start)||samples<=0||samples>4800)return {};
+    for(const auto& loaded:loadedClips) if(loaded->clip.id==clipId)
+    {
+        const auto state=loaded->rendered;
+        if(!state||!state->ready.load(std::memory_order_acquire)||!(state->sampleRate>0)||state->buffer.getNumChannels()<1)return {};
+        const auto& clip=loaded->clip;
+        const auto count=state->buffer.getNumSamples();
+        std::vector<float> result(static_cast<std::size_t>(samples),0.f);
+        for(int i=0;i<samples;++i)
+        {
+            const auto time=start+i/48000.;const auto local=time-clip.startSeconds;
+            const auto position=(local-state->timelineOffsetSeconds)*state->sampleRate;
+            if(local<0||local>=clip.durationSeconds||position<0||position>=count)continue;
+            const auto left=int(std::floor(position)),right=std::min(count-1,left+1);
+            const auto a=state->buffer.getSample(0,left),b=state->buffer.getSample(0,right);
+            const auto sample=a+(b-a)*float(position-left);
+            result[std::size_t(i)]=weighted?sample*fadeEnvelope(*loaded,local,time)
+                *clip.gain*clipGainEnvelopeAt(clip,local):sample;
+        }
+        return result;
+    }
+    return {};
+}
+
+std::optional<float> AudioEngine::diagnosticRenderedOwnerRms(const juce::String& clipId,double fromLocal,double toLocal) const
+{
+    const juce::ScopedReadLock guard(renderLock);
+    if(!std::isfinite(fromLocal)||!std::isfinite(toLocal)||toLocal<=fromLocal)return {};
+    for(const auto& loaded:loadedClips) if(loaded->clip.id==clipId)
+    {
+        const auto state=loaded->rendered;
+        if(!state||!state->ready.load(std::memory_order_acquire)||state->sampleRate<=0||state->buffer.getNumChannels()<1)return {};
+        const auto count=state->buffer.getNumSamples();
+        const auto index=[&](double t){return int(std::clamp(std::ceil((t-state->timelineOffsetSeconds)*state->sampleRate),0.,double(count)));};
+        const auto first=index(fromLocal),last=index(toLocal);
+        if(last<=first)return {};
+        return state->buffer.getRMSLevel(0,first,last-first);
+    }
+    return {};
 }
 
 void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
@@ -5000,9 +5460,28 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
             const auto [leftPan, rightPan] = panGains(loaded->trackPan, renderedChannels == 1);
             for (int outputOffset = 0; outputOffset < outputCount; ++outputOffset)
             {
-                const auto position = firstPosition + (sourceIsOnGrid
+                auto position = firstPosition + (sourceIsOnGrid
                     ? static_cast<double>(outputOffset)
                     : static_cast<double>(outputOffset) * renderedRate / sampleRate);
+                double fixedRead=0.;float fixedMix=0.f;
+                if(!loaded->phaseTrialWindows.empty()&&renderedState==loaded->rendered)
+                {
+                    const auto time=double(blockStartSample+outputBegin+outputOffset)/sampleRate;
+                    for(const auto& window:loaded->phaseTrialWindows)
+                    {
+                        const auto& trial=window.offsets48k;
+                        const auto at=(time-window.start)*48000.;
+                        if(at<0.||at>=double(trial.size()-1))continue;
+                        const auto i=std::size_t(at);
+                        const auto value=trial[i]+(trial[i+1]-trial[i])*(at-double(i));
+                         if(window.fixedOffset48k!=0.f)
+                         {
+                             fixedMix=float(value);fixedRead=position+window.fixedOffset48k*renderedRate/48000.;
+                         }
+                         else position+=value*renderedRate/48000.;
+                        break;
+                    }
+                }
                 if (position < 0.0 || position >= static_cast<double>(rendered.getNumSamples()))
                     continue;
                 const auto leftIndex = juce::jlimit(0, rendered.getNumSamples() - 1,
@@ -5012,8 +5491,11 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
                 const auto interpolate = [&](int channel)
                 {
                     const auto* samples = rendered.getReadPointer(channel);
-                    if (fraction == 0.0f) return samples[leftIndex];
-                    return samples[leftIndex] + (samples[rightIndex] - samples[leftIndex]) * fraction;
+                    const auto original=fraction==0.f?samples[leftIndex]:samples[leftIndex]+(samples[rightIndex]-samples[leftIndex])*fraction;
+                    if(fixedMix<=0.f||fixedRead<0.||fixedRead>=rendered.getNumSamples()-1)return original;
+                    const auto i=int(fixedRead);
+                    const auto shifted=samples[i]+(samples[i+1]-samples[i])*float(fixedRead-i);
+                    return original+fixedMix*(shifted-original);
                 };
                 const auto sourceLeft = interpolate(0);
                 const auto sourceRight = renderedChannels > 1 ? interpolate(1) : sourceLeft;

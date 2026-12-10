@@ -319,6 +319,12 @@ public:
                    double fromSeconds = 0.0, double toSeconds = 0.0,
                    WavExportOptions options = {});
     [[nodiscard]] std::optional<float> diagnosticNativeSourceEdgeGain(const juce::String& clipId,double localSeconds) const;
+    [[nodiscard]] std::vector<std::pair<double,int>> diagnosticInstallAllMld5HandoverSupport();
+    int diagnosticInstallMld5HandoverSupport(const juce::String& outgoing,const juce::String& bridge,const juce::String& incoming,double at);
+    bool diagnosticInstallMld5PhasePair(const juce::String& left,const juce::String& right,double from,double to);
+    [[nodiscard]] std::vector<unsigned char> diagnosticPeriodicOwnerWindow(const juce::String& clipId,double start,int samples) const;
+    [[nodiscard]] std::vector<float> diagnosticWeightedOwnerWindow(const juce::String& clipId,double start,int samples,bool weighted=true) const;
+    [[nodiscard]] std::optional<float> diagnosticRenderedOwnerRms(const juce::String& clipId,double fromLocal,double toLocal) const;
     [[nodiscard]] double playbackSampleRate() const { return outputSampleRate.load(); }
     [[nodiscard]] bool isPlaying() const { return playing.load(); }
     [[nodiscard]] juce::AudioDeviceManager& devices() { return deviceManager; }
@@ -332,6 +338,9 @@ private:
         juce::AudioBuffer<float> buffer;
         double sampleRate = 0.0;
         double timelineOffsetSeconds = 0.0;
+        // Published with the PCM; never read before ready acquire.
+        std::vector<unsigned char> mld5PeriodicFrames;
+        double mld5PeriodicFrameSeconds = 0.;
         int firstAudibleSample = 0;
         int lastAudibleSample = -1;
         juce::String backend;
@@ -387,6 +396,16 @@ private:
     {
         ClipData clip;
         std::vector<NativeVirtualBinding> virtualBindings;
+        // Bounded diagnostic sidecar; absent during normal playback/export.
+        struct PhaseTrialWindow
+        {
+            double start = 0.;
+            std::vector<float> offsets48k;
+            float fixedOffset48k = 0.f; // nonzero: offsets48k stores blend amounts
+        };
+        std::vector<PhaseTrialWindow> phaseTrialWindows;
+        struct HandoverTrial { double start=0.; int length=0; bool outgoing=false; };
+        HandoverTrial handoverTrial;
         std::vector<NativeSourceEdgeSpan> sourceEdges; // ephemeral, never serialized or baked into render buffers
         std::string trackId;
         std::uint64_t nativeWaveformHash = 0;

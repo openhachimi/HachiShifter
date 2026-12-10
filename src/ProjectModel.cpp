@@ -116,6 +116,7 @@ int pitchAlgorithmPickerItem(PitchAlgorithm algorithm)
         case PitchAlgorithm::mld3: return 5;
         case PitchAlgorithm::llsm2: return 6;
         case PitchAlgorithm::utau: return 7;
+        case PitchAlgorithm::mld3Smooth: return 13;
     }
     return pitchAlgorithmPickerItem(defaultPitchAlgorithm());
 }
@@ -133,6 +134,7 @@ PitchAlgorithm defaultImportedPitchAlgorithm(const juce::PropertySet* preference
         case 4: return PitchAlgorithm::vocalShifter;
         case 5: return PitchAlgorithm::mld3;
         case 6: return PitchAlgorithm::llsm2;
+        case 13: return PitchAlgorithm::mld3Smooth;
         default: return defaultPitchAlgorithm();
     }
 }
@@ -1189,16 +1191,13 @@ PitchCurveShape parsePitchCurveShape(const juce::String& value)
     return PitchCurveShape::natural;
 }
 
-// The two above are named in the project file and over MCP, so they belong to
-// the interface; everything below is this file's own business.
-namespace
-{
 juce::String pitchAlgorithmName(PitchAlgorithm value)
 {
     switch (value)
     {
         case PitchAlgorithm::mld5: return "mld5";
         case PitchAlgorithm::mld3: return "mld3";
+        case PitchAlgorithm::mld3Smooth: return "mld3-smooth";
         case PitchAlgorithm::nsfHifigan: return "nsf-hifigan";
         case PitchAlgorithm::world: return "world";
         case PitchAlgorithm::vocalShifter: return "vslib";
@@ -1208,18 +1207,21 @@ juce::String pitchAlgorithmName(PitchAlgorithm value)
     return "llsm2";
 }
 
-PitchAlgorithm parsePitchAlgorithm(const juce::String& value)
+std::optional<PitchAlgorithm> parsePitchAlgorithm(const juce::String& value)
 {
     if (value == "nsf-hifigan") return PitchAlgorithm::nsfHifigan;
     if (value == "mld3") return PitchAlgorithm::mld3;
+    if (value == "mld3-smooth") return PitchAlgorithm::mld3Smooth;
     if (value == "mld5") return PitchAlgorithm::mld5;
     if (value == "world") return PitchAlgorithm::world;
     if (value == "vslib") return PitchAlgorithm::vocalShifter;
     if (value == "llsm2") return PitchAlgorithm::llsm2;
     if (value == "utau") return PitchAlgorithm::utau;
-    return PitchAlgorithm::llsm2;
+    return std::nullopt;
 }
 
+namespace
+{
 juce::String stretchAlgorithmName(StretchAlgorithm value)
 {
     switch (value)
@@ -13350,7 +13352,7 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
             }
         }
         track.pitchAlgorithm = trackTree.hasProperty("pitchAlgorithm")
-            ? parsePitchAlgorithm(trackTree.getProperty("pitchAlgorithm").toString())
+            ? parsePitchAlgorithm(trackTree.getProperty("pitchAlgorithm").toString()).value_or(PitchAlgorithm::llsm2)
             : defaultPitchAlgorithm();
         track.outputEngine = parseUtauOutputEngine(trackTree.getProperty("outputEngine").toString());
         const auto engineFile = [&](const char* key) {

@@ -65,7 +65,8 @@ struct Mld5SourcePitchRecovery
         const std::vector<float>& sourceHintMidi,
         const std::vector<float>& targetIntentMidi,
         std::vector<float>& sourceMidi, std::vector<float>& targetMidi,
-        const std::function<void()>& checkCancellation = {})
+        const std::function<void()>& checkCancellation = {},
+        bool diagnosticShortWindow = false)
     {
         std::vector<RecoveryFrame> recovered;
         const auto count = sourceMidi.size();
@@ -101,7 +102,7 @@ struct Mld5SourcePitchRecovery
             const auto highPeriod = std::min(rate / minHz, hintLag * 1.25);
             const auto firstLag = std::max(2, int(std::floor(lowPeriod)));
             const auto lastLag = int(std::ceil(highPeriod));
-            const auto n = int(std::ceil(std::max(.04 * rate, 4.0 * (lastLag + 1))));
+            const auto n = int(std::ceil(std::max((diagnosticShortWindow ? .016 : .04) * rate, 4.0 * (lastLag + 1))));
             if (lastLag <= firstLag + 1 || n > maxWindowSamples || n <= lastLag + 1)
                 continue;
 

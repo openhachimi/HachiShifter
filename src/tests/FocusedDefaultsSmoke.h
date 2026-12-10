@@ -73,7 +73,7 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
             && data.tracks[0].renderOrder == defaults.renderOrder
             && data.tracks[0].stretchAlgorithm == defaults.stretchAlgorithm);
     }
-    for (const auto* engine : { "nsf-hifigan", "world", "llsm2", "mld5", "mld3" })
+    for (const auto* engine : { "nsf-hifigan", "world", "llsm2", "mld5", "mld3", "mld3-smooth" })
     {
         auto tree = original.createCopy();
         auto track = tree.getChildWithName("Track");
@@ -89,7 +89,8 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
         const auto expected = juce::String(engine) == "nsf-hifigan" ? PitchAlgorithm::nsfHifigan
             : juce::String(engine) == "world" ? PitchAlgorithm::world
             : juce::String(engine) == "llsm2" ? PitchAlgorithm::llsm2
-            : juce::String(engine) == "mld5" ? PitchAlgorithm::mld5 : PitchAlgorithm::mld3;
+            : juce::String(engine) == "mld5" ? PitchAlgorithm::mld5
+            : juce::String(engine) == "mld3-smooth" ? PitchAlgorithm::mld3Smooth : PitchAlgorithm::mld3;
         check((juce::String("explicit_saved_") + engine + "_and_old_order_are_preserved").toRawUTF8(), loaded
             && data.tracks.size() == 1 && data.tracks[0].pitchAlgorithm == expected
             && data.tracks[0].renderOrder == RenderOrder::processThenSplice
@@ -109,12 +110,13 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
         check("settings_engine_default_is_MLD5_with_missing_model", settings.diagnosticImportedAlgorithmItem() == 1);
         check("settings_stretch_default_remains_one", settings.diagnosticImportedStretchAlgorithmItem() == 1);
     }
-    for (const auto id : { 2, 3, 6 })
+    for (const auto id : { 2, 3, 5, 6, 13 })
     {
         properties.setValue("import.algorithm", id);
         const auto stretch = id == 2 ? 2 : 3;
         properties.setValue("import.stretchAlgorithm", stretch);
-        const auto expected = id == 2 ? PitchAlgorithm::nsfHifigan : id == 3 ? PitchAlgorithm::world : PitchAlgorithm::llsm2;
+        const auto expected = id == 2 ? PitchAlgorithm::nsfHifigan : id == 3 ? PitchAlgorithm::world
+            : id == 5 ? PitchAlgorithm::mld3 : id == 13 ? PitchAlgorithm::mld3Smooth : PitchAlgorithm::llsm2;
         SettingsComponent settings(strings, devices, properties, [] {});
         check((juce::String("explicit_settings_engine_") + juce::String(id) + "_is_preserved").toRawUTF8(),
             defaultImportedPitchAlgorithm(&properties) == expected && settings.diagnosticImportedAlgorithmItem() == id

@@ -15,7 +15,8 @@ juce::String algorithmLabel(const TrackData& track, const juce::String& outputNa
             ? " · " + utauModeLabel(track.utauMode) : juce::String())
         : track.pitchAlgorithm == PitchAlgorithm::world ? juce::String("WORLD")
         : track.pitchAlgorithm == PitchAlgorithm::vocalShifter ? juce::String("vslib")
-        : track.pitchAlgorithm == PitchAlgorithm::mld3 ? juce::String("mld3 (disabled)")
+        : track.pitchAlgorithm == PitchAlgorithm::mld3 ? I18n::uiText("algo.pitch.mld3Crisp")
+        : track.pitchAlgorithm == PitchAlgorithm::mld3Smooth ? I18n::uiText("algo.pitch.mld3Smooth")
         : track.pitchAlgorithm == PitchAlgorithm::llsm2 ? juce::String("llsm2")
         : track.pitchAlgorithm == PitchAlgorithm::utau
             ? utauModeLabel(track.utauMode)

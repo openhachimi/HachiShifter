@@ -1,6 +1,7 @@
 #pragma once
 #include "../AudioEngine.h"
 #include "../NativeVirtualRenderPlan.h"
+#include "../backend/Mld5OverlapPhase.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <cmath>
 #include <iostream>
@@ -26,6 +27,29 @@ inline bool runNativeMld5VirtualOwnerMixSmoke(const juce::File& output)
         return root.getChildFile("verification.txt").replaceWithText(log,false,false,nullptr)&&ok;
     };
     constexpr double rate=48000.,sourceHz=220.;constexpr int sampleCount=72000;
+    {
+        // Anti-phase voiced input must yield a bounded transition back to
+        // the untouched clock; a dry participant and an already aligned pair
+        // must not acquire phase offsets.
+        constexpr int count=4600;
+        std::vector<float> x(count),y(count),gain(count,.5f);
+        std::vector<unsigned char> wet(count,1),dry(count,0);
+        for(int i=0;i<count;++i)
+        {
+            x[i]=float(.2*std::sin(i*juce::MathConstants<double>::twoPi*250./rate));
+            y[i]=-x[i];
+        }
+        const auto plan=backend::planMld5OverlapPhase(x,y,wet,wet,gain,gain);
+        bool closed=!plan.knots.empty()&&plan.knots.front().sample==0&&plan.knots.back().sample==count-1
+            &&plan.knots.front().lag==0&&plan.knots.back().lag==0;
+        for(std::size_t i=1;i<plan.knots.size();++i)
+            closed&=plan.knots[i].sample>plan.knots[i-1].sample
+                &&std::abs(plan.knots[i].lag-plan.knots[i-1].lag)<=12&&std::abs(plan.knots[i].lag)<=144;
+        check("mld5_phase_plan_antiphase_returns_bounded_closed_path",closed);
+        check("mld5_phase_plan_leaves_aligned_or_dry_owners_untouched",
+            backend::planMld5OverlapPhase(x,x,wet,wet,gain,gain).knots.empty()
+            &&backend::planMld5OverlapPhase(x,y,wet,dry,gain,gain).knots.empty());
+    }
     const auto leftFile=root.getChildFile("left.wav"),rightFile=root.getChildFile("right.wav");
     const auto writeWave=[&](const juce::File& path,double phase)
     {

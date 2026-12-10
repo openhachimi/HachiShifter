@@ -199,6 +199,8 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     melodynePitchSource.addItem("Project data", 1);
     melodynePitchSource.addItem("GAME + FCPE / Native fallback", 2);
     importedAlgorithm.addItem("MLD5", 1);
+    importedAlgorithm.addItem(strings.text("algo.pitch.mld3Crisp"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3));
+    importedAlgorithm.addItem(strings.text("algo.pitch.mld3Smooth"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth));
     importedAlgorithm.addItem("nsf-hifigan", 2);
     importedAlgorithm.addItem("WORLD", 3);
     importedAlgorithm.addItem("llsm2", 6);
@@ -524,6 +526,8 @@ void SettingsComponent::setTexts()
     melodynePitchSource.changeItemText(1, strings.text("settings.pitchProject"));
     melodynePitchSource.changeItemText(2, strings.text("settings.pitchReanalyse"));
     importedAlgorithmLabel.setText(strings.text("settings.importAlgorithm"), juce::dontSendNotification);
+    importedAlgorithm.changeItemText(pitchAlgorithmPickerItem(PitchAlgorithm::mld3), strings.text("algo.pitch.mld3Crisp"));
+    importedAlgorithm.changeItemText(pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth), strings.text("algo.pitch.mld3Smooth"));
     importedStretchAlgorithmLabel.setText(strings.text("settings.importStretchAlgorithm"),
                                            juce::dontSendNotification);
     refreshImportedStretchItems(importedStretchAlgorithm.getSelectedId());
