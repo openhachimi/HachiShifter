@@ -1,4 +1,5 @@
 #include "Mld3Renderer.h"
+#include "MldUvTransport.h"
 #include "../../third_party/mld3-melodic/m3_periodic_renderer.h"
 
 namespace hachi::backend
@@ -82,6 +83,22 @@ juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& r) const
             for(std::size_t j=0;j<end;++j){c.source_periods[j]=p;c.frequencies[j]=f;c.alternate_periods[j]=q;}
         }
     }
+    // Mix exactly once. Smoothing the wet gain must not replace the UV read clock.
+    const auto gateSetting=juce::SystemStats::getEnvironmentVariable("HACHI_MLD3_TEST_GATE_MS",{});
+    const bool smoothMix=hasWet&&(r.exportMix||gateSetting.isNotEmpty())&&gateSetting.trim()!="0";
+    const auto rawMs=gateSetting.getDoubleValue();
+    const auto ms=std::clamp(rawMs>0.0?rawMs:8.0,1.0,50.0);
+    const auto slowAlpha=1.0-std::exp(-1.0/(rate*ms*.001));
+    const auto fastAlpha=1.0-std::exp(-1.0/(rate*.001));
+    const auto uvMode=juce::SystemStats::getEnvironmentVariable("HACHI_MLD_UV_TRANSPORT",{}).trim();
+    const bool separateUv=(uvMode.isEmpty()||uvMode=="2")
+        &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_UV_NORESAMPLE",{}).trim()!="0"
+        &&(r.forceUvClock||std::any_of(map.begin(),map.end(),[](const auto& p){return p.sourceSeconds!=p.targetSeconds;}))
+        &&(!hasWet||std::any_of(mask.begin(),mask.end(),[](float g){return g==0.f;}));
+    const bool boundedUv=uvMode=="1"
+        &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_UV_NORESAMPLE",{}).trim()!="0";
+    const bool protectDry=!boundedUv&&juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_UV_NORESAMPLE",{}).trim()!="0"
+        &&(!smoothMix||juce::SystemStats::getEnvironmentVariable("HACHI_MLD3_UV_SMOOTH_CLOCK",{}).trim()=="1");
     juce::AudioBuffer<float> result(r.input->getNumChannels(),count);
     try
     {
@@ -98,18 +115,84 @@ juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& r) const
                     :mld::render_case5(pcm,c,true,false,mld::Case5ExportRange{0.,std::size_t(count),rate,1.,1024});
                 if(wet.size()!=std::size_t(count))return {};
             }
+            if(separateUv)
+            {
+                if(hasWet)std::copy(wet.begin(),wet.end(),out);else std::fill_n(out,count,0.f);
+                continue;
+            }
+            float smoothed=mask.front();
+            MldUvTransport transport;
+            int uvEnd=0,returnSamples=0;
+            double m3DryAnchor=0.;double m3DryAnchorTime=0.;bool m3WasUv=false;
             for(int i=0;i<count;++i)
             {
                 const auto t=double(i)/rate,x=std::clamp(at(t,false)*rate,0.,double(n-1));
-                const int a=int(x),b=std::min(a+1,n-1);
-                const float dry=in[a]+float(x-a)*(in[b]-in[a]);
-                const float signal=mask[i]>0.f?dry+mask[i]*(wet[i]-dry):dry;
+                double readPosition=x;
+                if(protectDry)
+                {
+                    const bool uv=mask[i]<=0.f;
+                    if(uv&&!m3WasUv)
+                    {
+                        m3DryAnchor=x;m3DryAnchorTime=t;
+                        if(smoothMix)
+                        {
+                            uvEnd=i+1;
+                            while(uvEnd<count&&mask[uvEnd]<=0.f)++uvEnd;
+                            returnSamples=uvEnd<count?std::min((uvEnd-i)/2,std::max(2,int(rate*.004))):0;
+                        }
+                    }
+                    else if(uv)readPosition=std::clamp(m3DryAnchor+(t-m3DryAnchorTime)*rate,0.,double(n-1));
+                    m3WasUv=uv;
+                }
+                const int ra=int(readPosition),rb=std::min(ra+1,n-1);
+                float dry=in[ra]+float(readPosition-ra)*(in[rb]-in[ra]);
+                if(boundedUv&&mask[i]==0.f)
+                    dry=transport.read(i,count,n,rate,[&](int j){return at(double(j)/rate,false)*rate;},
+                        [&](int j){return mask[j]==0.f;}).sample(in);
+                // The smoothed gate still contains dry PCM at voiced re-entry.
+                // Crossfade the two reads, never accelerate the anchor to catch up.
+                if(returnSamples>0&&i<uvEnd&&uvEnd-i<=returnSamples)
+                {
+                    const int a=int(x),b=std::min(a+1,n-1);
+                    const float mapped=in[a]+float(x-a)*(in[b]-in[a]);
+                    const float u=float(uvEnd-i-1)/float(returnSamples);
+                    dry=mapped+(dry-mapped)*(u*u*(3.f-2.f*u));
+                }
+                static const bool eqGate3=[]{
+                    const auto text=juce::SystemStats::getEnvironmentVariable("HACHI_MLD3_TEST_EQGATE",{});
+                    return text.trim()=="1";
+                }();
+                if(smoothMix)
+                {
+                    const auto alpha=mask[i]>=smoothed?fastAlpha:slowAlpha;
+                    smoothed=float(double(smoothed)+(double(mask[i])-double(smoothed))*alpha);
+                }
+                const float signal=smoothMix?dry+smoothed*(wet[i]-dry):eqGate3&&mask[i]>0.f
+                    ?dry*std::cos(mask[i]*1.5707963267948966f)+wet[i]*std::sin(mask[i]*1.5707963267948966f)
+                    :(mask[i]>0.f?dry+mask[i]*(wet[i]-dry):dry);
                 out[i]=signal*float(std::clamp(lane(r.noteGain,t/dt,1.),0.,4.));
                 if(!std::isfinite(out[i]))return {};
             }
         }
     }
     catch(const std::exception&){return {};}
+    if(separateUv)
+    {
+        mixMldUvSpans(result,*r.input,rate,[&](int j){return at(double(j)/rate,false)*rate;},
+            [&](int j){return hasWet&&voiced(double(j)/rate);},
+            juce::SystemStats::getEnvironmentVariable("HACHI_MLD_UV_RELEASE",{}).trim()=="1",
+            juce::SystemStats::getEnvironmentVariable("HACHI_MLD_UV_POWER",{}).trim()=="1");
+        for(int i=0;i<count;++i)
+        {
+            const float gain=float(std::clamp(lane(r.noteGain,double(i)/rate/dt,1.),0.,4.));
+            for(int ch=0;ch<result.getNumChannels();++ch)
+            {
+                const float v=result.getSample(ch,i)*gain;
+                if(!std::isfinite(v))return {};
+                result.setSample(ch,i,v);
+            }
+        }
+    }
     return result;
 }
 }

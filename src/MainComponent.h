@@ -303,8 +303,10 @@ public:
     // The one way the engine is told about the project.  It carries the track
     // being worked on with it, because a material track's audibility depends
     // on that and the engine decides it while syncing -- sending one without
-    // the other would leave the two disagreeing.
-    void syncAudio(const ProjectData& data);
+    // the other would leave the two disagreeing. Returns the preparation
+    // generation this sync asked for, which is the exact token an export waits
+    // for (a later generation completing satisfies it too).
+    std::uint64_t syncAudio(const ProjectData& data);
     // A factor-only edit (modulation, velocity, gain, breath, tension, formant,
     // attack) changes how a note is rendered, but not which sources the engine
     // loads. Rebuilding every clip for it stalled large projects. This digest
@@ -350,6 +352,14 @@ public:
     ~MainComponent() override;
 
     void paint(juce::Graphics& g) override;
+    // Draws after the children: the arrangement lane needs the same "waveforms
+    // are being re-measured" notice the roll has, and it owns no such widget.
+    void paintOverChildren(juce::Graphics& g) override;
+    // The exact caption the arrangement-lane notice draws, or an empty string
+    // while it is hidden. One implementation for paint and for a check, so what
+    // a check reads is what is drawn.
+    [[nodiscard]] juce::String waveformRefreshNoticeText(
+        const AudioEngine::NativeWaveformRefreshStatus& refresh) const;
     void resized() override;
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
@@ -404,6 +414,9 @@ public:
     static constexpr int editingMixFirstMenuItem = 871;
     static constexpr int editingMixLastMenuItem = 873;
     static constexpr int editingMixFaderMenuItem = 874;
+    // Track menu: measure this track's source F0 again from its own media and
+    // write the contours back as one undo step.
+    static constexpr int reanalyseSourcePitchMenuItem = 877;
     struct MenuItemState
     {
         int id = 0;
@@ -432,6 +445,14 @@ public:
     void diagnosticAccompanimentTempo(const juce::File& output, const juce::File& audioFile,
                                       std::function<void(bool)> completed);
     void diagnosticWavExport(const juce::File& output, std::function<void(bool)> done);
+    // Export-queue acceptance: proves an export asked for while the song's
+    // audio is still being prepared is queued and writes the same bytes as a
+    // settled export of the same content, and that HACHI_EXPORT_PREP_QUEUE=0
+    // still reproduces the old immediate refusal. Needs a real project file for
+    // the window-level half; the engine-level half runs without one.
+    void diagnosticExportPreparationQueue(const juce::File& output,
+                                          juce::File projectFile,
+                                          std::function<void(bool)> done);
     void diagnosticParameterRetake(const juce::File& output, const juce::File& bank, std::function<void(bool)> done);
     bool diagnosticContinuousFlag(const juce::File& output);
     bool diagnosticClassicFlagLane(const juce::File& output);
@@ -650,6 +671,96 @@ private:
                      const std::vector<juce::String>& scopeNoteIds,
                      juce::Range<double> range, WavExportOptions options);
     void finishExport();
+    // Mixing a whole song is minutes of work, and doing it inside a timer tick
+    // froze the window -- no repaint, no progress, no cancel, audio device
+    // detached for the duration. The same work now runs on this Main-owned
+    // single writer instead, and only the status and the teardown come back to
+    // the message thread. exportWav itself still pins preparationMutex, so an
+    // edit cannot mix two project generations; exportWaitingForRender stays
+    // true for the whole write so every existing "an export is running" guard
+    // (in this file and the other Main translation units) still refuses edits.
+    struct ExportWriteJob;
+    void beginAsyncExport();
+    // Reaches into the owned writer from the message thread (the type is only
+    // complete in the implementation file, so the tick cannot use it directly).
+    void requestExportWriteCancel();
+    // `cancelled`: the writer stopped because the user asked it to, which is
+    // not a failure and must not open an error dialog. A cancelled run deletes
+    // the files it wrote, so a cancelled export never leaves a half set behind.
+    void finishAsyncExport(bool ok, const juce::String& error, int written,
+                           bool cancelled = false);
+    void stopExportWriter();
+    // The one teardown of a finished export, for either entry: state machine,
+    // status text, error dialog, audition scope and trace line are decided once
+    // (finishExport has the older, inline entry).
+    void finishExportOutcome(bool ok, const juce::String& error, int written, bool cancelled,
+                             double startedMs, const char* traceTag);
+    // HACHI_UI_EXPORT_SINGLE_PATH=0 restores the old dispatch: the tick picks
+    // between the owned writer and the message-thread inline loop according to
+    // HACHI_UI_EXPORT_WORKER, and the inline loop waits for preparation inside
+    // exportWav without any cancel. At the default the writer is the only entry
+    // the tick can reach, so there is one GUI path to an export.
+    [[nodiscard]] static bool uiSingleExportPath();
+    // ONE answer to "an export is holding this project, so a project edit may
+    // not start". The condition used to be spelled out at every gate in this
+    // file and in the other Main translation units (ExportWaitAuthority.h has
+    // the definition and HACHI_UI_EXPORT_WAIT_AUTHORITY=0 for the old inline
+    // read). Callers keep their own extra conditions; this answers only the
+    // export part, identically everywhere.
+    [[nodiscard]] bool exportBlocksProjectEdits() const;
+    [[nodiscard]] static bool uiExportWorkerEnabled();
+    // HACHI_UI_EXPORT_CANCEL_WRITER=0 restores the exact old behaviour: the
+    // cancel control disappears as soon as the writer owns the pass and a click
+    // in that window is silently dropped.
+    [[nodiscard]] static bool uiExportWriterCancelEnabled();
+    // HACHI_UI_WAVE_BANNER=0 restores the banner that reused the render key and
+    // showed no counts (and no indicator on the arrangement lane).
+    [[nodiscard]] static bool uiWaveBannerEnabled();
+    // HACHI_UI_RENDER_CANCEL=0 restores "a whole-song pre-render cannot be
+    // stopped": no control, no engine entry point, no cancelled status.
+    [[nodiscard]] static bool uiRenderCancelEnabled();
+    std::unique_ptr<ExportWriteJob> exportWriteJob;
+    bool exportWriting = false;
+    std::shared_ptr<std::atomic<int>> exportWriteDone = std::make_shared<std::atomic<int>>(0);
+    double exportWriteStartedMs = 0.0;
+    // A queued export waits for the engine's preparation completion signal,
+    // never on the message thread: the 30 Hz tick reports the wait with elapsed
+    // seconds and keeps the cancel affordance live. Nothing here blocks a tick.
+    std::uint64_t pendingExportGeneration = 0;
+    double exportWaitStartedMs = 0.0;
+    int exportWaitShownTenths = -1;
+    bool exportCancelRequested = false;
+    // True once that click has been handed to the owned writer; the status then
+    // says "cancelling" instead of "waiting", so the control and the message can
+    // never disagree about which phase the export is in.
+    bool exportWriteCancelForwarded = false;
+    [[nodiscard]] int exportWaitElapsedTenths() const;
+    void cancelQueuedExport();
+    // A short-lived status line that outlives the tick that produced it (via the
+    // existing showStatusText hold): a cancel is only useful if the user can read
+    // that it happened, and the ordinary 30 Hz status would replace it 33 ms later.
+    // --- cancelling a whole-song pre-render --------------------------------
+    // The pre-render is the one long operation with no other control while it
+    // runs; this is its entry point. The request goes to the engine's own
+    // preparation thread and that thread settles the clips it abandoned, so the
+    // window only ever observes "preparing" or "not preparing".
+    // (The control itself is cancelRenderButton, declared with the other footer
+    // widgets.)
+    bool renderCancelPending = false;
+    double renderCancelRequestedMs = 0.0;
+    // How long the song has been visibly pre-rendering, so a render that takes
+    // one tick does not make a control appear and disappear.
+    double renderProgressSinceMs = 0.0;
+    void cancelPrerender();
+    // Diagnostic-only (HACHI_UI_TICK_TRACE): one line per 30 Hz tick with the
+    // tick total and its two heavy sub-costs, so the UI heartbeat while an
+    // export writes can be read from the timestamps. Empty in normal runs.
+    juce::String uiTickTracePath =
+        juce::SystemStats::getEnvironmentVariable("HACHI_UI_TICK_TRACE", {});
+    juce::String uiExportBenchTarget =
+        juce::SystemStats::getEnvironmentVariable("HACHI_UI_BENCH_EXPORT", {});
+    bool uiExportBenchDone = false;
+    double uiBenchOpenedMs = 0.0;
     ProjectData projectForExport(const ProjectData& data, const std::vector<ExportTarget>& targets,
                                  juce::Range<double> range) const;
     // The marquee that was last set going.  Kept from the moment play starts,
@@ -687,13 +798,16 @@ private:
     bool applyTuningFragmentById(const juce::String& fragmentId, const juce::String& contextNoteId, double atSeconds, juce::String& error);
     bool removeTuningFragmentById(const juce::String& fragmentId, juce::String& error);
     void promptCaptureTuningFragment(const std::vector<juce::String>& noteIds);
+    void refreshMaterialCollections();
+    std::shared_ptr<std::atomic_bool> collectionPreviewCancel;
+    void placeMaterialCollection(juce::String id,juce::String lane,double seconds);
     void previewAutomaticMaterialSelection(const std::shared_ptr<AutoMaterialSelectionState>&);
     void applyAutomaticMaterialSelection(const std::shared_ptr<AutoMaterialSelectionState>&);
     void cancelAutomaticMaterialSelection(); // shutdown: cancel, drain accepted worker, then release this owner's gate
     void showMaterialPronunciationInput(MaterialInputAction action = MaterialInputAction::insert,
         const juce::String& targetNoteId = {}, const juce::String& initialQuery = {},
         const std::vector<juce::String>& sequenceNoteIds = {},int cycleSteps = 0, bool explicitQuery = false,
-        std::shared_ptr<MaterialInputSession> previousQuery = {}, bool browseAll = false);
+        std::shared_ptr<MaterialInputSession> previousQuery = {}, bool browseAll = false,bool liveQuery=false);
     void cycleMaterialSource(const juce::String& noteId,int steps);
     void presentMaterialPronunciationInput(const std::shared_ptr<MaterialInputSession>&);
     juce::String materialPickerStatusText(const std::shared_ptr<MaterialInputSession>&) const;
@@ -703,6 +817,9 @@ private:
     void finishMaterialPronunciationInput(bool accepted,const juce::String& error={},
         MaterialInputCompletion completion=MaterialInputCompletion::uiDismissal);
     void dismissMaterialPronunciationInput();
+    juce::var liveMaterialChoice(const juce::String&,const juce::var&,juce::String&);
+    juce::String livePickerToken,livePickerResult,livePickerError;
+    std::uint64_t livePickerSerial=0;
     void componentVisibilityChanged(juce::Component&) override;
     void componentBeingDeleted(juce::Component&) override;
     juce::Component::SafePointer<juce::CallOutBox> materialPronunciationPopup;
@@ -775,6 +892,18 @@ private:
     void saveSampleSettings();
     void importOto();
     void exportOto();
+    // HACHI_UI_SINGLE_OTO_ENTRY=0 restores the sampling panel's own
+    // 导出 oto file chooser.  On (the default) the panel only opens the material
+    // manager on this member, so there is one authority for the write.
+    [[nodiscard]] static bool uiSingleOtoEntryEnabled();
+    bool revealOtoMemberInAssetManager(const juce::File& member);
+    // HACHI_UI_REANALYSE_SOURCE_PITCH=0 hides the Track menu entry and makes
+    // the dispatch inert; the capability itself (AnalysisService) is untouched.
+    [[nodiscard]] static bool uiReanalyseSourcePitchEnabled();
+    // Measure the selected track's source F0 again with the same authority MCP
+    // and the Melodyne import use, then publish it as one undo step.  Overwrites
+    // measured pitch data, so it always asks first.
+    void reanalyseSelectedTrackSourcePitch();
     void showAssetManager();
     void setAssetManagerVisible(bool visible);
     // Single lazy creation point for the docked material manager. Registration
@@ -798,7 +927,13 @@ private:
     void copySelectedClip();
     void pasteCopiedClip();
     void duplicateSelectedClip();
-    void confirmDestructive(const juce::String& title, std::function<void()> action);
+    void confirmDestructive(const juce::String& title, std::function<void()> action,
+                            const juce::String& body = {},
+                            const juce::String& confirmLabel = {});
+    // HACHI_UI_DESTRUCTIVE_DETAIL=0 makes every destructive confirmation fall
+    // back to the single generic sentence and the generic Delete button, which
+    // is what deleting a track and deleting a clip shared before.
+    [[nodiscard]] static bool uiDestructiveDetailEnabled();
     void loadMelodyneFile(const juce::File& file);
     void presentMelodyneComposeSelection(backend::MelodyneImportResult imported);
     void optimiseImportedVirtualConnections(ProjectData& imported,const std::vector<NativeSplitTransitionEvidence>& sourceJoins,
@@ -927,6 +1062,14 @@ private:
     juce::Label renderOrderLabel;
     juce::Label statusLabel;
     juce::Label selectionSummaryLabel;
+    // Live only while an export is queued behind audio preparation: the wait is
+    // user-visible and must be user-cancellable, otherwise "queued" would just
+    // be a longer way of hanging.
+    juce::TextButton cancelExportButton;
+    // Live while the whole song is pre-rendering. It is the only control that
+    // can stop that pass, and it is hidden while an export owns the status bar
+    // (the export has its own cancel, which also stops this pass).
+    juce::TextButton cancelRenderButton;
     void refreshSelectionSummary();
     std::vector<juce::String> selectionSummaryIds;
     std::uint64_t selectionSummaryRevision=std::numeric_limits<std::uint64_t>::max();
@@ -979,6 +1122,13 @@ private:
     WavExportOptions pendingExportOptions;
     bool exportWaitingForRender = false;
     bool showingRenderProgress = false;
+    // The 30 Hz status tick rewrites statusLabel from project state, so a
+    // finished background job's own sentence would be erased before it could be
+    // read.  A hold keeps that sentence up for a moment; zero is no hold, which
+    // is exactly the old behaviour.
+    double statusHoldUntilMs = 0.0;
+    juce::String statusHoldText;
+    void holdStatusText(const juce::String& text, double milliseconds);
     // renderCapabilityWarnings needs the whole ProjectData, and the 30 Hz status
     // timer asked for it every tick just to build one string. It depends only on
     // project content and the default UTAU output engine, so those two are the
@@ -1153,6 +1303,11 @@ private:
     // Right dock shared with the material manager.
     juce::Component trackSettingsPanel;
     juce::Label trackSettingsHeading;
+    // The two per-track switches the header draws as "A" and "N".  They lived
+    // only there, in a single letter explained by a tooltip; these are the same
+    // two operations with the label the letter never had.  The header squares
+    // stay as shortcuts.
+    juce::ToggleButton trackSmoothOverlapsToggle, trackMatchLevelToggle;
     juce::TextButton dockAssetsTab, dockTrackTab;
     bool trackSettingsVisible = false;
     bool dockShowsTrack = false;

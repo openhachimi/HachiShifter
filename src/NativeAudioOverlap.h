@@ -60,12 +60,14 @@ inline double nativeCollisionScale(const std::vector<NativeAudioWindow>& before,
     return juce::jlimit(0.0,1.0,scale);
 }
 inline double constrainedNativeNoteDelta(const TrackData& track,const std::vector<juce::String>& ids,double delta,
-                                         NativeNoteTimeEdit edit=NativeNoteTimeEdit::move,const std::vector<NativeVirtualGroup>* groups=nullptr)
+                                         NativeNoteTimeEdit edit=NativeNoteTimeEdit::move,const std::vector<NativeVirtualGroup>* groups=nullptr,
+                                         NativeSharedNaturalMemo* naturalMemo=nullptr)
 {
     if(!trackShowsAllNativeRegions(track)||track.allowNativeAudioOverlap)return delta;
     auto candidate=track;const auto authoringLines=sharedPitchLines(track);
     for(auto& clip:candidate.clips)
-        if(auto plan=planNativeNoteMove(clip,ids,delta,0,edit,false,&authoringLines))clip=std::move(plan->clip);
+        if(auto plan=planNativeNoteMove(clip,ids,delta,0,edit,false,&authoringLines,
+            naturalMemo!=nullptr&&naturalMemo->clipId==clip.id?naturalMemo:nullptr))clip=std::move(plan->clip);
     // A neighbour's audio window is an immovable obstacle unless overlap was
     // explicitly enabled. Group members are exempt because their shared clock
     // already constrains them.

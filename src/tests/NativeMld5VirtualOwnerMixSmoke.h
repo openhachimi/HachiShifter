@@ -18,7 +18,7 @@ inline bool runNativeMld5VirtualOwnerMixSmoke(const juce::File& output)
     const auto root=output.getChildFile("mld5-virtual-owner-mix-"+juce::Uuid().toString());
     if(root.createDirectory().failed())return false;
     bool ok=true;juce::String log,error;
-    const auto check=[&](const char* name,bool pass)
+    const auto check=[&](const juce::String& name,bool pass)
     {ok&=pass;log+=juce::String(pass?"PASS ":"FAIL ")+name+(error.isEmpty()?juce::String{}:" | "+error)+"\n";error.clear();};
     const auto finish=[&]
     {
@@ -105,6 +105,22 @@ inline bool runNativeMld5VirtualOwnerMixSmoke(const juce::File& output)
         for(int i=first;i<last;++i){const auto x=pcm.getSample(0,i);if(!std::isfinite(x))return -1.;sum+=x*x;}
         return last>first?std::sqrt(sum/(last-first)):0.;
     };
+    for(const auto mode:{PitchAlgorithm::mld5,PitchAlgorithm::mld3,PitchAlgorithm::mld3Smooth})
+    {
+        auto copy=routed;auto& lane=copy.tracks.front();lane.pitchAlgorithm=mode;
+        lane.mld5RenderPolicyInitialized=false;initialiseMld5RenderPolicy(lane);
+        AudioEngine isolated(false);juce::AudioBuffer<float> normal,edited;juce::String engineName;
+        const bool base=render(isolated,copy,normal,&engineName);
+        check("default_native_route_assembles_before_pitch_"+juce::String(int(mode)),base
+            &&lane.renderOrder==RenderOrder::stretchSpliceThenPitch&&engineName.contains("source-assembly")
+            &&engineName.contains(mode==PitchAlgorithm::mld5?"mld5":mode==PitchAlgorithm::mld3?"crisp":"smooth")
+            &&energy(normal,.2,.8)>.001);
+        lane.clips.front().notes.front().tension=.3f;lane.clips.front().notes.front().breath=.1f;
+        const bool rerender=render(isolated,copy,edited);
+        check("native_assembly_keeps_expression_"+juce::String(int(mode)),base&&rerender
+            &&normal.getNumSamples()==edited.getNumSamples()&&energy(edited,.2,.8)>.001
+            &&!std::equal(normal.getReadPointer(0),normal.getReadPointer(0)+normal.getNumSamples(),edited.getReadPointer(0)));
+    }
     const auto frequency=[](const juce::AudioBuffer<float>& pcm,double from,double to)
     {
         // Actual waveform autocorrelation; search includes BOTH the unchanged

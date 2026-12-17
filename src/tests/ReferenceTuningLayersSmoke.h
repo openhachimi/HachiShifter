@@ -165,7 +165,7 @@ inline bool runReferenceTuningLayersSmoke(const juce::File& output)
     check("already_reference_cannot_be_reused_as_import_lane",refused.isEmpty()&&secondError.isNotEmpty());
     // UTAU-style click input: a reference note resolves to its own geometry, and
     // a tuning-layer note can be created from it without touching the reference.
-    PianoRollComponent roll(model,I18n{});
+    I18n strings;PianoRollComponent roll(model,strings);
     roll.setFocusedTrack(tuning);roll.diagnosticRefresh();
     const auto refInfo=roll.referenceNote(referenceNotes[0].id);
     check("reference_note_geometry_available_for_click_input",refInfo.found
@@ -227,6 +227,13 @@ inline bool runReferenceTuningLayersSmoke(const juce::File& output)
         std::vector<juce::String> routed;roll.onRequestAutomaticMaterialSelection=[&](const auto& ids){routed=ids;};
         roll.setSelectedNoteIds({});roll.applyNoteMenuChoice(referenceNotes[0].id,PianoRollComponent::automaticMaterialNoteMenuItem,0,{});
         check("reference_menu_dispatches_reference_scope_without_edit",routed==std::vector<juce::String>{referenceNotes[0].id}&&generated.contentFingerprint()==originalHash);
+        PianoRollComponent editor(generated,strings);editor.setFocusedTrack(tuning);editor.diagnosticRefresh();
+        juce::String chosen;editor.onRequestMaterialSourceInput=[&](const auto& id,const auto&){chosen=id;};
+        const auto options=editor.diagnosticEnabledNoteMenuIds(referenceNotes[0].id);
+        check("ghost_offers_direct_material_picker",std::find(options.begin(),options.end(),PianoRollComponent::placeAndChooseMaterialMenuItem)!=options.end());
+        editor.applyNoteMenuChoice(referenceNotes[0].id,PianoRollComponent::placeAndChooseMaterialMenuItem,0,{});
+        check("ghost_opens_picker_on_editable_copy_only",chosen==clickId&&editor.selectedNoteIds()==std::vector<juce::String>{clickId}
+            &&generated.undo()&&generated.contentFingerprint()==originalHash);
     }
     // 242: the DELIVERABLE path. createScoreReferenceLayers converts a lane in
     // place, so it cannot be used on a lane that is already tuned and verified.

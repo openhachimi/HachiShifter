@@ -4,6 +4,11 @@
 #include "NativeVirtualCurveCodec.h"
 #include "NativeVirtualGroupPlan.h"
 #include <span>
+#include <map>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <cmath>
 
 namespace hachi
 {
@@ -216,6 +221,7 @@ struct NativeVirtualPitchPlan
     std::vector<PitchCurveEditPoint> points; // absolute project target time/MIDI
     bool active=false,manual=false,includeBaseCurve=false,conflictingWindows=false;
     std::vector<NativeVirtualPitchPlan> segments; // disjoint per-hop windows, never one whole-chain chord
+    bool explicitGroupEdit=false; // frozen automatic hops also have stored points
 };
 inline void isolateNativeVirtualPitchWindowConflicts(NativeVirtualPitchPlan& plan)
 {
@@ -250,6 +256,7 @@ inline NativeVirtualPitchPlan planNativeVirtualPitch(const TrackData& track,
     const auto anchorStart=[&]{return profile.enabled?juce::Time::getMillisecondCounterHiRes():0.;};
     const auto addStage=[&](double& sink,double start){if(profile.enabled)sink+=juce::Time::getMillisecondCounterHiRes()-start;};
     NativeVirtualPitchPlan out;out.groupId=group.id;out.manual=!group.pitchCurve.empty();
+    out.explicitGroupEdit=out.manual&&!group.automaticallyCreated;
     if(!group.enabled||(!group.automaticPitch&&group.pitchCurve.empty()&&!group.sharedPitch&&group.hopPitchCurves.empty()))return out;
     if(!validateNativeVirtualPitchEncoding(group,out.issue))return out;
     // The ordinary application and the offline producer share the same policy.
@@ -731,6 +738,7 @@ inline ResolvedConnectionPitchCurve resolvedNativeVirtualPitch(const NativeVirtu
     ResolvedConnectionPitchCurve curve;curve.connectionId=plan.groupId;curve.issue=plan.issue;
     if(!plan.active||plan.noteIds.size()<2||plan.points.size()<2)return curve;
     curve.active=true;curve.leftNoteId=plan.noteIds.front();curve.rightNoteId=plan.noteIds.back();
+    curve.manualGroupPitch=plan.explicitGroupEdit;
     curve.affectedNoteIds=plan.noteIds;curve.points=plan.points;curve.fromSeconds=plan.points.front().timeSeconds;
     curve.toSeconds=plan.points.back().timeSeconds;curve.anchorSeconds=curve.toSeconds;return curve;
 }
@@ -748,16 +756,118 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualPitchCurvesForTrac
 }
 // A group curve is a request input even though original notes remain unchanged.
 // Hash only curves affecting this clip, never add a suffix to legacy/off paths.
-inline std::string nativeVirtualPitchCacheSuffix(const std::vector<ResolvedConnectionPitchCurve>& curves,const ClipData& clip)
+// The historic form serialised every affecting curve's full control list and ran
+// FNV over the bytes, once per clip. On a real project a track carried 284
+// curves / 557k controls, so a clip rewrote ~100 KB and FNV walked it again --
+// 0.72 s of a 7.4 s preparation, for a 30-byte token. The index below holds each
+// curve's own FNV (computed once per track) and the note-id -> curve map, so a
+// clip only concatenates the 8-byte hashes of the curves that actually name one
+// of its notes. The token is a pure function of the SELECTED curves in the
+// original order, so "same selection <=> same token" keeps the historic 64-bit
+// FNV collision strength. Pass a null index to keep the byte form exactly.
+struct NativeVirtualPitchSuffixIndex
+{
+    std::map<std::string,std::vector<std::size_t>> byNoteId;
+    std::vector<std::uint64_t> curveHashes;
+};
+// HACHI_VIRTUAL_PITCH_SUFFIX_TRANSLATION=0 restores the historic absolute
+// control times in the suffix bytes exactly; unset (or any other value) writes
+// the translation-invariant form.
+inline bool nativeVirtualPitchSuffixTranslation()
+{
+    static const bool enabled=juce::SystemStats::getEnvironmentVariable(
+        "HACHI_VIRTUAL_PITCH_SUFFIX_TRANSLATION",{}).trim()!="0";
+    return enabled;
+}
+// `time` in the curve key's own frame: unchanged on the historic path, otherwise
+// the quantised distance from the curve's own anchor. 1 us is 1/21 of one sample
+// at 48 kHz, so no audible edit can hide inside one step, and two different
+// absolute origins of the same window quantise to the same bits.
+inline double nativeVirtualPitchSuffixRelativeSeconds(double time,double anchor)
+{
+    if(!nativeVirtualPitchSuffixTranslation())return time;
+    return std::round((time-anchor)*1000000.0)/1000000.0;
+}
+// A resolved curve's control times are ABSOLUTE project times, so the historic
+// suffix re-keyed a clip whenever the group slid horizontally, even though the
+// same shape then drives the same relation to the notes it belongs to. Normalise
+// against the curve's own left handover (points.front()), which moves with the
+// group; the anchor itself is never written. The form still carries the full
+// control list AND the window length, so changing any control time, the shape or
+// the window still changes the token: only the shared absolute origin is dropped.
+// The anchor must be a property of the curve alone (never of the clip), because
+// the per-track index hashes each curve once and every clip reuses that hash.
+inline std::uint64_t nativeVirtualPitchCurveBytesHash(
+    const std::vector<ResolvedConnectionPitchCurve>& curves,std::size_t curveIndex)
 {
     juce::MemoryOutputStream stream;
-    for(const auto& curve:curves)if(curve.active&&std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& note)
-        {return std::find(curve.affectedNoteIds.begin(),curve.affectedNoteIds.end(),note.id)!=curve.affectedNoteIds.end();}))
+    const auto& curve=curves[curveIndex];
+    const auto anchor=curve.points.empty()?0.0:curve.points.front().timeSeconds;
+    stream.writeString(curve.connectionId);stream.writeInt(int(curve.points.size()));
+    for(const auto& p:curve.points)
     {
-        stream.writeString(curve.connectionId);stream.writeInt(int(curve.points.size()));
-        for(const auto& p:curve.points)
-        {stream.writeDouble(p.timeSeconds);stream.writeFloat(p.targetMidi);stream.writeInt(int(p.shape));stream.writeFloat(p.bezierX1);stream.writeFloat(p.bezierY1);stream.writeFloat(p.bezierX2);stream.writeFloat(p.bezierY2);stream.writeBool(p.highPrecisionBezier);}
+        stream.writeDouble(nativeVirtualPitchSuffixRelativeSeconds(p.timeSeconds,anchor));
+        stream.writeFloat(p.targetMidi);stream.writeInt(int(p.shape));stream.writeFloat(p.bezierX1);stream.writeFloat(p.bezierY1);stream.writeFloat(p.bezierX2);stream.writeFloat(p.bezierY2);stream.writeBool(p.highPrecisionBezier);
     }
+    std::uint64_t hash=1469598103934665603ull;
+    const auto* bytes=static_cast<const unsigned char*>(stream.getData());
+    for(std::size_t i=0;i<stream.getDataSize();++i){hash^=bytes[i];hash*=1099511628211ull;}
+    return hash;
+}
+inline NativeVirtualPitchSuffixIndex buildNativeVirtualPitchSuffixIndex(
+    const std::vector<ResolvedConnectionPitchCurve>& curves)
+{
+    NativeVirtualPitchSuffixIndex index;
+    index.curveHashes.reserve(curves.size());
+    for(std::size_t curve=0;curve<curves.size();++curve)
+    {
+        index.curveHashes.push_back(nativeVirtualPitchCurveBytesHash(curves,curve));
+        for(const auto& id:curves[curve].affectedNoteIds)
+            index.byNoteId[id.toStdString()].push_back(curve);
+    }
+    return index;
+}
+inline std::string nativeVirtualPitchCacheSuffix(const std::vector<ResolvedConnectionPitchCurve>& curves,const ClipData& clip,
+    const NativeVirtualPitchSuffixIndex* index=nullptr)
+{
+    const auto affectsClip=[&](const ResolvedConnectionPitchCurve& curve)
+    {
+        return curve.active&&std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& note)
+            {return std::find(curve.affectedNoteIds.begin(),curve.affectedNoteIds.end(),note.id)!=curve.affectedNoteIds.end();});
+    };
+    if(index!=nullptr)
+    {
+        std::vector<std::size_t> candidates;
+        for(const auto& note:clip.notes)
+            if(const auto found=index->byNoteId.find(note.id.toStdString());found!=index->byNoteId.end())
+                candidates.insert(candidates.end(),found->second.begin(),found->second.end());
+        std::sort(candidates.begin(),candidates.end());
+        candidates.erase(std::unique(candidates.begin(),candidates.end()),candidates.end());
+        juce::MemoryOutputStream selected;
+        for(const auto curveIndex:candidates)
+            if(curveIndex<curves.size()&&curveIndex<index->curveHashes.size()&&affectsClip(curves[curveIndex]))
+                selected.writeInt64(static_cast<juce::int64>(index->curveHashes[curveIndex]));
+        if(selected.getDataSize()==0)return {};
+        std::uint64_t hash=1469598103934665603ull;
+        const auto* bytes=static_cast<const unsigned char*>(selected.getData());
+        for(std::size_t i=0;i<selected.getDataSize();++i){hash^=bytes[i];hash*=1099511628211ull;}
+        return "|virtual-pitch="+juce::String::toHexString(static_cast<juce::int64>(hash)).toStdString();
+    }
+    juce::MemoryOutputStream stream;
+    for(std::size_t curve=0;curve<curves.size();++curve)
+        if(affectsClip(curves[curve]))
+        {
+            const auto& c=curves[curve];
+            // Same anchor as nativeVirtualPitchCurveBytesHash: the curve's own
+            // left handover, never the clip, so both paths agree byte for byte.
+            const auto anchor=c.points.empty()?0.0:c.points.front().timeSeconds;
+            stream.writeString(c.connectionId);stream.writeInt(int(c.points.size()));
+            for(const auto& p:c.points)
+            {
+                stream.writeDouble(nativeVirtualPitchSuffixRelativeSeconds(p.timeSeconds,anchor));
+                stream.writeFloat(p.targetMidi);stream.writeInt(int(p.shape));stream.writeFloat(p.bezierX1);stream.writeFloat(p.bezierY1);stream.writeFloat(p.bezierX2);stream.writeFloat(p.bezierY2);stream.writeBool(p.highPrecisionBezier);
+            }
+        }
     if(stream.getDataSize()==0)return {};
     std::uint64_t hash=1469598103934665603ull;
     const auto* bytes=static_cast<const unsigned char*>(stream.getData());

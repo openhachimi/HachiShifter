@@ -98,6 +98,33 @@ bool MainComponent::diagnosticTuningFragmentUi(const juce::File& output)
     check("placed_copy_carries_tuning", tuningPlaced);
     check("placed_at_right_click_time", placedLater);
     check("menu_apply_single_undo", project.undo() && project.contentFingerprint() == before);
+#if JUCE_WINDOWS
+    {
+        const auto drain=[&]{
+            auto done=std::make_shared<std::atomic_bool>(false);
+            ownedAnnotationExecutor()([done]{juce::MessageManager::callAsync([done]{done->store(true);});});
+            const auto deadline=juce::Time::getMillisecondCounterHiRes()+15000.;
+            while(!done->load()&&juce::Time::getMillisecondCounterHiRes()<deadline){MSG msg{};
+                for(int i=0;i<100&&PeekMessageW(&msg,nullptr,0,0,PM_REMOVE);++i){if(msg.message==WM_QUIT){PostQuitMessage(int(msg.wParam));return false;}TranslateMessage(&msg);DispatchMessageW(&msg);}
+                juce::Thread::sleep(3);}
+            return done->load();
+        };
+        setSize(1320,850);setAssetManagerVisible(true);diagnosticSelectTrack(trackId);resized();
+        assetManager->showCollections(true);auto& list=assetManager->diagnosticCollectionList();
+        check("collection_list_loaded_from_store",drain()&&list.getModel()->getNumRows()==1);
+        juce::SparseSet<int> selection;selection.addRange({0,1});const auto payload=list.getModel()->getDragSourceDescription(selection);
+        const auto point=pianoViewport.getBounds().getCentre();const auto target=audioDropTarget(point.x,point.y);
+        juce::DragAndDropTarget::SourceDetails drag(payload,&list,point);
+        check("collection_drag_resolves_real_target",isInterestedInDragSource(drag)&&target.second==trackId&&payload["id"].toString()==stored.front().id);
+        const auto start=project.contentFingerprint();itemDropped(drag);
+        check("collection_drop_on_roll_completes",drain()&&countNotes()==notesBefore+2);
+        bool aligned=false;for(const auto& t:project.snapshot().tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)
+            if(n.id!=ids.front()&&n.label=="a"&&std::abs(c.startSeconds+n.startSeconds-target.first)<1.e-6)aligned=true;
+        check("collection_drop_uses_cursor",aligned);
+        check("collection_drop_one_undo",project.undo()&&project.contentFingerprint()==start);
+        assetManager->showCollections(false);
+    }
+#endif
 
     // Missing recording: refused with the list, project untouched.
     {

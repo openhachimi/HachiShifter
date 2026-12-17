@@ -78,7 +78,11 @@ inline bool runLocalMaterialScopeSmoke(const juce::File& output)
     check("same_named_vowel_planner", session->splitVowel("p1", vowel, .35, "an", "ng", error)
         && session->rows().front().vowelSplitsExplicit && session->rows().front().segments.size() == 3);
     auto edited = session->rows().front();
-    edited.simplifiedConsonant = true; edited.pronunciationKind = PronunciationKind::transition;
+    auto transition=edited;transition.pronunciationKind=PronunciationKind::transition;
+    transition.simplifiedConsonant=true;
+    check("VC_cannot_inherit_normal_C_or_P",applyPronunciationTiming(transition,pronunciationTimingFor(transition),error)
+        &&!transition.simplifiedConsonant&&transition.fixedDurationSeconds==0&&transition.alignmentSeconds==transition.regionStartSeconds);
+    edited.simplifiedConsonant = true; edited.pronunciationKind = PronunciationKind::normal;
     check("same_C_P_and_kind_planner", session->setRow("p1", edited, error));
     check("same_local_draft_undo_redo", session->undo() && !session->rows().front().simplifiedConsonant
         && session->redo() && session->rows().front().simplifiedConsonant && unchanged());
@@ -91,7 +95,7 @@ inline bool runLocalMaterialScopeSmoke(const juce::File& output)
     check("local_save_full_row_no_source_path", session->save(error) && applies == 1 && sourcePreflights == 0
         && applied.vowelSplitsExplicit && applied.segments.size() == 3
         && applied.segments[1].alias == "an" && applied.segments[2].alias == "ng"
-        && applied.simplifiedConsonant && applied.pronunciationKind == PronunciationKind::transition
+        && applied.simplifiedConsonant && applied.pronunciationKind == PronunciationKind::normal
         && applied.connectedNextRegionId == "p2" && unchanged() && !session->dirty());
     check("source_switch_reloads_not_private_snapshot", session->setEditScope(Scope::source, error)
         && session->rows().size() == 2 && !session->rows().front().vowelSplitsExplicit && unchanged());

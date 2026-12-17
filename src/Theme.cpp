@@ -53,6 +53,91 @@ juce::Colour buttonSurface(const juce::Button& button, bool highlighted, bool do
 }
 }
 
+bool Palette::isLight()
+{
+    // HACHI_UI_THEME_LIGHT_TOKEN=0 restores the exact-value test this replaces:
+    // "the background is 0xfffffffb", which only the built-in light theme
+    // satisfies. Any other light surface was then drawn with the dark roles.
+    static const bool byBrightness = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_THEME_LIGHT_TOKEN", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    if (!byBrightness) return background == juce::Colour(0xfffffffb);
+    return background.getPerceivedBrightness() > 0.5f;
+}
+
+bool Palette::warningTokenEnabled()
+{
+    // The switch lives in the palette, not at each site, so "is the warning
+    // token in use" has one answer for the whole UI.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_PALETTE_WARNING", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+namespace
+{
+// One reader for the two switches, so "is the token in use" has one answer.
+bool switchOn(const char* name)
+{
+    const auto value = juce::SystemStats::getEnvironmentVariable(name, {});
+    return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+}
+}
+
+bool ui::Metrics::typeTokensEnabled()
+{
+    // HACHI_UI_TYPE_TOKENS=0 restores the literals each site chose itself: the
+    // 8 pt level readout, 9 pt small labels and 10 pt captions.
+    static const bool enabled = switchOn("HACHI_UI_TYPE_TOKENS");
+    return enabled;
+}
+
+bool ui::Metrics::geometryTokensEnabled()
+{
+    // HACHI_UI_METRICS_GEOMETRY=0 restores the fixed 128 x 20 banner pill whose
+    // width was never measured against the text it holds.
+    static const bool enabled = switchOn("HACHI_UI_METRICS_GEOMETRY");
+    return enabled;
+}
+
+float ui::Metrics::tinyFont()
+{
+    // The level readout was the smallest text in the window, and at 8 pt a
+    // high-DPI window renders "+12.3" as a smear. 10 pt is the smallest size
+    // that still resolves two digits and a decimal point at 100% scaling;
+    // captionFont() moves the three 9 pt sites to the same floor.
+    return typeTokensEnabled() ? tiny : 8.0f;
+}
+
+float ui::Metrics::captionFont() { return typeTokensEnabled() ? tiny : 9.0f; }
+
+float ui::Metrics::smallFont() { return typeTokensEnabled() ? small : 10.0f; }
+
+float ui::Metrics::fittedFontHeight(float boxHeight, float oldFloor, float oldCeiling)
+{
+    // The literal clamps raised a 6-pixel box back to 8 pt and then clipped the
+    // overflow; capping at the box instead means the text is small, not cut.
+    if (!typeTokensEnabled()) return juce::jlimit(oldFloor, oldCeiling, boxHeight);
+    return juce::jmax(6.0f, juce::jmin(small, boxHeight));
+}
+
+juce::Colour Palette::warningInk(juce::Colour backgroundColour)
+{
+    // A warning has to be readable where it is drawn. The token is yellow, so on
+    // a light surface it is only used when it still clears 4.5:1; otherwise the
+    // palette's readable text colour there carries the same meaning.
+    if (contrastRatio(warning, backgroundColour) >= 4.5)
+        return warning;
+    return contrastingText(backgroundColour);
+}
+
 double Palette::contrastRatio(juce::Colour foreground, juce::Colour backgroundColour)
 {
     backgroundColour = base.withAlpha(1.0f).overlaidWith(backgroundColour);
@@ -200,7 +285,7 @@ void HachiLookAndFeel::drawAlertBox(juce::Graphics& g, juce::AlertWindow& alert,
 {
     // Preserve dark alerts and non-warning icon layouts. Light warnings reserve
     // yellow for the warning symbol, with a deep readable exclamation mark.
-    if (Palette::background != juce::Colour(0xfffffffb)
+    if (!Palette::isLight()
         || alert.getAlertType() != juce::MessageBoxIconType::WarningIcon)
     {
         LookAndFeel_V4::drawAlertBox(g, alert, textArea, layout);

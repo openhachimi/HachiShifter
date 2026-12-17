@@ -1,6 +1,7 @@
 #pragma once
 #include "NativeNoteTiming.h"
 #include <array>
+#include <memory>
 #include <set>
 #include <unordered_map>
 
@@ -55,6 +56,14 @@ struct NativeVirtualConnectionPlan
 {
     std::vector<NativeVirtualMember> members;
     std::vector<NativeVirtualHandover> handovers;
+    // Diagnostic only: per-handover extra hold (seconds) measured from the
+    // incoming owner's rendered leading silence. Both sides of a handover read
+    // the same shifted window, so the contribution law still sums to one.
+    // Published as an immutable snapshot; null means "unshifted".
+    mutable std::shared_ptr<const std::vector<double>> handoverHoldSeconds;
+    // Diagnostic: extend the handover end so an outgoing owner's rendered
+    // post-roll tail is faded out instead of being cut at its authored end.
+    mutable std::shared_ptr<const std::vector<double>> handoverExtendSeconds;
     // Logical roles differ from physical slices when a bridge has two halves.
     // Ranges are inclusive physical indices, precomputed outside the callback.
     std::vector<NativeVirtualMember> contributionMembers;
@@ -290,24 +299,70 @@ inline double nativeVirtualMemberContribution(const NativeVirtualConnectionPlan&
     const auto roleCount=mapped?plan.contributionMembers.size():plan.members.size();
     if(plan.handovers.size()+1!=roleCount||(mapped&&plan.contributionRanges.size()!=roleCount))return 0;
     double remainder=1,selected=0,sum=0;int active=0;bool present=false;
+    // Diagnostic equal-power law (see below). Two independently decoded
+    // recordings are uncorrelated, so an amplitude-linear crossfade loses about
+    // 3 dB in the middle; sqrt weights keep the summed power constant.
+    static const bool eqPower=[]{
+        const auto text=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_EQPOWER",{});
+        return text.trim()=="1";
+    }();
     for(std::size_t i=0;i<roleCount;++i)
     {
         double value=remainder;
         if(i<plan.handovers.size())
         {
-            const auto& h=plan.handovers[i];double u=h.to<=h.from?(time<h.from?0.:1.):std::clamp((time-h.from)/(h.to-h.from),0.,1.);
-            if(h.reverseTime)u=1-u;u=u*u*(3-2*u);value*=1-u;remainder*=u;
+            const auto& h=plan.handovers[i];double u=0.;
+            double hold=0.,extend=0.;
+            if(plan.handoverHoldSeconds&&plan.handoverHoldSeconds->size()==plan.handovers.size())
+                hold=(*plan.handoverHoldSeconds)[i];
+            if(plan.handoverExtendSeconds&&plan.handoverExtendSeconds->size()==plan.handovers.size())
+                extend=(*plan.handoverExtendSeconds)[i];
+            if(h.to<=h.from&&extend<=0.)u=time<h.from+hold?0.:1.;
+            else
+            {
+                auto from=h.from+hold;
+                auto to=h.to+extend;
+                // Optional cap on the crossfade length. Two independently decoded
+                // owners summed over a long window fight over the period; a short
+                // handover matches how UTAU splices phones, but on mottai it also
+                // multiplies hard steps (measured: >=0.1 FS 16,397 -> 29,917 at
+                // 2.5 ms) while period slips fall (3,793 -> 3,313). Keep it opt-in
+                // until a listening comparison decides which trade the song wants.
+                static const double capSeconds=[]{
+                    const auto text=juce::SystemStats::getEnvironmentVariable(
+                        "HACHI_MLD5_TEST_MAX_HANDOVER_MS",{});
+                    const auto ms=text.getDoubleValue();
+                    return std::isfinite(ms)&&ms>0.0?std::clamp(ms/1000.0,0.002,0.2):0.0;
+                }();
+                if(capSeconds>0.0&&to-from>capSeconds)from=to-capSeconds;
+                const auto span=to-from;
+                u=span<=1.e-9?(time<from?0.:1.):std::clamp((time-from)/span,0.,1.);
+            }
+            if(h.reverseTime)u=1-u;u=u*u*(3-2*u);
+            if(eqPower){value*=std::sqrt(std::max(0.,1.-u));remainder*=std::sqrt(std::max(0.,u));}
+            else{value*=1-u;remainder*=u;}
         }
         const auto range=mapped?plan.contributionRanges[i]:std::pair<std::size_t,std::size_t>{i,i};
         if(range.first>range.second||range.second>=plan.members.size())return 0;
         bool available=false;std::size_t chosen=range.first;
         // Incoming physical half wins in an overlap, at its actual source-cut
         // projection. A logical role never counts as two independent voices.
+        // When the incoming owner starts with a silent stretch, its handover is
+        // extended and the outgoing owner must stay available to cover it, so its
+        // support end moves out by the same amount.
         for(std::size_t p=range.first;p<=range.second;++p)
-            if(time>=plan.members[p].from&&time<plan.members[p].to){available=true;chosen=p;}
+        {
+            auto supportEnd=plan.members[p].to;
+            if(plan.handoverExtendSeconds&&plan.handoverExtendSeconds->size()==plan.handovers.size())
+                for(std::size_t hi=0;hi<plan.handovers.size();++hi)
+                    if(plan.handovers[hi].leftNoteId==plan.members[p].noteId)
+                        supportEnd+=std::max(0.,(*plan.handoverExtendSeconds)[hi]);
+            if(time>=plan.members[p].from&&time<supportEnd){available=true;chosen=p;}
+        }
         if(available){++active;sum+=value;if(chosen==member){selected=value;present=true;}}
     }
     if(!present)return 0;
+    if(eqPower)return selected;
     if(sum>1.e-12)return selected/sum;
     return plan.retainedTopology&&active>0?1./active:0.;
 }
@@ -334,9 +389,17 @@ inline std::array<double,4> nativeVirtualContributions(const NativeVirtualConnec
         if(h.reverseTime)u=1.-u;
         return u*u*(3.-2.*u);
     };
-    const auto a=progress(plan.handovers[0]);weights[0]=1.-a;
-    if(members.size()==2)weights[1]=a;
-    else{const auto b=progress(plan.handovers[1]);weights[1]=a*(1.-b);weights[2]=a*b;}
+    const auto a=progress(plan.handovers[0]);
+    static const bool eqPowerSmall=[]{
+        const auto text=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_EQPOWER",{});
+        return text.trim()=="1";
+    }();
+    if(eqPowerSmall&&members.size()==2){weights[0]=std::sqrt(std::max(0.,1.-a));weights[1]=std::sqrt(std::max(0.,a));}
+    else weights[0]=1.-a;
+    if(members.size()==2){if(!eqPowerSmall)weights[1]=a;}
+    else{const auto b=progress(plan.handovers[1]);
+        if(eqPowerSmall){const auto sa=std::sqrt(std::max(0.,a));weights[1]=sa*std::sqrt(std::max(0.,1.-b));weights[2]=sa*std::sqrt(std::max(0.,b));}
+        else{weights[1]=a*(1.-b);weights[2]=a*b;}}
     for(std::size_t i=0;i<members.size();++i)if(time<members[i].from||time>=members[i].to)weights[i]=0;
     if(split)
     {

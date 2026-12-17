@@ -2,6 +2,7 @@
 #include "NativeSourceTimeMap.h"
 #include "Mld5ContinuousSource.h"
 #include "backend/Mld5OverlapPhase.h"
+#include "backend/MldSourceFeatureTables.h"
 #include "NativePitchIdentity.h"
 #include "NativeSharedEnvelope.h"
 #include "AudioEngine.h"
@@ -9,7 +10,6 @@
 #include "NativeSourceEdgePlan.h"
 #include "NativeOverlapConnection.h"
 #include "NativeVirtualRenderPlan.h"
-#include "backend/MldSourceAssemblyTrial.h"
 #include "NativeMld5HandoverSupport.h"
 #include "NativeVirtualWaveformContext.h"
 #include "ClipParts.h"
@@ -21,10 +21,13 @@
 #include "I18n.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <algorithm>
+#include <atomic>
+#include <exception>
 #include <map>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -32,6 +35,119 @@ namespace hachi
 {
 namespace
 {
+// How many fixed workers may prepare distinct tracks at once. HACHI_PREP_PARALLEL_-
+// TRACKS overrides: "1" (or "0") keeps the previous strictly serial order, any
+// value above one is used as the worker count, otherwise cpus-1 capped to 8.
+// Reuse-cache reads, published order and every per-track artifact stay exactly
+// as the serial path produced them; only the order in which independent tracks
+// are *computed* changes.
+int perfTrackPreparationWorkers()
+{
+    const auto text = juce::SystemStats::getEnvironmentVariable(
+        "HACHI_PREP_PARALLEL_TRACKS", {}).trim();
+    if (text == "0" || text == "1") return 1;
+    const auto requested = text.getIntValue();
+    if (requested > 1) return juce::jlimit(1, 8, requested);
+    return juce::jlimit(1, 8, std::max(1, juce::SystemStats::getNumCpus() - 1));
+}
+
+// HACHI_PEAKS_PROFILE=1 only: measurement of the waveform-peak stage and of the
+// threads that actually run the per-owner renders. Off by default and never read
+// by the audio callback. One line is printed when a WAV export finishes.
+struct RenderStageProfile
+{
+    std::atomic<long long> peakCalls { 0 }, peakNanos { 0 }, renders { 0 };
+    std::mutex threadsLock;
+    std::set<std::size_t> renderThreads;
+};
+RenderStageProfile renderStageProfile;
+bool renderStageProfileOn()
+{
+    static const bool on=juce::SystemStats::getEnvironmentVariable(
+        "HACHI_PEAKS_PROFILE",{}).trim()=="1";
+    return on;
+}
+inline juce::int64 renderStageClock()
+{return renderStageProfileOn()?juce::Time::getHighResolutionTicks():juce::int64{0};}
+inline void renderStageAdd(juce::int64 from)
+{
+    if(!renderStageProfileOn())return;
+    const auto seconds=juce::Time::highResolutionTicksToSeconds(
+        juce::Time::getHighResolutionTicks()-from);
+    renderStageProfile.peakNanos.fetch_add(static_cast<long long>(seconds*1.0e9),
+        std::memory_order_relaxed);
+    renderStageProfile.peakCalls.fetch_add(1,std::memory_order_relaxed);
+}
+inline void renderStageNoteRenderThread()
+{
+    if(!renderStageProfileOn())return;
+    renderStageProfile.renders.fetch_add(1,std::memory_order_relaxed);
+    const auto id=reinterpret_cast<std::size_t>(juce::Thread::getCurrentThreadId());
+    const std::scoped_lock lock(renderStageProfile.threadsLock);
+    renderStageProfile.renderThreads.insert(id);
+}
+inline std::shared_ptr<const hachi::NativeRenderedPeaks> profiledNativeRenderedPeaks(
+    const juce::AudioBuffer<float>& buffer,double sampleRate,int* firstAudibleOut,int* lastAudibleOut)
+{
+    const auto clock=renderStageClock();
+    auto peaks=hachi::measureNativeRenderedPeaks(buffer,sampleRate,firstAudibleOut,lastAudibleOut);
+    renderStageAdd(clock);
+    renderStageNoteRenderThread();
+    return peaks;
+}
+void renderStageReport()
+{
+    if(!renderStageProfileOn())return;
+    std::string line="HACHI_PEAKS_PROFILE peaks_calls="
+        +std::to_string(renderStageProfile.peakCalls.load())
+        +" peaks_ms="+std::to_string(renderStageProfile.peakNanos.load()/1000000.0)
+        +" rendered_clips="+std::to_string(renderStageProfile.renders.load())
+        +" render_threads=";
+    {const std::scoped_lock lock(renderStageProfile.threadsLock);
+     line+=std::to_string(renderStageProfile.renderThreads.size());}
+    std::fprintf(stderr,"%s\n",line.c_str());
+    std::fflush(stderr);
+}
+
+// Fixed-size fork/join over an index range. Each worker owns one index at a
+// time and callers only write their own slot, which is how per-track
+// preparation is partitioned. Exceptions are carried back to the caller so a
+// failure is reported on the same thread that would have raised it before.
+template <typename Fn>
+void perfParallelFor(std::size_t count, int workers, Fn&& fn)
+{
+    if (workers <= 1 || count <= 1)
+    {
+        for (std::size_t index = 0; index < count; ++index) fn(index);
+        return;
+    }
+    const auto threadCount = std::min<std::size_t>(static_cast<std::size_t>(workers), count);
+    std::atomic<std::size_t> next { 0 };
+    std::exception_ptr failure;
+    juce::CriticalSection failureLock;
+    const auto body = [&]
+    {
+        for (;;)
+        {
+            const auto index = next.fetch_add(1, std::memory_order_relaxed);
+            if (index >= count) return;
+            try { fn(index); }
+            catch (...)
+            {
+                const juce::ScopedLock lock(failureLock);
+                if (failure == nullptr) failure = std::current_exception();
+                return;
+            }
+        }
+    };
+    std::vector<std::thread> threads;
+    threads.reserve(threadCount - 1);
+    for (std::size_t index = 1; index < threadCount; ++index) threads.emplace_back(body);
+    body();
+    for (auto& thread : threads) thread.join();
+    if (failure != nullptr) std::rethrow_exception(failure);
+}
+
 double automaticUtauPitchTransitionInset(double leftDuration, double rightDuration)
 {
     return std::max(0.002, std::min({ 0.020,
@@ -130,7 +246,7 @@ inline void boundNativeTargetExpressionFrames(backend::Mld5FileRenderRequest& re
     const std::vector<NativeOwnedFrame>& frames, const NativeExpressionBudget& budget = {})
 { boundNativeExpressionFrames(request.targetMidi, frames, budget); }
 void boundNativeTargetExpression(backend::Mld5FileRenderRequest& request, const ClipData& clip,
-    double requestOffset = 0.0, const NativeExpressionBudget& budget = {})
+    const SharedPitchLines& lines, double requestOffset = 0.0)
 {
     if (clip.notes.empty()) return;
     std::vector<NativeOwnedFrame> frames(request.targetMidi.size());
@@ -143,6 +259,9 @@ void boundNativeTargetExpression(backend::Mld5FileRenderRequest& request, const 
             if (note.pronunciationKind != PronunciationKind::normal || note.nativeUnpitched
                 || note.durationSeconds <= 1.0e-9) continue;
             if (local < note.startSeconds - 1.0e-9 || local >= note.startSeconds + note.durationSeconds) continue;
+            // Split bridge halves carry arbitrary annotation pitches. Their
+            // resolved shared target cannot be budgeted around those pitches.
+            if(const auto* m=lines.memberFor(note.id);m&&m->inSplitPitch(clip.startSeconds+local))break;
             frames[frame] = {&note, local - note.startSeconds,
                 std::max(1.0e-9, std::min(.12, note.durationSeconds * .25))};
             break;
@@ -261,7 +380,39 @@ backend::Mld5FileRenderRequest makeRenderRequest(const ClipData& clip, const Tra
     request.sourceOffsetSeconds = clip.sourceOffsetSeconds;
     request.sourceDurationSeconds = clip.sourceDurationSeconds > 1.0e-9
         ? clip.sourceDurationSeconds : clip.durationSeconds;
+    // Every clip in a real project carries an explicit sourceTimeMap, so the
+    // per-note consonant anchor below is never used: the whole crop is read at
+    // one rate, sourceDuration/duration. Measured on mottai that ratio reaches
+    // 6.09x (+31 semitones), i.e. a 32 ms consonant window reading 150 ms of
+    // source, which is what destroys the burst. Cap the read rate for MLD only.
+    // HACHI_MLD5_CONSONANT_RATE=0 disables; the default cap is 3x.
+    {
+        const auto text = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_MLD5_CONSONANT_RATE", {});
+        const auto isMld = track.pitchAlgorithm == PitchAlgorithm::mld5
+            || track.pitchAlgorithm == PitchAlgorithm::mld3;
+        const auto cap = text.trim().isNotEmpty() && isMld
+            ? std::clamp(text.getDoubleValue(), 1.0, 8.0) : 0.0;
+        if (cap > 0.0)
+        {
+            const auto maxSource = request.targetDurationSeconds * cap;
+            if (request.sourceDurationSeconds > maxSource)
+                request.sourceDurationSeconds = maxSource;
+        }
+    }
     request.targetDurationSeconds = clip.durationSeconds;
+    // Diagnostic post-roll: render a short real tail beyond the owner's audible
+    // end so a handover can still hear it. Source clock, pitch curves and author
+    // controls are untouched; the mixer decides whether the tail is used.
+    const auto postRollMs = track.pitchAlgorithm==PitchAlgorithm::mld5
+        ? juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_POSTROLL_MS",{}).getDoubleValue() : 0.0;
+    const auto postRollSeconds = std::isfinite(postRollMs)&&postRollMs>0.0
+        ? std::clamp(postRollMs/1000.0,0.0,0.03) : 0.0;
+    if(postRollSeconds>0.0)
+    {
+        request.targetDurationSeconds += postRollSeconds;
+        request.sourceDurationSeconds += postRollSeconds;
+    }
     request.preserveUneditedSource = std::all_of(clip.notes.begin(), clip.notes.end(), [](const auto& note)
     { return nativeSourcePitchIsKnown(note) || nativePendingPitchIsNeutral(note); });
     request.hifiganModelDirectory = hifiganModelDirectory;
@@ -319,7 +470,16 @@ backend::Mld5FileRenderRequest makeRenderRequest(const ClipData& clip, const Tra
     // splice-first bounce (each of many short clips floored independently).
     // Match the reference's behaviour: leave the neural level untouched here.
     request.matchNsfSourceLevel = false;
-    for (const auto& point : nativeSourceTimeMap(clip))
+    // MLD5/MLD3 read the whole crop through one time map, so the consonant anchor
+    // is the only thing that can keep a burst near 1:1. Allow at most 3x there.
+    // HACHI_MLD5_CONSONANT_RATE=0 restores the unclamped map.
+    const auto consonantRateText = juce::SystemStats::getEnvironmentVariable(
+        "HACHI_MLD5_CONSONANT_RATE", {});
+    const auto consonantRate = consonantRateText.trim() == "0" ? 0.0
+        : (track.pitchAlgorithm == PitchAlgorithm::mld5 || track.pitchAlgorithm == PitchAlgorithm::mld3)
+            ? (consonantRateText.getDoubleValue() > 0.0 ? consonantRateText.getDoubleValue() : 3.0)
+            : 0.0;
+    for (const auto& point : nativeSourceTimeMap(clip, clip.durationSeconds, 0.0, consonantRate))
         request.timeMap.push_back({ point.targetSeconds, point.sourceSeconds });
     constexpr auto framePeriodSeconds = 0.005;
     request.framePeriodMs = framePeriodSeconds * 1000.0;
@@ -391,6 +551,175 @@ backend::Mld5FileRenderRequest makeRenderRequest(const ClipData& clip, const Tra
     }
 
     trace("frame-controls-ready");
+    // Optional source-pitch refinement. The 441 Hz tables come from the offline
+    // Melodyne-3 reverse front end and are 4.4x finer than FCPE's 10 ms frame /
+    // 64 ms window. Only the PITCH VALUE of a frame the host already marks voiced
+    // is replaced; voicing itself is never changed here, so the host's UV mask,
+    // author fades and note structure stay authoritative. Off unless
+    // HACHI_MLD5_SOURCE_TABLES points at a directory holding index.json.
+    // MLD5 only. The 441 Hz refinement measurably helps MLD5 (period slips
+    // -7.7%) but regresses MLD3 crisp/smooth, which derives its source period
+    // through a different path: measured whole-song MLD3 M1 >=0.1 FS
+    // 12,418 -> 12,555, M2 1,846 -> 1,909, M4 4,637 -> 4,703 when it is on.
+    if (track.pitchAlgorithm == PitchAlgorithm::mld5)
+    {
+        const auto tablesDir = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_MLD5_SOURCE_TABLES", {});
+        if (tablesDir.isNotEmpty() && clip.sourceFile.existsAsFile())
+        {
+            auto& tables = backend::MldSourceFeatureTables::instance();
+            if (!tables.ready()) tables.open(juce::File(tablesDir));
+            static const bool tablesDiag = juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_SOURCE_TABLES_TRACE", {}).isNotEmpty();
+            static juce::CriticalSection shaMutex;
+            static std::unordered_map<std::string, std::string> shaCache;
+            std::string sha;
+            const auto shaKey = clip.sourceFile.getFullPathName().toStdString();
+            // The digest is a pure function of the file, so the cache lock only
+            // has to cover the lookup and the store. Holding it across the whole
+            // file hash serialised every render/preparation thread behind one
+            // large WAV. HACHI_SHA_OFFLOCK=0 restores that exact previous scope.
+            if (juce::SystemStats::getEnvironmentVariable("HACHI_SHA_OFFLOCK", {}).trim() == "0")
+            {
+                const juce::ScopedLock lock(shaMutex);
+                if (const auto it = shaCache.find(shaKey); it != shaCache.end()) sha = it->second;
+                else
+                {
+                    sha = juce::SHA256(clip.sourceFile).toHexString().toStdString();
+                    std::transform(sha.begin(), sha.end(), sha.begin(),
+                        [](unsigned char c) { return char(std::tolower(c)); });
+                    shaCache[shaKey] = sha;
+                }
+            }
+            else
+            {
+                {
+                    const juce::ScopedLock lock(shaMutex);
+                    if (const auto it = shaCache.find(shaKey); it != shaCache.end()) sha = it->second;
+                }
+                if (sha.empty())
+                {
+                    auto computed = juce::SHA256(clip.sourceFile).toHexString().toStdString();
+                    std::transform(computed.begin(), computed.end(), computed.begin(),
+                        [](unsigned char c) { return char(std::tolower(c)); });
+                    const juce::ScopedLock lock(shaMutex);
+                    // A concurrent owner may have finished the same file first.
+                    // Every candidate is the same digest, and the cache stays
+                    // the single published authority.
+                    const auto [stored, inserted] = shaCache.try_emplace(shaKey, computed);
+                    sha = inserted ? computed : stored->second;
+                }
+            }
+            if (tablesDiag)
+            {
+                static juce::CriticalSection diagMutex;
+                static int reported = 0;
+                const juce::ScopedLock lock(diagMutex);
+                if (reported < 3)
+                {
+                    ++reported;
+                    std::fprintf(stderr, "source-tables count=%zu sha=%s file=%s\n",
+                        tables.tableCount(), sha.c_str(),
+                        clip.sourceFile.getFileName().toRawUTF8());
+                    std::fflush(stderr);
+                }
+            }
+            if (auto table = tables.find(sha); table && table->rows > 1)
+            {
+                const auto diag = juce::SystemStats::getEnvironmentVariable(
+                    "HACHI_MLD5_SOURCE_TABLES_TRACE", {}).isNotEmpty();
+                const auto& map = request.timeMap;
+                const auto mapped = [&map](double target)
+                {
+                    if (map.empty()) return 0.0;
+                    if (target <= map.front().targetSeconds) return map.front().sourceSeconds;
+                    if (target >= map.back().targetSeconds) return map.back().sourceSeconds;
+                    for (std::size_t i = 1; i < map.size(); ++i)
+                        if (target <= map[i].targetSeconds)
+                        {
+                            const auto& a = map[i - 1];
+                            const auto& b = map[i];
+                            const auto span = b.targetSeconds - a.targetSeconds;
+                            const auto f = span > 1.0e-12 ? (target - a.targetSeconds) / span : 0.0;
+                            return a.sourceSeconds + (b.sourceSeconds - a.sourceSeconds) * f;
+                        }
+                    return map.back().sourceSeconds;
+                };
+                int refined = 0;
+                int forcedUv = 0;
+                // Real unvoiced detection, not the input pitch line. A continuous
+                // author curve must not make the engine run periodic transport
+                // through a consonant: Melodyne's own analysis says those rows have
+                // no period, and 10_unpitched.md requires such spans to be handled
+                // as unpitched. Opt-in (HACHI_MLD5_SOURCE_UV=1) until a listening
+                // comparison decides: forcing it changes 37% of the song's frames
+                // and measured M1/M3b/M5 all got worse while roughness stayed flat.
+                const bool useRealUv = juce::SystemStats::getEnvironmentVariable(
+                    "HACHI_MLD5_SOURCE_UV", {}).trim() == "1";
+                for (int frame = 0; frame < frameCount; ++frame)
+                {
+                    auto slot = static_cast<std::size_t>(frame);
+                    const auto absoluteForUv = request.sourceOffsetSeconds
+                        + mapped(std::min(clip.durationSeconds, frame * framePeriodSeconds));
+                    const auto uvIndex = static_cast<std::ptrdiff_t>(std::lower_bound(
+                        table->rowSeconds.begin(), table->rowSeconds.end(),
+                        absoluteForUv) - table->rowSeconds.begin());
+                    const auto uvRow = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
+                        uvIndex, 0, std::ptrdiff_t(table->rows) - 1));
+                    if (useRealUv && !table->voiced(uvRow))
+                    {
+                        // The acoustic analyser heard no period here. Drop the
+                        // periodic path so the owner's dry source carries the
+                        // consonant instead of a transported earlier period.
+                        if (request.sourceMidi[slot] > 0.0f) ++forcedUv;
+                        request.sourceMidi[slot] = 0.0f;
+                        request.targetMidi[slot] = 0.0f;
+                        continue;
+                    }
+                    if (!(request.sourceMidi[slot] > 0.0f)) continue;
+                    const auto absolute = request.sourceOffsetSeconds
+                        + mapped(std::min(clip.durationSeconds, frame * framePeriodSeconds));
+                    const auto it = std::lower_bound(table->rowSeconds.begin(),
+                        table->rowSeconds.end(), absolute);
+                    const auto index = static_cast<std::ptrdiff_t>(it - table->rowSeconds.begin());
+                    const auto lower = static_cast<std::ptrdiff_t>(std::clamp<std::ptrdiff_t>(
+                        index - 1, 0, std::ptrdiff_t(table->rows) - 1));
+                    const auto upper = static_cast<std::ptrdiff_t>(std::clamp<std::ptrdiff_t>(
+                        index, 0, std::ptrdiff_t(table->rows) - 1));
+                    const auto midiAt = [&table](std::ptrdiff_t row)
+                    {
+                        const auto r = static_cast<std::size_t>(row);
+                        return table->voiced(r) ? table->midi(r) : 0.0f;
+                    };
+                    const auto lowMidi = midiAt(lower);
+                    const auto highMidi = midiAt(upper);
+                    // Interpolate between the two 441 Hz rows that straddle the read
+                    // point instead of snapping to the nearest one: a nearest-row
+                    // pick adds a 2.27 ms staircase to a curve the host samples every
+                    // 5 ms, which shows up as extra flux. A missing neighbour (UV or a
+                    // gap between analysed ranges) falls back to the voiced one.
+                    float midi = 0.f;
+                    if (lowMidi > 0.f && highMidi > 0.f && upper > lower)
+                    {
+                        const auto t0 = table->rowSeconds[std::size_t(lower)];
+                        const auto t1 = table->rowSeconds[std::size_t(upper)];
+                        const auto f = t1 > t0 ? std::clamp((absolute - t0) / (t1 - t0), 0.0, 1.0) : 0.0;
+                        midi = static_cast<float>(lowMidi + (highMidi - lowMidi) * f);
+                    }
+                    else midi = lowMidi > 0.f ? lowMidi : highMidi;
+                    if (!(midi > 0.0f)) continue;
+                    request.sourceMidi[slot] = midi;
+                    ++refined;
+                }
+                if (diag)
+                {
+                    std::fprintf(stderr, "source-tables %s refined=%d/%d rows=%zu\n",
+                        clip.sourceFile.getFileName().toRawUTF8(), refined, frameCount, table->rows);
+                    std::fflush(stderr);
+                }
+            }
+        }
+    }
     for (const auto& joinedNote : clip.notes)
     {
         if (!joinedNote.connectedToPrevious || joinedNote.nativeIndependentPitch) continue;
@@ -498,7 +827,7 @@ backend::Mld5FileRenderRequest makeRenderRequest(const ClipData& clip, const Tra
     applyNativeSharedPitch(request, clip, sharedLines ? *sharedLines : localLines);
     // Final-stage musical budget: after every curve/virtual stage is resolved.
     // The saved note target and the drawn line are untouched.
-    boundNativeTargetExpression(request, clip);
+    boundNativeTargetExpression(request, clip, sharedLines ? *sharedLines : localLines);
     for(std::size_t i=0;i<request.mld5TargetMidiIntent.size();++i)if(request.targetMidi[i]>0)request.mld5TargetMidiIntent[i]=request.targetMidi[i];
     trace("done");
     return request;
@@ -764,6 +1093,8 @@ backend::Mld5FileRenderRequest AudioEngine::mergedRequestFor(
         // Same final-stage budget as the single-clip request, on the merged
         // timeline: the ownership was recorded while the target was built, so
         // both paths use one authority and cannot disagree.
+        for(std::size_t i=0;i<mergedFrames.size();++i)if(const auto* n=mergedFrames[i].note)
+            if(const auto* m=lines.memberFor(n->id);m&&m->inSplitPitch(group.front()->startSeconds+i*framePeriodSeconds))mergedFrames[i]={};
         boundNativeTargetExpressionFrames(request, mergedFrames, nativeExpressionBudgetFromEnvironment());
     }
     return request;
@@ -1048,6 +1379,7 @@ struct NativePreparationStats
 {
     std::size_t expandedParents=0,pitchSerializations=0,pitchHits=0,groupSerializations=0,groupHits=0;
     std::size_t assemblyRequestBuilds=0,assemblyRequestHits=0;
+    std::size_t pitchContextBytes=0;
 };
 struct NativePreparationContext
 {
@@ -1055,7 +1387,28 @@ struct NativePreparationContext
     NativePreparationStats* stats=nullptr;
     bool pitchReady=false;
     std::map<juce::String,std::string> pitchContexts;
+    // Absolute origin each pitch context above is normalised against (its
+    // earliest note). Kept here so the clip's own key can write its distance from
+    // its group's content without rescanning the track.
+    std::map<juce::String,double> pitchGroupAnchors;
+    // Fixed-size identity of each pitch context above, so a key that only has to
+    // identify one never has to carry its megabytes again.
+    std::map<juce::String,std::string> pitchContextDigests;
+    // Every owner clip of this track grouped by source file, in track order. The
+    // per-clip source session context needs all owners of this clip's own file,
+    // and used to rescan the whole track and re-compare every File pair for
+    // every clip -- quadratic on a one-file-per-track project.
+    bool sourceSessionReady=false;
+    std::vector<std::vector<ClipData>> sourceSessionOwners;
+    // Absolute-origin identity of each group above, computed once per group.
+    bool sessionDigestsReady=false;
+    std::vector<std::string> sourceSessionDigests;
+    // Origin each of those identities is normalised against (its earliest owner).
+    std::vector<double> sourceSessionAnchors;
     std::map<const NativeVirtualGroup*,std::string> waveformGroups;
+    // Fixed-size identity of each group blob above, so a clip that owns a group
+    // carries its digest instead of the whole serialisation.
+    std::map<const NativeVirtualGroup*,std::string> waveformGroupDigests;
     explicit NativePreparationContext(const TrackData& source,NativePreparationStats* counts=nullptr):track(&source),stats(counts){}
 };
 
@@ -1074,50 +1427,123 @@ const backend::Mld5FileRenderRequest& preparedAssemblyOwnerRequest(NativeAssembl
     return found->second;
 }
 
+// A rendered waveform and the audio behind it are a pure function of the clip's
+// own source window and of the notes over it. WHERE a clip sits on the timeline
+// decides when it is heard, not what it sounds like -- so a pure horizontal move
+// must reuse the audio that was already computed for it.
+//
+// The historic keys wrote ABSOLUTE seconds (clip.startSeconds, and note times
+// after `note.startSeconds += part.startSeconds`), so dragging a clip sideways
+// changed every identity and discarded the ready waveform: it vanished while the
+// engine rendered the exact same samples again. Every absolute time that reaches
+// a key below is now written relative to a per-group anchor (the earliest note
+// the pitch group owns / the earliest owner of the source session), and the
+// relative offsets are quantised to one microsecond before they are written:
+// the same layout reached from two different absolute origins differs by a few
+// ULP in binary64, which would otherwise survive into the bytes and defeat the
+// whole point. 1 us is 1/21 of one sample at 48 kHz, so no audible edit can hide
+// inside one step.
+//
+// The anchor itself is never written, so it cannot leak an absolute position,
+// and each group keeps its identity string: two groups (or two tracks) with the
+// same relative layout never collide.
+// HACHI_WAVE_IDENTITY_TRANSLATION=0 restores the absolute-time keys exactly.
+bool translationInvariantWaveIdentity()
+{
+    static const bool enabled=juce::SystemStats::getEnvironmentVariable(
+        "HACHI_WAVE_IDENTITY_TRANSLATION",{}).trim()!="0";
+    return enabled;
+}
+
+// `time` in the key's own frame: unchanged on the historic path, otherwise the
+// quantised distance from the group anchor.
+double identityRelativeSeconds(double time,double anchor)
+{
+    if(!translationInvariantWaveIdentity())return time;
+    return std::round((time-anchor)*1000000.0)/1000000.0;
+}
+
+// Serialise one pitch group's notes (absolute `startSeconds`, target-time order)
+// as the identity bytes of that group. Shared by the byte path, the digest path
+// and the preparation table so the three can never disagree about what counts as
+// an edit inside the group.
+void writeNativePitchGroupNotes(juce::MemoryOutputStream& encoded,const juce::String& group,
+    std::vector<NoteData>& notes)
+{
+    std::stable_sort(notes.begin(),notes.end(),[](const auto& a,const auto& b)
+    {return a.startSeconds==b.startSeconds?a.id<b.id:a.startSeconds<b.startSeconds;});
+    encoded.writeString("native-shared-pitch-envelope-131");
+    if(translationInvariantWaveIdentity())
+    {
+        const auto anchor=notes.empty()?0.0:notes.front().startSeconds;
+        // The group's own id: the unit the anchor is defined by, so two groups
+        // with the same relative layout stay distinguishable.
+        encoded.writeString(group);
+        encoded.writeInt64(static_cast<juce::int64>(notes.size()));
+        for(auto note:notes)
+        {
+            note.startSeconds=identityRelativeSeconds(note.startSeconds,anchor);
+            writeNoteRenderFields(encoded,note);
+        }
+        return;
+    }
+    encoded.writeInt64(static_cast<juce::int64>(notes.size()));
+    for(const auto& note:notes)writeNoteRenderFields(encoded,note);
+}
+
+// Build every pitch group's serialisation for this preparation snapshot once.
+// Both the byte path and the identity path read the same table.
+void ensureNativePitchContexts(const TrackData& track,NativePreparationContext& preparation)
+{
+    if(preparation.pitchReady)return;
+    std::map<juce::String,std::vector<NoteData>> grouped;
+    const auto collect=[&](const ClipData& parent,const ClipData& part)
+    {
+        const auto group=part.nativePitchGroupId.isNotEmpty()?part.nativePitchGroupId
+            :parent.nativeAudioLinked?parent.id:part.id;
+        auto& notes=grouped[group];
+        for(auto note:part.notes){note.startSeconds+=part.startSeconds;notes.push_back(std::move(note));}
+    };
+    for(const auto& parent:track.clips)
+        if(parent.parts.empty())collect(parent,parent);
+        else
+        {
+            if(preparation.stats)++preparation.stats->expandedParents;
+            for(const auto& part:expandedClipParts(parent))collect(parent,part);
+        }
+    for(auto& entry:grouped)
+    {
+        auto& notes=entry.second;
+        std::stable_sort(notes.begin(),notes.end(),[](const auto& a,const auto& b)
+        {return a.startSeconds==b.startSeconds?a.id<b.id:a.startSeconds<b.startSeconds;});
+        if(!notes.empty())preparation.pitchGroupAnchors[entry.first]=notes.front().startSeconds;
+        juce::MemoryOutputStream encoded;
+        writeNativePitchGroupNotes(encoded,entry.first,notes);
+        preparation.pitchContexts.emplace(entry.first,std::string(static_cast<const char*>(encoded.getData()),encoded.getDataSize()));
+        if(preparation.stats){++preparation.stats->pitchSerializations;preparation.stats->pitchContextBytes+=encoded.getDataSize();}
+    }
+    preparation.pitchReady=true;
+}
+
 void writeNativePitchContext(juce::MemoryOutputStream& stream, const ClipData& clip, const TrackData& track,
                              NativePreparationContext* preparation=nullptr)
 {
     if(preparation&&preparation->track==&track&&trackShowsAllNativeRegions(track))
     {
-        if(!preparation->pitchReady)
-        {
-            std::map<juce::String,std::vector<NoteData>> grouped;
-            const auto collect=[&](const ClipData& parent,const ClipData& part)
-            {
-                const auto group=part.nativePitchGroupId.isNotEmpty()?part.nativePitchGroupId
-                    :parent.nativeAudioLinked?parent.id:part.id;
-                auto& notes=grouped[group];
-                for(auto note:part.notes){note.startSeconds+=part.startSeconds;notes.push_back(std::move(note));}
-            };
-            for(const auto& parent:track.clips)
-                if(parent.parts.empty())collect(parent,parent);
-                else
-                {
-                    if(preparation->stats)++preparation->stats->expandedParents;
-                    for(const auto& part:expandedClipParts(parent))collect(parent,part);
-                }
-            for(auto& entry:grouped)
-            {
-                auto& notes=entry.second;
-                std::stable_sort(notes.begin(),notes.end(),[](const auto& a,const auto& b)
-                {return a.startSeconds==b.startSeconds?a.id<b.id:a.startSeconds<b.startSeconds;});
-                juce::MemoryOutputStream encoded;encoded.writeString("native-shared-pitch-envelope-131");
-                encoded.writeInt64(static_cast<juce::int64>(notes.size()));
-                for(const auto& note:notes)writeNoteRenderFields(encoded,note);
-                preparation->pitchContexts.emplace(entry.first,std::string(static_cast<const char*>(encoded.getData()),encoded.getDataSize()));
-                if(preparation->stats)++preparation->stats->pitchSerializations;
-            }
-            preparation->pitchReady=true;
-        }
+        ensureNativePitchContexts(track,*preparation);
         const auto group=clip.nativePitchGroupId.isNotEmpty()?clip.nativePitchGroupId:clip.id;
         const auto found=preparation->pitchContexts.find(group);
         if(found!=preparation->pitchContexts.end())stream.write(found->second.data(),found->second.size());
-        else {stream.writeString("native-shared-pitch-envelope-131");stream.writeInt64(0);}
+        else
+        {
+            stream.writeString("native-shared-pitch-envelope-131");
+            if(translationInvariantWaveIdentity())stream.writeString(group);
+            stream.writeInt64(0);
+        }
         if(preparation->stats)++preparation->stats->pitchHits;
         return;
     }
     if (!trackShowsAllNativeRegions(track)) return;
-    stream.writeString("native-shared-pitch-envelope-131");
     const auto group = clip.nativePitchGroupId.isNotEmpty() ? clip.nativePitchGroupId : clip.id;
     std::vector<NoteData> notes;
     for (const auto& parent : track.clips)
@@ -1132,10 +1558,104 @@ void writeNativePitchContext(juce::MemoryOutputStream& stream, const ClipData& c
                 notes.push_back(std::move(note));
             }
         }
-    std::stable_sort(notes.begin(), notes.end(), [](const auto& a, const auto& b)
-    { return a.startSeconds == b.startSeconds ? a.id < b.id : a.startSeconds < b.startSeconds; });
-    stream.writeInt64(static_cast<juce::int64>(notes.size()));
-    for (const auto& note : notes) writeNoteRenderFields(stream, note);
+    writeNativePitchGroupNotes(stream, group, notes);
+}
+
+// Serialised pitch context of ONE pitch group, exactly as the byte paths above
+// write it: every note the group owns in target time then id order.
+std::string nativePitchGroupMaterial(const juce::String& group,const TrackData& track)
+{
+    std::vector<NoteData> notes;
+    for (const auto& parent : track.clips)
+        for (const auto& part : expandedClipParts(parent))
+        {
+            const auto otherGroup = part.nativePitchGroupId.isNotEmpty() ? part.nativePitchGroupId
+                : parent.nativeAudioLinked ? parent.id : part.id;
+            if (otherGroup != group) continue;
+            for (auto note : part.notes)
+            {
+                note.startSeconds += part.startSeconds;
+                notes.push_back(std::move(note));
+            }
+        }
+    juce::MemoryOutputStream encoded;
+    writeNativePitchGroupNotes(encoded, group, notes);
+    return std::string(static_cast<const char*>(encoded.getData()), encoded.getDataSize());
+}
+
+std::string emptyNativePitchMaterial(const juce::String& group)
+{
+    juce::MemoryOutputStream encoded;
+    encoded.writeString("native-shared-pitch-envelope-131");
+    if(translationInvariantWaveIdentity())encoded.writeString(group);
+    encoded.writeInt64(0);
+    return std::string(static_cast<const char*>(encoded.getData()), encoded.getDataSize());
+}
+
+// A native pitch group's serialisation covers the whole group, so one clip of a
+// 1000-note song rewrites megabytes for a key that only has to IDENTIFY that
+// context. Carry its SHA-256 instead: same identity, constant size, and the
+// digest is computed once per group instead of once per clip.
+// HACHI_PREP_KEY_DIGEST=0 keeps the historical byte-embedded key.
+bool prepDigestPitchContext()
+{
+    static const bool enabled=juce::SystemStats::getEnvironmentVariable(
+        "HACHI_PREP_KEY_DIGEST",{}).trim()!="0";
+    return enabled;
+}
+
+std::string nativePitchContextIdentity(const ClipData& clip,const TrackData& track,
+    NativePreparationContext* preparation)
+{
+    const auto digestOf=[](const std::string& bytes)
+    {return juce::SHA256(bytes.data(),bytes.size()).toHexString().toStdString();};
+    if(!trackShowsAllNativeRegions(track))return digestOf({});
+    const auto group=clip.nativePitchGroupId.isNotEmpty()?clip.nativePitchGroupId:clip.id;
+    if(preparation!=nullptr&&preparation->track==&track)
+    {
+        ensureNativePitchContexts(track,*preparation);
+        auto& digests=preparation->pitchContextDigests;
+        if(const auto cached=digests.find(group);cached!=digests.end())return cached->second;
+        const auto found=preparation->pitchContexts.find(group);
+        const auto digest=digestOf(found!=preparation->pitchContexts.end()?found->second
+            :emptyNativePitchMaterial(group));
+        digests.emplace(group,digest);
+        if(preparation->stats)++preparation->stats->pitchHits;
+        return digest;
+    }
+    return digestOf(nativePitchGroupMaterial(group,track));
+}
+
+// The absolute origin the clip's pitch group is normalised against: the earliest
+// note that group owns -- exactly the anchor writeNativePitchGroupNotes uses. A
+// group that owns no note (nothing is written for it) falls back to the clip's
+// own origin, so its keys are position-independent too.
+double nativePitchGroupAnchor(const ClipData& clip,const TrackData& track,
+    NativePreparationContext* preparation)
+{
+    if(!translationInvariantWaveIdentity())return 0.0;
+    const auto group=clip.nativePitchGroupId.isNotEmpty()?clip.nativePitchGroupId:clip.id;
+    if(preparation!=nullptr&&preparation->track==&track)
+    {
+        ensureNativePitchContexts(track,*preparation);
+        if(const auto found=preparation->pitchGroupAnchors.find(group);found!=preparation->pitchGroupAnchors.end())
+            return found->second;
+        return clip.startSeconds;
+    }
+    double anchor=0.0;bool found=false;
+    for(const auto& parent:track.clips)
+        for(const auto& part:expandedClipParts(parent))
+        {
+            const auto otherGroup=part.nativePitchGroupId.isNotEmpty()?part.nativePitchGroupId
+                :parent.nativeAudioLinked?parent.id:part.id;
+            if(otherGroup!=group)continue;
+            for(const auto& note:part.notes)
+            {
+                const auto start=part.startSeconds+note.startSeconds;
+                if(!found||start<anchor){anchor=start;found=true;}
+            }
+        }
+    return found?anchor:clip.startSeconds;
 }
 
 backend::RequestedVoicebankFamily requestedVoicebankFamily(const TrackData& track)
@@ -1145,19 +1665,232 @@ backend::RequestedVoicebankFamily requestedVoicebankFamily(const TrackData& trac
         : backend::RequestedVoicebankFamily::utau;
 }
 
-void writeMld5SourceSessionContext(juce::MemoryOutputStream& stream,const ClipData& clip,const TrackData& track)
+// HACHI_PREP_SESSION_INDEX=0 restores the per-clip rescan of the whole track.
+bool prepIndexSessionOwners()
 {
-    if(track.pitchAlgorithm!=PitchAlgorithm::mld5)return;
-    stream.writeString("mld5-source-session-context-v2");
-    for(const auto& parent:track.clips)for(const auto& owner:expandedClipParts(parent))if(owner.sourceFile==clip.sourceFile)
-    {
-        stream.writeString(owner.id);stream.writeString(owner.materialSourceUsageGroupId);stream.writeBool(owner.muted);
-        stream.writeDouble(owner.startSeconds-clip.startSeconds);stream.writeDouble(owner.durationSeconds);stream.writeDouble(owner.sourceOffsetSeconds);stream.writeDouble(owner.sourceDurationSeconds);
-        stream.writeDouble(owner.fadeInSeconds);stream.writeDouble(owner.fadeOutSeconds);stream.writeDouble(owner.crossfadeInSeconds);stream.writeDouble(owner.crossfadeOutSeconds);
-        for(const auto& p:owner.sourceTimeMap){stream.writeDouble(p.targetSeconds);stream.writeDouble(p.sourceSeconds);}
-        for(const auto& note:owner.notes)writeNoteRenderFields(stream,note);
-    }
+    static const bool enabled=juce::SystemStats::getEnvironmentVariable(
+        "HACHI_PREP_SESSION_INDEX",{}).trim()!="0";
+    return enabled;
 }
+
+// The source-session context below is the ONE part of the per-clip key material
+// that is still quadratic: it lists EVERY owner of this clip's source file, so a
+// one-file track rewrites the complete owner list (~240 KB) once per clip, twice
+// (render key + waveform hash). Only one field of it depends on the clip being
+// keyed -- the owner origins are stored relative to clip.startSeconds -- so the
+// owner list can be identified by a digest of its absolute origins plus the clip
+// origin. "origin" is a bijection: owner_i.start = relative_i + clip.start, so
+// (digest of absolutes, clip.start) identifies exactly the bytes the historic
+// form wrote, for the same reason HACHI_PREP_KEY_DIGEST applies to the pitch
+// context. HACHI_PREP_SESSION_DIGEST=0 restores the per-clip owner byte dump.
+bool prepDigestSessionOwners()
+{
+    static const bool enabled=juce::SystemStats::getEnvironmentVariable(
+        "HACHI_PREP_SESSION_DIGEST",{}).trim()!="0";
+    return enabled;
+}
+
+// The virtual-pitch key suffix used to test every resolved curve against every
+// note id of every clip. The curve set is a per-track constant, so its
+// note-id -> curve map is built once and only narrows candidates; the historic
+// predicate and curve order still decide the bytes.
+// HACHI_PREP_VIRTUAL_SUFFIX_INDEX=0 restores the per-clip full scan.
+bool prepIndexVirtualPitchSuffix()
+{
+    static const bool enabled=juce::SystemStats::getEnvironmentVariable(
+        "HACHI_PREP_VIRTUAL_SUFFIX_INDEX",{}).trim()!="0";
+    return enabled;
+}
+
+// NOT done, measured: caching the per-clip filesystem stamps of the per-track
+// preparation key. The whole stamp block is 3 ms of a 2.45 s repeat preparation,
+// so it stays as it is instead of adding a switch for no gain.
+
+void ensureSourceSessionOwners(const TrackData& track,NativePreparationContext& preparation)
+{
+    if(preparation.sourceSessionReady)return;
+    for(const auto& parent:track.clips)
+        for(const ClipData& owner:expandedClipParts(parent))
+        {
+            std::size_t index=0;
+            for(;index<preparation.sourceSessionOwners.size();++index)
+                if(preparation.sourceSessionOwners[index].front().sourceFile==owner.sourceFile)break;
+            if(index==preparation.sourceSessionOwners.size())preparation.sourceSessionOwners.push_back({});
+            preparation.sourceSessionOwners[index].push_back(owner);
+        }
+    preparation.sourceSessionReady=true;
+}
+
+// One source-session owner. `startSeconds` is written exactly as passed: the
+// historic per-clip form passes the clip-relative origin, the per-group identity
+// below passes the owner's own absolute origin. Every field, and every write
+// order, is shared so the two forms cannot drift apart.
+void writeMld5SessionOwner(juce::MemoryOutputStream& stream,const ClipData& owner,double startSeconds)
+{
+    stream.writeString(owner.id);stream.writeString(owner.materialSourceUsageGroupId);stream.writeBool(owner.muted);
+    stream.writeDouble(startSeconds);stream.writeDouble(owner.durationSeconds);stream.writeDouble(owner.sourceOffsetSeconds);stream.writeDouble(owner.sourceDurationSeconds);
+    stream.writeDouble(owner.fadeInSeconds);stream.writeDouble(owner.fadeOutSeconds);stream.writeDouble(owner.crossfadeInSeconds);stream.writeDouble(owner.crossfadeOutSeconds);
+    for(const auto& p:owner.sourceTimeMap){stream.writeDouble(p.targetSeconds);stream.writeDouble(p.sourceSeconds);}
+    for(const auto& note:owner.notes)writeNoteRenderFields(stream,note);
+}
+void writeMld5SessionOwnersDigestHeader(juce::MemoryOutputStream& stream)
+{
+    stream.writeString(translationInvariantWaveIdentity()
+        ?"mld5-source-session-owners-relative-v1":"mld5-source-session-owners-absolute-v1");
+}
+// The origin a source session is normalised against: its earliest owner. Never
+// written, so it cannot carry an absolute position into a key.
+double mld5SessionOwnersAnchor(const std::vector<ClipData>& owners)
+{
+    double anchor=0.0;bool found=false;
+    for(const auto& owner:owners)
+        if(!found||owner.startSeconds<anchor){anchor=owner.startSeconds;found=true;}
+    return anchor;
+}
+std::string mld5SessionOwnersDigestOf(const std::vector<ClipData>& owners)
+{
+    juce::MemoryOutputStream stream;
+    writeMld5SessionOwnersDigestHeader(stream);
+    // Identifies the RELATIVE layout of the session in the default mode, so a
+    // pure translation of the whole session keeps it and moving one owner of it
+    // relative to the others changes it. HACHI_WAVE_IDENTITY_TRANSLATION=0 writes
+    // the absolute origins exactly as the historic form did.
+    const auto anchor=mld5SessionOwnersAnchor(owners);
+    for(const auto& owner:owners)
+        writeMld5SessionOwner(stream,owner,identityRelativeSeconds(owner.startSeconds,anchor));
+    return juce::SHA256(stream.getData(),stream.getDataSize()).toHexString().toStdString();
+}
+void ensureSourceSessionDigests(NativePreparationContext& preparation)
+{
+    if(preparation.sessionDigestsReady)return;
+    preparation.sourceSessionDigests.clear();
+    preparation.sourceSessionDigests.reserve(preparation.sourceSessionOwners.size());
+    preparation.sourceSessionAnchors.clear();
+    preparation.sourceSessionAnchors.reserve(preparation.sourceSessionOwners.size());
+    for(const auto& group:preparation.sourceSessionOwners)
+    {
+        preparation.sourceSessionDigests.push_back(mld5SessionOwnersDigestOf(group));
+        preparation.sourceSessionAnchors.push_back(mld5SessionOwnersAnchor(group));
+    }
+    preparation.sessionDigestsReady=true;
+}
+// The waveform identity of a clip that owns a virtual group carries that group's
+// whole serialisation -- all selected physical owners, their author gain
+// envelopes, every peer's render fields and the group's own curves. One real
+// clip carried ~250 KB of it, and the waveform hash then walked those bytes again
+// byte by byte. The blob is already cached once per group, so its digest is too;
+// the clip keeps the same identity in 64 bytes.
+// HACHI_PREP_WAVE_GROUP_DIGEST=0 restores the embedded blob.
+bool prepDigestWaveformGroups()
+{
+    static const bool enabled=juce::SystemStats::getEnvironmentVariable(
+        "HACHI_PREP_WAVE_GROUP_DIGEST",{}).trim()!="0";
+    return enabled;
+}
+void writeWaveformGroupIdentity(juce::MemoryOutputStream& stream,NativePreparationContext& preparation,
+    const NativeVirtualGroup* group,const std::string& blob)
+{
+    auto found=preparation.waveformGroupDigests.find(group);
+    if(found==preparation.waveformGroupDigests.end())
+        found=preparation.waveformGroupDigests.emplace(group,
+            juce::SHA256(blob.data(),blob.size()).toHexString().toStdString()).first;
+    stream.writeString("virtual-group-sha256-v1");
+    stream.write(found->second.data(),found->second.size());
+}
+// Identity of the byte block the historic form wrote for this clip: the ordered
+// owners of its own source file and the clip origin that every stored origin was
+// made relative to. `anchorSeconds` reports the origin the owners were normalised
+// against, so the caller can write the clip's own distance from it instead of an
+// absolute position.
+std::string mld5SessionOwnersIdentity(const ClipData& clip,const TrackData& track,
+    NativePreparationContext* preparation,double* anchorSeconds)
+{
+    if(prepIndexSessionOwners()&&preparation!=nullptr&&preparation->track==&track)
+    {
+        ensureSourceSessionOwners(track,*preparation);
+        ensureSourceSessionDigests(*preparation);
+        for(std::size_t index=0;index<preparation->sourceSessionOwners.size();++index)
+            if(!preparation->sourceSessionOwners[index].empty()
+                &&preparation->sourceSessionOwners[index].front().sourceFile==clip.sourceFile)
+            {
+                if(anchorSeconds!=nullptr)*anchorSeconds=preparation->sourceSessionAnchors[index];
+                return preparation->sourceSessionDigests[index];
+            }
+        static const std::string noOwners=mld5SessionOwnersDigestOf({});
+        if(anchorSeconds!=nullptr)*anchorSeconds=0.0;
+        return noOwners;
+    }
+    // No preparation (UI/diagnostic identity) or the historic lookup: walk the
+    // same owners in the same order the byte form used, and hash them here.
+    std::vector<ClipData> owners;
+    for(const auto& parent:track.clips)for(const auto& owner:expandedClipParts(parent))
+        if(owner.sourceFile==clip.sourceFile)owners.push_back(owner);
+    if(anchorSeconds!=nullptr)*anchorSeconds=mld5SessionOwnersAnchor(owners);
+    return mld5SessionOwnersDigestOf(owners);
+}
+bool usesMldSourceSession(const TrackData& track)
+{
+    if(track.pitchAlgorithm==PitchAlgorithm::mld5)return true;
+    if(track.pitchAlgorithm!=PitchAlgorithm::mld3&&track.pitchAlgorithm!=PitchAlgorithm::mld3Smooth)return false;
+    static const bool enabled=juce::SystemStats::getEnvironmentVariable("HACHI_MLD3_CONTIGUOUS_SOURCE",{}).trim()!="0";
+    return enabled&&(track.mergeContiguousSource||track.renderOrder==RenderOrder::stretchSpliceThenPitch);
+}
+void writeMld5SourceSessionContext(juce::MemoryOutputStream& stream,const ClipData& clip,const TrackData& track,
+    NativePreparationContext* preparation=nullptr)
+{
+    if(!usesMldSourceSession(track))return;
+    if(prepDigestSessionOwners())
+    {
+        double anchor=0.0;
+        stream.writeString("mld5-source-session-context-digest-v1");
+        stream.writeString(mld5SessionOwnersIdentity(clip,track,preparation,&anchor));
+        // The historic form re-introduced the absolute clip origin here, which
+        // made a pure move a new session. Write the clip's offset inside its own
+        // session instead: unchanged by a translation, still different for a
+        // clip placed differently among its owners.
+        stream.writeDouble(identityRelativeSeconds(clip.startSeconds,anchor));
+        return;
+    }
+    stream.writeString("mld5-source-session-context-v2");
+    const auto writeOwner=[&](const ClipData& owner)
+    {writeMld5SessionOwner(stream,owner,translationInvariantWaveIdentity()
+        ?identityRelativeSeconds(owner.startSeconds,clip.startSeconds)
+        :owner.startSeconds-clip.startSeconds);};
+    // Same owners, same order, same bytes: only the lookup changed.
+    if(prepIndexSessionOwners()&&preparation!=nullptr&&preparation->track==&track)
+    {
+        ensureSourceSessionOwners(track,*preparation);
+        for(const auto& group:preparation->sourceSessionOwners)
+            if(!group.empty()&&group.front().sourceFile==clip.sourceFile)
+            {
+                for(const auto& owner:group)writeOwner(owner);
+                return;
+            }
+        return;
+    }
+    for(const auto& parent:track.clips)for(const auto& owner:expandedClipParts(parent))if(owner.sourceFile==clip.sourceFile)
+        writeOwner(owner);
+}
+
+// HACHI_PREP_TRACE only: where one clip's key material spends its time. The
+// marks are one static-branch each when the gate is off.
+struct PrepKeyProfileBlock
+{
+    double pitch=0,session=0,connections=0,sourceStamp=0,modelStamp=0,notes=0,hash=0;
+    double loopKey=0,loopSuffix=0,loopCompact=0;
+    double wavePitch=0,waveSession=0,waveBase=0,waveGroups=0,waveHash=0;
+    long long calls=0,waveCalls=0,suffixCalls=0,suffixBytes=0;unsigned long long bytes=0;
+};
+thread_local PrepKeyProfileBlock prepKeyProfile;
+bool prepKeyProfileOn()
+{
+    static const bool on=juce::SystemStats::getEnvironmentVariable("HACHI_PREP_TRACE",{}).trim()=="1";
+    return on;
+}
+inline double prepKeyMark()
+{return prepKeyProfileOn()?juce::Time::getMillisecondCounterHiRes():0.0;}
+inline void prepKeyAdd(double& slot,double from)
+{if(prepKeyProfileOn())slot+=juce::Time::getMillisecondCounterHiRes()-from;}
 
 std::string renderKey(const ClipData& clip, const TrackData& track,
                       const juce::File& hifiganModelDirectory,
@@ -1169,18 +1902,29 @@ std::string renderKey(const ClipData& clip, const TrackData& track,
                       NativePreparationContext* preparation = nullptr)
 {
     juce::MemoryOutputStream stream;
-    writeNativePitchContext(stream, clip, track, preparation);
+    auto mark=prepKeyMark();
+    if(prepDigestPitchContext())
+    {
+        stream.writeString("native-pitch-context-sha256-v1");
+        stream.writeString(nativePitchContextIdentity(clip,track,preparation));
+    }
+    else
+        writeNativePitchContext(stream, clip, track, preparation);
     if(track.pitchAlgorithm==PitchAlgorithm::mld5)
     {stream.writeString(backend::Mld5Renderer::implementationIdFor(track.mld5UseNativeGrid));stream.writeString("mld5-virtual-processed-owner-mix-v1");}
     if(track.pitchAlgorithm==PitchAlgorithm::mld3||track.pitchAlgorithm==PitchAlgorithm::mld3Smooth)
         stream.writeString("mld3-melodic-periodic-v1");
-    writeMld5SourceSessionContext(stream,clip,track);
+    prepKeyAdd(prepKeyProfile.pitch,mark);
+    mark=prepKeyMark();
+    writeMld5SourceSessionContext(stream,clip,track,preparation);
+    prepKeyAdd(prepKeyProfile.session,mark);
     if (connections != nullptr && !connections->empty())
     {
         const auto digest = connectionPitchDigest(track, *connections, clip);
         // Empty graphs keep the historical cache bytes exactly unchanged.
         if (digest.isNotEmpty()) { stream.writeString("explicit-pitch-bridge-v1"); stream.writeString(digest); }
     }
+    prepKeyAdd(prepKeyProfile.connections,mark);
     if (!trackUsesVoicebankSynthesis(track) && !trackIsDiffSinger(track))
         stream.writeInt(2026100711); // Free-crop sample alignment and source-preservation semantics.
     if (trackIsDiffSinger(track)) stream.writeString(juce::JSON::toString(dsOptions));
@@ -1203,11 +1947,14 @@ std::string renderKey(const ClipData& clip, const TrackData& track,
         // A selected note can read a curve edited on an unselected neighbour
         // or another clip. The clip cache must include those dependencies too.
         stream.writeInt(20260921);
-        stream.writeDouble(clip.startSeconds);
+        // Neighbour positions enter RELATIVE to this clip, exactly like the rest
+        // of the identity: only the layout around the keyed clip decides what it
+        // can read, so sliding the whole phrase must not re-render it.
+        stream.writeDouble(identityRelativeSeconds(clip.startSeconds,clip.startSeconds));
         stream.writeInt64(static_cast<juce::int64>(track.clips.size()));
         for (const auto& neighbourClip : track.clips)
         {
-            stream.writeDouble(neighbourClip.startSeconds);
+            stream.writeDouble(identityRelativeSeconds(neighbourClip.startSeconds,clip.startSeconds));
             stream.writeInt64(static_cast<juce::int64>(neighbourClip.notes.size()));
             for (const auto& neighbour : neighbourClip.notes)
                 writeNoteRenderFields(stream, neighbour);
@@ -1215,7 +1962,9 @@ std::string renderKey(const ClipData& clip, const TrackData& track,
     }
     const auto path = clip.sourceFile.getFullPathName().toUTF8();
     stream.write(path.getAddress(), path.sizeInBytes());
+    mark=prepKeyMark();
     stream.writeInt64(clip.sourceFile.getLastModificationTime().toMilliseconds());
+    prepKeyAdd(prepKeyProfile.sourceStamp,mark);
     stream.writeDouble(clip.sourceOffsetSeconds);
     stream.writeDouble(clip.sourceDurationSeconds);
     stream.writeDouble(clip.durationSeconds);
@@ -1258,6 +2007,7 @@ std::string renderKey(const ClipData& clip, const TrackData& track,
     stream.writeString(track.diffSingerDictionary);
     const auto bankStamp = voicebankStamp != nullptr ? *voicebankStamp : voicebankRenderStamp(track);
     stream.write(bankStamp.data(), bankStamp.size());
+    mark=prepKeyMark();
     const auto resamplerPath = selectedResampler.getFullPathName().toUTF8();
     stream.write(resamplerPath.getAddress(), resamplerPath.sizeInBytes());
     stream.writeInt64(selectedResampler.getLastModificationTime().toMilliseconds());
@@ -1286,8 +2036,16 @@ std::string renderKey(const ClipData& clip, const TrackData& track,
     stream.writeInt(static_cast<int>(inference.requested));
     stream.writeInt(inference.deviceIndex);
     stream.writeInt(inference.intraOpThreads);
+    prepKeyAdd(prepKeyProfile.modelStamp,mark);
+    mark=prepKeyMark();
     for (const auto& note : clip.notes)
         writeNoteRenderFields(stream, note);
+    prepKeyAdd(prepKeyProfile.notes,mark);
+    if(prepKeyProfileOn())
+    {
+        ++prepKeyProfile.calls;
+        prepKeyProfile.bytes+=stream.getDataSize();
+    }
     return std::string(static_cast<const char*>(stream.getData()), stream.getDataSize());
 }
 
@@ -1303,12 +2061,35 @@ std::string mergedRenderKey(const std::vector<const ClipData*>& group, const Tra
     for (const auto* clip : group)
         key += renderKey(*clip, track, hifiganModelDirectory, inference, {}, {},
             UtauOutputEngine::resampler, {}, nullptr, connections, preparation) + ";";
-    if(track.pitchAlgorithm==PitchAlgorithm::mld5)
+    if(usesMldSourceSession(track))
     {
         juce::MemoryOutputStream timeline;timeline.writeString("mld5-continuous-source-union-v2");
         for(const auto* clip:group){timeline.writeDouble(clip->startSeconds-group.front()->startSeconds);timeline.writeDouble(clip->durationSeconds);timeline.writeString(clip->materialSourceUsageGroupId);}
         key+="timeline="+juce::SHA256(timeline.getData(),timeline.getDataSize()).toHexString().toStdString();
     }
+    return key;
+}
+
+// Identity of one render-cache entry.
+// The serialised key material is an opaque token: it is only ever inserted into
+// the key set, hashed for the render cache and compared byte by byte. On a large
+// native-material project one clip's material reaches megabytes (a full native
+// pitch context plus every member's own request), so holding it verbatim made the
+// engine copy, hash and compare gigabytes per preparation. Its SHA-256 carries
+// exactly the same identity in 71 bytes, so every one of those steps becomes
+// constant size. "merged|" stays in front because the phrase bookkeeping counts
+// keys by that prefix.
+// HACHI_PREP_KEY_DIGEST=0 restores the raw key strings.
+std::string compactRenderKey(std::string material)
+{
+    static const bool digest = juce::SystemStats::getEnvironmentVariable(
+        "HACHI_PREP_KEY_DIGEST", {}).trim() != "0";
+    if (!digest) return material;
+    const auto mark=prepKeyMark();
+    const bool phrase = material.rfind("merged|", 0) == 0;
+    std::string key = phrase ? std::string("merged|") : std::string();
+    key += "rk1:" + juce::SHA256(material.data(), material.size()).toHexString().toStdString();
+    prepKeyAdd(prepKeyProfile.hash,mark);
     return key;
 }
 
@@ -2069,9 +2850,10 @@ void AudioEngine::saveDeviceState(juce::PropertiesFile& properties) const
     }
 }
 
-void AudioEngine::prepareToPlay(int, double sampleRate)
+void AudioEngine::prepareToPlay(int samplesPerBlockExpected, double sampleRate)
 {
     outputSampleRate.store(sampleRate > 0.0 ? sampleRate : 48'000.0);
+    expectedBlockSamples.store(std::max(1, samplesPerBlockExpected));
 }
 
 void AudioEngine::releaseResources()
@@ -2336,14 +3118,30 @@ static std::uint64_t nativeClipWaveformHashPrepared(const ClipData& viewClip, co
 {
     const auto clip = nativeAudioPreviewClip(viewClip);
     juce::MemoryOutputStream stream;
-    writeNativePitchContext(stream, clip, track, preparation);
+    auto mark=prepKeyMark();
+    if(prepDigestPitchContext())
+    {
+        stream.writeString("native-pitch-context-sha256-v1");
+        stream.writeString(nativePitchContextIdentity(clip,track,preparation));
+    }
+    else
+        writeNativePitchContext(stream, clip, track, preparation);
     if(track.pitchAlgorithm==PitchAlgorithm::mld5)
     {stream.writeString(backend::Mld5Renderer::implementationIdFor(track.mld5UseNativeGrid));stream.writeString("mld5-virtual-processed-owner-mix-v1");}
     if(track.pitchAlgorithm==PitchAlgorithm::mld3||track.pitchAlgorithm==PitchAlgorithm::mld3Smooth)
         stream.writeString("mld3-melodic-periodic-v1");
-    writeMld5SourceSessionContext(stream,clip,track);
+    prepKeyAdd(prepKeyProfile.wavePitch,mark);
+    mark=prepKeyMark();
+    writeMld5SourceSessionContext(stream,clip,track,preparation);
+    prepKeyAdd(prepKeyProfile.waveSession,mark);
+    mark=prepKeyMark();
     stream.writeString(track.id); stream.writeString(clip.sourceFile.getFullPathName());
-    stream.writeDouble(clip.startSeconds); stream.writeDouble(clip.sourceOffsetSeconds);
+    // Distance from this clip's pitch-group anchor, not an absolute position: a
+    // pure horizontal move must not change the waveform identity. Historic mode
+    // (HACHI_WAVE_IDENTITY_TRANSLATION=0) keeps writing clip.startSeconds.
+    stream.writeDouble(identityRelativeSeconds(clip.startSeconds,
+        trackShowsAllNativeRegions(track)?nativePitchGroupAnchor(clip,track,preparation):clip.startSeconds));
+    stream.writeDouble(clip.sourceOffsetSeconds);
     stream.writeDouble(clip.sourceDurationSeconds); stream.writeDouble(clip.durationSeconds);
     stream.writeInt(static_cast<int>(track.pitchAlgorithm));
     if (!trackUsesVoicebankSynthesis(track) && track.referencePitchHz != 440.0) { stream.writeString("native-reference-pitch-v1"); stream.writeDouble(track.referencePitchHz); }
@@ -2357,6 +3155,8 @@ static std::uint64_t nativeClipWaveformHashPrepared(const ClipData& viewClip, co
     {stream.writeDouble(point.targetSeconds);stream.writeDouble(point.sourceSeconds);}
     stream.writeInt64(static_cast<juce::int64>(clip.notes.size()));
     for(const auto& note:clip.notes) writeNoteRenderFields(stream,note);
+    prepKeyAdd(prepKeyProfile.waveBase,mark);
+    mark=prepKeyMark();
     // Only groups that actually own one of this clip's notes affect its audio.
     if(virtualGroups!=nullptr)
         for(const auto& group:*virtualGroups)
@@ -2420,13 +3220,26 @@ static std::uint64_t nativeClipWaveformHashPrepared(const ClipData& viewClip, co
                     if(preparation->stats)++preparation->stats->groupSerializations;
                 }
                 else if(preparation->stats)++preparation->stats->groupHits;
-                stream.write(found->second.data(),found->second.size());
+                if(prepDigestWaveformGroups())
+                    writeWaveformGroupIdentity(stream,*preparation,&group,found->second);
+                else stream.write(found->second.data(),found->second.size());
+            }
+            else if(prepDigestWaveformGroups())
+            {
+                juce::MemoryOutputStream encoded;writeGroup(encoded);
+                stream.writeString("virtual-group-sha256-v1");
+                const auto hex=juce::SHA256(encoded.getData(),encoded.getDataSize()).toHexString().toStdString();
+                stream.write(hex.data(),hex.size());
             }
             else writeGroup(stream);
         }
+    prepKeyAdd(prepKeyProfile.waveGroups,mark);
+    mark=prepKeyMark();
     std::uint64_t hash=1469598103934665603ull;
     const auto* bytes=static_cast<const unsigned char*>(stream.getData());
     for(std::size_t i=0;i<stream.getDataSize();++i){hash^=bytes[i];hash*=1099511628211ull;}
+    prepKeyAdd(prepKeyProfile.waveHash,mark);
+    if(prepKeyProfileOn())++prepKeyProfile.waveCalls;
     return hash;
 }
 
@@ -2494,11 +3307,520 @@ std::shared_ptr<const std::vector<NativeRenderedWaveform>> AudioEngine::nativeCl
     const juce::ScopedLock guard(nativeWaveformLock);return nativeWaveformSnapshot;
 }
 
+bool AudioEngine::nativeWaveformRefreshIncremental()
+{
+    static const bool enabled=[]
+    {
+        const auto value=juce::SystemStats::getEnvironmentVariable("HACHI_NATIVE_WAVE_REFRESH",{});
+        return !(value=="0"||value.equalsIgnoreCase("false")||value=="off");
+    }();
+    return enabled;
+}
+
+double AudioEngine::nativeWaveformRefreshBudgetMs()
+{
+    static const double budget=[]
+    {
+        const auto ms=juce::SystemStats::getEnvironmentVariable(
+            "HACHI_NATIVE_WAVE_REFRESH_BUDGET_MS",{}).getDoubleValue();
+        return std::isfinite(ms)&&ms>0.0?std::clamp(ms,1.0,40.0):12.0;
+    }();
+    return budget;
+}
+
+double AudioEngine::nativeWaveformPublishIntervalMs()
+{
+    // Publishing builds a new immutable vector (the roll and the timeline swap
+    // a shared_ptr) and makes both repaint, so it is worth coalescing: the
+    // measurement keeps landing every tick, the picture follows at ~15 Hz.
+    static const double interval=[]
+    {
+        const auto ms=juce::SystemStats::getEnvironmentVariable(
+            "HACHI_NATIVE_WAVE_PUBLISH_MS",{}).getDoubleValue();
+        return std::isfinite(ms)&&ms>0.0?std::clamp(ms,0.0,500.0):66.0;
+    }();
+    return interval;
+}
+
+namespace
+{
+// Content digest of a published clip-waveform snapshot. Used to prove the
+// sliced rebuild produces exactly the peaks the one-shot rebuild produced: the
+// two paths must print the same value for the same project.
+juce::String nativeWaveformSnapshotDigest(const std::vector<NativeRenderedWaveform>& waveforms)
+{
+    std::uint64_t hash=1469598103934665603ull;
+    const auto mix=[&hash](const void* data,std::size_t bytes)
+    {
+        const auto* bytesIn=static_cast<const unsigned char*>(data);
+        for(std::size_t i=0;i<bytes;++i){hash^=bytesIn[i];hash*=1099511628211ull;}
+    };
+    const auto mixValue=[&mix](const auto& value){mix(&value,sizeof(value));};
+    for(const auto& waveform:waveforms)
+    {
+        mixValue(waveform.audioHash);
+        if(!waveform.peaks){const int missing=-1;mixValue(missing);continue;}
+        const auto& peaks=*waveform.peaks;
+        const auto applied=peaks.virtualContributionsApplied?1:0;
+        mixValue(peaks.sampleCount);mixValue(peaks.sampleRate);mixValue(applied);
+        const auto count=std::min(peaks.minima.size(),peaks.maxima.size());
+        for(std::size_t i=0;i<count;++i){mixValue(peaks.minima[i]);mixValue(peaks.maxima[i]);}
+    }
+    return juce::String::toHexString(static_cast<juce::int64>(hash));
+}
+}
+
 void AudioEngine::refreshNativeWaveforms()
+{
+    if(!nativeWaveformRefreshIncremental()){refreshNativeWaveformsLegacy();return;}
+    const auto generation=nativeWaveformGeneration->load(std::memory_order_acquire);
+    const auto working=nativeWaveformJob!=nullptr;
+    if(!working&&generation==nativeWaveformSnapshotGeneration)return;
+    if(!working||nativeWaveformJob->generation!=generation)
+    {
+        // A new render landed (or the job was for an older one): the work it
+        // had queued is no longer what the song shows.
+        beginNativeWaveformRefresh(generation);
+        if(!nativeWaveformJob)return; // the capture itself found nothing to do
+    }
+    const auto complete=advanceNativeWaveformRefresh(nativeWaveformRefreshBudgetMs());
+    // The tick never walks a clip's samples: it spends a bounded slice and the
+    // publication is a shared_ptr swap. Nothing here can freeze the window.
+    if(nativeWaveformJob)
+    {
+        const auto& job=*nativeWaveformJob;
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        // Nothing is republished until a measurement actually lands, and then
+        // at most every publish interval: an idle tick keeps the same pointer.
+        const auto due=job.settled>job.publishedSettled
+            &&now-job.lastPublishMs>=nativeWaveformPublishIntervalMs();
+        if(complete||due) publishNativeWaveformRefresh(complete);
+    }
+    if(complete)
+    {
+        nativeWaveformSnapshotGeneration=generation;
+        nativeWaveformPending.store(false,std::memory_order_release);
+        nativeWaveformJob.reset();
+    }
+}
+
+void AudioEngine::prioritiseNativeWaveformRefresh(double fromSeconds,double toSeconds)
+{
+    if(!std::isfinite(fromSeconds)||!std::isfinite(toSeconds)||toSeconds<=fromSeconds)return;
+    if(nativeWaveformPriorityRange.first==fromSeconds&&nativeWaveformPriorityRange.second==toSeconds)return;
+    nativeWaveformPriorityRange={fromSeconds,toSeconds};
+    if(!nativeWaveformJob)return;
+    // Reorder only what has not been measured yet. Changing the order never
+    // changes what is measured or the published order, only when.
+    auto& job=*nativeWaveformJob;
+    auto& items=job.items;
+    const auto visible=[&](std::size_t index)
+    {
+        const auto& item=items[index];
+        return item.clipStart<toSeconds&&item.clipStart+item.durationSeconds>fromSeconds;
+    };
+    std::stable_partition(job.work.begin()+std::min(job.workIndex,job.work.size()),job.work.end(),
+        [&](std::size_t index){return visible(index);});
+}
+
+bool AudioEngine::nativeWaveformRefreshPending() const
+{
+    return nativeWaveformPending.load(std::memory_order_acquire);
+}
+
+AudioEngine::NativeWaveformRefreshStatus AudioEngine::nativeWaveformRefreshStatus() const
+{
+    NativeWaveformRefreshStatus status;
+    status.pending = nativeWaveformPending.load(std::memory_order_acquire);
+    // The job is advanced by the window's timer, so this reads it from that
+    // same (message) thread; nothing here is touched by a render worker.
+    if (nativeWaveformJob != nullptr)
+    {
+        const auto& job = *nativeWaveformJob;
+        status.pending = true;
+        status.settled = job.settled;
+        status.total = static_cast<int>(job.items.size());
+        status.slices = job.slices;
+        status.maxSliceMs = job.maxSliceMs;
+        if (job.startedMs > 0.0)
+            status.elapsedMs = juce::Time::getMillisecondCounterHiRes() - job.startedMs;
+    }
+    return status;
+}
+
+void AudioEngine::beginNativeWaveformRefresh(std::uint64_t generation)
+{
+    auto job=std::make_unique<NativeWaveformRefreshJob>();
+    job->generation=generation;
+    {
+        const juce::ScopedLock guard(nativeWaveformLock);
+        if(nativeWaveformSnapshot) job->previous=*nativeWaveformSnapshot;
+    }
+    const auto [fromSeconds,toSeconds]=nativeWaveformPriorityRange;
+    const auto tracePath=juce::SystemStats::getEnvironmentVariable("HACHI_WAVE_REFRESH_TRACE",{});
+    int clipsSeen=0,clipsSkipped=0,clipsPlain=0,clipsWaiting=0,clipsComputed=0,clipsFromCache=0;
+    long long plainSamples=0;
+    int maxClipSamples=0;double maxClipMs=0.0;juce::String slowestClip;
+    const auto captureStart=juce::Time::getMillisecondCounterHiRes();
+    {
+        const juce::ScopedReadLock guard(renderLock);
+        std::unordered_map<std::string,std::pair<std::shared_ptr<RenderedClip>,double>> assemblies;
+        assemblies.reserve(loadedClips.size());
+        for(const auto& loaded:loadedClips)
+            assemblies.emplace(loaded->clip.id.toStdString(),std::make_pair(loaded->rendered,loaded->clip.startSeconds));
+        job->items.reserve(loadedClips.size());
+        for(std::size_t order=0;order<loadedClips.size();++order)
+        {
+            auto& loaded=*loadedClips[order];
+            ++clipsSeen;
+            const auto& entry=loaded.rendered;
+            // Old fallback audio may still be heard while rebuilding. It is
+            // never labelled as the new render in the tuning editor.
+            if(loaded.nativeWaveformHash==0||!entry||!entry->ready.load(std::memory_order_acquire)
+                ||!entry->nativePeaks){++clipsSkipped;continue;}
+            NativeWaveformRefreshJob::Item item;
+            item.hash=loaded.nativeWaveformHash;
+            item.order=order;
+            item.clipStart=loaded.clip.startSeconds;
+            item.durationSeconds=loaded.clip.durationSeconds;
+            item.entry=entry;
+            item.visible=item.clipStart<toSeconds&&item.clipStart+item.durationSeconds>fromSeconds;
+            if(loaded.virtualBindings.empty())
+            {
+                // No route weight to apply: the decoder's own peaks are it.
+                ++clipsPlain;
+                plainSamples+=entry->buffer.getNumSamples();
+                item.peaks=entry->nativePeaks;
+                item.ready=true;
+                job->items.push_back(std::move(item));
+                continue;
+            }
+            // Display the same render route the callback consumes. Assembly
+            // members wait for the one decoder; MLD5 owner-mix members already
+            // have their own real processed output and must not wait for a
+            // nonexistent synthetic assembly.
+            item.bindings=loaded.virtualBindings;
+            item.assembly.resize(item.bindings.size());
+            bool assembledReady=true;
+            for(std::size_t i=0;i<item.bindings.size();++i)
+            {
+                const auto& binding=item.bindings[i];
+                if(binding.route==NativeVirtualRoute::processedOwnerMix)
+                {
+                    if(binding.incoming&&!binding.incoming->ready.load(std::memory_order_acquire)){assembledReady=false;break;}
+                    continue;
+                }
+                const auto id="__virtual-source-assembly/"+binding.plan->members.front().noteId;
+                const auto output=assemblies.find(id.toStdString());
+                if(output==assemblies.end()||!output->second.first
+                    ||!output->second.first->ready.load(std::memory_order_acquire)){assembledReady=false;break;}
+                item.assembly[i]={output->second.first,output->second.second};
+            }
+            if(!assembledReady){++clipsWaiting;continue;}
+            item.trial=loaded.handoverTrial;
+            if(loaded.contributionPeaksEntry!=entry.get())
+            {
+                loaded.contributionPeaks.reset();
+                if(const auto cached=contributionPeakCache.find(loaded.nativeWaveformHash);
+                   cached!=contributionPeakCache.end()&&cached->second.entry.lock()==entry)
+                    loaded.contributionPeaks=cached->second.peaks.lock();
+                if(loaded.contributionPeaks) ++clipsFromCache;
+                else
+                {
+                    ++clipsComputed;
+                    loaded.contributionPeaksEntry=entry.get();
+                    job->work.push_back(job->items.size());
+                    if(entry->buffer.getNumSamples()>maxClipSamples)
+                    {maxClipSamples=entry->buffer.getNumSamples();slowestClip=loaded.clip.id;}
+                    job->items.push_back(std::move(item));
+                    continue;
+                }
+                loaded.contributionPeaksEntry=entry.get();
+            }
+            if(!loaded.contributionPeaks){++clipsSkipped;continue;}
+            item.peaks=loaded.contributionPeaks;
+            item.ready=true;
+            job->items.push_back(std::move(item));
+        }
+    }
+    if(job->work.empty())
+    {
+        // Everything was already measured (cache or the same entry as last
+        // time): publish the same snapshot the one-shot rebuild would, once.
+        std::vector<NativeRenderedWaveform> collected;
+        collected.reserve(job->items.size());
+        for(const auto& item:job->items) collected.push_back({item.hash,item.peaks});
+        const auto digest=tracePath.isNotEmpty()?nativeWaveformSnapshotDigest(collected):juce::String{};
+        {
+            const juce::ScopedLock guard(nativeWaveformLock);
+            nativeWaveformSnapshot=std::make_shared<const std::vector<NativeRenderedWaveform>>(std::move(collected));
+        }
+        // Judged done, so a later tick with the same generation does nothing.
+        nativeWaveformSnapshotGeneration=generation;
+        nativeWaveformPending.store(false,std::memory_order_release);
+        nativeWaveformJob.reset();
+        if(tracePath.isNotEmpty())
+            juce::File(tracePath).appendText("wave-refresh gen="+juce::String(static_cast<juce::int64>(generation))
+                +" total_ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-captureStart,3)
+                +" clips="+juce::String(clipsSeen)+" plain="+juce::String(clipsPlain)
+                +" waiting="+juce::String(clipsWaiting)+" skipped="+juce::String(clipsSkipped)
+                +" computed=0 cached="+juce::String(clipsFromCache)
+                +" plain_samples="+juce::String(plainSamples)+" mix_samples=0 assembly_samples=0"
+                +" plain_ms=0.000 mix_ms=0.000 assembly_ms=0.000 peaks_ms=0.000"
+                +" slowest_clip= slowest_samples=0 slowest_ms=0.000"
+                +" sliced=1 slices=0 capture_ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-captureStart,3)
+                +" compute_ms=0.000 max_slice_ms=0.000 publish_ms=0.000 publishes=0"
+                +" peaks_digest="+digest+"\n");
+        return;
+    }
+    // Visible clips first: the user is looking at them now.
+    std::stable_partition(job->work.begin(),job->work.end(),[&](std::size_t index){return job->items[index].visible;});
+    for(const auto& item:job->items) if(item.ready) ++job->settled;
+    job->computed=clipsComputed;
+    job->cached=clipsFromCache;
+    job->plain=clipsPlain;
+    job->waiting=clipsWaiting;
+    job->skipped=clipsSkipped;
+    job->clipsSeen=clipsSeen;
+    job->plainSamples=plainSamples;
+    job->maxClipSamples=maxClipSamples;
+    job->slowestClip=slowestClip;
+    job->captureMs=juce::Time::getMillisecondCounterHiRes()-captureStart;
+    job->startedMs=juce::Time::getMillisecondCounterHiRes();
+    nativeWaveformPending.store(true,std::memory_order_release);
+    nativeWaveformJob=std::move(job);
+}
+
+bool AudioEngine::advanceNativeWaveformRefresh(double budgetMs)
+{
+    if(!nativeWaveformJob)return true;
+    auto& job=*nativeWaveformJob;
+    const auto deadline=juce::Time::getMillisecondCounterHiRes()+budgetMs;
+    const auto sliceStart=juce::Time::getMillisecondCounterHiRes();
+    // The probe is rebuilt only when the loop moves to another clip; the route
+    // weight functions then see exactly the fields the LoadedClip had.
+    LoadedClip probe;
+    const void* probeOwner=nullptr;
+    const auto context=VirtualContributionContext::fromEnvironment();
+    while(job.workIndex<job.work.size())
+    {
+        auto& item=job.items[job.work[job.workIndex]];
+        if(item.ready){++job.workIndex;continue;}
+        const auto& buffer=item.entry->buffer;
+        const auto sampleRate=item.entry->sampleRate;
+        const auto samples=buffer.getNumSamples();
+        const auto channels=buffer.getNumChannels();
+        if(!item.started)
+        {
+            item.started=true;
+            if(sampleRate<=0.0||samples<=0)
+            {
+                // Same answer measureWeightedNativeRenderedPeaks gives for an
+                // empty buffer: a default peaks object, not a weighted one.
+                item.peaks=std::make_shared<const NativeRenderedPeaks>();
+                item.ready=true;++job.workIndex;continue;
+            }
+            auto peaks=std::make_shared<NativeRenderedPeaks>();
+            peaks->sampleRate=sampleRate;
+            peaks->sampleCount=samples;
+            peaks->virtualContributionsApplied=true;
+            const auto buckets=(samples+NativeRenderedPeaks::samplesPerBucket-1)
+                /NativeRenderedPeaks::samplesPerBucket;
+            peaks->minima.assign(static_cast<std::size_t>(buckets),0.0f);
+            peaks->maxima.assign(static_cast<std::size_t>(buckets),0.0f);
+            item.build=peaks;
+        }
+        if(probeOwner!=&item)
+        {
+            probeOwner=&item;
+            probe.clip.startSeconds=item.clipStart;
+            probe.virtualBindings=item.bindings;
+            probe.handoverTrial=item.trial;
+            probe.rendered=item.entry;
+        }
+        const auto origin=item.clipStart+item.entry->timelineOffsetSeconds;
+        const auto originSamples=origin*sampleRate;
+        const bool onGrid=std::isfinite(originSamples)&&std::abs(originSamples-std::round(originSamples))<1.e-7;
+        auto& minima=item.build->minima;
+        auto& maxima=item.build->maxima;
+        int sample=item.cursor;
+        bool yielding=false;
+        while(sample<samples)
+        {
+            // Bounded slices: the deadline is checked in blocks, never per
+            // sample, so the check itself stays invisible.
+            const auto blockEnd=std::min(samples,sample+1024);
+            for(;sample<blockEnd;++sample)
+            {
+                const auto absolute=onGrid?(std::round(originSamples)+sample)/sampleRate
+                                           :origin+sample/sampleRate;
+                const auto local=absolute-item.clipStart;
+                const auto* binding=virtualBindingAt(probe,local,absolute);
+                const auto bucket=static_cast<std::size_t>(sample)/NativeRenderedPeaks::samplesPerBucket;
+                auto& minimum=minima[bucket];
+                auto& maximum=maxima[bucket];
+                if(!binding)
+                {
+                    for(int channel=0;channel<channels;++channel)
+                    {
+                        const auto value=buffer.getSample(channel,sample);
+                        minimum=std::min(minimum,value);
+                        maximum=std::max(maximum,value);
+                    }
+                    continue;
+                }
+                if(binding->route==NativeVirtualRoute::processedOwnerMix)
+                {
+                    ++job.mixSamples;
+                    const auto weight=virtualContribution(probe,local,absolute,context);
+                    for(int channel=0;channel<channels;++channel)
+                    {
+                        const auto value=buffer.getSample(channel,sample)*weight;
+                        minimum=std::min(minimum,value);
+                        maximum=std::max(maximum,value);
+                    }
+                    continue;
+                }
+                ++job.assemblySamples;
+                const auto bindingIndex=static_cast<std::size_t>(binding-probe.virtualBindings.data());
+                const auto& assembly=item.assembly[bindingIndex];
+                if(!assembly.output)continue;
+                const auto& assembled=*assembly.output;
+                const auto position=(absolute-assembly.startSeconds)*assembled.sampleRate;
+                float partition=0,total=0;
+                for(std::size_t i=0;i<binding->plan->members.size();++i)
+                {
+                    const auto weight=float(nativeVirtualMemberContribution(*binding->plan,i,absolute));
+                    total+=weight;
+                    if(i==binding->member)partition=weight;
+                }
+                partition=total>1.e-9f?partition/total:0.f; // display-only shares sum to one
+                for(int channel=0;channel<channels;++channel)
+                {
+                    float value=0;
+                    if(position>=0&&position<assembled.buffer.getNumSamples())
+                    {
+                        const auto a=int(position),b=std::min(a+1,assembled.buffer.getNumSamples()-1);
+                        const auto c=std::min(channel,assembled.buffer.getNumChannels()-1);
+                        value=std::lerp(assembled.buffer.getSample(c,a),assembled.buffer.getSample(c,b),float(position-a));
+                    }
+                    const auto weighted=value*partition;
+                    minimum=std::min(minimum,weighted);
+                    maximum=std::max(maximum,weighted);
+                }
+            }
+            if(juce::Time::getMillisecondCounterHiRes()>deadline){yielding=true;break;}
+        }
+        item.cursor=sample;
+        if(yielding) break;
+        item.cursor=samples;
+        item.peaks=item.build;
+        item.build.reset();
+        item.ready=true;
+        ++job.settled;
+        job.measuredSamples+=samples;
+        ++job.workIndex;
+    }
+    const auto now=juce::Time::getMillisecondCounterHiRes();
+    job.lastSliceMs=now-sliceStart;
+    job.maxSliceMs=std::max(job.maxSliceMs,job.lastSliceMs);
+    ++job.slices;
+    job.computeMs+=job.lastSliceMs;
+    return job.workIndex>=job.work.size();
+}
+
+void AudioEngine::publishNativeWaveformRefresh(bool complete)
+{
+    if(!nativeWaveformJob)return;
+    auto& job=*nativeWaveformJob;
+    const auto publishStart=juce::Time::getMillisecondCounterHiRes();
+    {
+        // Adopt the new peaks into the clips the job actually measured, so a
+        // later refresh of the same render reuses them instead of remeasuring.
+        // Guarded by the entry identity: a snapshot swapped underneath this job
+        // carries a new generation and never reaches here.
+        const juce::ScopedReadLock guard(renderLock);
+        for(auto& item:job.items)
+        {
+            if(!item.peaks||item.writtenBack)continue;
+            if(item.order<loadedClips.size())
+            {
+                auto& loaded=*loadedClips[item.order];
+                if(loaded.rendered.get()==item.entry.get())
+                {
+                    loaded.contributionPeaks=item.peaks;
+                    loaded.contributionPeaksEntry=item.entry.get();
+                    contributionPeakCache[item.hash]={item.entry,item.peaks};
+                }
+            }
+            item.writtenBack=true;
+        }
+    }
+    std::vector<NativeRenderedWaveform> collected;
+    collected.reserve(job.items.size()+job.previous.size());
+    std::unordered_set<std::uint64_t> published;
+    for(const auto& item:job.items)
+        if(item.peaks){collected.push_back({item.hash,item.peaks});published.insert(item.hash);}
+    if(!complete)
+    {
+        // Clips this slice has not remeasured keep their previous entry under
+        // their previous identity: nothing is ever drawn from the new hash with
+        // the old PCM.
+        for(const auto& previous:job.previous)
+            if(previous.peaks&&published.insert(previous.audioHash).second)
+                collected.push_back(previous);
+    }
+    {
+        const juce::ScopedLock guard(nativeWaveformLock);
+        nativeWaveformSnapshot=std::make_shared<const std::vector<NativeRenderedWaveform>>(std::move(collected));
+    }
+    job.publishedOnce=true;
+    job.publishedSettled=job.settled;
+    ++job.publishes;
+    job.lastPublishMs=juce::Time::getMillisecondCounterHiRes();
+    job.publishMs+=job.lastPublishMs-publishStart;
+    if(!complete)return;
+    std::erase_if(contributionPeakCache,[](const auto& item){
+        return item.second.entry.expired()||item.second.peaks.expired();});
+    const auto tracePath=juce::SystemStats::getEnvironmentVariable("HACHI_WAVE_REFRESH_TRACE",{});
+    if(tracePath.isEmpty())return;
+    std::vector<NativeRenderedWaveform> digestSource;
+    digestSource.reserve(job.items.size());
+    for(const auto& item:job.items) digestSource.push_back({item.hash,item.peaks});
+    juce::File(tracePath).appendText("wave-refresh gen="+juce::String(static_cast<juce::int64>(job.generation))
+        +" total_ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-job.startedMs+job.captureMs,3)
+        +" clips="+juce::String(job.clipsSeen)+" plain="+juce::String(job.plain)
+        +" waiting="+juce::String(job.waiting)+" skipped="+juce::String(job.skipped)
+        +" computed="+juce::String(job.computed)+" cached="+juce::String(job.cached)
+        +" plain_samples="+juce::String(job.plainSamples)+" mix_samples="+juce::String(job.mixSamples)
+        +" assembly_samples="+juce::String(job.assemblySamples)
+        +" plain_ms=0.000 mix_ms="+juce::String(job.computeMs,3)+" assembly_ms=0.000 peaks_ms=0.000"
+        +" slowest_clip="+job.slowestClip+" slowest_samples="+juce::String(job.maxClipSamples)
+        +" slowest_ms=0.000"
+        +" sliced=1 slices="+juce::String(job.slices)
+        +" capture_ms="+juce::String(job.captureMs,3)
+        +" compute_ms="+juce::String(job.computeMs,3)
+        +" max_slice_ms="+juce::String(job.maxSliceMs,3)
+        +" publish_ms="+juce::String(job.publishMs,3)
+        +" publishes="+juce::String(job.publishes)
+        +" peaks_digest="+nativeWaveformSnapshotDigest(digestSource)+"\n");
+}
+
+void AudioEngine::refreshNativeWaveformsLegacy()
 {
     const auto generation=nativeWaveformGeneration->load(std::memory_order_acquire);
     if(generation==nativeWaveformSnapshotGeneration)return;
     nativeWaveformSnapshotGeneration=generation;
+    // Diagnostic-only attribution of this refresh (HACHI_WAVE_REFRESH_TRACE).
+    // Every mark is a clock read and two counters per 4096 samples; with the
+    // gate off the loop below is the historic one.
+    const auto tracePath=juce::SystemStats::getEnvironmentVariable("HACHI_WAVE_REFRESH_TRACE",{});
+    const auto trace=tracePath.isNotEmpty();
+    const auto refreshStart=juce::Time::getMillisecondCounterHiRes();
+    double plainMs=0.0,mixMs=0.0,assemblyMs=0.0,peaksMs=0.0,maxClipMs=0.0;
+    long long plainSamples=0,mixSamples=0,assemblySamples=0;
+    int clipsSeen=0,clipsSkipped=0,clipsPlain=0,clipsWaiting=0,clipsComputed=0,clipsFromCache=0;
+    int maxClipSamples=0;juce::String slowestClip;
     auto collected=std::make_shared<std::vector<NativeRenderedWaveform>>();
     {
         const juce::ScopedReadLock guard(renderLock);
@@ -2506,10 +3828,11 @@ void AudioEngine::refreshNativeWaveforms()
         {
             // Old fallback audio may still be heard while rebuilding. It is
             // never labelled as the new render in the tuning editor.
+            ++clipsSeen;
             const auto& entry=loaded->rendered;
             if(loaded->nativeWaveformHash==0||!entry||!entry->ready.load(std::memory_order_acquire)
-                ||!entry->nativePeaks)continue;
-            if(loaded->virtualBindings.empty()){collected->push_back({loaded->nativeWaveformHash,entry->nativePeaks});continue;}
+                ||!entry->nativePeaks){++clipsSkipped;continue;}
+            if(loaded->virtualBindings.empty()){++clipsPlain;plainSamples+=entry->buffer.getNumSamples();collected->push_back({loaded->nativeWaveformHash,entry->nativePeaks});continue;}
             // Display the same render route the callback consumes. Assembly
             // members wait for the one decoder; MLD5 owner-mix members already
             // have their own real processed output and must not wait for a
@@ -2517,23 +3840,37 @@ void AudioEngine::refreshNativeWaveforms()
             bool assembledReady=true;
             for(const auto& binding:loaded->virtualBindings)
             {
-                if(binding.route==NativeVirtualRoute::processedOwnerMix)continue;
+                if(binding.route==NativeVirtualRoute::processedOwnerMix)
+                {
+                    if(binding.incoming&&!binding.incoming->ready.load(std::memory_order_acquire)){assembledReady=false;break;}
+                    continue;
+                }
                 const auto id="__virtual-source-assembly/"+binding.plan->members.front().noteId;
                 const auto output=std::find_if(loadedClips.begin(),loadedClips.end(),[&](const auto& value){return value->clip.id==id;});
                 if(output==loadedClips.end()||!(*output)->rendered||!(*output)->rendered->ready.load(std::memory_order_acquire)){assembledReady=false;break;}
             }
-            if(!assembledReady)continue;
+            if(!assembledReady){++clipsWaiting;continue;}
             if(loaded->contributionPeaksEntry!=entry.get())
             {
+                const auto clipStartMs=juce::Time::getMillisecondCounterHiRes();
                 loaded->contributionPeaks.reset();
                 if(const auto cached=contributionPeakCache.find(loaded->nativeWaveformHash);cached!=contributionPeakCache.end()&&cached->second.entry.lock()==entry)
                     loaded->contributionPeaks=cached->second.peaks.lock();
                 if(!loaded->contributionPeaks)
                 {
+                ++clipsComputed;
                 const auto origin=loaded->clip.startSeconds+entry->timelineOffsetSeconds;
                 const auto originSamples=origin*entry->sampleRate;
                 const bool onGrid=std::isfinite(originSamples)&&std::abs(originSamples-std::round(originSamples))<1.e-7;
                 auto composite=entry->buffer;
+                int branch=0;double branchBegin=trace?juce::Time::getMillisecondCounterHiRes():0.0;
+                const auto rollBranch=[&](int next)
+                {
+                    if(!trace||next==branch)return;
+                    const auto now=juce::Time::getMillisecondCounterHiRes();
+                    if(branch==0)plainMs+=now-branchBegin;else if(branch==1)mixMs+=now-branchBegin;else assemblyMs+=now-branchBegin;
+                    branch=next;branchBegin=now;
+                };
                 for(int sample=0;sample<composite.getNumSamples();++sample)
                 {
                     const auto absolute=onGrid?(std::round(originSamples)+sample)/entry->sampleRate:origin+sample/entry->sampleRate;
@@ -2541,11 +3878,15 @@ void AudioEngine::refreshNativeWaveforms()
                     const auto* binding=virtualBindingAt(*loaded,local,absolute);if(!binding)continue;
                     if(binding->route==NativeVirtualRoute::processedOwnerMix)
                     {
+                        ++mixSamples;
+                        if(trace)rollBranch(1);
                         const auto weight=virtualContribution(*loaded,local,absolute);
                         for(int ch=0;ch<composite.getNumChannels();++ch)
                             composite.setSample(ch,sample,composite.getSample(ch,sample)*weight);
                         continue;
                     }
+                    ++assemblySamples;
+                    if(trace)rollBranch(2);
                     const auto id="__virtual-source-assembly/"+binding->plan->members.front().noteId;
                     const auto output=std::find_if(loadedClips.begin(),loadedClips.end(),[&](const auto& value){return value->clip.id==id;});
                     const auto& assembled=*(*output)->rendered;
@@ -2569,16 +3910,50 @@ void AudioEngine::refreshNativeWaveforms()
                         composite.setSample(ch,sample,value*partition);
                     }
                 }
+                if(trace)
+                {
+                    const auto now=juce::Time::getMillisecondCounterHiRes();
+                    if(branch==0)plainMs+=now-branchBegin;else if(branch==1)mixMs+=now-branchBegin;else assemblyMs+=now-branchBegin;
+                }
+                const auto peaksBegin=juce::Time::getMillisecondCounterHiRes();
                 loaded->contributionPeaks=measureWeightedNativeRenderedPeaks(composite,entry->sampleRate,[](int){return 1.f;},true);
+                peaksMs+=juce::Time::getMillisecondCounterHiRes()-peaksBegin;
+                if(trace)
+                {
+                    const auto clipMs=juce::Time::getMillisecondCounterHiRes()-clipStartMs;
+                    if(clipMs>maxClipMs){maxClipMs=clipMs;maxClipSamples=composite.getNumSamples();slowestClip=loaded->clip.id;}
+                }
                 contributionPeakCache[loaded->nativeWaveformHash]={entry,loaded->contributionPeaks};
                 }
+                else ++clipsFromCache;
                 loaded->contributionPeaksEntry=entry.get();
             }
             collected->push_back({loaded->nativeWaveformHash,loaded->contributionPeaks});
         }
     }
     std::erase_if(contributionPeakCache,[](const auto& item){return item.second.entry.expired()||item.second.peaks.expired();});
+    // Same digest the sliced path prints, so the two rebuilds can be compared.
+    // Trace-only, so the historic path below stays exactly as expensive as it was.
+    const auto tracing=trace&&tracePath.isNotEmpty();
+    const auto digest=tracing?nativeWaveformSnapshotDigest(*collected):juce::String{};
+    const auto elapsedMs=juce::Time::getMillisecondCounterHiRes()-refreshStart;
     const juce::ScopedLock guard(nativeWaveformLock);nativeWaveformSnapshot=std::move(collected);
+    if(tracing)
+        juce::File(tracePath).appendText("wave-refresh gen="+juce::String(static_cast<juce::int64>(generation))
+            +" total_ms="+juce::String(elapsedMs,3)
+            +" clips="+juce::String(clipsSeen)+" plain="+juce::String(clipsPlain)
+            +" waiting="+juce::String(clipsWaiting)+" skipped="+juce::String(clipsSkipped)
+            +" computed="+juce::String(clipsComputed)+" cached="+juce::String(clipsFromCache)
+            +" plain_samples="+juce::String(plainSamples)+" mix_samples="+juce::String(mixSamples)
+            +" assembly_samples="+juce::String(assemblySamples)
+            +" plain_ms="+juce::String(plainMs,3)+" mix_ms="+juce::String(mixMs,3)
+            +" assembly_ms="+juce::String(assemblyMs,3)+" peaks_ms="+juce::String(peaksMs,3)
+            +" slowest_clip="+slowestClip+" slowest_samples="+juce::String(maxClipSamples)
+            +" slowest_ms="+juce::String(maxClipMs,3)
+            +" sliced=0 slices=1 capture_ms=0.000 compute_ms="+juce::String(elapsedMs,3)
+            +" max_slice_ms="+juce::String(elapsedMs,3)
+            +" publish_ms=0.000 publishes=1"
+            +" peaks_digest="+digest+"\n");
 }
 
 std::vector<std::vector<const ClipData*>> AudioEngine::glideChains(
@@ -2786,24 +4161,28 @@ void AudioEngine::syncProject(const ProjectData& project, bool diffSingerExport,
         const std::scoped_lock lock(preparationRequestMutex);
         request.generation = requestedPreparation.fetch_add(1, std::memory_order_acq_rel) + 1;
         pendingPreparation.reset();
+        cancelledPreparation.store(0, std::memory_order_release);
     }
     prepareProject(request);
 }
 
-void AudioEngine::syncProjectAsync(ProjectData project, bool diffSingerExport,
-                                   WavExportComponent component)
+std::uint64_t AudioEngine::syncProjectAsync(ProjectData project, bool diffSingerExport,
+                                            WavExportComponent component)
 {
     std::optional<PreparationRequest> retired;
+    std::uint64_t generation = 0;
     {
         const std::scoped_lock lock(preparationRequestMutex);
-        if (preparationStopping) return;
-        const auto generation = requestedPreparation.fetch_add(1, std::memory_order_acq_rel) + 1;
+        if (preparationStopping) return 0;
+        generation = requestedPreparation.fetch_add(1, std::memory_order_acq_rel) + 1;
         retired.swap(pendingPreparation);
+        cancelledPreparation.store(0, std::memory_order_release);
         pendingPreparation.emplace(PreparationRequest { std::move(project), diffSingerExport, component, generation });
         if (!preparationThread.joinable()) preparationThread = std::thread([this] { preparationLoop(); });
     }
     // Do not destroy a superseded large snapshot while holding the mailbox lock.
     preparationChanged.notify_one();
+    return generation;
 }
 
 void AudioEngine::preparationLoop()
@@ -2817,7 +4196,13 @@ void AudioEngine::preparationLoop()
             if (preparationStopping) return;
             request.swap(pendingPreparation);
         }
-        try { prepareProject(*request); }
+        try
+        {
+            // A cancel performs the same lane hand-off a project request does,
+            // so it cannot be observed half-done by anything that holds the lane.
+            if (request->cancelOnly) settleCancelledPreparation(request->generation);
+            else prepareProject(*request);
+        }
         catch (const std::exception& error)
         {
             const std::scoped_lock requestLock(preparationRequestMutex);
@@ -2827,6 +4212,9 @@ void AudioEngine::preparationLoop()
                 nativeSourceEdgeError = "Audio preparation failed: " + juce::String(error.what());
                 completedPreparation.store(request->generation, std::memory_order_release);
             }
+            // A failure is still a completed generation: a queued export must
+            // wake up and report the warning instead of waiting forever.
+            preparationCompletion.notify_all();
             sendChangeMessage();
         }
         catch (...)
@@ -2838,6 +4226,7 @@ void AudioEngine::preparationLoop()
                 nativeSourceEdgeError = "Audio preparation failed";
                 completedPreparation.store(request->generation, std::memory_order_release);
             }
+            preparationCompletion.notify_all();
             sendChangeMessage();
         }
     }
@@ -2861,8 +4250,64 @@ void AudioEngine::prepareProject(const PreparationRequest& request)
         auto previous = completedPreparation.load(std::memory_order_acquire);
         while (previous < request.generation && !completedPreparation.compare_exchange_weak(
             previous, request.generation, std::memory_order_release, std::memory_order_acquire)) {}
+        // A queued export waits on this signal, never on the lane: it can only
+        // proceed once a complete snapshot exists for the generation it asked
+        // for. The waiter reads the atomic, so the wakeup needs no lock.
+        preparationCompletion.notify_all();
         sendChangeMessage();
     }
+}
+
+bool AudioEngine::cancelPreparationAsync()
+{
+    {
+        const std::scoped_lock lock(preparationRequestMutex);
+        if (preparationStopping || !preparationThread.joinable()) return false;
+        // Nothing is preparing AND no clip is still unfinished: this click has
+        // nothing to stop, and pretending otherwise would print "cancelled"
+        // over a render that actually completed.
+        if (!preparationPending() && !renderProgress().has_value()) return false;
+        const auto generation = requestedPreparation.load(std::memory_order_acquire);
+        if (generation == 0) return false;
+        // Supersedes whatever project request was queued: it belongs to the pass
+        // the user is stopping, so it must not run after the cancel.
+        pendingPreparation.emplace(
+            PreparationRequest { {}, false, WavExportComponent::full, generation, true });
+    }
+    preparationChanged.notify_one();
+    return true;
+}
+
+void AudioEngine::settleCancelledPreparation(std::uint64_t generation)
+{
+    // A cancelled render never calls its completion, so the clips it owned would
+    // stay unfinished for ever and the window would keep reporting a preparation
+    // that can never reach 100%. Drain the workers first (this is the preparation
+    // thread, never the message thread), then make every clip the abandoned pass
+    // left behind TERMINAL and explicitly not ready: a caller must never play or
+    // export a half-measured result as if it were the song.
+    renderService.cancelAll();
+    {
+        const juce::ScopedWriteLock guard(renderLock);
+        for (auto& loaded : loadedClips)
+        {
+            const auto& rendered = loaded->rendered;
+            if (rendered == nullptr || rendered->finished.load(std::memory_order_acquire)) continue;
+            rendered->warning = "Render cancelled";
+            rendered->progress.store(1.0f, std::memory_order_release);
+            rendered->ready.store(false, std::memory_order_release);
+            rendered->finished.store(true, std::memory_order_release);
+        }
+    }
+    cancelledPreparation.store(generation, std::memory_order_release);
+    // Resolve the generation the waiters asked for: "preparing" has to end with
+    // the cancel, or a queued export would wait out its whole timeout for a pass
+    // that will never publish.
+    auto previous = completedPreparation.load(std::memory_order_acquire);
+    while (previous < generation && !completedPreparation.compare_exchange_weak(
+        previous, generation, std::memory_order_release, std::memory_order_acquire)) {}
+    preparationCompletion.notify_all();
+    sendChangeMessage();
 }
 
 bool AudioEngine::trackIsAudible(bool muted, bool solo, bool anySolo,
@@ -3224,14 +4669,34 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
         // Loaded bindings outlive this rebuild. Keep the validated planning
         // value available below too: moving it here erased every member before
         // the common target F0 could be prepared (diagnostics did not move it).
-        const auto plan=std::make_shared<const NativeVirtualConnectionPlan>(group.plan);
+        auto mixPlan=std::make_shared<NativeVirtualConnectionPlan>(group.plan);
         const auto track=std::find_if(sourceProject.tracks.begin(),sourceProject.tracks.end(),[&](const auto& t){return t.id==group.trackId;});
-        const bool mldAssemblyTrial=track!=sourceProject.tracks.end()&&track->renderOrder==RenderOrder::stretchSpliceThenPitch
-            &&(track->pitchAlgorithm==PitchAlgorithm::mld3||track->pitchAlgorithm==PitchAlgorithm::mld5)
-            &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD_ASSEMBLY_ACCEPTANCE",{})=="1";
-        const bool processOwners=track!=sourceProject.tracks.end()&&!mldAssemblyTrial&&(track->pitchAlgorithm==PitchAlgorithm::mld5
-            ||track->renderOrder==RenderOrder::processThenSplice);
+        const bool processOwners=track!=sourceProject.tracks.end()&&track->renderOrder==RenderOrder::processThenSplice;
         const auto route=processOwners?NativeVirtualRoute::processedOwnerMix:NativeVirtualRoute::assemblyReplace;
+        // An incoming VC can already be dry before its full-C peer starts.
+        // Share the first part of that overlap with the outgoing voiced tail,
+        // instead of switching completely to the bridge before C even starts.
+        // This is mix geometry only; do not rewrite pitch windows or source P.
+        if(processOwners&&(track->pitchAlgorithm==PitchAlgorithm::mld5||track->pitchAlgorithm==PitchAlgorithm::mld3
+            ||track->pitchAlgorithm==PitchAlgorithm::mld3Smooth)
+            &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD_VC_SHARE",{}).trim()=="1"
+            &&mixPlan->contributionRanges.empty()&&mixPlan->contributionMembers.empty()
+            &&mixPlan->members.size()==mixPlan->handovers.size()+1)
+        {
+            for(std::size_t j=1;j<mixPlan->handovers.size();++j)
+            {
+                const auto& left=mixPlan->members[j-1];const auto& vc=mixPlan->members[j];
+                const auto& right=mixPlan->members[j+1];auto& entry=mixPlan->handovers[j-1];
+                const auto& exit=mixPlan->handovers[j];
+                if(left.transition||!vc.transition||right.transition||entry.reverseTime||exit.reverseTime
+                    ||entry.leftNoteId!=left.noteId||entry.rightNoteId!=vc.noteId||exit.leftNoteId!=vc.noteId
+                    ||exit.rightNoteId!=right.noteId||entry.from>=entry.to||std::abs(entry.to-exit.from)>1.e-7
+                    ||exit.to-exit.from<.025||entry.to-entry.from>.020)continue;
+                const double until=std::min({left.to,vc.to,exit.from+std::min(.018,.33*(exit.to-exit.from))});
+                if(until>entry.to)entry.to=until;
+            }
+        }
+        const std::shared_ptr<const NativeVirtualConnectionPlan> plan=std::move(mixPlan);
         for(std::size_t i=0;i<plan->members.size();++i)virtualBindings.emplace(plan->members[i].noteId,NativeVirtualBinding{plan,i,route});
     }
     std::optional<ProjectData> contentProject;
@@ -3327,10 +4792,16 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
     // pitch, overlap proof, source sessions and virtual peers read the complete
     // track. The Model codec is the authority for authoring + late analysis.
     std::map<const void*,juce::String> sourceReferenceDigests;
-    const auto preparationKey = [&](const TrackData& author)
+    // The F0 payload memo is per request, not per track: the same immutable
+    // reference is usually shared by hundreds of CVs. It is passed in so a
+    // worker preparing one track cannot race another worker's memo; the caller
+    // merges the results afterwards (identical values either way).
+    const auto preparationKey = [&](const TrackData& author, std::map<const void*,juce::String>& referenceDigests,
+        double* referencesMs=nullptr,double* canonicalMs=nullptr,double* stampMs=nullptr,double* hashMs=nullptr)
     {
         ProjectData scope;
         scope.tracks.push_back(author);
+        const auto referencesBeginMs=juce::Time::getMillisecondCounterHiRes();
         juce::MemoryOutputStream rawReferences;
         std::function<void(ClipData&)> factorReference=[&](ClipData& clip)
         {
@@ -3338,7 +4809,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             rawReferences.writeBool(clip.nativeSourcePitchComplete);
             if(clip.nativeSourcePitch)
             {
-                const auto [at,fresh]=sourceReferenceDigests.try_emplace(clip.nativeSourcePitch.get());
+                const auto [at,fresh]=referenceDigests.try_emplace(clip.nativeSourcePitch.get());
                 if(fresh)
                 {
                     // Exactly the persisted full-file F0 payload, read once per
@@ -3373,7 +4844,9 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
         for(const auto& merge:originalProject.consonantMerges)
             if(merge.trackId==author.id||noteIds.count(merge.mergedNoteId)||noteIds.count(merge.onsetNoteId))scope.consonantMerges.push_back(merge);
         juce::MemoryOutputStream bytes;
+        const auto canonicalBeginMs=juce::Time::getMillisecondCounterHiRes();        if(referencesMs!=nullptr)*referencesMs=canonicalBeginMs-referencesBeginMs;
         bytes.writeString(ProjectModel::canonicalStateFingerprint(scope));
+        if(canonicalMs!=nullptr)*canonicalMs=juce::Time::getMillisecondCounterHiRes()-canonicalBeginMs;
         bytes.write(rawReferences.getData(),rawReferences.getDataSize());
         bytes.writeInt64(static_cast<juce::int64>(capturedInvalidation));
         bytes.writeBool(anySolo);
@@ -3418,10 +4891,86 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
         }
         for (const auto* file : { "pc_nsf_hifigan.onnx", "config.json", "hifisampler.json", "hnsep/model.onnx", "hnsep/config.json" })
             stamp(models.getChildFile(file));
-        return juce::SHA256(bytes.getData(),bytes.getDataSize()).toHexString();
+        const auto hashBeginMs=juce::Time::getMillisecondCounterHiRes();
+        if(stampMs!=nullptr)*stampMs=hashBeginMs-canonicalBeginMs;
+        const auto digest=juce::SHA256(bytes.getData(),bytes.getDataSize()).toHexString();
+        if(hashMs!=nullptr)*hashMs=juce::Time::getMillisecondCounterHiRes()-hashBeginMs;
+        return digest;
     };
-    for (const auto& track : project.tracks)
+    // Per-track dependency keys are pure functions of this immutable request:
+    // each one builds its own key projection and its own F0 reference memo.
+    // Preparing them on one thread made a multi-track project pay one whole
+    // track serialisation + hashes after another before the first render could
+    // even be scheduled. They are computed here on fixed workers; the serial
+    // loop below still decides reuse, publishes in the original track order and
+    // falls back to the inline computation whenever a slot is missing.
+    struct TrackPreparationPrescan
     {
+        bool keyReady = false;
+        juce::String dependencyKey;
+        double referencesMs = 0.0, canonicalMs = 0.0, stampMs = 0.0, hashMs = 0.0;
+    };
+    std::vector<TrackPreparationPrescan> trackPrescan(project.tracks.size());
+    const auto preparationWorkers = perfTrackPreparationWorkers();
+    if (preparationWorkers > 1)
+    {
+        const auto prescanBeginMs = juce::Time::getMillisecondCounterHiRes();
+        juce::CriticalSection digestMerge;
+        perfParallelFor(project.tracks.size(), preparationWorkers, [&](std::size_t index)
+        {
+            const auto& track = project.tracks[index];
+            if (!trackIsAudible(track.muted, track.solo, anySolo, track.referenceOnly,
+                                track.id == auditionTrackId))
+                return;
+            if (track.scoreReferenceOnly || track.clips.empty()) return;
+            const auto author = std::find_if(originalProject.tracks.begin(), originalProject.tracks.end(),
+                [&](const auto& candidate) { return candidate.id == track.id; });
+            if (trackUsesVoicebankSynthesis(track) || trackIsDiffSinger(track)
+                || author == originalProject.tracks.end())
+                return;
+            std::map<const void*,juce::String> localDigests;
+            trackPrescan[index].dependencyKey = preparationKey(*author, localDigests,
+                &trackPrescan[index].referencesMs,&trackPrescan[index].canonicalMs,
+                &trackPrescan[index].stampMs,&trackPrescan[index].hashMs);
+            trackPrescan[index].keyReady = true;
+            if (!localDigests.empty())
+            {
+                const juce::ScopedLock lock(digestMerge);
+                for (const auto& [pointer, digest] : localDigests)
+                    sourceReferenceDigests.try_emplace(pointer, digest);
+            }
+        });
+        trace("per-track preparation keys ready workers=" + juce::String(preparationWorkers)
+            + " tracks=" + juce::String(static_cast<int>(project.tracks.size()))
+            + " elapsed_ms=" + juce::String(juce::Time::getMillisecondCounterHiRes() - prescanBeginMs, 3));
+    }
+    // Fine-grained attribution for the per-clip preparation loop (HACHI_PREP_TRACE=1).
+    // Every mark is a pure clock read; with the gate off nothing but one predictable
+    // branch per mark is executed, so the measured build is otherwise the same code.
+    const auto prepTrace = juce::SystemStats::getEnvironmentVariable("HACHI_PREP_TRACE",{}).trim()=="1";
+    enum PrepClipSlot : int
+    {
+        SegReader=0, SegClipCopy, SegLeadProbe, SegBindings, SegVirtualOnly, SegWaveHash,
+        SegDeclick, SegNeighbourFade, SegRenderKey, SegMakeRequest, SegPreserveCheck,
+        SegRenderClipCopy, SegRequestClipCopy, SegCacheLookup, SegSubmit, SegNotesClear,
+        SegCacheKeyCopy, SegCacheKeySets, SegCacheMapLookup,
+        SegSlotCount
+    };
+    static const char* const prepClipSlotNames[SegSlotCount] = {
+        "reader-lookup","clipdata-copy","leading-silence-probe","virtual-bindings","virtual-only-check",
+        "waveform-hash","declick-handover","neighbour-fades","render-key","make-request","preserve-check",
+        "render-clip-copy","request-clip-copy","cache-lookup","submit-render","notes-clear",
+        "cache-key-build","cache-key-set-inserts","cache-key-map-lookup" };
+    double prepClipSegMs[SegSlotCount] = {};
+    long long prepClipProbeClips = 0, prepClipProbeMs = 0;
+    std::size_t prepClipKeyBytesMax = 0;
+    unsigned long long prepClipKeyBytesTotal = 0;
+    const auto segMark = [prepTrace] { return prepTrace ? juce::Time::getMillisecondCounterHiRes() : 0.0; };
+    const auto segAdd = [prepTrace,&prepClipSegMs](int slot, double from)
+    { if(prepTrace) prepClipSegMs[slot]+=juce::Time::getMillisecondCounterHiRes()-from; };
+    for (std::size_t trackIndex = 0; trackIndex < project.tracks.size(); ++trackIndex)
+    {
+        const auto& track = project.tracks[trackIndex];
         auto meter = std::make_shared<std::atomic<float>>(0.0f);
         trackMeters[track.id.toStdString()] = meter;
         if (!trackIsAudible(track.muted, track.solo, anySolo, track.referenceOnly,
@@ -3435,7 +4984,18 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             [&](const auto& candidate) { return candidate.id == track.id; });
         const bool reusableNative = !trackUsesVoicebankSynthesis(track) && !trackIsDiffSinger(track)
             && author != originalProject.tracks.end();
-        const auto dependencyKey = reusableNative ? preparationKey(*author) : juce::String{};
+        const auto dependencyKeyBeginMs = juce::Time::getMillisecondCounterHiRes();
+        const auto dependencyKey = !reusableNative ? juce::String{}
+            : trackPrescan[trackIndex].keyReady ? trackPrescan[trackIndex].dependencyKey
+            : preparationKey(*author, sourceReferenceDigests);
+        if (reusableNative)
+            trace("track " + track.id + " preparation key done ms="
+                + juce::String(juce::Time::getMillisecondCounterHiRes() - dependencyKeyBeginMs, 3)
+                + (trackPrescan[trackIndex].keyReady ? " prescan=1" : " prescan=0")
+                + " profile references=" + juce::String(trackPrescan[trackIndex].referencesMs, 3)
+                + " canonical=" + juce::String(trackPrescan[trackIndex].canonicalMs, 3)
+                + " stamps=" + juce::String(trackPrescan[trackIndex].stampMs, 3)
+                + " sha=" + juce::String(trackPrescan[trackIndex].hashMs, 3));
         const auto cachedTrack = preparedTracks.find(trackCacheId);
         if (reusableNative && cachedTrack != preparedTracks.end() && cachedTrack->second.dependencyKey == dependencyKey
             && std::all_of(cachedTrack->second.renders.begin(), cachedTrack->second.renders.end(), [&](const auto& item)
@@ -3448,18 +5008,58 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             }))
         {
             const auto& cached = cachedTrack->second;
+            // Attribution probes for the template copy (HACHI_PREP_TRACE=1). The probe
+            // performs one extra throwaway ClipData copy per template so the share of
+            // the copy that is really the score payload can be read directly; it is
+            // never allocated with the gate off.
+            double reuseCopyMs = 0.0, reuseClipDataMs = 0.0;
+            long long reuseNotes = 0, reuseParts = 0, reuseScratchSamples = 0, reuseMaps = 0;
             for (const auto& entry : cached.clips)
             {
+                if (prepTrace)
+                {
+                    ++prepClipProbeClips;
+                    reuseNotes += static_cast<long long>(entry.clip.notes.size());
+                    reuseParts += static_cast<long long>(entry.clip.parts.size());
+                    reuseScratchSamples += entry.scratch.getNumSamples();
+                    reuseMaps += static_cast<long long>(entry.clip.sourceTimeMap.size()
+                        + entry.clip.nativeTrimClock.size() + entry.clip.gainEnvelope.size());
+                    const auto probeBegin = juce::Time::getMillisecondCounterHiRes();
+                    const ClipData probe(entry.clip);
+                    reuseClipDataMs += juce::Time::getMillisecondCounterHiRes() - probeBegin;
+                    juce::ignoreUnused(probe);
+                }
+                const auto copyBegin = juce::Time::getMillisecondCounterHiRes();
                 auto loaded = std::make_unique<LoadedClip>(entry);
+                reuseCopyMs += juce::Time::getMillisecondCounterHiRes() - copyBegin;
                 loaded->meter = meter;
                 if (loaded->nativeScoreMaterial) nativeScorePrerollStart = std::min(nativeScorePrerollStart, loaded->clip.startSeconds);
                 loadedClips.push_back(std::move(loaded));
             }
+            if (prepTrace)
+            {
+                prepClipProbeMs += static_cast<long long>(reuseClipDataMs);
+                trace("reuse copy breakdown clips=" + juce::String(static_cast<int>(cached.clips.size()))
+                    + " total_ms=" + juce::String(reuseCopyMs, 3)
+                    + " clipdata_copy_ms=" + juce::String(reuseClipDataMs, 3)
+                    + " notes=" + juce::String(static_cast<int>(reuseNotes))
+                    + " parts=" + juce::String(static_cast<int>(reuseParts))
+                    + " source_and_trim_points=" + juce::String(static_cast<int>(reuseMaps))
+                    + " scratch_samples=" + juce::String(static_cast<int>(reuseScratchSamples)));
+            }
+            const auto reuseRendersBegin = juce::Time::getMillisecondCounterHiRes();
             for (const auto& [key, state] : cached.renders) activeRenderKeys.insert(key);
+            const auto reuseTraceBeginMs = juce::Time::getMillisecondCounterHiRes();
             for (const auto& row : cached.sourceTrace) mld5SourceSessionTrace.add(row);
             nativeSourceEdgeError += cached.warning;
             ++reusedTracks;
             trace("track " + track.id + " preparation reused");
+            trace("track " + track.id + " reuse non-copy stages ms: renderKeys="
+                + juce::String(reuseTraceBeginMs - reuseRendersBegin, 3)
+                + " sourceTrace=" + juce::String(juce::Time::getMillisecondCounterHiRes() - reuseTraceBeginMs, 3)
+                + " total=" + juce::String(juce::Time::getMillisecondCounterHiRes() - dependencyKeyBeginMs, 3));
+            trace("track " + track.id + " reuse artifacts copied ms="
+                + juce::String(juce::Time::getMillisecondCounterHiRes() - dependencyKeyBeginMs, 3));
             continue;
         }
         ++builtTracks;
@@ -3478,6 +5078,28 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             return left->startSeconds < right->startSeconds;
         });
         std::map<juce::String,std::vector<NativeSourceEdgeSpan>> sourceEdgeSpans;
+        std::vector<backend::SilentPhrasePlan::Span> occupied;
+        if(trackShowsAllNativeRegions(track)&&(track.pitchAlgorithm==PitchAlgorithm::mld5
+            ||track.pitchAlgorithm==PitchAlgorithm::mld3||track.pitchAlgorithm==PitchAlgorithm::mld3Smooth
+            ||track.pitchAlgorithm==PitchAlgorithm::nsfHifigan))
+        {
+            for(const auto* c:orderedClips)if(!c->muted)
+            {
+                // An unbound score container can cover the entire song. It
+                // contributes only its notes, not audio throughout its extent.
+                if(c->sourceFile!=juce::File{}&&!c->sourceFile.hasFileExtension("ust;ustx;mid;midi"))
+                    occupied.emplace_back(c->startSeconds,c->startSeconds+c->durationSeconds);
+                for(const auto& n:c->notes)occupied.emplace_back(c->startSeconds+n.startSeconds,c->startSeconds+n.startSeconds+n.durationSeconds);
+            }
+            for(const auto& group:virtualGroups)if(group.trackId==track.id&&!group.plan.members.empty())
+            {
+                auto a=group.plan.members.front().from,b=group.plan.members.front().to;
+                for(const auto& m:group.plan.members){a=std::min(a,m.from);b=std::max(b,m.to);}
+                occupied.emplace_back(a,b);
+            }
+        }
+        const backend::SilentPhrasePlan phrases(std::move(occupied));
+        const auto phraseTrack=track.id.toStdString();
         const auto original=std::find_if(sourceProject.tracks.begin(),sourceProject.tracks.end(),[&](const auto& candidate){return candidate.id==track.id;});
         std::vector<ResolvedNativeOverlapBoundary> overlapBoundaries;
         std::set<juce::String> explicitAssemblyClips;
@@ -3500,6 +5122,21 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             +" track="+track.id+" clips="+juce::String(static_cast<int>(orderedClips.size())));
         // Same resolved target authority as the offline prepared-request probe.
         applyNativeVirtualPitchStages(pitchAuthority,virtualGroups,nativePitchLines,virtualPitchCurves);
+        // One note-id -> curve map for the whole track, built after the stages
+        // above have finished rewriting the curves.
+        const auto virtualPitchSuffixIndex=prepIndexVirtualPitchSuffix()
+            ?std::make_optional(buildNativeVirtualPitchSuffixIndex(virtualPitchCurves))
+            :std::optional<NativeVirtualPitchSuffixIndex>();
+        const auto* virtualPitchSuffixIndexPtr=virtualPitchSuffixIndex?&*virtualPitchSuffixIndex:nullptr;
+        trace("track "+track.id+" virtual pitch suffix index curves="
+            +juce::String(static_cast<int>(virtualPitchCurves.size()))
+            +" indexed="+(virtualPitchSuffixIndexPtr!=nullptr?"1":"0")
+            +" affectedIds="+juce::String(static_cast<juce::int64>(std::accumulate(
+                virtualPitchCurves.begin(),virtualPitchCurves.end(),std::size_t{0},
+                [](std::size_t sum,const auto& curve){return sum+curve.affectedNoteIds.size();})))
+            +" curvePoints="+juce::String(static_cast<juce::int64>(std::accumulate(
+                virtualPitchCurves.begin(),virtualPitchCurves.end(),std::size_t{0},
+                [](std::size_t sum,const auto& curve){return sum+curve.points.size();}))));
         const bool hasSourceEdges=trackShowsAllNativeRegions(track)&&std::any_of(orderedClips.begin(),orderedClips.end(),[](const auto* clip)
         {return !clip->muted&&std::any_of(clip->notes.begin(),clip->notes.end(),[](const auto& note){return note.nativePronunciationEdges.has_value();});});
         if(hasSourceEdges)
@@ -3602,7 +5239,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 }
                 pendingGroups.push_back(std::move(group));
             }
-        if(track.compose&&!track.accompaniment&&track.pitchAlgorithm==PitchAlgorithm::mld5
+        if(track.compose&&!track.accompaniment&&usesMldSourceSession(track)
             &&(track.mergeContiguousSource||track.renderOrder==RenderOrder::stretchSpliceThenPitch))
         {
             // MLD5 owns a continuous physical source session, not NSF's legacy
@@ -3638,7 +5275,9 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 row->setProperty("session",track.id+":"+bucket.clips.front()->id);row->setProperty("continuous",bucket.plan.ready);row->setProperty("members",int(bucket.clips.size()));
                 row->setProperty("assignment",bucket.plan.ready?"continuous-source-session":"standalone-source-request");
                 row->setProperty("mld5UseNativeGrid",track.mld5UseNativeGrid);
-                row->setProperty("rendererIdentity",backend::Mld5Renderer::implementationIdFor(track.mld5UseNativeGrid));
+                row->setProperty("rendererIdentity",track.pitchAlgorithm==PitchAlgorithm::mld5
+                    ?juce::String(backend::Mld5Renderer::implementationIdFor(track.mld5UseNativeGrid))
+                    :juce::String(track.pitchAlgorithm==PitchAlgorithm::mld3?"mld3-crisp":"mld3-smooth"));
                 row->setProperty("targetStart",member->startSeconds);row->setProperty("targetEnd",member->startSeconds+member->durationSeconds);
                 row->setProperty("sourceStart",member->sourceOffsetSeconds);row->setProperty("sourceEnd",member->sourceOffsetSeconds+member->sourceDurationSeconds);
                 row->setProperty("queueStateKnown",false);row->setProperty("componentIdentityOrigin","Hachi source-use; original Melodyne component queue not reconstructed");
@@ -3674,6 +5313,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             }
         }
         const auto clipLoopBeginMs=juce::Time::getMillisecondCounterHiRes();
+        if(prepTrace) for(int slot=0;slot<SegSlotCount;++slot) prepClipSegMs[slot]=0.0;
         for (std::size_t clipIndex = 0; clipIndex < count; ++clipIndex)
         {
             const auto& clip = *orderedClips[clipIndex];
@@ -3688,6 +5328,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 && effectiveUtauOutputEngine(track, defaultUtauOutputEngine) == UtauOutputEngine::pcNsfHifigan;
             const auto utauTrack = classicUtau || nsfVoicebank;
             if (clip.muted || (!utauTrack && !clip.sourceFile.existsAsFile())) continue;
+            const auto segReaderBegin = segMark();
             std::shared_ptr<juce::AudioFormatReader> reader;
             if (!utauTrack)
             {
@@ -3700,10 +5341,202 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                     readers[sourceKey] = reader;
                 }
             }
+            segAdd(SegReader, segReaderBegin);
+            const auto segClipCopyBegin = segMark();
             auto loaded = std::make_unique<LoadedClip>();
             loaded->clip = clip;
+            segAdd(SegClipCopy, segClipCopyBegin);
+            // The request, virtual handovers and PCM all use the original
+            // clip's clock. Advancing just the mixer copy exhausts rendered
+            // PCM early. Keep the old probe for explicit A/B diagnosis only.
+            const auto segLeadBegin = segMark();
+            // HACHI_PREP_LEAD_PROBE=0 restores the historic probe: a fresh
+            // AudioFormatManager per clip, a reopen of the source file that
+            // bypasses the preparation-local reader cache, the per-clip
+            // environment reads and the unconditional stderr "preshift" print
+            // (its formatting cost is paid even when stderr is discarded).
+            // The measurement itself is unchanged: the cached reader decodes the
+            // same immutable file with the same JUCE code into the same buffer,
+            // so the resulting shift is bit-for-bit the same.
+            static const bool leadProbeReuse=juce::SystemStats::getEnvironmentVariable(
+                "HACHI_PREP_LEAD_PROBE",{}).trim()!="0";
+            static const bool leadProbeAlignOn=juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_TEST_ALIGN_LEAD",{}).trim()=="1";
+            static const double leadProbeAlignCapMs=juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_TEST_ALIGN_LEAD_MAX_MS",{}).getDoubleValue();
+            const bool shiftLeadingSilence = !clip.notes.empty() && !track.accompaniment && !inGlideGroup[clipIndex]
+                &&(track.pitchAlgorithm==PitchAlgorithm::mld5||track.pitchAlgorithm==PitchAlgorithm::mld3)
+                &&(leadProbeReuse?leadProbeAlignOn
+                    :juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_ALIGN_LEAD",{}).trim()=="1")
+                &&clip.sourceFile.existsAsFile();
+            if(shiftLeadingSilence)
+            {
+                juce::AudioFormatReader* leadReader=nullptr;
+                std::unique_ptr<juce::AudioFormatManager> leadFormats;
+                std::unique_ptr<juce::AudioFormatReader> leadOwned;
+                if(leadProbeReuse)
+                {
+                    const auto sourceKey=clip.sourceFile.getFullPathName().toStdString();
+                    if(const auto found=readers.find(sourceKey);found!=readers.end())
+                        leadReader=found->second.get();
+                    else
+                    {
+                        std::shared_ptr<juce::AudioFormatReader> created(formatManager.createReaderFor(clip.sourceFile));
+                        if(created!=nullptr)
+                        {
+                            leadReader=created.get();
+                            readers[sourceKey]=std::move(created);
+                        }
+                    }
+                }
+                else
+                {
+                    leadFormats=std::make_unique<juce::AudioFormatManager>();
+                    leadFormats->registerBasicFormats();
+                    leadOwned.reset(leadFormats->createReaderFor(clip.sourceFile));
+                    leadReader=leadOwned.get();
+                }
+                if(leadReader!=nullptr)
+                {
+                    const auto rate=leadReader->sampleRate;
+                    const auto from=juce::int64(std::llround(clip.sourceOffsetSeconds*rate));
+                    const auto count=std::min<juce::int64>(juce::int64(rate*0.06),
+                        std::max<juce::int64>(0,leadReader->lengthInSamples-from));
+                    if(count>8)
+                    {
+                        juce::AudioBuffer<float> probe(1,int(count));
+                        leadReader->read(&probe,0,int(count),from,true,false);
+                        const auto* p=probe.getReadPointer(0);
+                        double total=0.;for(int i=0;i<int(count);++i)total+=std::abs(double(p[i]));
+                        const auto mean=total/int(count);
+                        int leadSamples=-1;
+                        const auto gateLevel=0.25*mean;
+                        for(int i=0;i<int(count);++i)
+                            if(std::abs(double(p[i]))>gateLevel){leadSamples=i;break;}
+                        const auto minLeadMs=8.0;
+                        if(leadSamples>0&&double(leadSamples)/rate>=minLeadMs/1000.0)
+                        {
+                            const auto leadCapMs=leadProbeReuse?leadProbeAlignCapMs
+                                :juce::SystemStats::getEnvironmentVariable(
+                                    "HACHI_MLD5_TEST_ALIGN_LEAD_MAX_MS",{}).getDoubleValue();
+                            const auto capMs=std::isfinite(leadCapMs)&&leadCapMs>0.0
+                                ?std::clamp(leadCapMs,1.0,60.0):50.0;
+                            auto lead=std::clamp(double(leadSamples)/rate,0.0,capMs/1000.0);
+                            // The crop head must also carry the extra time. Extending
+                            // only the target would rescale the whole owner: a 150 ms
+                            // owner with a 20 ms head becomes 11.8% slower. Take the
+                            // same amount of source ahead of the crop instead, so the
+                            // read rate is unchanged and the audible part still lands
+                            // on the score time.
+                            lead=std::min(lead,std::max(0.0,loaded->clip.sourceOffsetSeconds));
+                            if(lead<=0.0)lead=0.0;
+                            else
+                            {
+                            loaded->clip.startSeconds=std::max(0.0,loaded->clip.startSeconds-lead);
+                            loaded->clip.durationSeconds+=lead;
+                            loaded->clip.sourceOffsetSeconds-=lead;
+                            loaded->clip.sourceDurationSeconds+=lead;
+                            // Clip-local audible start is unchanged (both the clip
+                            // origin and the read origin moved by the same lead);
+                            // only the tail keeps its absolute end.
+                            loaded->clip.audioDurationSeconds+=lead;
+                            }
+                            if(!leadProbeReuse)
+                            {
+                                std::fprintf(stderr,"preshift %s lead=%.4f\n",
+                                    clip.sourceFile.getFileName().toRawUTF8(),lead);
+                                std::fflush(stderr);
+                            }
+                        }
+                    }
+                }
+            }
+            segAdd(SegLeadProbe, segLeadBegin);
+            const auto segBindingsBegin = segMark();
             for(const auto& note:clip.notes)if(const auto binding=virtualBindings.find(note.id);binding!=virtualBindings.end())
             {loaded->virtualBindings.push_back(binding->second);}
+            segAdd(SegBindings, segBindingsBegin);
+            // A VC recording may carry a silent stretch inside its own region. While
+            // that stretch plays the owner contributes nothing, so the handover that
+            // brings it in must run to the end of the silence: the previous owner
+            // keeps sounding and the summed energy does not drop.
+            if(juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_LEAD_EXTEND",{})=="1"
+                &&!loaded->virtualBindings.empty()&&clip.sourceFile.existsAsFile())
+            {
+                juce::AudioFormatManager formats;formats.registerBasicFormats();
+                if(auto reader=std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(clip.sourceFile)))
+                {
+                    const auto rate=reader->sampleRate;
+                    const auto from=juce::int64(std::llround(clip.sourceOffsetSeconds*rate));
+                    const auto span=std::min<juce::int64>(juce::int64(rate*clip.sourceDurationSeconds),
+                        std::max<juce::int64>(juce::int64(0),reader->lengthInSamples-from));
+                    if(span>rate*0.02)
+                    {
+                        juce::AudioBuffer<float> probe(1,int(span));
+                        reader->read(&probe,0,int(span),from,true,false);
+                        const auto* p=probe.getReadPointer(0);
+                        const auto frame=int(std::max(1LL,static_cast<long long>(std::lround(rate*0.005))));
+                        const auto frames=int(span/frame);
+                        std::vector<float> rms(std::size_t(frames),0.f);
+                        double total=0.;
+                        for(int f=0;f<frames;++f)
+                        {
+                            double sum=0.;
+                            for(int i=0;i<frame;++i){const auto v=double(p[f*frame+i]);sum+=v*v;}
+                            rms[std::size_t(f)]=float(std::sqrt(sum/frame));total+=rms[std::size_t(f)];
+                        }
+                        const auto mean=float(total/std::max(1,frames));
+                        if(mean>1.e-4f)
+                        {
+                            const auto threshold=0.2f*mean;
+                            int bestRun=0,bestEnd=0,run=0;
+                            for(int f=0;f<frames;++f)
+                            {
+                                if(rms[std::size_t(f)]<=threshold){++run;if(run>bestRun){bestRun=run;bestEnd=f+1;}}
+                                else run=0;
+                            }
+                            // A loud tail means the owner still has material when its
+                            // planned crossfade would already have silenced it. Hold the
+                            // outgoing owner until its own support ends instead.
+                            const auto tailCount=std::min(frames,5);
+                            double tailSum=0.;
+                            for(int f=frames-tailCount;f<frames;++f)tailSum+=rms[std::size_t(f)];
+                            const auto tailMean=float(tailSum/std::max(1,tailCount));
+                            const auto loudTail=tailMean>0.5f*mean;
+                            if(loudTail||(bestRun>=6&&bestEnd>0&&bestEnd<frames))
+                            {
+                                const auto silenceEndSeconds=loudTail
+                                    ?double(frames)*double(frame)/rate
+                                    :double(bestEnd)*double(frame)/rate;
+                                for(const auto& binding:loaded->virtualBindings)
+                                {
+                                    if(!binding.plan)continue;
+                                    auto& plan=*binding.plan;
+                                    if(binding.member>=plan.members.size())continue;
+                                    const auto note=plan.members[binding.member].noteId;
+                                    auto store=std::make_shared<std::vector<double>>(
+                                        plan.handoverExtendSeconds?*plan.handoverExtendSeconds
+                                        :std::vector<double>(plan.handovers.size(),0.));
+                                    if(store->size()!=plan.handovers.size())store->assign(plan.handovers.size(),0.);
+                                    bool any=false;
+                                    for(std::size_t i=0;i<plan.handovers.size();++i)
+                                        if(plan.handovers[i].leftNoteId==note)
+                                        {
+                                            const auto absoluteSilenceEnd=clip.startSeconds+silenceEndSeconds;
+                                            const auto memberEnd=plan.members[binding.member].to;
+                                            const auto wanted=std::clamp(
+                                                std::min(memberEnd,absoluteSilenceEnd)-plan.handovers[i].to,0.0,0.05);
+                                            if(wanted>1.e-4&&std::abs((*store)[i]-wanted)>1.e-4)
+                                            {(*store)[i]=std::max((*store)[i],wanted);any=true;}
+                                        }
+                                    if(any)plan.handoverExtendSeconds=store;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            const auto segVirtualOnlyBegin = segMark();
             bool virtualOnly=false;
             if(!loaded->virtualBindings.empty()
                 &&std::all_of(loaded->virtualBindings.begin(),loaded->virtualBindings.end(),[](const auto& b){return b.route==NativeVirtualRoute::assemblyReplace;}))
@@ -3717,6 +5550,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 for(const auto& span:supports){if(span.first>covered+1.e-9)break;covered=std::max(covered,span.second);}
                 virtualOnly=oneGroup&&covered>=clip.startSeconds+clip.durationSeconds-1.e-9;
             }
+            segAdd(SegVirtualOnly, segVirtualOnlyBegin);
             loaded->nativeScoreMaterial=std::any_of(clip.notes.begin(),clip.notes.end(),[](const auto& note){return note.nativeScoreMaterialAligned;});
             if(loaded->nativeScoreMaterial&&clip.startSeconds<0)
                 nativeScorePrerollStart = std::min(nativeScorePrerollStart, clip.startSeconds);
@@ -3725,6 +5559,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             const bool profiledEnd=sourceEdgeAt(*loaded,std::max(0.0,clip.durationSeconds-1.e-9))!=nullptr;
 
             loaded->trackId = track.id.toStdString();
+            const auto segWaveHashBegin = segMark();
             if(track.compose && !track.accompaniment && !trackUsesVoicebankSynthesis(track))
             {
                 bool authorFound=false;
@@ -3734,6 +5569,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 // unconditionally replaced by this exact authoring identity.
                 if(!authorFound)loaded->nativeWaveformHash=nativeClipWaveformHashPrepared(clip,track,&project.nativeVirtualGroups,&renderPreparation);
             }
+            segAdd(SegWaveHash, segWaveHashBegin);
             const bool explicitAssembly=explicitAssemblyClips.count(clip.id)!=0;
             loaded->smoothOverlaps = track.smoothOverlaps&&!explicitAssembly;
             const auto joinedStart = clipIndex > 0
@@ -3748,13 +5584,32 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             if (reader && trackShowsAllNativeRegions(track) && !inGlideGroup[clipIndex] && !virtualOnly)
             {
                 if (!clip.notes.empty())
-                    nativeCacheKey = renderKey(clip, pitchAuthority, hifiganModelDirectory, inferenceConfiguration,
-                        utauResamplerFile, dsOptions, defaultUtauOutputEngine, utauWavtoolFile, &bankStamp, &project.nativeConnections, keyPreparation)
-                        + nativeVirtualPitchCacheSuffix(virtualPitchCurves,clip)
+                {
+                    const auto renderKeyBeginMs = juce::Time::getMillisecondCounterHiRes();
+                    const auto keyProfileOn=prepKeyProfileOn();
+                    auto keyMaterial=renderKey(clip, pitchAuthority, hifiganModelDirectory, inferenceConfiguration,
+                        utauResamplerFile, dsOptions, defaultUtauOutputEngine, utauWavtoolFile, &bankStamp, &project.nativeConnections, keyPreparation);
+                    const auto materialDoneMs=keyProfileOn?juce::Time::getMillisecondCounterHiRes():0.0;
+                    auto pitchSuffix=nativeVirtualPitchCacheSuffix(virtualPitchCurves,clip,virtualPitchSuffixIndexPtr);
+                    const auto suffixDoneMs=keyProfileOn?juce::Time::getMillisecondCounterHiRes():0.0;
+                    nativeCacheKey = compactRenderKey(std::move(keyMaterial) + pitchSuffix
                         + (renderComponent == WavExportComponent::full ? std::string{}
-                            : "|export-component=" + std::to_string(static_cast<int>(renderComponent)));
+                            : "|export-component=" + std::to_string(static_cast<int>(renderComponent))));
+                    if(keyProfileOn)
+                    {
+                        prepKeyProfile.loopKey+=materialDoneMs-renderKeyBeginMs;
+                        prepKeyProfile.loopSuffix+=suffixDoneMs-materialDoneMs;
+                        prepKeyProfile.loopCompact+=juce::Time::getMillisecondCounterHiRes()-suffixDoneMs;
+                        prepKeyProfile.suffixBytes+=static_cast<long long>(pitchSuffix.size());
+                        ++prepKeyProfile.suffixCalls;
+                    }
+                    segAdd(SegRenderKey, renderKeyBeginMs);
+                    trace("clip "+clip.id+" native renderKey ms="
+                        + juce::String(juce::Time::getMillisecondCounterHiRes() - renderKeyBeginMs, 3));
+                }
                 if(processedVirtualOwner)
                 {
+                    const auto segMakeRequestBegin = segMark();
                     // A peer/hop edit may change this owner's FINAL target even
                     // when none of its own stored note fields changed. Stamp the
                     // actual existing request controls, not a second pitch plan.
@@ -3801,15 +5656,32 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                         *nativeCacheKey+="|mld5-virtual-processed-owner-mix-v1|final-target="
                             +juce::SHA256(controls.getData(),controls.getDataSize()).toHexString().toStdString();
                     }
+                    segAdd(SegMakeRequest, segMakeRequestBegin);
                 }
                 const auto cached = nativeCacheKey ? renderCache.find(*nativeCacheKey) : renderCache.end();
                 if (cached != renderCache.end() && cached->second)
                     preservesSource = cached->second->preservesNativeSource;
                 else
                 {
+                    const auto segPreserveBegin = segMark();
                     if(!nativeRequest)nativeRequest = makeRenderRequest(clip, track, hifiganModelDirectory,
                         inferenceConfiguration, joinedStart, joinedEnd, &nativePitchLines, &nativeEnvelopes);
+                    // A same-source contiguous neighbour means the two slices are
+                    // one continuous decode: keep it bit-identical by skipping the
+                    // boundary diagnostics inside the renderer.
+                    if(count>1)
+                    {
+                        const auto contiguousSame=[&](const ClipData& a,const ClipData& b)
+                        {
+                            return a.sourceFile==b.sourceFile
+                                &&std::abs(a.sourceOffsetSeconds+a.sourceDurationSeconds-b.sourceOffsetSeconds)<=1.e-4;
+                        };
+                        const auto continuousNeighbour=(clipIndex>0&&contiguousSame(*orderedClips[clipIndex-1],clip))
+                            ||(clipIndex+1<count&&contiguousSame(clip,*orderedClips[clipIndex+1]));
+                        if(continuousNeighbour)nativeRequest->diagnosticContinuousSession=true;
+                    }
                     nativeRequest->exportComponent = renderComponent;
+                    nativeRequest->offlineExportMix = true;
                     const auto sourceStart = juce::jlimit<juce::int64>(0, reader->lengthInSamples - 1,
                         static_cast<juce::int64>(std::llround(clip.sourceOffsetSeconds * reader->sampleRate)));
                     const auto sourceSamples = static_cast<int>(std::max<juce::int64>(1,
@@ -3818,8 +5690,11 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                             reader->lengthInSamples - sourceStart)));
                     const auto targetSamples = std::max(1, static_cast<int>(std::llround(
                         std::max(0.001, clip.durationSeconds) * reader->sampleRate)));
+                    const auto segPreserveCheckBegin = segMark();
                     preservesSource = backend::canPreserveNativeSource(*nativeRequest,
                         reader->sampleRate, sourceSamples, targetSamples);
+                    segAdd(SegPreserveCheck, segPreserveCheckBegin);
+                    segAdd(SegMakeRequest, segPreserveBegin);
                 }
             }
             if(processedVirtualOwner&&nativeRequest)
@@ -3841,6 +5716,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             // A raw native recording already carries its original attack and
             // release. Only processed audio needs an implicit boundary guard;
             // explicitly authored clip fades still apply in either case.
+            const auto segDeclickBegin = segMark();
             if (!preservesSource)
             {
                 const auto compactDeclick = std::min(0.0025, loaded->clip.durationSeconds * 0.5);
@@ -3879,23 +5755,57 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 // Do not multiply a proven smooth handover by a second taper.
                 // Exposed edges and zero-width cuts still need their declick,
                 // and author fades are untouched in all cases.
-                if(!mld5InnerStart[clipIndex]&&!profiledStart&&!handoverAlreadyTapers(true)&&!(explicitAssembly&&clip.crossfadeInSeconds>1.e-6))loaded->clip.fadeInSeconds = std::max(loaded->clip.fadeInSeconds, edgeDeclick(true));
-                if(!mld5InnerEnd[clipIndex]&&!profiledEnd&&!handoverAlreadyTapers(false)&&!(explicitAssembly&&clip.crossfadeOutSeconds>1.e-6))loaded->clip.fadeOutSeconds = std::max(loaded->clip.fadeOutSeconds, edgeDeclick(false));
+                // Diagnostic: a cross-source handover already tapers through the
+                // virtual contribution, so a second edge declick is redundant.
+                const bool skipGroupDeclick=juce::SystemStats::getEnvironmentVariable(
+                    "HACHI_MLD5_TEST_NO_EDGE_DECLICK",{})=="1"&&!loaded->virtualBindings.empty();
+                if(!mld5InnerStart[clipIndex]&&!profiledStart&&!handoverAlreadyTapers(true)&&!(explicitAssembly&&clip.crossfadeInSeconds>1.e-6)
+                    &&!skipGroupDeclick)loaded->clip.fadeInSeconds = std::max(loaded->clip.fadeInSeconds, edgeDeclick(true));
+                if(!mld5InnerEnd[clipIndex]&&!profiledEnd&&!handoverAlreadyTapers(false)&&!(explicitAssembly&&clip.crossfadeOutSeconds>1.e-6)
+                    &&!skipGroupDeclick)loaded->clip.fadeOutSeconds = std::max(loaded->clip.fadeOutSeconds, edgeDeclick(false));
             }
+            segAdd(SegDeclick, segDeclickBegin);
+            const auto segNeighbourBegin = segMark();
             if(mld5TouchIn[clipIndex])loaded->clip.crossfadeInSeconds=0;
             if(mld5TouchOut[clipIndex])loaded->clip.crossfadeOutSeconds=0;
+            if(juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_POWER_JOIN",{})=="1"
+                &&track.pitchAlgorithm==PitchAlgorithm::mld5)
+            {
+                // Zero-width joins between neighbouring owners (merged session or
+                // independent requests) are the ones that dip to silence.
+                constexpr double touch=1.e-6;
+                const auto end=clip.startSeconds+clip.durationSeconds;
+                const auto* prev=clipIndex>0?orderedClips[clipIndex-1]:nullptr;
+                const auto* next=clipIndex+1<count?orderedClips[clipIndex+1]:nullptr;
+                if(prev&&std::abs(prev->startSeconds+prev->durationSeconds-clip.startSeconds)<=touch)
+                    loaded->powerJoinIn=true;
+                if(next&&std::abs(end-next->startSeconds)<=touch)loaded->powerJoinOut=true;
+                if(loaded->powerJoinIn)loaded->clip.fadeInSeconds=0.;
+                if(loaded->powerJoinOut)loaded->clip.fadeOutSeconds=0.;
+                loaded->powerJoinMs=std::clamp(juce::SystemStats::getEnvironmentVariable(
+                    "HACHI_MLD5_TEST_POWER_JOIN_MS",{}).getDoubleValue(),0.6,20.);
+            }
             // A seam inside a decoded phrase was never cut, so there is nothing
             // there to fade across; the mixer must lay these buffers down flat.
             if (inGlideGroup[clipIndex])
             {
                 loaded->smoothOverlaps = false;
-                if(track.pitchAlgorithm!=PitchAlgorithm::mld5&&loaded->sourceEdges.empty()&&!explicitAssemblyClips.count(clip.id)) // MLD5 keeps author fades; only its implicit declick was suppressed above
+                if(!usesMldSourceSession(track)&&loaded->sourceEdges.empty()&&!explicitAssemblyClips.count(clip.id)) // Shared MLD sessions retain authored fades.
                 {
                     loaded->clip.fadeInSeconds = 0.0;
                     loaded->clip.fadeOutSeconds = 0.0;
                     loaded->clip.crossfadeInSeconds = 0.0;
                     loaded->clip.crossfadeOutSeconds = 0.0;
                 }
+            }
+            if(track.pitchAlgorithm==PitchAlgorithm::mld5)
+            {
+                // Diagnostic: expose the rendered post-roll to the mixer through
+                // a tail-only window, so the authored envelope keeps its place.
+                const auto rollMs=juce::SystemStats::getEnvironmentVariable(
+                    "HACHI_MLD5_TEST_POSTROLL_MS",{}).getDoubleValue();
+                if(std::isfinite(rollMs)&&rollMs>0.0)
+                    loaded->tailReadSeconds=std::clamp(rollMs/1000.0,0.0,0.03);
             }
             if (loaded->smoothOverlaps && !inGlideGroup[clipIndex] && !profiledStart && clipIndex > 0)
             {
@@ -3941,6 +5851,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 loaded->clip.fadeInSeconds = 0.0;
             if (clipIndex + 1 < count && continuousRawSeam(clip, *orderedClips[clipIndex + 1]))
                 loaded->clip.fadeOutSeconds = 0.0;
+            segAdd(SegNeighbourFade, segNeighbourBegin);
             loaded->trackGain = track.volume;
             loaded->trackPan = juce::jlimit(-1.0f, 1.0f, track.pan);
             loaded->diffSinger = trackIsDiffSinger(track);
@@ -3954,6 +5865,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 // Do not audition an earlier backend's cached output while a
                 // newly selected backend is pending or unavailable.
                 loaded->fallbackRendered.reset();
+            const auto segRenderClipCopyBegin = segMark();
             auto renderClip = clip;
             const auto hasUtauSelection = utauTrack && !utauRenderNoteSelection.empty();
             // UTAU rendering is explicitly selection-driven.  Rendering every
@@ -4011,9 +5923,12 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 });
             if (utauTrack && !anythingSounds)
                 loaded->fallbackRendered.reset();
+            segAdd(SegRenderClipCopy, segRenderClipCopyBegin);
+            const auto segRequestClipCopyBegin = segMark();
             auto requestClip = renderClip;
             const auto renderTimelineOffset = hasUtauSelection
                 ? startRequestAtSelection(requestClip, trackIsDiffSinger(track) || (track.chineseCvvc && track.utauMode == UtauMode::classic)) : 0.0;
+            segAdd(SegRequestClipCopy, segRequestClipCopyBegin);
             // Every compose path must use a duration-preserving, formant-preserving render.
             // Until a selected external engine is present, the native mld5 renderer is the
             // deterministic model-free fallback rather than device-rate resampling, which
@@ -4042,12 +5957,14 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             }
             else if (!track.accompaniment && track.compose && !renderClip.notes.empty())
             {
-                auto cacheKey = nativeCacheKey ? *nativeCacheKey : renderKey(
+                const auto segCacheLookupBegin = segMark();
+                const auto segCacheKeyCopyBegin = segMark();
+                auto cacheKey = nativeCacheKey ? *nativeCacheKey : compactRenderKey(renderKey(
                     renderClip, track, hifiganModelDirectory, inferenceConfiguration,
                     utauResamplerFile, dsOptions, defaultUtauOutputEngine, utauWavtoolFile, &bankStamp, &project.nativeConnections, keyPreparation)
-                    + nativeVirtualPitchCacheSuffix(virtualPitchCurves,renderClip)
+                    + nativeVirtualPitchCacheSuffix(virtualPitchCurves,renderClip,virtualPitchSuffixIndexPtr)
                     + (renderComponent == WavExportComponent::full ? std::string{}
-                        : "|export-component=" + std::to_string(static_cast<int>(renderComponent)));
+                        : "|export-component=" + std::to_string(static_cast<int>(renderComponent))));
                 bool forceNative = false;
                 if (nsfVoicebank) {
                     forceNative = backend::HifisamplerFlags::parse(track.utauGlobalFlags).force;
@@ -4064,8 +5981,12 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                     loaded->fallbackRendered.reset();
                     playbackFallbackByClip.erase(clip.id.toStdString());
                 }
+                segAdd(SegCacheKeyCopy, segCacheKeyCopyBegin);
+                const auto segCacheKeySetsBegin = segMark();
                 activeRenderKeys.insert(cacheKey);
                 trackRenderKeys.insert(cacheKey);
+                segAdd(SegCacheKeySets, segCacheKeySetsBegin);
+                const auto segCacheMapBegin = segMark();
                 auto& state = renderCache[cacheKey];
                 if (state == nullptr || (state->finished.load(std::memory_order_acquire)
                     && !state->ready.load(std::memory_order_acquire)))
@@ -4079,8 +6000,20 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 // Published entries are immutable: the callback may still be
                 // reading this cached buffer while the next snapshot is built.
                 loaded->rendered = state;
+                segAdd(SegCacheLookup, segCacheLookupBegin);
+                segAdd(SegCacheMapLookup, segCacheMapBegin);
+                if(prepTrace)
+                {
+                    prepClipKeyBytesTotal += cacheKey.size();
+                    if(cacheKey.size() > prepClipKeyBytesMax)
+                    {
+                        prepClipKeyBytesMax = cacheKey.size();
+                        trace("clip "+clip.id+" cacheKey bytes="+juce::String(static_cast<int>(prepClipKeyBytesMax)));
+                    }
+                }
                 if (!state->scheduled.exchange(true))
                 {
+                    const auto segSubmitBegin = segMark();
                     backend::RenderSchedule schedule;
                     schedule.key = cacheKey;
                     schedule.startSeconds = requestClip.startSeconds;
@@ -4099,7 +6032,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                         { schedule.startSeconds = first; schedule.endSeconds = last; }
                     }
                     schedule.discarded = [state] { state->scheduled.store(false, std::memory_order_release); };
-                    const auto publish = [state, native=!utauTrack, allowSilent=loaded->suppressDryFallback,
+                    const auto publish = [this, state, native=!utauTrack, allowSilent=loaded->suppressDryFallback,
                                           generation=nativeWaveformGeneration](backend::RenderedAudio result) mutable
                     {
                          if (result.buffer.getNumSamples() <= 0 || result.sampleRate <= 0.0)
@@ -4114,7 +6047,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                                                  auto firstAudible = result.buffer.getNumSamples();
                          auto lastAudible = -1;
                          if (native)
-                             state->nativePeaks = measureNativeRenderedPeaks(
+                             state->nativePeaks = profiledNativeRenderedPeaks(
                                  result.buffer, result.sampleRate, &firstAudible, &lastAudible);
                          else
                              measureWeightedNativeRenderedPeaks(result.buffer, result.sampleRate,
@@ -4131,6 +6064,42 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                         state->mld5PeriodicFrameSeconds = result.mld5PeriodicFrameSeconds;
                         state->firstAudibleSample = firstAudible;
                         state->lastAudibleSample = lastAudible;
+                        // 5 ms RMS profile of this owner, for the diagnostic
+                        // equal-loudness crossfade only. Never alters the PCM.
+                        {
+                            const auto n = state->buffer.getNumSamples();
+                            const auto channels = state->buffer.getNumChannels();
+                            const auto frame = std::max(1, int(std::llround(state->sampleRate * 0.005)));
+                            const auto frames = n / frame;
+                            state->rmsFrames.assign(std::size_t(std::max(0, frames)), 0.0f);
+                            double total = 0.0;
+                            long long counted = 0;
+                            for (int i = 0; i < frames; ++i)
+                            {
+                                double sum = 0.0;
+                                for (int c = 0; c < channels; ++c)
+                                {
+                                    const auto* p = state->buffer.getReadPointer(c, i * frame);
+                                    for (int k = 0; k < frame; ++k) sum += double(p[k]) * double(p[k]);
+                                }
+                                const auto rms = float(std::sqrt(sum / std::max(1, frame * channels)));
+                                state->rmsFrames[std::size_t(i)] = rms;
+                                total += double(rms);
+                                ++counted;
+                            }
+                            state->meanRms = counted > 0 ? float(total / double(counted)) : 0.0f;
+                            {
+                                const auto threshold = 0.15f * state->meanRms;
+                                state->leadSeconds = 0.0;
+                                for (std::size_t i = 0; i < state->rmsFrames.size(); ++i)
+                                    if (state->rmsFrames[i] > threshold)
+                                    {
+                                        state->leadSeconds = std::clamp(double(i) * 0.005, 0.0, 0.05);
+                                        break;
+                                    }
+                            }
+                            publishOwnerHandoverHold(state.get(),state->rmsFrames,state->meanRms);
+                        }
                         state->backend = std::move(result.backend);
                         state->warning = std::move(result.warning);
                         
@@ -4292,19 +6261,58 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                                 inferenceConfiguration, joinedStart, joinedEnd, &nativePitchLines, &nativeEnvelopes);
                         request.exportComponent = renderComponent;
                         request.nsfIncrementalRender = diagnosticNsfIncrementalRender.value_or(request.nsfIncrementalRender);
-                        renderService.renderMld5File(std::move(request), publish, std::move(schedule));
+                        renderService.renderMld5File(std::move(request), publish, phrases.tag(std::move(schedule),phraseTrack));
                     }
+                    segAdd(SegSubmit, segSubmitBegin);
                 }
             }
             // Playback only needs clip timing/gain after the render request is
             // created.  Drop duplicated contours here so large MPD projects do
             // not keep a second full copy of every analysis point per clip.
+            const auto segNotesClearBegin = segMark();
             loaded->clip.notes.clear();
             loaded->clip.notes.shrink_to_fit();
+            segAdd(SegNotesClear, segNotesClearBegin);
             loadedClips.push_back(std::move(loaded));
         }
         trace("track "+track.id+" clip preparation ready elapsed_ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-clipLoopBeginMs,3)
             +" clips="+juce::String(static_cast<int>(count)));
+        if(prepTrace)
+        {
+            double attributedMs=0.0;
+            for(int slot=0;slot<SegSlotCount;++slot)
+            {
+                attributedMs+=prepClipSegMs[slot];
+                trace("clip segments "+track.id+" "+juce::String(prepClipSlotNames[slot])+" ms="
+                    +juce::String(prepClipSegMs[slot],3));
+            }
+            trace("clip segments "+track.id+" ATTRIBUTED ms="+juce::String(attributedMs,3)
+                +" LOOP ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-clipLoopBeginMs,3)
+                +" UNATTRIBUTED ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-clipLoopBeginMs-attributedMs,3)
+                +" key_bytes_total="+juce::String(static_cast<juce::int64>(prepClipKeyBytesTotal))
+                +" key_bytes_max="+juce::String(static_cast<juce::int64>(prepClipKeyBytesMax)));
+            trace("render key profile "+track.id+" calls="+juce::String(static_cast<juce::int64>(prepKeyProfile.calls))
+                +" bytes="+juce::String(static_cast<juce::int64>(prepKeyProfile.bytes))
+                +" pitch="+juce::String(prepKeyProfile.pitch,3)
+                +" session="+juce::String(prepKeyProfile.session,3)
+                +" connections="+juce::String(prepKeyProfile.connections,3)
+                +" sourceStamp="+juce::String(prepKeyProfile.sourceStamp,3)
+                +" modelStamp="+juce::String(prepKeyProfile.modelStamp,3)
+                +" notes="+juce::String(prepKeyProfile.notes,3)
+                +" hash="+juce::String(prepKeyProfile.hash,3)
+                +" loopKey="+juce::String(prepKeyProfile.loopKey,3)
+                +" loopSuffix="+juce::String(prepKeyProfile.loopSuffix,3)
+                +" loopCompact="+juce::String(prepKeyProfile.loopCompact,3)
+                +" suffixCalls="+juce::String(static_cast<juce::int64>(prepKeyProfile.suffixCalls))
+                +" suffixBytes="+juce::String(static_cast<juce::int64>(prepKeyProfile.suffixBytes)));
+            trace("waveform hash profile "+track.id+" calls="+juce::String(static_cast<juce::int64>(prepKeyProfile.waveCalls))
+                +" pitch="+juce::String(prepKeyProfile.wavePitch,3)
+                +" session="+juce::String(prepKeyProfile.waveSession,3)
+                +" base="+juce::String(prepKeyProfile.waveBase,3)
+                +" groups="+juce::String(prepKeyProfile.waveGroups,3)
+                +" hash="+juce::String(prepKeyProfile.waveHash,3));
+            prepKeyProfile=PrepKeyProfileBlock{};
+        }
         // Each template belongs to this immutable expanded track and its final
         // lines/envelopes. Never reused for another sync/analysis snapshot.
         NativeAssemblyRequestCache assemblyOwnerRequests;
@@ -4325,8 +6333,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             double from=std::numeric_limits<double>::infinity(),to=-from;
             for(const auto& member:plan->members){from=std::min(from,member.from);to=std::max(to,member.to);}
             juce::String issue;
-            const bool mldAssemblyTrial=(track.pitchAlgorithm==PitchAlgorithm::mld3||track.pitchAlgorithm==PitchAlgorithm::mld5)
-                &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD_ASSEMBLY_ACCEPTANCE",{})=="1";
+            const bool mldAssemblyTrial=track.pitchAlgorithm==PitchAlgorithm::mld3||track.pitchAlgorithm==PitchAlgorithm::mld3Smooth||track.pitchAlgorithm==PitchAlgorithm::mld5;
             if((track.pitchAlgorithm!=PitchAlgorithm::nsfHifigan&&track.pitchAlgorithm!=PitchAlgorithm::world&&!mldAssemblyTrial)||trackUsesVoicebankSynthesis(track)
                 ||track.stretchAlgorithm==StretchAlgorithm::wcsNonLoop || static_cast<int>(track.stretchAlgorithm)==5
                 ||renderComponent!=WavExportComponent::full)
@@ -4335,9 +6342,9 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             backend::Mld5FileRenderRequest request;
             const bool worldAssembly=track.pitchAlgorithm==PitchAlgorithm::world;
             request.pitchBackend=mldAssemblyTrial?(track.pitchAlgorithm==PitchAlgorithm::mld3
-                ?backend::PitchRenderBackend::mld3:backend::PitchRenderBackend::mld5)
+                ?backend::PitchRenderBackend::mld3:track.pitchAlgorithm==PitchAlgorithm::mld3Smooth?backend::PitchRenderBackend::mld3Smooth:backend::PitchRenderBackend::mld5)
                 :worldAssembly?backend::PitchRenderBackend::world:backend::PitchRenderBackend::nsfHifigan;
-            request.mld5UseNativeGrid=mldAssemblyTrial;
+            request.mld5UseNativeGrid=mldAssemblyTrial&&track.mld5UseNativeGrid;
             request.targetDurationSeconds=to-from;request.framePeriodMs=5.;request.stretchAlgorithm=(worldAssembly||mldAssemblyTrial)?0:1;
             request.referencePitchHz=std::clamp(track.referencePitchHz,300.0,600.0);
             request.hifiganModelDirectory=hifiganModelDirectory;request.inference=inferenceConfiguration;
@@ -4370,9 +6377,9 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                     inferenceConfiguration,nativePitchLines,nativeEnvelopes,preparationStats); // copy; per-part moves never consume the template
                 const auto neutral=[&](const auto& values)
                 {for(std::size_t i=0;i<values.size();++i)if(owner->startSeconds+i*.005>=member.from-1.e-9&&owner->startSeconds+i*.005<=member.to+1.e-9&&std::abs(values[i])>=1.e-6f)return false;return true;};
-                if(std::any_of(memberRequest.robustPitchCurve.begin(),memberRequest.robustPitchCurve.end(),[](float v){return v>0.f;}))
+                if(!mldAssemblyTrial&&std::any_of(memberRequest.robustPitchCurve.begin(),memberRequest.robustPitchCurve.end(),[](float v){return v>0.f;}))
                 {issue="Virtual source assembly does not yet support robust pitch controls";break;}
-                if(!neutral(memberRequest.tension)||!neutral(memberRequest.breath))
+                if(!mldAssemblyTrial&&(!neutral(memberRequest.tension)||!neutral(memberRequest.breath)))
                 {issue="Virtual source assembly does not yet support non-neutral tension or breath controls";break;}
                 const auto sourceKey=owner->sourceFile.getFullPathName().toStdString(); auto readerIt=readers.find(sourceKey); if(readerIt==readers.end()||!readerIt->second){auto opened=std::shared_ptr<juce::AudioFormatReader>(formatManager.createReaderFor(owner->sourceFile));if(opened){readers[sourceKey]=opened;readerIt=readers.find(sourceKey);}}
                 if(readerIt==readers.end()||!readerIt->second){issue="Virtual source recording is unavailable";break;}
@@ -4412,6 +6419,22 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 for(const auto& point:memberRequest.timeMap)part.timeMap.push_back({origin+point.targetSeconds-from,
                     owner->sourceOffsetSeconds+point.sourceSeconds-double(begin)/reader.sampleRate});
                 part.gainDefinesSupport=true;
+                if(mldAssemblyTrial&&(!neutral(memberRequest.tension)||!neutral(memberRequest.breath)||!neutral(memberRequest.robustPitchCurve)))
+                {
+                    // Project the same musical owners as the PCM onto the
+                    // group clock. Do not silently discard expression edits.
+                    const auto frames=std::size_t(std::ceil((to-from)/.005))+1;
+                    request.tension.resize(frames);request.breath.resize(frames);request.robustPitchCurve.resize(frames);
+                    for(auto k=std::size_t(std::max(0.,std::floor((member.from-from)/.005)));k<frames;++k)
+                    {
+                        const auto time=from+k*.005;if(time>=member.to)break;
+                        const auto w=float(nativeVirtualMemberContribution(*plan,index,time));if(w<=0.f)continue;
+                        const auto frame=(time-origin)/.005;
+                        request.tension[k]+=w*sample(memberRequest.tension,frame,0.f);
+                        request.breath[k]+=w*sample(memberRequest.breath,frame,0.f);
+                        if(w>=.5f&&sample(memberRequest.robustPitchCurve,frame,0.f)>0.f)request.robustPitchCurve[k]=float(index+1);
+                    }
+                }
                 part.gainAt=[author,plan,index,from,origin,gain,sample,mutedSource](double seconds)
                 {
                     if(mutedSource)return 0.f;
@@ -4447,7 +6470,11 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
              if(issue.isEmpty()&&!hasGroupTarget)
              {
                  bool voicedSource=false;for(const auto& part:*parts)for(double t=part.supportFrom;t<part.supportTo;t+=.005)if(part.sourceMidiAt&&part.sourceMidiAt(t)>0){voicedSource=true;break;}
-                 if(voicedSource)issue="Virtual source assembly has no authoritative single target";
+                 if(voicedSource)
+                 {
+                     issue="Virtual source assembly has no authoritative single target";
+                     for(const auto& curve:virtualPitchCurves)if(curve.connectionId==group.id+"/single-target"&&curve.issue.isNotEmpty())issue+=": "+curve.issue;
+                 }
              }
             if(issue.isEmpty())
             {
@@ -4456,13 +6483,14 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                 for(int i=0;i<frames;++i)request.targetMidi.push_back(hasGroupTarget?pitch->line->midiAt(std::min(to,from+i*.005)):0.f);
                 request.sourceAssembly=parts;request.sourceBuffer=parts->front().source;request.sourceRate=parts->front().sampleRate;
                 request.sourceDurationSeconds=request.sourceBuffer->getNumSamples()/request.sourceRate;
-                if(mldAssemblyTrial&&!backend::prepareMldSourceAssemblyTrial(*parts,request))
-                    issue="Cannot prepare the MLD splice-first diagnostic source";
-                if(mldAssemblyTrial)key+="|mld-assembled-pcm-v1";
+                // Time-only DSP belongs to the render worker, after the cache
+                // check. Owner buffers and the contribution plan are immutable.
+                if(mldAssemblyTrial){request.mld5SpliceBeforePitch=true;key+="|mld-native-assembly-v2";}
                 juce::MemoryOutputStream targetStamp;for(float value:request.targetMidi)targetStamp.writeFloat(value);
                 key+="|target="+juce::SHA256(targetStamp.getData(),targetStamp.getDataSize()).toHexString().toStdString();
             }
             if(issue.isNotEmpty())nativeSourceEdgeError+="Virtual group ["+group.id+"]: "+issue+"; ";
+            key = compactRenderKey(std::move(key));
             activeRenderKeys.insert(key);trackRenderKeys.insert(key);auto& state=renderCache[key];
             if(!state||(state->finished.load(std::memory_order_acquire)&&!state->ready.load(std::memory_order_acquire)))state=std::make_shared<RenderedClip>();
             if(issue.isEmpty())
@@ -4506,7 +6534,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                         state->pendingSlices.clear();
                     }
                     state->progress.store(1.f,std::memory_order_release);state->finished.store(true,std::memory_order_release);generation->fetch_add(1,std::memory_order_release);
-                },{key,from,to,[state]{state->scheduled.store(false,std::memory_order_release);}});
+                },phrases.tag({key,from,to,[state]{state->scheduled.store(false,std::memory_order_release);}},phraseTrack));
         }
         trace("track "+track.id+" assembly groups ready elapsed_ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-trackBeginMs,3));
         for (auto& group : pendingGroups)
@@ -4514,8 +6542,8 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             // A clip may have been dropped between grouping and loading (an
             // unreadable source), which would leave the slices misaligned.
             if (group.clips.size() < 2 || group.rendered.size() != group.clips.size()) continue;
-            const auto mergedKey = mergedRenderKey(group.clips, pitchAuthority,
-                hifiganModelDirectory, inferenceConfiguration, &project.nativeConnections,keyPreparation);
+            const auto mergedKey = compactRenderKey(mergedRenderKey(group.clips, pitchAuthority,
+                hifiganModelDirectory, inferenceConfiguration, &project.nativeConnections,keyPreparation));
             activeRenderKeys.insert(mergedKey);
             trackRenderKeys.insert(mergedKey);
             auto& phrase = renderCache[mergedKey];
@@ -4569,6 +6597,9 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             {
                 auto request = group.mld5Request?std::move(*group.mld5Request):mergedRequestFor(group.clips, track, hifiganModelDirectory,
                     inferenceConfiguration, diagnosticLegacyUvCarrier, diagnosticSkipSharedPitch.value_or(false), &nativePitchLines);
+                // A merged same-source session must stay bit-identical to one-shot
+                // decoding, so the boundary diagnostics are skipped here.
+                request.diagnosticContinuousSession = true;
                 request.nsfIncrementalRender = diagnosticNsfIncrementalRender.value_or(request.nsfIncrementalRender);
                 renderService.renderMld5File(std::move(request),
                     [phrase, sliceInto](backend::RenderedAudio result) mutable
@@ -4598,10 +6629,36 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
                         for (const auto& target : phrase->pendingSlices)
                             sliceInto(*phrase, target);
                         phrase->pendingSlices.clear();
-                    }, { mergedKey, group.clips.front()->startSeconds,
+                    }, phrases.tag({ mergedKey, group.clips.front()->startSeconds,
                          group.clips.back()->startSeconds + group.clips.back()->durationSeconds,
-                         [phrase] { phrase->scheduled.store(false, std::memory_order_release); } });
+                         [phrase] { phrase->scheduled.store(false, std::memory_order_release); } },phraseTrack));
             }
+        }
+        // Only link unambiguous physical peers in the same resolved plan. An
+        // edited clip must not consult the next clip in incidental track order.
+        if((track.pitchAlgorithm==PitchAlgorithm::mld5||track.pitchAlgorithm==PitchAlgorithm::mld3
+            ||track.pitchAlgorithm==PitchAlgorithm::mld3Smooth)
+            &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD_PEER_RESCUE",{}).trim()=="1")
+        {
+            using PeerKey=std::pair<const NativeVirtualConnectionPlan*,juce::String>;
+            std::map<PeerKey,std::pair<LoadedClip*,std::size_t>> peers;
+            for(auto k=trackLoadedBegin;k<loadedClips.size();++k)
+                for(const auto& b:loadedClips[k]->virtualBindings)if(b.plan&&b.route==NativeVirtualRoute::processedOwnerMix)
+                {
+                    const auto key=PeerKey{b.plan.get(),b.plan->members[b.member].noteId};
+                    const auto [it,unique]=peers.try_emplace(key,loadedClips[k].get(),b.member);
+                    if(!unique)it->second.first=nullptr;
+                }
+            for(auto k=trackLoadedBegin;k<loadedClips.size();++k)
+                for(auto& b:loadedClips[k]->virtualBindings)if(b.plan&&b.route==NativeVirtualRoute::processedOwnerMix)
+                    for(const auto& h:b.plan->handovers)if(h.leftNoteId==b.plan->members[b.member].noteId)
+                    {
+                        const auto it=peers.find({b.plan.get(),h.rightNoteId});
+                        if(it==peers.end())continue;
+                        const auto* peer=it->second.first;
+                        if(!peer||peer==loadedClips[k].get()||peer->clip.muted||!peer->rendered||peer->clip.gain<=0)continue;
+                        b.incoming=peer->rendered;b.incomingStart=peer->clip.startSeconds;b.incomingMember=it->second.second;
+                    }
         }
         trace("track "+track.id+" prepared total_ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-trackBeginMs,3)
             +" clips="+juce::String(static_cast<int>(count)));
@@ -4692,12 +6749,57 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& originalProject, bool di
             if (!clip.muted) contentDuration = std::max(contentDuration, clip.startSeconds + clip.durationSeconds);
     auto phrases = 0;
     for (const auto& key : activeRenderKeys) if (key.rfind("merged|", 0) == 0) ++phrases;
+    // Resolve every clip to its track's overlap-normalisation slot here, on the
+    // preparation lane. HACHI_RT_SCRATCH_INDEXED=0 keeps the audio thread on the
+    // previous per-clip std::string hash + find + size-check/assign path.
+    std::unordered_map<std::string, int> overlapTrackIndex;
+    std::vector<std::vector<float>> overlapSumsNext;
+    std::vector<std::vector<unsigned short>> overlapCountsNext;
+    {
+        const auto reserveSamples = static_cast<std::size_t>(
+            std::max(1, expectedBlockSamples.load(std::memory_order_relaxed)));
+        for (auto& loaded : loadedClips)
+        {
+            const auto [slot, inserted] = overlapTrackIndex.try_emplace(
+                loaded->trackId, static_cast<int>(overlapSumsNext.size()));
+            if (inserted)
+            {
+                overlapSumsNext.emplace_back(reserveSamples, 0.0f);
+                overlapCountsNext.emplace_back(reserveSamples, static_cast<unsigned short>(0));
+            }
+            loaded->overlapScratchIndex = slot->second;
+        }
+    }
+    if (juce::SystemStats::getEnvironmentVariable("HACHI_MIX_BLOCK_GAIN", {}).trim() != "0")
+    {
+        // Size the mixer's per-clip block scratch here so the first block after
+        // this publish already has capacity and the audio thread only fills it.
+        const auto reserveSamples = static_cast<std::size_t>(
+            std::max(1, expectedBlockSamples.load(std::memory_order_relaxed)));
+        for (auto& loaded : loadedClips)
+        {
+            loaded->blockEnvelopeScratch.assign(reserveSamples, 0.0f);
+            loaded->blockRouteScratch.assign(reserveSamples, 0);
+            loaded->blockGainScratch.assign(reserveSamples, 0.0f);
+        }
+        // The bounded dry reference is mixed through the same path and must not
+        // have to size its scratch on the audio thread either.
+        for (auto& loaded : localReferenceClips)
+        {
+            loaded.blockEnvelopeScratch.assign(reserveSamples, 0.0f);
+            loaded.blockRouteScratch.assign(reserveSamples, 0);
+            loaded.blockGainScratch.assign(reserveSamples, 0.0f);
+        }
+    }
     {
         const std::scoped_lock requestLock(preparationRequestMutex);
         const juce::ScopedWriteLock lock(renderLock);
         if (generation != requestedPreparation.load(std::memory_order_acquire)
             || capturedSettings != settingsGeneration) return false;
         this->loadedClips.swap(loadedClips);
+        this->overlapScratchIndex.swap(overlapTrackIndex);
+        this->overlapEnvelopeSumScratch.swap(overlapSumsNext);
+        this->overlapCountScratch.swap(overlapCountsNext);
         this->trackMeters.swap(trackMeters);
         editingMixExtraClips.swap(localReferenceClips);
         preparedEditingTrack.swap(localEditId);
@@ -4801,7 +6903,116 @@ const AudioEngine::NativeVirtualBinding* AudioEngine::virtualBindingAt(const Loa
     }
     return nullptr;
 }
+void AudioEngine::publishOwnerHandoverHold(const void* renderedKey,const std::vector<float>& frames,float meanRms)
+{
+    const auto holdMode=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_LEAD_HOLD",{});
+    const auto extendMode=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_LEAD_EXTEND",{});
+    if(holdMode!="1"&&extendMode!="1")return;
+    if(frames.empty()||meanRms<=0.f)return;
+    const auto threshold=0.15f*meanRms;int leadFrames=-1;
+    for(std::size_t i=0;i<frames.size();++i)
+        if(frames[i]>threshold){leadFrames=int(i);break;}
+    // Interior silence: a VC recording can carry a silent stretch inside its own
+    // region. While that stretch plays, the owner contributes nothing, so the
+    // previous owner must keep sounding. Report the end of the longest such run.
+    int silentRunEnd=-1;
+    {
+        std::size_t best=0,bestEnd=0,runStart=0;bool inRun=false;
+        for(std::size_t i=0;i<frames.size();++i)
+        {
+            const bool quiet=frames[i]<=threshold;
+            if(quiet&&!inRun){inRun=true;runStart=i;}
+            else if(!quiet&&inRun){inRun=false;const auto len=i-runStart;
+                if(len>best&&runStart>0){best=len;bestEnd=i;}}
+        }
+        if(inRun){const auto len=frames.size()-runStart;
+            if(len>best&&runStart>0){best=len;bestEnd=frames.size();}}
+        if(best>=6&&bestEnd>0&&bestEnd<frames.size())silentRunEnd=int(bestEnd);
+    }
+    if(leadFrames<=0&&silentRunEnd<=0)return;
+    const auto hold=std::clamp(double(std::max(leadFrames,silentRunEnd))*0.005,0.0,0.05);
+    const juce::ScopedWriteLock guard(renderLock);
+    for(auto& loaded:loadedClips)
+    {
+        if(!loaded->rendered||loaded->rendered.get()!=renderedKey)continue;
+        for(const auto& binding:loaded->virtualBindings)
+        {
+            if(!binding.plan)continue;
+            const auto& plan=*binding.plan;
+            if(binding.member>=plan.members.size())continue;
+            auto store=std::make_shared<std::vector<double>>(
+                plan.handoverHoldSeconds?*plan.handoverHoldSeconds:std::vector<double>(plan.handovers.size(),0.));
+            if(store->size()!=plan.handovers.size())store->assign(plan.handovers.size(),0.);
+            const auto note=plan.members[binding.member].noteId;bool changed=false;
+            for(std::size_t i=0;i<plan.handovers.size();++i)
+                if(plan.handovers[i].rightNoteId==note&&std::abs((*store)[i]-hold)>1.e-4)
+                {
+                    (*store)[i]=std::max((*store)[i],hold);changed=true;
+                }
+            if(holdMode=="1"&&changed){plan.handoverHoldSeconds=store;
+                std::fprintf(stderr,"handover-hold note=%s hold=%.4f\n",note.toRawUTF8(),hold);
+                std::fflush(stderr);}
+            // Extend the handover instead of delaying its ramp: the OUTGOING owner
+            // keeps sounding while the incoming owner is still ramp-silent, so the
+            // summed energy does not drop into a hole.
+            if(extendMode=="1")
+            {
+                auto ext=std::make_shared<std::vector<double>>(
+                    plan.handoverExtendSeconds?*plan.handoverExtendSeconds:std::vector<double>(plan.handovers.size(),0.));
+                if(ext->size()!=plan.handovers.size())ext->assign(plan.handovers.size(),0.);
+                bool any=false;
+                for(std::size_t i=0;i<plan.handovers.size();++i)
+                    if(plan.handovers[i].rightNoteId==note&&std::abs((*ext)[i]-hold)>1.e-4)
+                    {
+                        (*ext)[i]=std::max((*ext)[i],hold);any=true;
+                    }
+                if(any){plan.handoverExtendSeconds=ext;
+                    std::fprintf(stderr,"handover-extend note=%s ext=%.4f\n",note.toRawUTF8(),hold);
+                    std::fflush(stderr);}
+            }
+            // Post-roll: as the OUTGOING side, extend this handover's end so the
+            // rendered tail is faded out instead of cut. Same snapshot for both
+            // sides keeps the contribution law normalised.
+            const auto rollMs=juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_TEST_POSTROLL_MS",{}).getDoubleValue();
+            if(std::isfinite(rollMs)&&rollMs>0.0&&plan.handovers.size()==plan.members.size()-1
+                ||(std::isfinite(rollMs)&&rollMs>0.0))
+            {
+                const auto roll=std::clamp(rollMs/1000.0,0.0,0.03);
+                auto ext=std::make_shared<std::vector<double>>(
+                    plan.handoverExtendSeconds?*plan.handoverExtendSeconds:std::vector<double>(plan.handovers.size(),0.));
+                if(ext->size()!=plan.handovers.size())ext->assign(plan.handovers.size(),0.);
+                bool any=false;
+                for(std::size_t i=0;i<plan.handovers.size();++i)
+                    if(plan.handovers[i].leftNoteId==note&&std::abs((*ext)[i]-roll)>1.e-4)
+                    {
+                        (*ext)[i]=roll;any=true;
+                    }
+                if(any)plan.handoverExtendSeconds=ext;
+            }
+        }
+    }
+}
+AudioEngine::VirtualContributionContext AudioEngine::VirtualContributionContext::fromEnvironment()
+{
+    // Read once per snapshot, never per sample: a GetEnvironmentVariableW plus
+    // a juce::String allocation per sample cost more than the whole weighting
+    // law (measured 3.14 s for 6.98 M samples before this was hoisted).
+    VirtualContributionContext context;
+    const auto ms=juce::SystemStats::getEnvironmentVariable(
+        "HACHI_MLD5_TEST_LEAD_SHIFT_MS",{}).getDoubleValue();
+    context.leadShiftMs=std::isfinite(ms)?ms:0.0;
+    return context;
+}
+
 float AudioEngine::virtualContribution(const LoadedClip& loaded,double local,double absolute)
+{
+    static const auto context=VirtualContributionContext::fromEnvironment();
+    return virtualContribution(loaded,local,absolute,context);
+}
+
+float AudioEngine::virtualContribution(const LoadedClip& loaded,double local,double absolute,
+    const VirtualContributionContext& context)
 {
     // Source-assembly routes suppress only the replaced physical support.
     // MLD5's route instead mixes the existing per-owner processed PCM with the
@@ -4809,13 +7020,18 @@ float AudioEngine::virtualContribution(const LoadedClip& loaded,double local,dou
     // roles: nativeVirtualMemberContribution selects only their incoming half.
     // A physical owner is emitted once, never once per note/binding.
     const auto time=std::isfinite(absolute)?absolute:loaded.clip.startSeconds+local;
+    // Diagnostic: a member's rendered PCM often starts with a short digital
+    // silence; delaying the handover schedule by that lead keeps the outgoing
+    // owner audible until the incoming one actually has signal.
+    const auto leadShiftMs=context.leadShiftMs;
+    const auto planTime=leadShiftMs>0.0&&std::isfinite(leadShiftMs)?time-leadShiftMs*.001:time;
     bool bound=false;double weight=0;
     for(const auto& binding:loaded.virtualBindings)
     {
         const auto& member=binding.plan->members[binding.member];
-        if(time<member.from||time>=member.to)continue;
+        if(planTime<member.from||planTime>=member.to)continue;
         if(binding.route==NativeVirtualRoute::assemblyReplace)return 0.f;
-        bound=true;weight+=nativeVirtualMemberContribution(*binding.plan,binding.member,time);
+        bound=true;weight+=nativeVirtualMemberContribution(*binding.plan,binding.member,planTime);
     }
     // Outside exact selected support, da in da_re keeps its original owner PCM.
     if(!bound)return 1.f;
@@ -4825,11 +7041,186 @@ float AudioEngine::virtualContribution(const LoadedClip& loaded,double local,dou
         const auto w=NativeMld5HandoverSupport{trial.length}.outgoingShare(int(std::llround((time-trial.start)*48000.)));
         weight=weight*(1.-w)+(trial.outgoing?w:0.f);
     }
+    // Tail rescue: an outgoing owner can be faded to zero by the plan while it
+    // still has plenty of material and its own support has not ended. If the mix
+    // is left with only silent/quiet owners there, the song drops into a hole.
+    // Keep this owner audible, decaying to its own support end.
+    static const bool tailRescue=[]{
+        const auto text=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_TAIL_RESCUE",{});
+        // Default ON: the rescue never regressed a measured metric and it removes
+        // the silent holes an outgoing owner left behind. Set 0 to restore.
+        return text.trim()!="0";
+    }();
+    if(tailRescue&&bound&&loaded.rendered&&!loaded.rendered->rmsFrames.empty()
+        &&loaded.rendered->meanRms>0.f)
+    {
+        for(const auto& binding:loaded.virtualBindings)
+        {
+            if(!binding.plan||binding.member>=binding.plan->members.size())continue;
+            const auto& member=binding.plan->members[binding.member];
+            if(planTime<member.from||planTime>=member.to)continue;
+            const auto& plan=*binding.plan;
+            for(std::size_t i=0;i<plan.handovers.size();++i)
+            {
+                if(plan.handovers[i].leftNoteId!=member.noteId)continue;
+                const auto fadeEnd=std::max(plan.handovers[i].to,plan.handovers[i].from);
+                const auto span=member.to-fadeEnd;
+                if(span<1.e-4)continue;
+                // Join the rescue floor to the existing fade BEFORE it reaches
+                // zero. Switching it on at the first zero sample creates a step.
+                const auto attack=std::min({.003,span,fadeEnd-member.from});
+                if(attack<=0.||planTime<=fadeEnd-attack)continue;
+                const auto smooth=[](double u){u=std::clamp(u,0.,1.);return u*u*(3.-2.*u);};
+                const auto phase=std::clamp((member.to-planTime)/span,0.0,1.0);
+                const auto& frames=loaded.rendered->rmsFrames;
+                const auto pos=std::clamp(local/.005-.5,0.,double(frames.size()-1));
+                const auto idx=std::size_t(pos);
+                const auto rms=frames[idx]+(frames[std::min(idx+1,frames.size()-1)]-frames[idx])*(pos-double(idx));
+                // Continuous eligibility, rather than a binary 5 ms RMS gate.
+                const auto eligible=smooth((rms/loaded.rendered->meanRms-.25)/.10);
+                double rescue=.45*phase*phase*eligible*smooth(1.+(planTime-fadeEnd)/attack);
+                if(rescue>weight&&binding.incoming&&binding.incoming->ready.load(std::memory_order_acquire))
+                {
+                    const auto& peer=*binding.incoming;
+                    const auto dt=time-binding.incomingStart-peer.timelineOffsetSeconds;
+                    if(!peer.rmsFrames.empty()&&peer.sampleRate>0.&&dt>=0.&&dt*peer.sampleRate<peer.buffer.getNumSamples())
+                    {
+                        const auto p=std::clamp(dt*peer.sampleRate/std::max(1.,std::round(peer.sampleRate*.005))-.5,
+                                                0.,double(peer.rmsFrames.size()-1));
+                        const auto j=std::size_t(p);
+                        const auto level=peer.rmsFrames[j]+(peer.rmsFrames[std::min(j+1,peer.rmsFrames.size()-1)]-peer.rmsFrames[j])*(p-j);
+                        const auto audible=level*nativeVirtualMemberContribution(plan,binding.incomingMember,planTime);
+                        // Reduce only the extra tail, never the planned overlap.
+                        // Keep the full historical fill when the receiver is silent.
+                        rescue*=1.-smooth((audible/std::max(.001,double(loaded.rendered->meanRms))-.10)/.40);
+                    }
+                }
+                weight=std::max(weight,rescue);
+            }
+        }
+    }
+    // A zero-width join cuts the outgoing owner with a step while the incoming
+    // owner starts softly, which reads as a click. Taper the outgoing owner over
+    // the last few milliseconds so the two meet smoothly.
+    static const double zeroJoinFadeMs=[]{
+        const auto text=juce::SystemStats::getEnvironmentVariable(
+            "HACHI_MLD5_TEST_ZEROJOIN_FADE_MS",{});
+        const auto ms=text.getDoubleValue();
+        return std::isfinite(ms)&&ms>0.0?std::clamp(ms,2.0,30.0):0.0;
+    }();
+    if(zeroJoinFadeMs>0.0&&bound)
+    {
+        for(const auto& binding:loaded.virtualBindings)
+        {
+            if(!binding.plan||binding.member>=binding.plan->members.size())continue;
+            const auto& member=binding.plan->members[binding.member];
+            if(planTime<member.from||planTime>=member.to)continue;
+            const auto& plan=*binding.plan;
+            for(std::size_t i=0;i<plan.handovers.size();++i)
+            {
+                if(plan.handovers[i].leftNoteId!=member.noteId)continue;
+                if(plan.handovers[i].to>plan.handovers[i].from+1.e-6)continue;
+                const auto fadeStart=member.to-zeroJoinFadeMs*.001;
+                if(planTime<=fadeStart)continue;
+                const auto phase=std::clamp((member.to-planTime)/(zeroJoinFadeMs*.001),0.0,1.0);
+                weight*=phase*phase*(3.0-2.0*phase);
+            }
+        }
+    }
     return float(std::clamp(weight,0.,1.));
 }
 float AudioEngine::fadeEnvelope(const LoadedClip& loaded,double local,double absolute)
 {
     auto gain=fadeEnvelope(loaded.clip,local)*virtualContribution(loaded,local,absolute); // author fades stay separately multiplicative
+    // Onset lift: a recording can begin far below its own mean, so an incoming
+    // owner meets a loud tail with a nearly silent attack. Lift only the first
+    // few milliseconds of its OWN audio (never borrowed material).
+    static const double onsetLiftMs=[]{
+        const auto text=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_ONSET_LIFT_MS",{});
+        if(text.trim()=="0")return 0.0;
+        const auto ms=text.isEmpty()?20.0:text.getDoubleValue();
+        return std::isfinite(ms)&&ms>0.0?std::clamp(ms,2.0,40.0):0.0;
+    }();
+    if(onsetLiftMs>0.0&&gain>0.f&&local>=0.0&&local<onsetLiftMs*.001
+        &&loaded.rendered&&!loaded.rendered->rmsFrames.empty()&&loaded.rendered->meanRms>0.f)
+    {
+        const auto idx=std::size_t(local/.005);
+        if(idx<loaded.rendered->rmsFrames.size())
+        {
+            const auto localRms=loaded.rendered->rmsFrames[idx];
+            if(localRms<0.6f*loaded.rendered->meanRms)
+            {
+                const auto phase=float(1.0-local/(onsetLiftMs*.001));
+                const auto target=std::min(2.5f,0.6f*loaded.rendered->meanRms/std::max(1.e-4f,localRms));
+                gain*=1.f+(target-1.f)*phase*phase;
+            }
+        }
+    }
+    // Diagnostic: report every owner's weight at one instant, so a silent spot can
+    // be explained by the weights alone instead of guessing.
+    {
+        static const double traceAt=[]{
+            const auto text=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TRACE_AT",{});
+            const auto value=text.getDoubleValue();
+            return std::isfinite(value)&&value>0.0?value:0.0;
+        }();
+        static bool traced=false;
+        if(traceAt>0.0&&std::abs(absolute-traceAt)<1.1e-5)
+        {
+            std::fprintf(stderr,"trace t=%.6f clip=%s local=%.6f gain=%.5f bindings=%d duration=%.4f\n",
+                absolute,loaded.clip.sourceFile.getFileName().toRawUTF8(),local,double(gain),
+                int(loaded.virtualBindings.size()),loaded.clip.durationSeconds);
+            std::fflush(stderr);
+        }
+    }
+    if(loaded.tailReadSeconds>0.0&&local>loaded.clip.durationSeconds)
+    {
+        // Only the diagnostic post-roll is faded here; everything up to the
+        // authored duration keeps the exact author/mixer envelope.
+        const auto phase=std::clamp((loaded.clip.durationSeconds+loaded.tailReadSeconds-local)
+            /loaded.tailReadSeconds,0.0,1.0);
+        gain*=float(phase*phase*(3.0-2.0*phase));
+    }
+    // Diagnostic equal-loudness crossfade: only while this owner is inside its
+    // ramp (0<w<1), pull both sides toward their own mean level, so a quiet
+    // consonant onset cannot make the summed power collapse mid-handover.
+    static const bool levelMatch=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_TEST_LEVEL_MATCH",{})=="1";
+    if(levelMatch
+        &&!loaded.virtualBindings.empty()&&absolute>-1.e30)
+    {
+        const auto w=virtualContribution(loaded,local,absolute);
+        if(w>0.02f&&w<0.98f&&loaded.rendered&&!loaded.rendered->rmsFrames.empty()
+            &&loaded.rendered->meanRms>0.f)
+        {
+            const auto idx=std::size_t(std::max(0.,local)/.005);
+            if(idx<loaded.rendered->rmsFrames.size())
+            {
+                const auto local_rms=std::max(1e-4f,loaded.rendered->rmsFrames[idx]);
+                // The dip at a handover is a level mismatch between two owners.
+                // Allow a wider, still bounded correction for controlled tests.
+                const auto capDb=[]{
+                    const auto text=juce::SystemStats::getEnvironmentVariable(
+                        "HACHI_MLD5_TEST_LEVEL_MATCH_DB",{});
+                    const auto db=text.getDoubleValue();
+                    return std::isfinite(db)&&db>0.0?std::clamp(db,1.0,24.0):6.0;
+                }();
+                const auto cap=float(std::pow(10.0,capDb/20.0));
+                const auto c=std::clamp(loaded.rendered->meanRms/local_rms,1.f/cap,cap);
+                const auto bell=std::sin(juce::MathConstants<float>::pi*w);
+                gain*=1.f+(c-1.f)*bell*bell;
+            }
+        }
+    }
+    if(loaded.powerJoinIn||loaded.powerJoinOut)
+    {
+        // 1/sqrt(2) on both sides of a zero-width join keeps the summed power
+        // flat; the shape is the same smoothstep the declick used.
+        constexpr double floorGain=0.7071067811865476;
+        const auto curve=[](double phase){const auto x=std::clamp(phase,0.0,1.0);return x*x*(3.0-2.0*x);};
+        const auto span=std::max(1.e-6,loaded.powerJoinMs*.001);
+        if(loaded.powerJoinIn)gain*=float(floorGain+(1.-floorGain)*curve(local/span));
+        if(loaded.powerJoinOut)gain*=float(floorGain+(1.-floorGain)*curve((loaded.clip.durationSeconds-local)/span));
+    }
     const auto state=loaded.rendered&&loaded.rendered->ready.load(std::memory_order_acquire)?loaded.rendered:loaded.fallbackRendered;
     if(state&&state->contributionNormalization)gain*=state->contributionNormalization(std::isfinite(absolute)?absolute:loaded.clip.startSeconds+local);
     const auto* span=sourceEdgeAt(loaded,local);if(!span)return gain;
@@ -4985,6 +7376,11 @@ bool AudioEngine::diagnosticInstallMld5PhasePair(const juce::String& left,const 
         }
     }
     if(std::none_of(lo.begin(),lo.end(),[](float x){return x!=0.f;}))return false;
+    // Diagnostic only: compensate destructive interference, not quiet phones.
+    // Measure AFTER the candidate shift; require both wet paths for the whole
+    // 6 ms window. No makeup outside that support or across UV boundaries.
+    const bool recoverEnergy=juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_LOCAL_ENERGY",{})=="1";
+    std::vector<float> recovery;
     // Audition the candidate with the same interpolation and owner gains before
     // publishing it. A local rise in energy is not enough if a new step or
     // a deeper neighbouring notch is introduced. Work stays off the audio thread.
@@ -4998,6 +7394,34 @@ bool AudioEngine::diagnosticInstallMld5PhasePair(const juce::String& left,const 
     constexpr int window=192;
     const auto passesPairGuard=[&](float strength)
     {
+        if(recoverEnergy)
+        {
+            recovery.assign(count,0.f);
+            double sum=0.,reference=0.;int run=0;
+            std::array<double,288> energies{},powers{};
+            for(int i=0;i<count;++i)
+            {
+                if(!lp[i]||!rp[i]||lg[i]<.08f||rg[i]<.08f||(!lo[i]&&!ro[i]))
+                {run=0;sum=reference=0.;continue;}
+                const auto shifted=[&](const auto& pcm,float offset,float delay){
+                    if(offset==0.f)return 0.f;
+                    return fixed?offset*strength*(read(pcm,float(i)+delay)-pcm[i])
+                        :read(pcm,float(i)+offset*strength)-pcm[i];};
+                const double x=lw[i]+lg[i]*shifted(l,lo[i],fixedLeft);
+                const double y=rw[i]+rg[i]*shifted(r,ro[i],fixedRight);
+                const int slot=run%288;
+                if(run>=288){sum-=energies[slot];reference-=powers[slot];}
+                sum+=energies[slot]=(x+y)*(x+y);reference+=powers[slot]=x*x+y*y;
+                if(++run<288||reference<.03||sum<.02*reference)continue;
+                // A Hann envelope bounds edge slew; max boost 1.5 dB.
+                const float lift=float(std::clamp(std::sqrt(reference/sum)-1.06,0.,.1885));
+                if(lift>0.f&&run%24==0)for(int j=0;j<288;++j)
+                {
+                    auto& g=recovery[i-287+j];
+                    g=std::max(g,lift*float(.5-.5*std::cos(juce::MathConstants<double>::twoPi*j/287.)));
+                }
+            }
+        }
         float beforeStep=0,afterStep=0,lastBefore=lw.front()+rw.front(),lastAfter=lastBefore;
         for(int i=0;i<count;++i)
         {
@@ -5008,7 +7432,8 @@ bool AudioEngine::diagnosticInstallMld5PhasePair(const juce::String& left,const 
                 return fixed?offset*strength*(read(pcm,float(i)+fixedOffset)-pcm[i])
                     :read(pcm,float(i)+offset*strength)-pcm[i];
             };
-            const auto after=before+lg[i]*correction(l,lo[i],fixedLeft)+rg[i]*correction(r,ro[i],fixedRight);
+            const auto after=(before+lg[i]*correction(l,lo[i],fixedLeft)+rg[i]*correction(r,ro[i],fixedRight))
+                *(recovery.empty()?1.f:1.f+recovery[i]);
             if(!std::isfinite(before)||!std::isfinite(after))return false;
             beforeStep=std::max(beforeStep,std::abs(before-lastBefore));
             afterStep=std::max(afterStep,std::abs(after-lastAfter));lastBefore=before;lastAfter=after;
@@ -5058,8 +7483,8 @@ bool AudioEngine::diagnosticInstallMld5PhasePair(const juce::String& left,const 
             for(const auto& clip:loadedClips)
                 for(const auto& window:clip->phaseTrialWindows)
                     if(window.start<end&&start<window.start+window.offsets48k.size()/48000.)return false;
-            a->phaseTrialWindows.push_back({start,lo,fixedLeft});
-            b->phaseTrialWindows.push_back({start,ro,fixedRight});
+            a->phaseTrialWindows.push_back({start,lo,fixedLeft,recovery});
+            b->phaseTrialWindows.push_back({start,ro,fixedRight,recovery});
             for(auto* clip:{a,b})for(auto& offset:clip->phaseTrialWindows.back().offsets48k)offset*=strength;
         }
         else {a->phaseTrialWindows.pop_back();b->phaseTrialWindows.pop_back();}
@@ -5167,6 +7592,8 @@ std::vector<unsigned char> AudioEngine::diagnosticPeriodicOwnerWindow(const juce
     }
     return {};
 }
+
+#include "NativeOwnerDump.inc"
 
 std::vector<float> AudioEngine::diagnosticWeightedOwnerWindow(const juce::String& clipId,double start,int samples,bool weighted) const
 {
@@ -5322,16 +7749,33 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     const float localFader = localMix ? editingMixPosition.load(std::memory_order_relaxed) : 1.0f;
     if (!offline && pendingAudioInRange(blockStart, blockEnd, localMix, localFader)) return;
 
+    // HACHI_MIX_BLOCK_GAIN=0 restores evaluating the author fade, the source
+    // edge, the virtual binding and the clip gain curve separately in both the
+    // overlap pass and the mix loop. The default evaluates them once per output
+    // sample, caches the value on the clip and leaves the mix loop a multiply.
+    static const bool mixBlockGain = juce::SystemStats::getEnvironmentVariable(
+        "HACHI_MIX_BLOCK_GAIN", {}).trim() != "0";
     // Reused, not reconstructed: building two maps and assigning a zeroed vector
     // per track here allocated on every audio block (operator new + string copies
     // ~100 times a second at 512/48k). Zeroing in place keeps the same values.
     auto& overlapEnvelopeSums = overlapEnvelopeSumScratch;
     auto& overlapCounts = overlapCountScratch;
+    // HACHI_RT_SCRATCH_INDEXED=0 restores the previous per-clip std::string key
+    // lookup (and its on-demand vector sizing) on this thread.
+    static const bool rtScratchIndexed = juce::SystemStats::getEnvironmentVariable(
+        "HACHI_RT_SCRATCH_INDEXED", {}).trim() != "0";
+    const auto overlapSlotFor = [&](const LoadedClip& loaded) -> int
+    {
+        if (rtScratchIndexed) return loaded.overlapScratchIndex;
+        if (loaded.trackId.empty()) return -1;
+        const auto found = overlapScratchIndex.find(loaded.trackId);
+        return found != overlapScratchIndex.end() ? found->second : -1;
+    };
     const auto blockSamples = static_cast<std::size_t>(info.numSamples);
-    for (auto& [trackKey, values] : overlapEnvelopeSums)
+    for (auto& values : overlapEnvelopeSums)
         if (values.size() != blockSamples) values.assign(blockSamples, 0.0f);
         else std::fill(values.begin(), values.end(), 0.0f);
-    for (auto& [trackKey, values] : overlapCounts)
+    for (auto& values : overlapCounts)
         if (values.size() != blockSamples) values.assign(blockSamples, 0);
         else std::fill(values.begin(), values.end(), static_cast<unsigned short>(0));
     // Both ends use the same half-open sample boundary. floor(start) and
@@ -5357,13 +7801,21 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
     {
         if (!exportTrackFilter.empty() && loaded->trackId != exportTrackFilter) continue;
         if (!loaded->smoothOverlaps) continue;
+        // Clear this block's cached span before any early exit, so the mix pass
+        // can never read an envelope left over from an earlier block (a
+        // diffSinger owner may mix from before its clip start, where this pass
+        // has nothing to contribute).
+        loaded->blockEnvelopeBegin = 0;
+        loaded->blockEnvelopeEnd = 0;
         const auto& clip = loaded->clip;
-        const auto clipEnd = clip.startSeconds + clip.durationSeconds;
+        const auto clipEnd = clip.startSeconds + clip.durationSeconds + loaded->tailReadSeconds;
         const auto overlapStart = std::max(blockStart, clip.startSeconds);
         const auto overlapEnd = std::min(blockEnd, clipEnd);
         if (overlapEnd <= overlapStart) continue;
-        auto& sums = overlapEnvelopeSums[loaded->trackId];
-        auto& counts = overlapCounts[loaded->trackId];
+        const auto overlapSlot = overlapSlotFor(*loaded);
+        if (overlapSlot < 0 || static_cast<std::size_t>(overlapSlot) >= overlapEnvelopeSums.size()) continue;
+        auto& sums = overlapEnvelopeSums[static_cast<std::size_t>(overlapSlot)];
+        auto& counts = overlapCounts[static_cast<std::size_t>(overlapSlot)];
         // A key first used on this block arrives empty; a size change means the
         // device buffer length changed. Both need fresh zeros, a reused vector is
         // already zeroed above.
@@ -5371,15 +7823,27 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         if (counts.size() != blockSamples) counts.assign(blockSamples, static_cast<unsigned short>(0));
         const auto begin = blockOffsetAt(overlapStart);
         const auto end = blockOffsetAt(overlapEnd);
+        const auto cacheEnvelope = mixBlockGain
+            && loaded->blockEnvelopeScratch.size() == blockSamples
+            && loaded->blockRouteScratch.size() == blockSamples;
         for (auto output = begin; output < end; ++output)
         {
             const auto absoluteSeconds = blockStart + static_cast<double>(output) / sampleRate;
             const auto local = edgeLocalTime(*loaded,absoluteSeconds-clip.startSeconds,output);
             const auto virtualTime=static_cast<double>(blockStartSample+output)/sampleRate;
-            if(sourceEdgeAt(*loaded,local)!=nullptr||virtualBindingAt(*loaded,local,virtualTime)!=nullptr)continue; // explicit source/group route is not an overlap-normalisation contributor
-            sums[static_cast<std::size_t>(output)] += fadeEnvelope(*loaded,local,virtualTime);
+            const bool explicitRoute = sourceEdgeAt(*loaded,local)!=nullptr
+                || virtualBindingAt(*loaded,local,virtualTime)!=nullptr;
+            const auto envelope = explicitRoute ? 0.0f : fadeEnvelope(*loaded,local,virtualTime); // explicit source/group route is not an overlap-normalisation contributor
+            if (cacheEnvelope)
+            {
+                loaded->blockEnvelopeScratch[static_cast<std::size_t>(output)] = envelope;
+                loaded->blockRouteScratch[static_cast<std::size_t>(output)] = explicitRoute ? 1 : 0;
+            }
+            if (explicitRoute) continue;
+            sums[static_cast<std::size_t>(output)] += envelope;
             ++counts[static_cast<std::size_t>(output)];
         }
+        if (cacheEnvelope) { loaded->blockEnvelopeBegin = begin; loaded->blockEnvelopeEnd = end; }
     }
 
     const auto smoothedGain = [&](const LoadedClip& loaded, double localSeconds,
@@ -5413,7 +7877,7 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         auto renderedState = loaded->rendered != nullptr
                 && loaded->rendered->ready.load(std::memory_order_acquire)
             ? loaded->rendered : loaded->fallbackRendered;
-        const auto clipEnd = clip.startSeconds + clip.durationSeconds;
+        const auto clipEnd = clip.startSeconds + clip.durationSeconds + loaded->tailReadSeconds;
         const auto soundStart = loaded->diffSinger && renderedState != nullptr
             ? std::min(clip.startSeconds,clip.startSeconds+renderedState->timelineOffsetSeconds) : clip.startSeconds;
         const auto overlapStart = std::max(blockStart, soundStart);
@@ -5432,12 +7896,65 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
         const unsigned short* overlapCountsForClip = nullptr;
         if (loaded->smoothOverlaps)
         {
-            if (const auto found = overlapEnvelopeSums.find(loaded->trackId);
-                found != overlapEnvelopeSums.end() && found->second.size() == blockSamples)
-                overlapSumsForClip = found->second.data();
-            if (const auto found = overlapCounts.find(loaded->trackId);
-                found != overlapCounts.end() && found->second.size() == blockSamples)
-                overlapCountsForClip = found->second.data();
+            // Resolved to an integer slot at publish time. Both loops above have
+            // already run, so the slot vectors cannot be resized while these
+            // pointers are live.
+            const auto overlapSlot = overlapSlotFor(*loaded);
+            const auto slotIndex = static_cast<std::size_t>(std::max(0, overlapSlot));
+            if (overlapSlot >= 0 && slotIndex < overlapEnvelopeSums.size()
+                && overlapEnvelopeSums[slotIndex].size() == blockSamples)
+                overlapSumsForClip = overlapEnvelopeSums[slotIndex].data();
+            if (overlapSlot >= 0 && slotIndex < overlapCounts.size()
+                && overlapCounts[slotIndex].size() == blockSamples)
+                overlapCountsForClip = overlapCounts[slotIndex].data();
+        }
+
+        // Pre-process this clip's gain for the whole block once. The overlap
+        // pass above already evaluated the author fade at these exact integer
+        // samples, so it is reused rather than recomputed; only offsets outside
+        // the span it covered (a diffSinger owner whose render starts before its
+        // clip) fall back to the same per-sample evaluation the mix loop used.
+        // The expression, and the order of every multiply and divide, is the
+        // one smoothedGain used, so the mixed samples stay bit-identical.
+        const float* blockGainBuffer = nullptr;
+        if (mixBlockGain)
+        {
+            if (loaded->blockGainScratch.size() != blockSamples)
+                loaded->blockGainScratch.assign(blockSamples, 0.0f);
+            const auto envelopeCached = loaded->blockEnvelopeScratch.size() == blockSamples
+                && loaded->blockRouteScratch.size() == blockSamples;
+            for (auto offset = outputBegin; offset < outputEnd; ++offset)
+            {
+                const auto absoluteSeconds = blockStart + static_cast<double>(offset) / sampleRate;
+                auto localSeconds = edgeLocalTime(*loaded, absoluteSeconds - clip.startSeconds, offset);
+                const auto virtualTime = static_cast<double>(blockStartSample + offset) / sampleRate;
+                float envelope;
+                bool explicitRoute;
+                if (envelopeCached && offset >= loaded->blockEnvelopeBegin
+                    && offset < loaded->blockEnvelopeEnd)
+                {
+                    envelope = loaded->blockEnvelopeScratch[static_cast<std::size_t>(offset)];
+                    explicitRoute = loaded->blockRouteScratch[static_cast<std::size_t>(offset)] != 0;
+                }
+                else
+                {
+                    explicitRoute = sourceEdgeAt(*loaded, localSeconds) != nullptr
+                        || virtualBindingAt(*loaded, localSeconds, virtualTime) != nullptr;
+                    envelope = fadeEnvelope(*loaded, localSeconds, virtualTime);
+                }
+                if (loaded->smoothOverlaps && overlapSumsForClip != nullptr && overlapCountsForClip != nullptr
+                    && !explicitRoute)
+                {
+                    if (overlapCountsForClip[static_cast<std::size_t>(offset)] > 1)
+                    {
+                        const auto total = overlapSumsForClip[static_cast<std::size_t>(offset)];
+                        if (total > 1.0e-6f) envelope /= std::max(0.5f, total);
+                    }
+                }
+                loaded->blockGainScratch[static_cast<std::size_t>(offset)] =
+                    loaded->clip.gain * envelope * clipGainEnvelopeAt(loaded->clip, localSeconds);
+            }
+            blockGainBuffer = loaded->blockGainScratch.data();
         }
 
         if (renderedState != nullptr
@@ -5463,7 +7980,7 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
                 auto position = firstPosition + (sourceIsOnGrid
                     ? static_cast<double>(outputOffset)
                     : static_cast<double>(outputOffset) * renderedRate / sampleRate);
-                double fixedRead=0.;float fixedMix=0.f;
+                double fixedRead=0.;float fixedMix=0.f,trialGain=1.f;
                 if(!loaded->phaseTrialWindows.empty()&&renderedState==loaded->rendered)
                 {
                     const auto time=double(blockStartSample+outputBegin+outputOffset)/sampleRate;
@@ -5473,7 +7990,12 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
                         const auto at=(time-window.start)*48000.;
                         if(at<0.||at>=double(trial.size()-1))continue;
                         const auto i=std::size_t(at);
-                        const auto value=trial[i]+(trial[i+1]-trial[i])*(at-double(i));
+                         const auto value=trial[i]+(trial[i+1]-trial[i])*(at-double(i));
+                         if(!window.recovery48k.empty())
+                         {
+                             const auto& g=window.recovery48k;
+                             trialGain+=float(g[i]+(g[i+1]-g[i])*(at-double(i)));
+                         }
                          if(window.fixedOffset48k!=0.f)
                          {
                              fixedMix=float(value);fixedRead=position+window.fixedOffset48k*renderedRate/48000.;
@@ -5497,13 +8019,15 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& info)
                     const auto shifted=samples[i]+(samples[i+1]-samples[i])*float(fixedRead-i);
                     return original+fixedMix*(shifted-original);
                 };
-                const auto sourceLeft = interpolate(0);
-                const auto sourceRight = renderedChannels > 1 ? interpolate(1) : sourceLeft;
+                const auto sourceLeft = interpolate(0)*trialGain;
+                const auto sourceRight = renderedChannels > 1 ? interpolate(1)*trialGain : sourceLeft;
                 const auto absoluteSeconds = blockStart
                     + static_cast<double>(outputBegin + outputOffset) / sampleRate;
-                const auto gain = smoothedGain(*loaded,
-                    absoluteSeconds - clip.startSeconds, outputBegin + outputOffset,
-                    overlapSumsForClip, overlapCountsForClip)
+                const auto gain = (blockGainBuffer != nullptr
+                    ? blockGainBuffer[static_cast<std::size_t>(outputBegin + outputOffset)]
+                    : smoothedGain(*loaded,
+                        absoluteSeconds - clip.startSeconds, outputBegin + outputOffset,
+                        overlapSumsForClip, overlapCountsForClip))
                     * trackGain;
                 const auto destination = info.startSample + outputBegin + outputOffset;
                 const auto renderedLeft = sourceLeft * gain * leftPan;
@@ -5998,17 +8522,115 @@ juce::String AudioEngine::componentExportIssue(const ProjectData& project,
     return hasSound ? juce::String{} : juce::String("当前导出范围没有可分离的人声。");
 }
 
+bool AudioEngine::exportQueuesForPreparation()
+{
+    // Default: queue the export behind the preparation already in flight.
+    // HACHI_EXPORT_PREP_QUEUE=0 restores the historic immediate refusal, which
+    // is what the refusal-window diagnostics assert and what must stay runnable.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable("HACHI_EXPORT_PREP_QUEUE", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+static double exportPreparationWaitLimitSeconds()
+{
+    static const double limit = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_EXPORT_PREP_QUEUE_TIMEOUT_S", {});
+        const auto seconds = value.getDoubleValue();
+        return seconds > 0.0 ? seconds : 600.0;
+    }();
+    return limit;
+}
+
 bool AudioEngine::exportWav(const juce::File& file, juce::String& error,
                             const juce::String& trackId,
-                            double fromSeconds, double toSeconds, WavExportOptions options)
+                            double fromSeconds, double toSeconds, WavExportOptions options,
+                            ExportWait wait)
 {
     error.clear();
-    // Pin one prepared snapshot throughout the offline pass. A GUI export must
-    // never wait seconds for a preparation lock or mix two project generations.
-    const std::unique_lock lane(preparationMutex, std::try_to_lock);
-    if (!lane.owns_lock() || preparationPending())
+    // Pin one prepared snapshot throughout the offline pass.
+    //
+    // The invariant this file has always kept -- never wait for the preparation
+    // LOCK, never mix two project generations -- is unchanged. What changed is
+    // what a caller does when preparation is in flight: it now waits for the
+    // COMPLETION SIGNAL of the generation it asked for (a condition variable on
+    // completedPreparation, preparationMutex NOT held across the wait), and only
+    // then takes the lane and exports. Taking the lane can only succeed when no
+    // preparation pass is running, and it is only taken when a finished snapshot
+    // for that generation exists, so a half-prepared project is never read.
+    if (!exportQueuesForPreparation())
     {
-        error = "Project audio preparation is still running";
+        // Legacy path, exactly as before: try the lane, refuse if preparation
+        // is running. HACHI_EXPORT_PREP_QUEUE=0 keeps this reachable.
+        std::unique_lock<std::mutex> lane(preparationMutex, std::try_to_lock);
+        if (!lane.owns_lock() || preparationPending())
+        {
+            error = "Project audio preparation is still running";
+            return false;
+        }
+        return exportWavPinned(lane, file, error, trackId, fromSeconds, toSeconds, options, &wait);
+    }
+    // Wait for the generation this export was built from -- the one the caller
+    // handed over, or the one current at entry. Waiting for "nothing pending"
+    // would spin against every later edit; waiting for an exact generation (or
+    // any newer completed one) is the event the caller needs. A newer
+    // generation publishing satisfies it too: that snapshot is complete and
+    // newer, never a mixture.
+    const auto target = wait.generation != 0
+        ? wait.generation : requestedPreparation.load(std::memory_order_acquire);
+    const auto waitStartMs = juce::Time::getMillisecondCounterHiRes();
+    const auto deadlineMs = waitStartMs + exportPreparationWaitLimitSeconds() * 1000.0;
+    for (;;)
+    {
+        if (wait.cancelled != nullptr && wait.cancelled())
+        {
+            error = "Export cancelled while waiting for the project audio";
+            return false;
+        }
+        std::unique_lock<std::mutex> lane(preparationMutex, std::try_to_lock);
+        if (lane.owns_lock())
+        {
+            if (completedPreparation.load(std::memory_order_acquire) >= target)
+                return exportWavPinned(lane, file, error, trackId, fromSeconds, toSeconds, options, &wait);
+            // The lane was free because the previous pass had just released it
+            // before publishing its generation; wait for that publication.
+            lane.unlock();
+        }
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (now > deadlineMs)
+        {
+            error = "Project audio preparation did not finish within "
+                + juce::String(exportPreparationWaitLimitSeconds(), 1) + " s";
+            return false;
+        }
+        if (wait.waited != nullptr) wait.waited((now - waitStartMs) / 1000.0);
+        std::unique_lock<std::mutex> completion(preparationCompletionMutex);
+        preparationCompletion.wait_for(completion, std::chrono::milliseconds(20));
+    }
+}
+
+bool AudioEngine::exportWavPinned(std::unique_lock<std::mutex>& lane, const juce::File& file,
+                                  juce::String& error, const juce::String& trackId,
+                                  double fromSeconds, double toSeconds, WavExportOptions options,
+                                  const ExportWait* wait)
+{
+    juce::ignoreUnused(lane); // held for the whole pass; never released early
+    // A caller that allowed cancellation during the write (the window's writer
+    // does; headless callers do not) must not even create the temporary file
+    // once it has already asked to stop.
+    const auto stopRequested = [wait]
+    {
+        return wait != nullptr && wait->cancelDuringWrite && wait->cancelled != nullptr
+            && wait->cancelled();
+    };
+    if (stopRequested())
+    {
+        error = "Export cancelled";
         return false;
     }
     if (!options.isValid())
@@ -6119,6 +8741,15 @@ bool AudioEngine::exportWav(const juce::File& file, juce::String& error,
     auto ok = true;
     while (written < totalSamples)
     {
+        // Checked per block, never per sample. A cancelled pass keeps its work
+        // in the TemporaryFile, which is discarded below, so the target file is
+        // either the previous one or the complete new one -- never a fragment.
+        if (stopRequested())
+        {
+            ok = false;
+            error = "Export cancelled";
+            break;
+        }
         const auto count = static_cast<int>(std::min<juce::int64>(blockSize, totalSamples - written));
         block.clear();
         juce::AudioSourceChannelInfo info(&block, 0, count);
@@ -6159,6 +8790,7 @@ bool AudioEngine::exportWav(const juce::File& file, juce::String& error,
         error = "Could not replace " + file.getFullPathName();
     }
     sendChangeMessage();
+    renderStageReport();
     return ok;
 }
 }

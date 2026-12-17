@@ -42,12 +42,23 @@ AssetManagerComponent::AssetManagerComponent(I18n& stringsToUse,
     addAndMakeVisible(folderActionsButton);
     folderActionsButton.setButtonText(strings.text("Material folders ▾"));
     folderActionsButton.onClick = [this] { showFolderActions(); };
+    addAndMakeVisible(collectionTab);addChildComponent(collectionList);addChildComponent(saveSelection);addChildComponent(placeSelection);
+    collectionTab.setButtonText(I18n::pairText("★ 素材收藏","★ Favourites",strings.getLanguage()));
+    saveSelection.setButtonText(I18n::pairText("收藏选区","Save selection",strings.getLanguage()));
+    placeSelection.setButtonText(I18n::pairText("插入到光标","Insert at cursor",strings.getLanguage()));
+    addChildComponent(previewSelection);previewSelection.setButtonText(I18n::pairText("试听 / 停止","Listen / stop",strings.getLanguage()));
+    previewSelection.onClick=[this]{const int i=collectionList.getSelectedRow();if(i>=0&&i<getNumRows()&&onPreviewCollection)onPreviewCollection(collectionRows[shownCollections[i]].id);};
+    collectionTab.onClick=[this]{showCollections(!collectionsVisible);};
+    saveSelection.onClick=[this]{if(onCollectSelection)onCollectSelection();};
+    placeSelection.onClick=[this]{const auto row=collectionList.getSelectedRow();if(row>=0&&row<getNumRows()&&onPlaceCollection)onPlaceCollection(collectionRows[shownCollections[row]].id);};
+    collectionList.setRowHeight(48);collectionList.setMultipleSelectionEnabled(false);
 
     addAndMakeVisible(searchEditor);
     searchEditor.setTextToShowWhenEmpty(strings.text("asset.search"), Palette::textMuted);
     searchEditor.onTextChange = [this]
     {
         searchQuery = searchEditor.getText().trim();
+        if(collectionsVisible){clearSearchButton.setEnabled(searchQuery.isNotEmpty());filterCollections();return;}
         selectedMember = -1;
         scrollOffset = 0;
         clearSearchButton.setEnabled(searchEditor.getText().isNotEmpty());
@@ -152,6 +163,7 @@ int AssetManagerComponent::registerFolder(const juce::File& folder,
         if (folders[index].directory == folder)
         {
             folders[index].registered = true;
+            folders[index].childrenLoaded=false;
             if (!save()) registrationError = "Material root retained in memory, but preferences could not be saved; retry registration: "
                 + properties.getFile().getFullPathName();
             selectedFolder = static_cast<int>(index);
@@ -622,8 +634,116 @@ void AssetManagerComponent::migrateFolderDialog(const juce::File& folder)
         }));
 }
 
+bool AssetManagerComponent::uiSingleOtoEntryEnabled()
+{
+    // HACHI_UI_SINGLE_OTO_ENTRY=0 restores the two independent flows: the
+    // sampling panel's own chooser plus this manager's one-dialog variant.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_SINGLE_OTO_ENTRY", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+void AssetManagerComponent::exportStandardOto(const juce::File& folder)
+{
+    if (folder == juce::File{} || !folder.isDirectory()) return;
+    // A folder with no native annotations has nothing to translate. Saying so
+    // is the manager's behaviour and is kept: the sampling panel's entry simply
+    // returned with no word at all.
+    if (!folder.getChildFile("otto.ini").existsAsFile())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "OTTO",
+            strings.text("Migrate this folder to native OTTO annotations first (folder context menu)."));
+        return;
+    }
+    juce::Component::SafePointer<AssetManagerComponent> safe(this);
+    // The confirmation is the manager's: it is the one that says what a standard
+    // OTO drops, that otto.ini itself is unchanged, and how the target merges.
+    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon,
+        strings.text("asset.exportOto"),
+        strings.text("Standard UTAU OTO loses native connections, multi-vowel segmentation, transition flags and expression data. otto.ini is unchanged; existing targets merge by recording path. Continue?"),
+        strings.text("dialog.apply"), strings.text("dialog.cancel"), this,
+        juce::ModalCallbackFunction::create([safe, folder](int result)
+        {
+            if (safe == nullptr || result != 1) return;
+            safe->chooser = std::make_unique<juce::FileChooser>(safe->strings.text("asset.exportOto"),
+                folder.getChildFile("oto.ini"), "*.ini");
+            // warnAboutOverwriting is the sampling panel's stricter behaviour,
+            // kept: the same question was asked two different ways before.
+            safe->chooser->launchAsync(juce::FileBrowserComponent::saveMode
+                    | juce::FileBrowserComponent::warnAboutOverwriting,
+                [safe, folder](const juce::FileChooser& chosen)
+                {
+                    if (safe == nullptr) return;
+                    auto file = chosen.getResult();
+                    if (file == juce::File{}) return;
+                    if (!file.hasFileExtension("ini")) file = file.withFileExtension("ini");
+                    OttoMaterialMigration::Report report; juce::String error;
+                    if (!OttoMaterialMigration::exportFolder(folder, file, false, report, error))
+                    {
+                        // Titled with the operation, as the manager did; the
+                        // sampling panel used the generic application warning.
+                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                            safe->strings.text("asset.exportOto"), error);
+                        return;
+                    }
+                    // The manager's success line, kept: the sampling panel said
+                    // nothing at all after a successful write.
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                        safe->strings.text("asset.exportOto"),
+                        safe->strings.text("asset.exportOtoDone").replace("{rows}", juce::String(report.aliases))
+                        + "\n" + report.warnings.joinIntoString("\n"));
+                });
+        }));
+}
+
+bool AssetManagerComponent::revealMaterialMember(const juce::File& member)
+{
+    if (member == juce::File{} || !member.existsAsFile()) return false;
+    for (int f = 0; f < static_cast<int>(folders.size()); ++f)
+    {
+        auto& folder = folders[static_cast<std::size_t>(f)];
+        if (!member.isAChildOf(folder.directory)) continue;
+        if (!folder.childrenLoaded)
+        {
+            folder.children = membersOf(folder.directory);
+            folder.childrenLoaded = true;
+        }
+        const auto found = std::find(folder.children.begin(), folder.children.end(), member);
+        if (found == folder.children.end()) return false;
+        selectedFolder = f;
+        members = folder.children;
+        selectedMember = static_cast<int>(found - folder.children.begin());
+        pronunciationSelectionAudio = member;
+        selectedAudioVariantId.clear();
+        selectedRegionIds.clear();
+        selectionAnchor.clear();
+        pronunciationSelectionActive = false;
+        folder.expanded = true;
+        rebuildTreeRows();
+        // Same reveal rule as selectPronunciationForReveal: bring the row into
+        // the viewport instead of leaving the user to scroll for it.
+        const auto height = std::max(0, getHeight() - toolbarHeight);
+        for (const auto& row : treeRows)
+            if (row.folder == selectedFolder && row.member == selectedMember && row.region == -1)
+            {
+                if (row.top < scrollOffset || row.top + row.height > scrollOffset + height)
+                    scrollOffset = std::max(0, row.top - height / 3);
+                break;
+            }
+        updateScrollRange();
+        repaint();
+        return true;
+    }
+    return false;
+}
+
 void AssetManagerComponent::chooseOtoExport(const juce::File& folder)
 {
+    if (uiSingleOtoEntryEnabled()) { exportStandardOto(folder); return; }
     if (!folder.getChildFile("otto.ini").existsAsFile())
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "OTTO",
@@ -730,6 +850,7 @@ void AssetManagerComponent::filesDropped(const juce::StringArray& files, int, in
     // it (and are detected); with none, the parent directory is registered.
     if (!audioPaths.isEmpty())
     {
+        if(onImportLooseRecordings){onImportLooseRecordings(audioPaths);return;}
         if (selectedFolder >= 0 && selectedFolder < static_cast<int>(folders.size()))
         {
             const auto folder = folders[static_cast<std::size_t>(selectedFolder)].directory;
@@ -1279,7 +1400,7 @@ void AssetManagerComponent::updateScrollRange()
     treeScroll.setRangeLimits(0.0, static_cast<double>(std::max(height, contentHeight)), juce::dontSendNotification);
     treeScroll.setCurrentRange(scrollOffset, height, juce::dontSendNotification);
     treeScroll.setSingleStepSize(audioRowHeight);
-    treeScroll.setVisible(contentHeight > height);
+    treeScroll.setVisible(!collectionsVisible&&contentHeight > height);
     treeScroll.setBounds(getWidth() - 12, toolbarHeight, 12, height);
 }
 
@@ -1454,6 +1575,12 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
         juce::PopupMenu menu;
         menu.addItem(1, strings.text("asset.loadAudio"), onLoadMaterialSelection != nullptr || onLoadPronunciations != nullptr || onLoadAudio != nullptr);
         menu.addItem(2, strings.text("Edit material annotations..."));
+        if(onCollectRecording)
+        {
+            const auto title=row.region>=0?I18n::pairText("收藏所选分段","Collect selected regions",strings.getLanguage()):I18n::pairText("收藏整段原音","Collect original audio",strings.getLanguage());
+            menu.addItem(3,title+I18n::pairText(" · 托管副本"," · Managed",strings.getLanguage()));
+            menu.addItem(4,title+I18n::pairText(" · 引用原文件"," · Reference",strings.getLanguage()));
+        }
         menu.showMenuAsync(popupOptions,
             [safe = juce::Component::SafePointer<AssetManagerComponent>(this), file,
              ids = row.region >= 0 ? selectedRegionIds : juce::StringArray{}, regionId = row.regionId, audioId = row.audioVariantId](int result)
@@ -1464,6 +1591,11 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
                     safe->dispatchSelection(file, audioId, ids);
                 }
                 else if (result == 2) safe->openMemberEditor(file, regionId, audioId);
+                else if((result==3||result==4)&&safe->onCollectRecording)
+                {
+                    auto chosen=ids;if(chosen.isEmpty()&&regionId.isNotEmpty())chosen.add(regionId);
+                    safe->onCollectRecording({file,safe->rootForAudio(file),audioId,chosen},result==3);
+                }
             });
     }
 }
@@ -1947,6 +2079,37 @@ void AssetManagerComponent::paint(juce::Graphics& g)
     }
 }
 
+void AssetManagerComponent::showCollections(bool show)
+{
+    collectionsVisible=show;collectionTab.setToggleState(show,juce::dontSendNotification);
+    previewSelection.setVisible(show);if(!show&&onPreviewCollection)onPreviewCollection({});
+    collectionList.setVisible(show);saveSelection.setVisible(show);placeSelection.setVisible(show);
+    folderActionsButton.setVisible(!show);searchEditor.setText({},false);searchQuery.clear();clearSearchButton.setEnabled(false);
+    if(show){filterCollections();if(onCollectionRefresh)onCollectionRefresh();}else rebuildTreeRows();
+    resized();repaint();
+}
+void AssetManagerComponent::setCollectionRows(std::vector<CollectionRow> rows)
+{collectionRows=std::move(rows);filterCollections();}
+void AssetManagerComponent::filterCollections()
+{
+    shownCollections.clear();for(int i=0;i<int(collectionRows.size());++i)
+        if(searchQuery.isEmpty()||(collectionRows[i].name+" "+collectionRows[i].details).containsIgnoreCase(searchQuery))shownCollections.push_back(i);
+    collectionList.deselectAllRows();collectionList.updateContent();collectionList.repaint();
+}
+void AssetManagerComponent::paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected)
+{
+    if(row<0||row>=getNumRows())return;const auto& item=collectionRows[shownCollections[row]];
+    g.fillAll(selected?Palette::accentLight.withAlpha(.22f):Palette::panel);
+    g.setColour(Palette::text);g.setFont(14.f);g.drawFittedText(item.name,8,2,width-16,22,juce::Justification::centredLeft,1);
+    g.setColour(Palette::textMuted);g.setFont(12.f);g.drawFittedText(item.details,8,24,width-16,height-26,juce::Justification::centredLeft,1);
+}
+void AssetManagerComponent::listBoxItemDoubleClicked(int row,const juce::MouseEvent&)
+{if(row>=0&&row<getNumRows()&&onPlaceCollection)onPlaceCollection(collectionRows[shownCollections[row]].id);}
+juce::var AssetManagerComponent::getDragSourceDescription(const juce::SparseSet<int>& rows)
+{
+    if(rows.size()!=1||rows[0]<0||rows[0]>=getNumRows())return {};
+    auto* obj=new juce::DynamicObject();obj->setProperty("type","hachi-collection");obj->setProperty("id",collectionRows[shownCollections[rows[0]]].id);return juce::var(obj);
+}
 void AssetManagerComponent::resized()
 {
     updateScrollRange();
@@ -1955,7 +2118,11 @@ void AssetManagerComponent::resized()
     clearSearchButton.setBounds(search.removeFromRight(26));
     search.removeFromRight(4);
     searchEditor.setBounds(search);
-    folderActionsButton.setBounds(toolbar);
+    collectionTab.setBounds(toolbar.removeFromRight(std::min(104,toolbar.getWidth()/2)));
+    folderActionsButton.setBounds(toolbar.reduced(2,0));saveSelection.setBounds(toolbar.reduced(2,0));
+    auto area=getLocalBounds().withTrimmedTop(68).reduced(4,0);
+    auto bottom=area.removeFromBottom(32);previewSelection.setBounds(bottom.removeFromLeft(bottom.getWidth()/2).reduced(2,2));
+    placeSelection.setBounds(bottom.reduced(2,2));collectionList.setBounds(area);
 
 }
 

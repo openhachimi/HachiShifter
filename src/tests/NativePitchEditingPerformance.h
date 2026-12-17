@@ -175,8 +175,113 @@ inline bool runNativePitchEditingPerformance(const juce::File& input,const juce:
         juce::DynamicObject::Ptr row(new juce::DynamicObject());row->setProperty("kind",kind);row->setProperty("controlSetupMs",controlsMs);row->setProperty("mouseDownMs",pressMs);row->setProperty("frames",juce::var(samples));row->setProperty("frameP95Ms",p95);row->setProperty("frameMaxMs",frameTimes.back());row->setProperty("mouseUpCommitMs",commitMs);row->setProperty("modelNotificationMs",notifyMs);row->setProperty("undoMs",undoMs);scenarios.add(juce::var(row));
         std::cout<<kind<<" p95="<<p95<<" max="<<frameTimes.back()<<" down="<<pressMs<<" commit="<<commitMs<<" notify="<<notifyMs<<std::endl;
     }
-    check("input_file_bytes_unchanged",juce::SHA256(input).toHexString()==inputSHA);
-    juce::DynamicObject::Ptr report(new juce::DynamicObject());report->setProperty("passed",ok);report->setProperty("input",input.getFullPathName());report->setProperty("tracks",int(base.tracks.size()));report->setProperty("notes",int(notes));report->setProperty("pitchPoints",juce::int64(points));report->setProperty("scope",nativePeer?"OS-window repaint request to completed peer paint dispatch; CPU handler timing; excludes Main audio sync and physical mouse":"offscreen SoftwareImageType correctness/CPU oracle, not GPU timing");report->setProperty("renderingEngine",engineName());report->setProperty("windowOutputAdapter",outputAdapter);report->setProperty("scenarios",juce::var(scenarios));
+    // --- native note move / edge stretch drag --------------------------------
+    // Task card 2 of the perf audit: a native note move/resize repaint used to
+    // rebuild the whole project every frame. These scenarios drive the real
+    // gesture on the real project, report each frame's cost and the phases the
+    // paint diagnostic records, and check the contract the preview exists for:
+    // what the drag draws is what mouse-up commits, on the same clock and the
+    // same pitch line.
+    juce::StringArray insideVirtualGroups, insideTransitions;
+    for(const auto& group:base.nativeVirtualGroups)for(const auto& id:group.orderedNoteIds)insideVirtualGroups.add(id);
+    for(const auto& annotation:base.logicalTransitions){insideTransitions.add(annotation.evidence.frontNoteId);insideTransitions.add(annotation.evidence.backNoteId);}
+    juce::String dragTrackId,dragParentId,dragNoteId;double dragOrigin=0,dragDuration=0;float dragNominal=60, dragProbe=0;
+    for(const auto& lane:base.tracks)
+    {
+        if(!trackShowsAllNativeRegions(lane)||lane.accompaniment)continue;
+        for(const auto& clip:lane.clips)for(const auto& note:clip.notes)
+            if(dragNoteId.isEmpty()&&note.pronunciationKind==PronunciationKind::normal
+                &&note.durationSeconds>.30&&!insideVirtualGroups.contains(note.id)
+                &&!insideTransitions.contains(note.id)
+                &&!clip.nativeAudioLinked&&clip.parts.empty())
+            {dragTrackId=lane.id;dragParentId=clip.id;dragNoteId=note.id;
+             dragOrigin=clip.startSeconds+note.startSeconds;dragDuration=note.durationSeconds;dragNominal=note.midiNote;
+             dragProbe=dragOrigin+dragDuration*.5;}
+    }
+    check("note_drag_candidate_found",dragNoteId.isNotEmpty());
+    if(dragNoteId.isNotEmpty())
+    for(const auto* kind:{"note-move","note-edge-left","note-edge-right"})
+    {
+        const juce::String gesture(kind);
+        const bool edge=gesture!="note-move";const bool leftEdge=gesture=="note-edge-left";
+        model.resetDocument(base);refresh();
+        roll.setFocusedTrack(dragTrackId);roll.setFocusedClip(dragParentId);
+        roll.setPitchScope(PianoRollComponent::PitchScope::currentTrack);
+        roll.setTool(PianoRollComponent::Tool::note);roll.setSelectedNoteIds({dragNoteId});
+        setView(dragOrigin,dragNominal);check(gesture+"_initial_paint",paint());
+        const auto leftX=roll.diagnosticEdgeX(dragOrigin),rightX=roll.diagnosticEdgeX(dragOrigin+dragDuration);
+        const auto rowY=roll.diagnosticYForMidi(dragNominal);
+        const juce::Point<float> down=edge?juce::Point<float>(leftEdge?leftX+2.f:rightX-2.f,rowY)
+            :juce::Point<float>((leftX+rightX)*.5f,rowY);
+        const auto revision=model.revisionNumber();
+        const auto beforeSHA=ProjectModel::canonicalStateFingerprint(model.snapshot());
+        roll.mouseDown(mouse(down,down));
+        juce::Array<juce::var> dragSamples;std::vector<double> dragFrames;std::vector<double> previewPhase;
+        juce::Point<float> last=down;
+        for(int i=1;i<=12;++i)
+        {
+            // Past the 6 px drag threshold on the very first step: a shorter
+            // step is deliberately ignored and would paint no preview frame.
+            const auto travel=edge?(leftEdge?-1.5f*i-9.f:2.f*i+9.f):3.f*i+6.f;
+            last=down.translated(travel,0.f);
+            const auto dragStart=now();roll.mouseDrag(mouse(last,down));const auto dragMs=now()-dragStart;
+            const auto paintStart=now();const bool painted=paint();const auto paintMs=now()-paintStart;
+            const auto& diagnostic=roll.diagnosticPaint();
+            juce::DynamicObject::Ptr sample(new juce::DynamicObject());
+            sample->setProperty("dragMs",dragMs);sample->setProperty("paintWaitMs",paintMs);
+            sample->setProperty("paintCpuMs",diagnostic.cpuMs);
+            sample->setProperty("previewActive",diagnostic.dragPreview);
+            sample->setProperty("previewMs",diagnostic.dragPreviewMs);
+            sample->setProperty("baselineMs",diagnostic.dragBaselineMs);
+            sample->setProperty("copyMs",diagnostic.dragCopyMs);
+            sample->setProperty("planMs",diagnostic.dragPlanMs);
+            sample->setProperty("seamMs",diagnostic.dragSeamMs);
+            sample->setProperty("expandMs",diagnostic.dragExpandMs);
+            sample->setProperty("replacedClips",juce::int64(diagnostic.dragReplacedClips));
+            sample->setProperty("copiedTracks",juce::int64(diagnostic.dragCopiedTracks));
+            sample->setProperty("baselineCopies",juce::int64(diagnostic.dragBaselineCopies));
+            sample->setProperty("baselineReuses",juce::int64(diagnostic.dragBaselineReuses));
+            dragSamples.add(juce::var(sample));
+            previewPhase.push_back(diagnostic.dragPreviewMs);
+            dragFrames.push_back(dragMs+paintMs);
+            check(gesture+"_preview_revision_and_paint_"+juce::String(i),painted&&model.revisionNumber()==revision);
+        }
+        const auto drawnDuringDrag=roll.diagnosticNativeYellowBounds(dragNoteId);
+        const auto pitchDuringDrag=roll.diagnosticPitchLineAt(dragNoteId,dragProbe);
+        const auto commitStart=now();roll.mouseUp(mouse(last,down));const auto commitMs=now()-commitStart;
+        refresh();
+        const auto drawnAfterCommit=roll.diagnosticNativeYellowBounds(dragNoteId);
+        const auto pitchAfterCommit=roll.diagnosticPitchLineAt(dragNoteId,dragProbe);
+        const auto nearP=[&](const juce::Rectangle<float>& a,const juce::Rectangle<float>& b)
+        {return std::abs(a.getX()-b.getX())<.51f&&std::abs(a.getRight()-b.getRight())<.51f;};
+        log+=gesture+"_preview_vs_commit: drawn=["+juce::String(drawnDuringDrag.getX(),2)+".."+juce::String(drawnDuringDrag.getRight(),2)
+            +"] committed=["+juce::String(drawnAfterCommit.getX(),2)+".."+juce::String(drawnAfterCommit.getRight(),2)+"] pitch="
+            +juce::String(pitchDuringDrag?*pitchDuringDrag:-1.f,4)+"/"+juce::String(pitchAfterCommit?*pitchAfterCommit:-1.f,4)+"\n";
+        check(gesture+"_preview_clock_equals_committed_clock",drawnDuringDrag.getWidth()>0.f&&nearP(drawnDuringDrag,drawnAfterCommit));
+        check(gesture+"_preview_pitch_equals_committed_pitch",pitchDuringDrag&&pitchAfterCommit
+            &&std::abs(*pitchDuringDrag-*pitchAfterCommit)<.001f);
+        check(gesture+"_one_gesture_one_transaction",model.revisionNumber()==revision+1);
+        model.undo();refresh();
+        check(gesture+"_single_undo_restores_exact_project",ProjectModel::canonicalStateFingerprint(model.snapshot())==beforeSHA);
+        std::sort(dragFrames.begin(),dragFrames.end());
+        const auto dragP95=dragFrames[std::min(dragFrames.size()-1,std::size_t(std::ceil(dragFrames.size()*.95)-1))];
+        const auto dragP50=dragFrames[std::size_t(std::ceil(dragFrames.size()*.5)-1)];
+        std::sort(previewPhase.begin(),previewPhase.end());
+        const auto phaseP50=previewPhase[std::size_t(std::ceil(previewPhase.size()*.5)-1)];
+        const auto phaseP95=previewPhase[std::min(previewPhase.size()-1,std::size_t(std::ceil(previewPhase.size()*.95)-1))];
+        if(enforceBudget)check(gesture+"_drag_frame_p95_under_100ms",dragP95<100.);
+        juce::DynamicObject::Ptr row(new juce::DynamicObject());
+        row->setProperty("kind",gesture);row->setProperty("frames",juce::var(dragSamples));
+        row->setProperty("noteStartSeconds",dragOrigin);row->setProperty("noteDurationSeconds",dragDuration);
+        row->setProperty("frameP50Ms",dragP50);row->setProperty("frameP95Ms",dragP95);row->setProperty("frameMaxMs",dragFrames.back());
+        row->setProperty("previewP50Ms",phaseP50);row->setProperty("previewP95Ms",phaseP95);
+        row->setProperty("mouseUpCommitMs",commitMs);
+        row->setProperty("drawnDuringDragX",drawnDuringDrag.getX());row->setProperty("drawnAfterCommitX",drawnAfterCommit.getX());
+        scenarios.add(juce::var(row));
+        std::cout<<gesture<<" p50="<<dragP50<<" p95="<<dragP95<<" max="<<dragFrames.back()
+            <<" previewP50="<<phaseP50<<" previewP95="<<phaseP95<<std::endl;
+    }
+    check("input_file_bytes_unchanged",juce::SHA256(input).toHexString()==inputSHA);    juce::DynamicObject::Ptr report(new juce::DynamicObject());report->setProperty("passed",ok);report->setProperty("input",input.getFullPathName());report->setProperty("tracks",int(base.tracks.size()));report->setProperty("notes",int(notes));report->setProperty("pitchPoints",juce::int64(points));report->setProperty("scope",nativePeer?"OS-window repaint request to completed peer paint dispatch; CPU handler timing; excludes Main audio sync and physical mouse":"offscreen SoftwareImageType correctness/CPU oracle, not GPU timing");report->setProperty("renderingEngine",engineName());report->setProperty("windowOutputAdapter",outputAdapter);report->setProperty("scenarios",juce::var(scenarios));
     const bool saved=output.getChildFile("pitch-edit-profile.json").replaceWithText(juce::JSON::toString(juce::var(report),false))&&output.getChildFile("verification.txt").replaceWithText(log);
     return ok&&saved;
 }

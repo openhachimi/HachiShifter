@@ -1,5 +1,7 @@
 #include "period_clock.hpp"
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <limits>
 
 namespace melodyne_re {
@@ -263,11 +265,21 @@ PeriodStartupPlan plan_period_startup(const PeriodStartupParameters& p,
         std::int64_t metadata_position=narrow_origin(static_cast<long double>(integer_source)-1);
         std::int64_t fetch_origin=metadata_position;
         int placement=-1, last_right=0;
+        // Diagnostic only (default off): give all three startup frames the same
+        // period so the two Hann halves of the ADD really complement. Frames
+        // differ only when the analysed F0 moves inside the first 15 ms.
+        const char* const single_text=std::getenv("HACHI_MLD5_TEST_STARTUP_SINGLE_PERIOD");
+        const bool single_startup_period=single_text!=nullptr&&std::strcmp(single_text,"1")==0;
+        double startup_period=0.;
         for (int frame_index=0;frame_index<3;++frame_index) {
             PeriodStartupFrame frame;
             frame.period_query_seconds=query_samples*inverse_fs;
             frame.source_period=query_period(frame.period_query_seconds);
             if (bad) return fail("invalid processed startup period callback");
+            if (single_startup_period) {
+                if (frame_index==0) startup_period=frame.source_period;
+                else if (finite_positive(startup_period)) frame.source_period=startup_period;
+            }
             frame.right_length=round_positive(frame.source_period);
             frame.left_length=frame_index==0?frame.right_length:last_right;
             if (bad || frame.left_length<=0 || frame.right_length<=0

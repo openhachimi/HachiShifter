@@ -1006,6 +1006,9 @@ struct SessionEntry
 struct NsfSessionCache
 {
     std::mutex mutex;
+    // HN-SEP and the vocoder share this accelerator gate even across model
+    // keys and simultaneous editor/offline engines. CPU Mel work stays parallel.
+    std::shared_ptr<std::mutex> deviceGate=std::make_shared<std::mutex>();
     std::unordered_map<std::string, SessionEntry> sessions;
 };
 NsfSessionCache& nsfSessionCache()
@@ -1036,8 +1039,8 @@ SessionEntry session(const juce::File& model, const OrtExecutionConfig& executio
         ? std::make_shared<Ort::Session>(environment(), modelSnapshot->getData(), modelSnapshot->getSize(), options)
         : std::make_shared<Ort::Session>(environment(), ortPath(model).c_str(), options);
     checkNsfCancellation();
-    if (value.activeInference.startsWith("directml"))
-        value.runMutex = std::make_shared<std::mutex>();
+    if (resolvedInferenceBackend(execution.requested)!=InferenceBackend::cpu)
+        value.runMutex = cache.deviceGate;
     sessions[key] = value;
     return value;
 }
@@ -1080,7 +1083,9 @@ std::vector<float> infer(Ort::Session& model, const Config& config,
     const auto memory = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     // Native edits typically affect seconds, not a 47-second tensor. Keep a
     // stable grid with the existing context/crossfade; UTAU keeps its old path.
-    const std::size_t coreFrames = nativeChunks != nullptr ? 512 : 4'096;
+    // A GPU request without incremental caching still needs a bounded tensor.
+    // The original 4096-frame CPU path remains available for uncached CPU runs.
+    const std::size_t coreFrames = (nativeChunks != nullptr||runMutex!=nullptr) ? 512 : 4'096;
     constexpr std::size_t contextFrames = 32;
     constexpr std::size_t overlapFrames = 16;
     const auto stepFrames = coreFrames - overlapFrames;

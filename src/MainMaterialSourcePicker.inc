@@ -173,7 +173,7 @@ void MainComponent::pollMaterialPronunciationInput(const std::shared_ptr<Materia
 }
 void MainComponent::presentMaterialPronunciationInput(const std::shared_ptr<MaterialInputSession>& session)
 {
-    if(closingUI||materialInputSession!=session||!session->active)return;
+    if(closingUI||materialInputSession!=session||!session->active||session->liveQuery)return;
     std::vector<MaterialPronunciationCandidate> candidates;
     for(const auto& chain:session->sequences)if(chain.members.size()>1)
     {
@@ -381,6 +381,82 @@ static void materialTrace(const juce::String& line)
     const auto path=juce::SystemStats::getEnvironmentVariable("HACHI_MATERIAL_TRACE",{});
     if(path.isNotEmpty())juce::File(path).appendText(juce::String(juce::Time::getMillisecondCounterHiRes(),3)+" "+line+"\n");
 }
+juce::var MainComponent::liveMaterialChoice(const juce::String& action,const juce::var& args,juce::String& error)
+{
+    auto result=juce::var(new juce::DynamicObject());auto* out=result.getDynamicObject();
+    const auto session=materialInputSession;
+    if(action=="open")
+    {
+        if(!session||session->noteIds.size()!=1){error="Picker did not open";return {};}
+        livePickerSerial=session->serial;livePickerToken=juce::Uuid().toString();livePickerResult.clear();livePickerError.clear();
+    }
+    else if(livePickerToken.isEmpty()||livePickerToken!=args["picker_id"].toString())
+    {error="STALE_PICKER";return {};}
+    out->setProperty("picker_id",livePickerToken);out->setProperty("revision",juce::int64(project.revisionNumber()));
+    if(!session||session->serial!=livePickerSerial||!session->active)
+    {
+        if(action!="list"){error="STALE_PICKER: "+livePickerResult+" "+livePickerError;return {};}
+        out->setProperty("state",livePickerResult.isEmpty()?juce::String("closed"):livePickerResult);
+        out->setProperty("error",livePickerError);return result;
+    }
+    out->setProperty("note_id",session->noteId);out->setProperty("query",session->query);
+    out->setProperty("state",session->resolving?"applying":session->lookupError.isNotEmpty()?"failed":
+        session->ready&&!session->hasPendingQuery?"ready":"loading");
+    if(action=="open")return result;
+    if(action=="close"&&!session->resolving){finishMaterialPronunciationInput(false);out->setProperty("state","closed");return result;}
+    if(session->resolving||!session->ready||session->hasPendingQuery||session->lookupError.isNotEmpty())
+    {
+        if(action!="list")error="PICKER_NOT_READY";
+        out->setProperty("error",session->lookupError);return result;
+    }
+    const auto& rows=session->recommendations;
+    const auto token=[&](const MaterialPronunciationCandidate& c){
+        auto key=livePickerToken+"\n"+MaterialPronunciationCandidate::pitchKey(c)+"\n"+c.audioId+"\n"+c.regionId+"\n"+c.alias;
+        return juce::SHA256(key.toRawUTF8(),key.getNumBytesAsUTF8()).toHexString();
+    };
+    if(action=="list")
+    {
+        const int offset=std::clamp(int(args["offset"]),0,int(rows.size()));
+        const int end=std::min(int(rows.size()),offset+std::clamp(int(args.getProperty("limit",16)),1,64));
+        juce::Array<juce::var> items;
+        for(int i=offset;i<end;++i)
+        {
+            const auto& c=rows[std::size_t(i)];auto item=juce::var(new juce::DynamicObject());auto* o=item.getDynamicObject();
+            o->setProperty("candidate_id",token(c));o->setProperty("audio_id",c.audioId);o->setProperty("region_id",c.regionId);
+            o->setProperty("alias",c.alias);o->setProperty("recording",c.audio.getFileName());
+            o->setProperty("source_start",c.startSeconds);o->setProperty("source_end",c.endSeconds);
+            if(c.sourceElasticSeconds)o->setProperty("source_elastic_seconds",*c.sourceElasticSeconds);
+            if(c.targetElasticSeconds)o->setProperty("target_elastic_seconds",*c.targetElasticSeconds);
+            if(c.annotatedPitchSemitones)o->setProperty("annotated_pitch_semitones",*c.annotatedPitchSemitones);
+            items.add(item);
+        }
+        out->setProperty("candidates",items);out->setProperty("total",int(rows.size()));
+        out->setProperty("next_offset",end<int(rows.size())?juce::var(end):juce::var());return result;
+    }
+    if(session->expectedRevision!=project.revisionNumber()){error="STALE_REVISION: reopen picker";return {};}
+    if(pianoRoll.selectedNoteIds()!=session->noteIds){error="STALE_SELECTION: reopen picker";return {};}
+    const auto found=std::find_if(rows.begin(),rows.end(),[&](const auto& c){return token(c)==args["candidate_id"].toString();});
+    if(found==rows.end()){error="STALE_CANDIDATE";return {};}
+    const auto candidate=*found;
+    if(action=="audition"&&session->liveQuery)
+    {
+        const auto entries=session->candidateEntries(candidate,error);
+        if(entries.size()!=1){error="STALE_CANDIDATE";return {};}
+        if(!startSourcePreview(this,entries.front().audio,entries.front().row.regionStartSeconds,entries.front().row.regionEndSeconds))
+        {error="Source preview unavailable";return {};}
+        out->setProperty("state","preview_started");
+    }
+    else if(action=="choose")
+    {
+        stopSourcePreview(this);
+        chooseMaterialPronunciation(session,candidate);
+        if(!session->resolving){error="Material choice not accepted; refresh the picker";return {};}
+        out->setProperty("state","applying");
+    }
+    else error="Picker unavailable or invalid action";
+    return result;
+}
+
 void MainComponent::chooseMaterialPronunciation(const std::shared_ptr<MaterialInputSession>& session,const MaterialPronunciationCandidate& candidate)
 {
     materialTrace("click noteCount="+juce::String(int(candidate.regionIds.size()))+" source="+candidate.audio.getFileName()+" alias="+candidate.alias);
@@ -616,7 +692,7 @@ void MainComponent::chooseMaterialPronunciation(const std::shared_ptr<MaterialIn
     });
 }
 
-void MainComponent::showMaterialPronunciationInput(MaterialInputAction action,const juce::String& noteId,const juce::String& initialQuery,const std::vector<juce::String>& sequenceNoteIds,int cycleSteps,bool explicitQuery,std::shared_ptr<MaterialInputSession> previousQuery,bool browseAll)
+void MainComponent::showMaterialPronunciationInput(MaterialInputAction action,const juce::String& noteId,const juce::String& initialQuery,const std::vector<juce::String>& sequenceNoteIds,int cycleSteps,bool explicitQuery,std::shared_ptr<MaterialInputSession> previousQuery,bool browseAll,bool liveQuery)
 {
     if(closingUI)return;
     if(sourceEditActive)
@@ -628,7 +704,7 @@ void MainComponent::showMaterialPronunciationInput(MaterialInputAction action,co
     }
     dismissMaterialPronunciationInput();
     auto session=std::make_shared<MaterialInputSession>();session->action=action;session->noteId=noteId;session->query=initialQuery;session->wheelMode=cycleSteps!=0;session->wheelSteps=cycleSteps;
-    session->browseAll=browseAll;session->automaticRetryUsed=previousQuery&&previousQuery->automaticRetryUsed;
+    session->liveQuery=liveQuery;session->browseAll=browseAll;session->automaticRetryUsed=previousQuery&&previousQuery->automaticRetryUsed;
     if(previousQuery&&!previousQuery->ready&&!previousQuery->timedOut&&previousQuery->lookupError.isEmpty())session->busyStartedMs=previousQuery->busyStartedMs;
     session->registeredBatch=makeRegisteredAnalysisBatch(); // current UI config snapshot; worker reuses a verified signature batch
     session->serial=++materialInputSerial;session->atSeconds=audio.position();session->trackId=selectedTrackId;
@@ -962,4 +1038,3 @@ void MainComponent::showMaterialPronunciationInput(MaterialInputAction action,co
         });
     });
 }
-

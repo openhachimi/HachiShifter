@@ -183,6 +183,11 @@ struct Options
     // Fit差在一个带宽内视为"匹配相当"，此时优先同录音连续（自然协同发音）；
     // 超过一个带宽则明显更差的匹配优先，不强行连续。
     double continuityFitTolerance=.75;
+    // Producer experiment: soft cost only, never a coverage veto.
+    bool penaliseCompressedVowels=false;
+    bool preferMatchedChains=false;
+    bool localFitBands=false;
+    bool rankDecayingVowels=false;
     double maximumPrefixTailFraction=.25,maximumLeadTailFraction=.5,minimumTargetPrefixSeconds=.001;
     double minimumConsonantTargetSeconds=.030,defaultEstimatedTailSeconds=.060;
     double minimumNaturalConsonantFraction=1,maximumPrefixLeadOverrunSeconds=.045;
@@ -368,7 +373,15 @@ inline RecommendationCost metricRecommendation(const Metrics& m,double midi,doub
     // Missing measured pitch is uncertainty, never a fabricated near-unison.
     // A conservative octave-equivalent prior avoids the old 3-cost ~=2st trap.
     const auto uncertainty=unknownPitch?std::max(o.unknownPitchPenalty,12.*o.pitchWeight):0.;
-    const auto fit=pitch+uncertainty+elastic+stretchRisk(m,o);
+    double fit=pitch+uncertainty+elastic+stretchRisk(m,o);
+    if(o.penaliseCompressedVowels&&m.articulation.known&&m.targetElasticSeconds&&m.sourceElasticSeconds
+        &&*m.targetElasticSeconds>0.&&*m.sourceElasticSeconds>0.)
+    {
+        // Use the selected clock, not recording duration. At 6:1 charge
+        // eight fit units; retain the existing ranking up through 3:1.
+        const double excess=std::clamp(std::log2(*m.sourceElasticSeconds / *m.targetElasticSeconds / 3.),0.,1.5);
+        fit+=8.*excess*excess;
+    }
     RecommendationCost result{clarity,elastic,scalar-clarity-elastic,fit};
     if(o.qualityEpoch.isNotEmpty()&&m.articulation.known&&!m.articulation.usable())result.articulationShortfall=1;
     if(m.audibleBody.known)
@@ -563,6 +576,15 @@ inline Plan plan(const std::vector<ScoreNote>& notes, const std::vector<Candidat
             }
             cost += detail::score(m, notes[ni].midi, notes[ni].durationSeconds, o);
             rank+=metricRecommendation(m,notes[ni].midi,notes[ni].durationSeconds,o);
+            // A long sustain with neither periodic support nor a stable energy
+            // floor is not interchangeable with a sustained vowel. Preserve
+            // intentional devoicing, unmeasured material and last-resort coverage.
+            if(o.rankDecayingVowels&&notes[ni].devoicingStrength==0&&m.audibleBody.known
+                &&m.pitchSupport.voicedFraction&&*m.pitchSupport.voicedFraction<.1
+                &&m.targetElasticSeconds&&*m.targetElasticSeconds>=.12
+                &&m.audibleBody.trailingQuietSeconds>=.015
+                &&m.audibleBody.stableSeconds<*m.targetElasticSeconds*.5)
+                rank.materialSupport+=1.;
             // Japanese devocalisation affinity: prefer material whose MEASURED
             // vowel voicing matches the phrase context (です/ます/すき).
             rank.devoice+=nativeDevoicingAffinity(static_cast<JapaneseDevoicingStrength>(notes[ni].devoicingStrength),
@@ -572,6 +594,19 @@ inline Plan plan(const std::vector<ScoreNote>& notes, const std::vector<Candidat
         {
             const auto bonus=o.continuityBonus*static_cast<double>(c.noteCount-1);
             cost-=bonus;rank.suitability-=bonus;
+            // Only credit an actual internal edge with supported vowels on
+            // both sides. Never promote a chain across a gap or a hard gate.
+            if(o.preferMatchedChains&&o.automaticContinuity&&c.chainVerified&&c.kind==Kind::Chain)
+            {
+                const auto fits=[&](std::size_t j){
+                    const auto& m=c.perNote[j];
+                    const auto ratio=nativeElasticStretchRatio(elasticBudget(m));
+                    return ratio&&*ratio>=1./3.&&*ratio<=2.&&m.articulation.known&&m.articulation.usable()
+                        &&m.toneMidi&&std::abs(*m.toneMidi-notes[c.firstNote+j].midi)<=6.;
+                };
+                for(std::size_t j=1;j<c.noteCount;++j)
+                    if(fits(j-1)&&fits(j))rank.fit-=o.continuityBonus;
+            }
             if (!std::isfinite(cost)) why = "Non-finite aggregate candidate cost";
             else if(o.qualityEpoch.isNotEmpty()&&!std::isfinite(rank.fit))why="Non-finite fit ordering projection";
         }
@@ -898,6 +933,10 @@ inline Plan plan(const std::vector<ScoreNote>& notes, const std::vector<Candidat
                 if (out.tooComplex || out.malformed) return out;
             }
         }
+        // All reachable paths now share one predecessor. Reset only the
+        // comparison coordinate, not totalCost, holes or the backtrace. Otherwise
+        // floor((prefix + fit)/tolerance) lets a prior phrase move later ties.
+        if(o.localFitBands&&isBarrier(notes[i]))states[reset(i+1)].rank.fit=0.;
     }
     const auto& pathLess=stateLess;
     std::size_t best = none;

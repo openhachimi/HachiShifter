@@ -2567,12 +2567,27 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
         }
     };
     // Classic UTAU resamplers are commonly not safe to invoke concurrently.
-    // Keep their calls sequential; the model-free native route can still use
-    // several workers.
+    // Keep their calls sequential BY DEFAULT; the model-free native route can
+    // still use several workers. The caps used to be a hard 1 and a hard 4, so
+    // a 32-core machine rendered note-by-note exactly like a 4-core one. Both
+    // are now quotas: an external resampler stays at 1 unless the user states
+    // that theirs is safe to call in parallel.
+    //   HACHI_UTAU_RESAMPLER_CONCURRENCY=<n>  external resampler, default 1
+    //   HACHI_UTAU_NATIVE_WORKERS=<n>         native route, default cpus (bounded by notes)
+    const auto utauConcurrency = [](const char* name, int fallback)
+    {
+        const auto text = juce::SystemStats::getEnvironmentVariable(name, {}).trim();
+        const auto value = text.getIntValue();
+        return (text.isNotEmpty() && value > 0) ? std::size_t(juce::jlimit(1, 64, value))
+                                                : std::size_t(fallback);
+    };
     const auto workerCount = request.resamplerExecutable.existsAsFile()
-        ? std::size_t { 1 }
+        ? std::max<std::size_t>(1, std::min<std::size_t>({
+            utauConcurrency("HACHI_UTAU_RESAMPLER_CONCURRENCY", 1), request.notes.size() }))
         : std::max<std::size_t>(1,
-            std::min<std::size_t>({ 4, request.notes.size(),
+            std::min<std::size_t>({ utauConcurrency("HACHI_UTAU_NATIVE_WORKERS",
+                std::max(1, juce::SystemStats::getNumCpus())),
+                request.notes.size(),
                 static_cast<std::size_t>(std::max(1, juce::SystemStats::getNumCpus())) }));
     std::vector<std::thread> workers;
     workers.reserve(workerCount);

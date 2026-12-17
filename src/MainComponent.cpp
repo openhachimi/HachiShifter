@@ -1,6 +1,9 @@
 #include "NativeAudioClipboard.h"
 #include "MainComponent.h"
+#include "ExportWaitAuthority.h"
 #include "TuningFragmentStore.h"
+#include "MaterialInbox.h"
+#include "MaterialCollection.h"
 #include "StartupLog.h"
 #include "backend/NsfHifiganRenderer.h"
 #include "backend/DiffSingerRenderer.h"
@@ -33,6 +36,13 @@ namespace hachi
 namespace
 {
 juce::String utf8(const char* text) { return I18n::uiText(text); }
+// D-3 batch 1: a dialog button or error prompt now reads a key from
+// resources/lang/translations.tsv instead of existing only as Chinese text.
+// The literal is still the pre-D-3 text, restored by HACHI_UI_I18N_BATCH1=0.
+juce::String keyedText(const char* key, const char* literal)
+{
+    return uiKeyedDialogTextEnabled() ? I18n{}.text(key) : utf8(literal);
+}
 constexpr bool nsfPickerItem(int id) { return id == 2; }
 
 class EnvelopePresetMenuItem final : public juce::PopupMenu::CustomComponent
@@ -100,6 +110,11 @@ public:
         breath.setEnabled(supported); nonBreath.setEnabled(supported);
         breath.setTooltip(unavailable); nonBreath.setTooltip(unavailable);
         help.setText(supported ? strings.text("export.componentHelp") : unavailable, juce::dontSendNotification);
+        // An unavailable component export is a warning, not a hint: the text
+        // says why the option cannot be used, so it wears the palette's warning
+        // ink (readable on this surface) instead of the ordinary label colour.
+        if (!supported && Palette::warningTokenEnabled())
+            help.setColour(juce::Label::textColourId, Palette::warningInk(Palette::panel));
         help.setFont(juce::FontOptions(13.0f));
         help.setJustificationType(juce::Justification::topLeft);
         addAndMakeVisible(header); addChildComponent(breath); addChildComponent(nonBreath); addChildComponent(help);
@@ -189,6 +204,7 @@ struct MainComponent::MaterialInputSession
     std::size_t nextNote=0;
     std::uint64_t expectedRevision=0,previewSerial=0;
     bool scoreSequence=false,wheelMode=false;
+    bool liveQuery=false;
     int wheelSteps=0;
     juce::String cycleContextKey;
     std::vector<MaterialPronunciationCandidate> recommendations;
@@ -497,6 +513,8 @@ MainComponent::MainComponent()
                              static_cast<juce::Component*>(&stretchLabel),
                              static_cast<juce::Component*>(&renderOrderLabel),
                              static_cast<juce::Component*>(&statusLabel),
+                             static_cast<juce::Component*>(&cancelExportButton),
+                             static_cast<juce::Component*>(&cancelRenderButton),
                              static_cast<juce::Component*>(&sourceEditHint),
                              static_cast<juce::Component*>(&sampleRegionSelector),
                              static_cast<juce::Component*>(&sampleAliasEditor),
@@ -763,7 +781,8 @@ MainComponent::MainComponent()
                 : juce::File{};
             if (!backend::NsfHifiganRenderer::modelAvailable(configured))
             {
-                showError(utf8("NSF-HiFiGAN 模型未找到，未更改当前算法。\n"
+                showError(keyedText("error.nsfModelMissing",
+                               "NSF-HiFiGAN 模型未找到，未更改当前算法。\n"
                                "请将 pc_nsf_hifigan.onnx 和 config.json 放入软件目录下的\n"
                                "models/nsf_hifigan 文件夹，或在算法设置中填写模型目录。"));
                 refreshProjectControls();
@@ -842,7 +861,9 @@ MainComponent::MainComponent()
             || effectiveTrackType(*selectedTrack) != TrackType::hachi
             || !selectedTrack->compose || selectedTrack->accompaniment || selectedTrack->referenceOnly
             || trackUsesVoicebankSynthesis(*selectedTrack)
-            || (selectedTrack->pitchAlgorithm != PitchAlgorithm::mld5
+             || (selectedTrack->pitchAlgorithm != PitchAlgorithm::mld5
+                && selectedTrack->pitchAlgorithm != PitchAlgorithm::mld3
+                && selectedTrack->pitchAlgorithm != PitchAlgorithm::mld3Smooth
                 && selectedTrack->pitchAlgorithm != PitchAlgorithm::nsfHifigan)) return;
         const auto order = item == 2
             ? RenderOrder::stretchSpliceThenPitch : RenderOrder::processThenSplice;
@@ -1389,10 +1410,30 @@ MainComponent::MainComponent()
     trackSettingsPanel.addAndMakeVisible(trackSettingsHeading);
     // Same control objects and callbacks; only their parent changes. Track-wide
     // synthesis choices no longer compete with note tools for edit-bar space.
+    // The two labelled switches start hidden: refreshProjectControls shows them
+    // for a track that actually has the option.
+    trackSmoothOverlapsToggle.setVisible(false);
+    trackMatchLevelToggle.setVisible(false);
     for(auto* c:std::initializer_list<juce::Component*>{&pitchLabel,&pitchAlgorithm,&renderOrderLabel,&renderOrder,
         &stretchLabel,&stretchAlgorithm,&nativeAudioOverlapButton,&nsfPitchTransitionsButton,&nsfNoiseProtectionButton,&nsfHnsepButton,
-        &phonemizerButton,&diffSingerModelButton,&diffSingerSettingsButton})
+        &phonemizerButton,&diffSingerModelButton,&diffSingerSettingsButton,
+        &trackSmoothOverlapsToggle,&trackMatchLevelToggle})
     {const bool shown=c->isVisible();trackSettingsPanel.addChildComponent(c);c->setVisible(shown);}
+    trackSmoothOverlapsToggle.setComponentID("track-settings.smoothOverlaps");
+    trackSmoothOverlapsToggle.onClick=[this]
+    {
+        if(selectedTrackId.isEmpty())return;
+        project.setTrackSmoothOverlaps(selectedTrackId,trackSmoothOverlapsToggle.getToggleState());
+        // The model decides; a switch whose track went away must show that.
+        refreshProjectControls();
+    };
+    trackMatchLevelToggle.setComponentID("track-settings.matchLevel");
+    trackMatchLevelToggle.onClick=[this]
+    {
+        if(selectedTrackId.isEmpty())return;
+        project.setTrackNormalizeVolume(selectedTrackId,trackMatchLevelToggle.getToggleState());
+        refreshProjectControls();
+    };
     addChildComponent(trackSettingsPanel);
     dockAssetsTab.setComponentID("dock.tab.assets");dockTrackTab.setComponentID("dock.tab.track");
     dockAssetsTab.setRadioGroupId(198);dockTrackTab.setRadioGroupId(198);
@@ -1430,6 +1471,10 @@ MainComponent::~MainComponent()
     for (int i = 0; i < smoothSlider.getNumChildComponents(); ++i)
         if (auto* label = dynamic_cast<juce::Label*>(smoothSlider.getChildComponent(i))) label->removeListener(this);
     closingUI = true;nativeImportCancel->store(true);
+    // The export writer touches the engine, which this destructor is about to
+    // destroy. Same rule as the old synchronous write: quitting during an
+    // export waits for it instead of pulling the engine out from under it.
+    stopExportWriter();
     projectOpenSerial->fetch_add(1);
     projectOpenPool.removeAllJobs(true,-1); // owned I/O worker cannot outlive Main
     if(materialPickerInventoryCache)materialPickerInventoryCache->stopping=true;
@@ -1598,6 +1643,12 @@ void MainComponent::refreshTexts()
     moreActionsButton.setButtonText(strings.text("editbar.more"));
     moreActionsButton.setTooltip(strings.text("editbar.moreTip"));
     trackSettingsHeading.setText(strings.text("trackSettings.title"),juce::dontSendNotification);
+    // Same two operations the "A" and "N" squares switch, spelled out: the
+    // square keeps its tooltip, this carries the name.
+    trackSmoothOverlapsToggle.setButtonText(strings.text("track.smoothOverlaps"));
+    trackSmoothOverlapsToggle.setTooltip(strings.text("track.tip.smooth"));
+    trackMatchLevelToggle.setButtonText(strings.text("track.matchLevel"));
+    trackMatchLevelToggle.setTooltip(strings.text("track.tip.normalize"));
     dockAssetsTab.setButtonText(strings.text("dock.assets"));dockTrackTab.setButtonText(strings.text("trackSettings.title"));
     zoomOutHButton.setButtonText(juce::String::fromUTF8("\xe2\x88\x92H"));zoomInHButton.setButtonText("+H");
     zoomOutVButton.setButtonText(juce::String::fromUTF8("\xe2\x88\x92V"));zoomInVButton.setButtonText("+V");
@@ -1614,7 +1665,11 @@ void MainComponent::refreshTexts()
     stopButton.setButtonText({});
     stopButton.setTooltip(strings.text("transport.stop"));
     noteEditButton.setButtonText({});
-    noteEditButton.setTooltip(strings.text("tool.main"));
+    // The tool tips print the key that runs the same action, from the roll's
+    // editorShortcuts() table: the caption and the handler cannot disagree.
+    noteEditButton.setTooltip(PianoRollComponent::shortcutTableEnabled()
+        ? PianoRollComponent::shortcutLabelFor(PianoRollComponent::ShortcutAction::mainTool, strings)
+        : strings.text("tool.main"));
     wrenchButton.setButtonText({});
     wrenchButton.setTooltip(strings.text("tool.wrench"));
     drawButton.setButtonText({});
@@ -1630,10 +1685,14 @@ void MainComponent::refreshTexts()
     connectButton.setTooltip(strings.text("Source-note boundary split/join, not forced pitch portamento"));
     separationButton.setComponentID("icon.separation");
     separationButton.setButtonText({});
-    separationButton.setTooltip(strings.text("melodyne.noteSeparationTool") + " (F6)");
+    separationButton.setTooltip(PianoRollComponent::shortcutTableEnabled()
+        ? PianoRollComponent::shortcutLabelFor(PianoRollComponent::ShortcutAction::separationTool, strings)
+        : strings.text("melodyne.noteSeparationTool") + " (F6)");
     separationTypeButton.setComponentID("icon.separationType");
     separationTypeButton.setButtonText({});
-    separationTypeButton.setTooltip(strings.text("melodyne.separationTypeTool") + " (F6 x 2)");
+    separationTypeButton.setTooltip(PianoRollComponent::shortcutTableEnabled()
+        ? PianoRollComponent::shortcutLabelFor(PianoRollComponent::ShortcutAction::separationTypeTool, strings)
+        : strings.text("melodyne.separationTypeTool") + " (F6 x 2)");
     refreshPitchScopeTitle();
     smoothCaption.setText(strings.text("native.modulation.label"), juce::dontSendNotification);
     pitchParamButton.setButtonText(strings.text("param.pitch"));
@@ -1643,6 +1702,14 @@ void MainComponent::refreshTexts()
     breathParamButton.setButtonText(strings.text("param.breath"));
     tensionParamButton.setButtonText(strings.text("param.tension"));
     formantParamButton.setButtonText(strings.text("param.formant"));
+    // F3 reaches this tool.  The key comes from the roll's table, so the tip
+    // and the handler read the same row.  With the table switched off this
+    // button has no tip, which is what it had before.
+    formantParamButton.setTooltip(PianoRollComponent::shortcutTableEnabled()
+        && PianoRollComponent::shortcutKeyCaptionFor(PianoRollComponent::ShortcutAction::formantTool).isNotEmpty()
+        ? strings.text("param.formant") + " ("
+            + PianoRollComponent::shortcutKeyCaptionFor(PianoRollComponent::ShortcutAction::formantTool) + ")"
+        : juce::String{});
     volumeParamButton.setButtonText(strings.text("param.volume"));
     volumeParamButton.setTooltip(utf8("编辑音量；高级形状使用高级包络按钮"));
     advancedEnvelopeButton.setButtonText(utf8("高级包络"));
@@ -1654,6 +1721,20 @@ void MainComponent::refreshTexts()
     volumeParamButton.onSecondaryClick = {}; // Detailed envelope has one visible entry.
     robustPitchCurveButton.setButtonText(strings.text("param.robustPitchCurveShort"));
     robustPitchCurveButton.setTooltip(strings.text("param.robustPitchCurve"));
+    // A queued export must be refusable by the user: this is the only control
+    // live while the window waits for the song's audio preparation.
+    cancelExportButton.setButtonText(strings.text("export.cancelQueued"));
+    cancelExportButton.setTooltip(strings.text("export.cancelQueuedHelp"));
+    cancelExportButton.setComponentID("export-cancel-queued");
+    cancelExportButton.setVisible(false);
+    cancelExportButton.onClick = [this] { exportCancelRequested = true; };
+    // The pre-render has no other control while it runs: without this, a long
+    // whole-song preparation can only be waited out or the app closed.
+    cancelRenderButton.setButtonText(strings.text("render.cancelPreparation"));
+    cancelRenderButton.setTooltip(strings.text("render.cancelPreparationHelp"));
+    cancelRenderButton.setComponentID("render-cancel-preparation");
+    cancelRenderButton.setVisible(false);
+    cancelRenderButton.onClick = [this] { cancelPrerender(); };
     bpmCaption.setText("BPM", juce::dontSendNotification);
     beatsCaption.setText(strings.text("beats.bar"), juce::dontSendNotification);
     denominatorLabel.setText("/ 4", juce::dontSendNotification);
@@ -1686,7 +1767,12 @@ void MainComponent::refreshTexts()
     sampleFixedLabel.setText(strings.text("sample.fixed"), juce::dontSendNotification);
     sampleSaveButton.setButtonText(strings.text("sample.save"));
     otoImportButton.setButtonText(strings.text("sample.importOto"));
-    otoExportButton.setButtonText(strings.text("sample.exportOto"));
+    // C-3: with one oto authority this button no longer writes anything; it
+    // opens the material manager on this member, so it must not claim to export.
+    otoExportButton.setButtonText(uiSingleOtoEntryEnabled()
+        ? strings.text("sample.exportOtoInManager") : strings.text("sample.exportOto"));
+    otoExportButton.setTooltip(uiSingleOtoEntryEnabled()
+        ? strings.text("sample.exportOtoInManagerTip") : juce::String());
     // A dropdown rather than dialog settings: these are reached while tuning,
     // so they stay in the tool row where a click finds them, but folded into
     // one button because the row is the scarcest space in the window.
@@ -1738,7 +1824,7 @@ void MainComponent::refreshTexts()
         if(index<0 || index>=static_cast<int>(choices.size()))return;
         const auto count=pianoRoll.applyEnvelopePreset(choices[static_cast<std::size_t>(index)]);
         if(count>0)statusLabel.setText(utf8("包络预设：")+juce::String(count)+utf8(" 个音符"),juce::dontSendNotification);
-        else showError(utf8("先选中要套用预设的音符。"));
+        else showError(keyedText("error.selectNotesFirst","先选中要套用预设的音符。"));
     };
     addAndMakeVisible(envelopePresetMenu);
     autoCrossfadeButton.setButtonText(utf8("自动交叉淡化"));
@@ -1924,6 +2010,20 @@ void MainComponent::refreshProjectControls(const ProjectData* reuseSnapshot)
     nsfNoiseProtectionButton.setToggleState(overlapTrack!=data.tracks.end() && overlapTrack->nsfNoiseProtection,juce::dontSendNotification);
     nsfHnsepButton.setVisible(nsfPitchTransitionsButton.isVisible());
     nsfHnsepButton.setToggleState(overlapTrack!=data.tracks.end() && overlapTrack->nsfHnsepEnabled,juce::dontSendNotification);
+    // The two per-track switches the header draws as "A" and "N", with the
+    // label the letters never had.  HACHI_UI_TRACK_SETTINGS_TOGGLES=0 leaves
+    // them out of the dock, which leaves the header squares as the only entry.
+    const auto showTrackSwitches = trackSettingsTogglesEnabled()
+        && overlapTrack != data.tracks.end() && !overlapTrack->scoreReferenceOnly
+        && !sourceEditActive;
+    trackSmoothOverlapsToggle.setVisible(showTrackSwitches);
+    trackMatchLevelToggle.setVisible(showTrackSwitches && !overlapTrack->accompaniment);
+    trackSmoothOverlapsToggle.setToggleState(showTrackSwitches && overlapTrack->smoothOverlaps,
+                                             juce::dontSendNotification);
+    trackMatchLevelToggle.setToggleState(showTrackSwitches && !overlapTrack->accompaniment
+                                             && overlapTrack->normalizeVolume,
+                                         juce::dontSendNotification);
+    if (trackSettingsVisible) layoutTrackSettingsPanel();
     trimButton.setEnabled(overlapTrack!=data.tracks.end()&&trackShowsAllNativeRegions(*overlapTrack)&&!sourceEditActive);
     const bool separationEnabled = pianoRoll.separationToolsAvailable();
     separationButton.setEnabled(separationEnabled);
@@ -2523,7 +2623,7 @@ void MainComponent::showVoicebankSettings()
         return;
     if (!selected->voicebankDirectory.isDirectory())
     {
-        showError(utf8("请先为当前轨道选择 UTAU 音源库。"));
+        showError(keyedText("error.noVoicebank","请先为当前轨道选择 UTAU 音源库。"));
         return;
     }
 
@@ -2764,7 +2864,7 @@ void MainComponent::showAdvancedEnvelopeMenu()
                 seek=std::min(seek,clip.startSeconds+note.startSeconds+std::min(0.0,previews.back().base.empty()?0.0:previews.back().base.front().timeSeconds));
             }
         }
-    if(previews.empty()){showError(utf8("请选择原生音频片段，或具有有效 OTO 区域的 UTAU 音符。"));return;}
+    if(previews.empty()){showError(keyedText("error.noEnvelopeSelection","请选择原生音频片段，或具有有效 OTO 区域的 UTAU 音符。"));return;}
     auto* panel=new AdvancedEnvelopePanel(std::move(previews),(int)selected.size(),mode,initial,mixed,preferences->getFile().getSiblingFile(native?"native-envelope-presets.json":"tail-fade-presets.json"),native);
     auto revision=std::make_shared<std::uint64_t>(project.revisionNumber());juce::Component::SafePointer<MainComponent> safe(this);
     panel->onApply=[safe,revision,ids,validIds,seek,native](int next,const backend::TailFadeSettings& settings,bool audition)->juce::String
@@ -3000,7 +3100,7 @@ juce::String MainComponent::audioInputDigest(const ProjectData& data)
     return juce::SHA256(bytes.getData(), bytes.getDataSize()).toHexString();
 }
 
-void MainComponent::syncAudio(const ProjectData& data)
+std::uint64_t MainComponent::syncAudio(const ProjectData& data)
 {
     const auto tracePath=juce::SystemStats::getEnvironmentVariable("HACHI_MATERIAL_TRACE",{});
     const auto trace=[&](const juce::String& phase){if(tracePath.isNotEmpty())juce::File(tracePath).appendText(juce::String(juce::Time::getMillisecondCounterHiRes(),3)+" [ui-sync] "+phase+"\n");};
@@ -3014,15 +3114,16 @@ void MainComponent::syncAudio(const ProjectData& data)
     // omits audible pitch/expression/late analysis and MUST NOT suppress sync.
     // Native selection-only events already avoid this entry point entirely.
     if(tracePath.isNotEmpty())trace("source-layout-only digest="+audioInputDigest(data));
-    const auto exportScoped=exportWaitingForRender&&pendingExportOptions.component!=WavExportComponent::full;
+    const auto exportScoped=exportBlocksProjectEdits()&&pendingExportOptions.component!=WavExportComponent::full;
+    std::uint64_t generation=0;
     if (exportScoped)
     {
         // Only prepare the chosen targets. Unrelated DS/accompaniment tracks
         // must neither disable a single-track export nor enter its stem mix.
         const auto scoped = projectForExport(data, pendingExport, pendingExportRange);
-        audio.syncProjectAsync(scoped, true, pendingExportOptions.component);
+        generation=audio.syncProjectAsync(scoped, true, pendingExportOptions.component);
     }
-    else audio.syncProjectAsync(data, exportWaitingForRender || mcpExportInProgress());
+    else generation=audio.syncProjectAsync(data, exportBlocksProjectEdits() || mcpExportInProgress());
     // Preparation owns its immutable snapshot and coalesces pending revisions.
     // The message thread never waits on source proofs/request construction.
     // renderProgress/playbackNeedsRender include this pending preparation, so
@@ -3033,6 +3134,9 @@ void MainComponent::syncAudio(const ProjectData& data)
         const auto elapsed=juce::Time::getMillisecondCounterHiRes()-profileStart;
         materialProfileSyncMaxMs=std::max(materialProfileSyncMaxMs,elapsed);materialProfileSyncTotalMs+=elapsed;++materialProfileSyncCalls;
     }
+    // The generation this snapshot asked for: the exact completion signal a
+    // queued export waits on.
+    return generation;
 }
 
 juce::String MainComponent::selectionAfterRemoving(const std::vector<TrackData>& tracks,
@@ -3052,6 +3156,25 @@ void MainComponent::deleteSelectedTrack()
 {
     const auto trackId = selectedTrackId;
     if (trackId.isEmpty()) return;
+    // Counted from the live model, not written down: the track delete takes its
+    // clips and notes with it, and the same one-line warning as a clip delete
+    // said nothing about either.
+    const auto data = project.snapshot();
+    juce::String body, confirmLabel;
+    if (uiDestructiveDetailEnabled())
+    {
+        for (const auto& track : data.tracks)
+            if (track.id == trackId)
+            {
+                std::size_t clips = 0, notes = 0;
+                for (const auto& clip : track.clips) { ++clips; notes += clip.notes.size(); }
+                body = strings.text("track.deleteBody")
+                    .replace("{clips}", juce::String(static_cast<juce::int64>(clips)))
+                    .replace("{notes}", juce::String(static_cast<juce::int64>(notes)));
+                confirmLabel = strings.text("track.deleteConfirm");
+                break;
+            }
+    }
     confirmDestructive(strings.text("track.delete"), [this, trackId]
     {
         const auto next = selectionAfterRemoving(project.snapshot().tracks, trackId);
@@ -3061,7 +3184,7 @@ void MainComponent::deleteSelectedTrack()
         pianoRoll.setFocusedTrack(next);
         refreshProjectControls();
         menuItemsChanged();
-    });
+    }, body, confirmLabel);
 }
 
 namespace
@@ -3502,7 +3625,7 @@ bool MainComponent::outputEngineItemChosen(int result, const juce::String& track
     if (result == 102 && !backend::NsfHifiganRenderer::modelAvailable(preferences != nullptr
         ? juce::File(preferences->getValue("algorithm.hifiganPath")) : juce::File{}))
     {
-        showError(utf8("HiFisampler（PC-NSF-HiFiGAN）模型未找到，请在设置中指定模型目录。"));
+        showError(keyedText("error.hifisamplerModelMissing","HiFisampler（PC-NSF-HiFiGAN）模型未找到，请在设置中指定模型目录。"));
         return true;
     }
     // Retain alternate tool choices when temporarily switching to native NSF.
@@ -4018,6 +4141,104 @@ bool MainComponent::diagnosticGui198Layout(const juce::File& directory, juce::St
         setTracksCollapsed(false);
         check("second_toggle_restores_arrangement", !tracksCollapsed && timelineViewport.isVisible() && pianoViewport.getHeight() == before);
     }
+    // B-2 / C-3: the two entries this round added or moved, driven the way a
+    // user drives them. A lane needs no model pack, voicebank library or
+    // decodable media for these gates -- the menu's own predicate, the
+    // destructive confirmation, and which code the dispatch reaches are what is
+    // under test here; the measurement itself is AnalysisService's, already
+    // shared with MCP.
+    {
+        const auto media = directory.getChildFile("entry-gate-media.wav");
+        media.replaceWithText("RIFF0000WAVEfmt ");
+        const auto fixture = [media]
+        {
+            ProjectData data;
+            TrackData track; track.id = "entry-gate-track"; track.name = "Entry gate"; track.compose = true;
+            ClipData clip; clip.id = "entry-gate-clip"; clip.sourceFile = media;
+            clip.durationSeconds = clip.sourceDurationSeconds = 1.0;
+            NoteData note; note.id = "entry-gate-note"; note.label = "a"; note.durationSeconds = 1.0;
+            note.midiNote = note.sourceMidiCenter = 60.0f; clip.notes = { note };
+            track.clips = { clip };
+            data.tracks = { track };
+            return data;
+        };
+        const auto menuEntry = [this](bool& present, bool& enabled, juce::String& caption)
+        {
+            juce::PopupMenu menu = getMenuForIndex(2, {});
+            for (juce::PopupMenu::MenuItemIterator item(menu); item.next();)
+                if (item.getItem().itemID == reanalyseSourcePitchMenuItem)
+                { present = true; enabled = item.getItem().isEnabled; caption = item.getItem().text; }
+        };
+        project.resetDocument(fixture()); project.dispatchPendingMessages();
+        selectedTrackId = "entry-gate-track"; selectedClipId = "entry-gate-clip";
+        {
+            bool present = false, enabled = false; juce::String caption;
+            menuEntry(present, enabled, caption);
+            check("b2_track_menu_offers_source_pitch_reanalysis", present
+                && caption == strings.text("track.reanalyseSourcePitch"));
+            check("b2_reanalysis_entry_enabled_for_readable_media", enabled);
+        }
+        project.resetDocument(ProjectData{}); project.dispatchPendingMessages();
+        selectedTrackId.clear(); selectedClipId.clear();
+        {
+            bool present = false, enabled = false; juce::String caption;
+            menuEntry(present, enabled, caption);
+            check("b2_reanalysis_entry_unavailable_without_readable_media", !present || !enabled);
+        }
+        project.resetDocument(fixture()); project.dispatchPendingMessages();
+        selectedTrackId = "entry-gate-track"; selectedClipId = "entry-gate-clip";
+        const auto armedRevision = project.revisionNumber();
+        menuItemSelected(reanalyseSourcePitchMenuItem, 2);
+        auto* confirmation = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+        juce::StringArray confirmationButtons;
+        if (confirmation != nullptr)
+            for (int i = 0; i < confirmation->getNumButtons(); ++i)
+                if (auto* button = confirmation->getButton(i)) confirmationButtons.add(button->getButtonText());
+        check("b2_reanalysis_confirms_before_rewriting_source_f0", confirmation != nullptr
+            && confirmation->getName() == strings.text("track.reanalyseSourcePitch")
+            && confirmationButtons.contains(strings.text("track.reanalyseSourcePitch.confirm"))
+            && confirmationButtons.contains(strings.text("dialog.cancel")));
+        // The body names what would be rewritten and that it is undoable; it is
+        // built from this key, so the placeholders must be consumed.
+        const auto expectedBody = strings.text("track.reanalyseSourcePitch.body")
+            .replace("{clips}", "1").replace("{notes}", "1");
+        check("b2_reanalysis_body_resolves_its_counts", expectedBody.isNotEmpty()
+            && !expectedBody.contains("{clips}") && !expectedBody.contains("{notes}"));
+        if (confirmation != nullptr)
+        {
+            // Cancelling is the only result that a suspended message loop cannot
+            // mis-report: the modal callback runs later and its action is gated
+            // on result == 1, so nothing can be applied from a cancelled box.
+            confirmation->exitModalState(0);
+        }
+        check("b2_cancelled_reanalysis_changes_nothing",
+            project.revisionNumber() == armedRevision && pendingNativeAnalyses == 0);
+        // Confirming (or having the confirmation preference off) must enter the
+        // one analysis channel that already owns the status line and edit guard.
+        const auto confirmPreference = preferences != nullptr
+            && preferences->getBoolValue("operation.confirmDestructive", true);
+        if (preferences != nullptr) preferences->setValue("operation.confirmDestructive", false);
+        menuItemSelected(reanalyseSourcePitchMenuItem, 2);
+        check("b2_reanalysis_uses_the_existing_analysis_channel",
+            pendingNativeAnalyses == 1 && nativeAnalysisName == "Entry gate");
+        if (preferences != nullptr) preferences->setValue("operation.confirmDestructive", confirmPreference);
+        pendingNativeAnalyses = 0; // this diagnostic never waits for the worker
+        // C-3: with one oto entry the sampling panel must locate the member in
+        // the material manager and write nothing itself.
+        check("c3_single_oto_entry_switch_default_on",
+            uiSingleOtoEntryEnabled() && AssetManagerComponent::uiSingleOtoEntryEnabled());
+        sampleSettingsFile = media;
+        SampleRegionSetting gateRow; gateRow.name = "a"; gateRow.regionEndSeconds = 1.0;
+        sampleSettingsRows = { gateRow };
+        exportOto();
+        check("c3_panel_export_opens_the_manager_instead_of_a_chooser",
+            chooser == nullptr && assetManagerVisible);
+        check("c3_panel_export_writes_nothing", !directory.getChildFile("oto.ini").existsAsFile());
+        check("c3_panel_button_does_not_claim_to_export", otoExportButton.getButtonText()
+            == strings.text("sample.exportOtoInManager"));
+        sampleSettingsFile = juce::File{}; sampleSettingsRows.clear();
+        setAssetManagerVisible(false);
+    }
     return ok;
 }
 
@@ -4160,7 +4381,7 @@ void MainComponent::armSelectionPlayback()
 
 void MainComponent::requestEditingMixPlayback(float mixPosition, std::optional<double> seek)
 {
-    if(closingUI||sourceEditActive||exportWaitingForRender||communityDatasetImportBlocksProjectEdits())return;
+    if(closingUI||sourceEditActive||exportBlocksProjectEdits()||communityDatasetImportBlocksProjectEdits())return;
     const auto data=project.snapshot();
     const auto track=std::find_if(data.tracks.begin(),data.tracks.end(),[this](const auto& t){return t.id==selectedTrackId;});
     if(selectedTrackId.isEmpty()||track==data.tracks.end()||!trackShowsAllNativeRegions(*track)||track->referenceOnly)return;
@@ -4192,7 +4413,7 @@ void MainComponent::setEditingMixPosition(float position)
 
 void MainComponent::showEditingMixFader()
 {
-    if(closingUI||sourceEditActive||exportWaitingForRender||communityDatasetImportBlocksProjectEdits())return;
+    if(closingUI||sourceEditActive||exportBlocksProjectEdits()||communityDatasetImportBlocksProjectEdits())return;
     const auto data=project.snapshot();
     const auto track=std::find_if(data.tracks.begin(),data.tracks.end(),[this](const auto& t){return t.id==selectedTrackId;});
     if(selectedTrackId.isEmpty()||track==data.tracks.end()||!trackShowsAllNativeRegions(*track)||track->referenceOnly)return;
@@ -4235,7 +4456,7 @@ void MainComponent::showEditingMixFader()
     {
         if(safe&&knob&&safe->editingMixFader==knob.getComponent()
             &&safe->selectedTrackId==id&&safe->project.documentIdentity()==document
-            &&!safe->sourceEditActive&&!safe->exportWaitingForRender&&!safe->closingUI)
+            &&!safe->sourceEditActive&&!safe->exportBlocksProjectEdits()&&!safe->closingUI)
             safe->setEditingMixPosition(float(knob->getValue()));
     };
     editingMixFader=&fader;
@@ -4248,7 +4469,7 @@ void MainComponent::finishPendingEditingMixPlayback()
     if(pendingEditingMixTrack.isEmpty())return;
     if(pendingEditingMixTrack!=selectedTrackId||pendingEditingMixDocument!=project.documentIdentity()
         ||pendingEditingMixRevision!=project.revisionNumber()||closingUI||sourceEditActive||sourcePreviewActive
-        ||exportWaitingForRender||communityDatasetImportBlocksProjectEdits())
+        ||exportBlocksProjectEdits()||communityDatasetImportBlocksProjectEdits())
     {pendingEditingMixTrack.clear();return;}
     if(audio.preparationPending())return;
     pendingEditingMixTrack.clear();
@@ -4492,6 +4713,8 @@ std::pair<double, juce::String> MainComponent::audioDropTarget(int x, int y) con
 
 bool MainComponent::isInterestedInDragSource(const juce::DragAndDropTarget::SourceDetails& details)
 {
+    if(assetManager&&details.description["type"].toString()=="hachi-collection"&&details.sourceComponent.get())
+        return assetManager->isParentOf(details.sourceComponent.get());
     return assetManager != nullptr && details.sourceComponent.get() == assetManager.get()
         && details.description["type"].toString() == "hachi-material-audio";
 }
@@ -4503,6 +4726,8 @@ void MainComponent::itemDropped(const juce::DragAndDropTarget::SourceDetails& de
     const auto point = details.localPosition;
     if (!timelineViewport.getBounds().contains(point) && !pianoViewport.getBounds().contains(point)) return;
     const auto [seconds, track] = audioDropTarget(point.x, point.y);
+    if(details.description["type"].toString()=="hachi-collection")
+    {placeMaterialCollection(details.description["id"].toString(),track,seconds);return;}
     if (static_cast<bool>(details.description["nativeMaterial"]))
     {
         juce::StringArray ids;
@@ -4522,6 +4747,7 @@ bool MainComponent::shouldDropFilesWhenDraggedExternally(
     const juce::DragAndDropTarget::SourceDetails& details, juce::StringArray& files, bool& canMove)
 {
     if (!isInterestedInDragSource(details)) return false;
+    if(details.description["type"].toString()=="hachi-collection")return false;
     const juce::File file(details.description["file"].toString());
     if (!file.existsAsFile()) return false;
     files.add(assetManager->dragFileFor(file).getFullPathName());
@@ -4548,6 +4774,44 @@ void MainComponent::filesDropped(const juce::StringArray& files, int x, int y)
         else
             openExternalFile(file);
     }
+}
+
+juce::String MainComponent::waveformRefreshNoticeText(
+    const AudioEngine::NativeWaveformRefreshStatus& refresh) const
+{
+    if (!uiWaveBannerEnabled()) return {};
+    // Same rule as the roll: a rebuild that finishes in a few ticks must never
+    // make a caption flash. The measured total is 1.1-1.5 s on the reference
+    // project, so this delay is invisible in practice and skips the noise.
+    if (!refresh.pending || refresh.elapsedMs < 350.0) return {};
+    return strings.text("status.remeasuringWaveforms")
+        .replace("{done}", juce::String(refresh.settled))
+        .replace("{total}", juce::String(refresh.total));
+}
+
+void MainComponent::paintOverChildren(juce::Graphics& g)
+{
+    // The arrangement lane draws the very same clip waveforms the roll does, so a
+    // waveform re-measurement has to be visible there too. It owns no widget of
+    // its own for this (and must not be given one just for a caption), so the
+    // notice is painted over the lane's top-right corner instead.
+    if (!timelineViewport.isVisible() || timelineViewport.getWidth() <= 0) return;
+    const auto text = waveformRefreshNoticeText(audio.nativeWaveformRefreshStatus());
+    if (text.isEmpty()) return;
+    const auto font = juce::Font(juce::FontOptions(12.0f));
+    const auto width = juce::roundToInt(font.getStringWidthFloat(text)) + 18;
+    const auto bounds = timelineViewport.getBounds();
+    // Clear of the vertical scroll bar, over the ruler the lane starts with.
+    const auto pill = juce::Rectangle<float>(
+        static_cast<float>(bounds.getRight() - 18 - width),
+        static_cast<float>(bounds.getY() + 4),
+        static_cast<float>(std::min(width, std::max(24, bounds.getWidth() - 24))), 18.0f);
+    const auto fill = Palette::background.interpolatedWith(Palette::text, 0.10f);
+    g.setColour(fill.withAlpha(0.92f));
+    g.fillRoundedRectangle(pill, 6.0f);
+    g.setColour(Palette::text);
+    g.setFont(font);
+    g.drawText(text, pill, juce::Justification::centred, false);
 }
 
 void MainComponent::resized()
@@ -4592,6 +4856,34 @@ void MainComponent::resized()
         registrationInfoText.setBounds(inner);
     }
     auto footer = area.removeFromBottom(24);
+    // How much of the footer a cancel button may take. The 100/120-pixel caps
+    // were not measured against the label they hold, and the Japanese
+    // "プリレンダリングを中止" is wider than 120 pixels: the caption was cut off
+    // at the button's right edge. HACHI_UI_METRICS_GEOMETRY=0 restores the caps.
+    const auto footerSlotWidth = [&footer](juce::TextButton& button, int oldCap, int divisor)
+    {
+        const auto available = std::max(0, footer.getWidth() / divisor);
+        if (!ui::Metrics::geometryTokensEnabled()) return std::min(oldCap, available);
+        const auto font = button.getLookAndFeel()
+            .getTextButtonFont(button, std::max(1, footer.getHeight() - 6));
+        const auto needed = juce::roundToInt(font.getStringWidthFloat(button.getButtonText())) + 16;
+        return std::min(needed, available);
+    };
+    const auto footerInsetX = juce::roundToInt(ui::Metrics::compactInsetX);
+    const auto footerInsetY = juce::roundToInt(ui::Metrics::compactInsetY);
+    // Only reserved while an export is queued behind audio preparation, so the
+    // ordinary footer keeps its exact width.
+    if (cancelRenderButton.isVisible())
+    {
+        // Same rule as the export control: nothing is reserved when hidden, so
+        // the ordinary footer is pixel-identical to the one before this existed.
+        auto renderSlot = footer.removeFromRight(footerSlotWidth(cancelRenderButton, 120, 4));
+        cancelRenderButton.setBounds(renderSlot.reduced(footerInsetX, footerInsetY));
+    }
+    else cancelRenderButton.setBounds({});
+    const auto cancelSlot = footer.removeFromRight(cancelExportButton.isVisible()
+        ? footerSlotWidth(cancelExportButton, 100, 3) : 0);
+    cancelExportButton.setBounds(cancelSlot.reduced(footerInsetX, footerInsetY));
     selectionSummaryLabel.setBounds(footer.removeFromRight(250).reduced(8,0)); statusLabel.setBounds(footer.reduced(8,0));
 
     // Right dock: material manager and per-track synthesis settings share one
@@ -4626,14 +4918,21 @@ void MainComponent::resized()
     const auto hachi = !utau&&!ds;
     if (utau) volumeParamButton.setToggleState(envelopeLane==EnvelopeLane::amplitude,juce::dontSendNotification);
     volumeParamButton.setButtonText(utau ? utf8("响度包络") : strings.text("param.volume"));
-    volumeParamButton.setTooltip(utau ? utf8("显示全部 UTAU 音符的振幅包络；拖动标点编辑，双击曲线加点，右键内部标点删除") : strings.text("param.volume"));
+    volumeParamButton.setTooltip(utau ? utf8("显示全部 UTAU 音符的振幅包络；拖动标点编辑，双击曲线加点，右键内部标点删除")
+        : strings.text("param.volume")
+            + (PianoRollComponent::shortcutTableEnabled()
+                && PianoRollComponent::shortcutKeyCaptionFor(PianoRollComponent::ShortcutAction::amplitudeTool).isNotEmpty()
+                ? " (" + PianoRollComponent::shortcutKeyCaptionFor(PianoRollComponent::ShortcutAction::amplitudeTool) + ")"
+                : juce::String{}));
     refreshPitchScopeTitle();
     // ---- Track-wide controls live in the dock; their visibility still follows
     // the track type exactly as before. ----
     pitchLabel.setVisible(!ds);pitchAlgorithm.setVisible(!ds);
     const auto showOrder=projectedTrackEditable&&trackInterfaceOwner==selectedTrackId
         &&displayedTrackType==TrackType::hachi
-        &&(pitchAlgorithm.getSelectedId()==1||nsfPickerItem(pitchAlgorithm.getSelectedId()));
+        &&(pitchAlgorithm.getSelectedId()==1||nsfPickerItem(pitchAlgorithm.getSelectedId())
+            ||pitchAlgorithm.getSelectedId()==pitchAlgorithmPickerItem(PitchAlgorithm::mld3)
+            ||pitchAlgorithm.getSelectedId()==pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth));
     renderOrder.setVisible(showOrder);renderOrderLabel.setVisible(showOrder);
     stretchAlgorithm.setVisible(!ds);stretchLabel.setVisible(!ds);
     diffSingerModelButton.setVisible(ds);diffSingerSettingsButton.setVisible(ds);
@@ -4996,6 +5295,10 @@ void MainComponent::layoutTrackSettingsPanel()
     trackSettingsHeading.setBounds(area.removeFromTop(26)); area.removeFromTop(6);
     const auto row = [&area](juce::Component& c, int height = 28)
     { if (!c.isVisible()) { c.setBounds({}); return; } c.setBounds(area.removeFromTop(height)); area.removeFromTop(4); };
+    // The two basic per-track switches come first: they are what the header
+    // letters meant, and a short window must not clip them behind the engine
+    // choices.
+    row(trackSmoothOverlapsToggle, 26); row(trackMatchLevelToggle, 26);
     row(pitchLabel, 20); row(pitchAlgorithm); row(renderOrderLabel, 20); row(renderOrder);
     row(stretchLabel, 20); row(stretchAlgorithm); area.removeFromTop(6);
     row(nativeAudioOverlapButton, 26); row(nsfPitchTransitionsButton, 26); row(nsfNoiseProtectionButton, 26); row(nsfHnsepButton, 26);
@@ -5214,6 +5517,22 @@ void MainComponent::refreshSelectionSummary()
 
 void MainComponent::timerCallback()
 {
+    const auto tickStartMs = juce::Time::getMillisecondCounterHiRes();
+    double utauWaveformMs = 0.0, nativeWaveformMs = 0.0;
+    struct FinishTickTrace
+    {
+        const juce::String& path;
+        double start;
+        const double& utau;
+        const double& native;
+        ~FinishTickTrace()
+        {
+            if (path.isEmpty()) return;
+            juce::File(path).appendText("tick at=" + juce::String(start, 2)
+                + " ms=" + juce::String(juce::Time::getMillisecondCounterHiRes() - start, 3)
+                + " utau=" + juce::String(utau, 3) + " native=" + juce::String(native, 3) + "\n");
+        }
+    } tickTrace{uiTickTracePath, tickStartMs, utauWaveformMs, nativeWaveformMs};
     if(sourcePreviewActive)
     {
         if(!sourcePreviewOwner||!audio.isPlaying())stopSourcePreview();
@@ -5226,7 +5545,7 @@ void MainComponent::timerCallback()
     // modal or embedded. The Alt-wheel path already polls independently, but
     // the visible replacement picker must also advance its worker watchdog,
     // status text and completion callback from Main's guaranteed 30 Hz timer.
-    if(materialInputSession&&materialInputSession->active&&!materialInputSession->ready)
+    if(materialInputSession&&materialInputSession->active&&(!materialInputSession->ready||materialInputSession->resolving))
         pollMaterialPronunciationInput(materialInputSession);
     refreshSelectionSummary();
     updateNoteDanceKeys();
@@ -5264,11 +5583,32 @@ void MainComponent::timerCallback()
     // note still under it, so a render finishing here is what makes a waveform
     // appear and an edit is what makes it go.
     rememberDiffSingerParameters();
-    pianoRoll.setUtauNoteWaveforms(audio.utauNoteWaveforms());
-    audio.refreshNativeWaveforms();
+    {
+        const auto utauStartMs = juce::Time::getMillisecondCounterHiRes();
+        pianoRoll.setUtauNoteWaveforms(audio.utauNoteWaveforms());
+        utauWaveformMs = juce::Time::getMillisecondCounterHiRes() - utauStartMs;
+    }
+    {
+        // Where the editor is looking: a rebuild measures those clips first.
+        // The ordering never changes what is measured, only when.
+        const auto visible = pianoRoll.visibleTimeRange();
+        audio.prioritiseNativeWaveformRefresh(visible.first, visible.second);
+        const auto nativeStartMs = juce::Time::getMillisecondCounterHiRes();
+        // Bounded slice of any pending waveform rebuild, then a shared_ptr swap
+        // below. This tick never walks a clip's samples.
+        audio.refreshNativeWaveforms();
+        nativeWaveformMs = juce::Time::getMillisecondCounterHiRes() - nativeStartMs;
+    }
     const auto nativeWaveforms=audio.nativeClipWaveforms();
     pianoRoll.setNativeClipWaveforms(nativeWaveforms);
     timeline.setNativeClipWaveforms(nativeWaveforms);
+    // A waveform is being RE-MEASURED, which is not a render. The banner and the
+    // arrangement-lane notice both say so with their own key and the real counts.
+    {
+        const auto refresh = audio.nativeWaveformRefreshStatus();
+        pianoRoll.setNativeWaveformRefreshState(refresh.pending, refresh.settled,
+            refresh.total, refresh.elapsedMs, uiWaveBannerEnabled());
+    }
     if (projectRecovery)
         if (const auto result=projectRecovery->tick(project,currentProjectFile,
             project.revisionNumber()!=savedProjectRevision,juce::Time::getMillisecondCounterHiRes()))
@@ -5278,13 +5618,171 @@ void MainComponent::timerCallback()
             lastRecoveryError=*result;
         }
     trackList.refreshMeters();
+    // An export that arrives while the song's audio is still being prepared is
+    // QUEUED, not refused. The request waits for the preparation generation it
+    // asked for -- inside AudioEngine::exportWav on the owned writer, on the
+    // completion signal, never on this thread and never on the preparation
+    // lane -- and this tick only reports the wait with elapsed seconds, keeping
+    // the cancel control live. Nothing here blocks, so the window keeps
+    // repainting at its 30 Hz heartbeat for the whole wait.
+    {
+        // One control for both phases. The export waits for preparation in two
+        // different threads -- this tick (before the writer starts) and the owned
+        // writer (once it owns the pass) -- and that wait is the same user-visible
+        // operation. Hiding the button when the writer took over left the status
+        // saying "waiting (12.3 s)" with nothing to press.
+        const auto cancelLive = exportWaitingForRender
+            && (uiExportWriterCancelEnabled() || !exportWriting);
+        if (cancelExportButton.isVisible() != cancelLive)
+        {
+            cancelExportButton.setVisible(cancelLive);
+            resized(); // the footer only reserves the button while it is shown
+        }
+    }
+    if (exportWaitingForRender && exportCancelRequested)
+    {
+        if (!exportWriting) { cancelQueuedExport(); return; }
+        if (!uiExportWriterCancelEnabled())
+            exportCancelRequested = false; // old path: the writer owns the pass
+        else if (exportWriteJob && !exportWriteCancelForwarded)
+        {
+            // Hand the click to the owned writer instead of swallowing it. Only
+            // that thread can leave the wait it is sitting in; it reports back
+            // through finishAsyncExport(cancelled), which owns the teardown.
+            exportWriteCancelForwarded = true;
+            requestExportWriteCancel();
+            statusLabel.setText(strings.text("status.exportCancelling"), juce::dontSendNotification);
+            repaint();
+        }
+    }
+    if (exportWaitingForRender && audio.preparationPending())
+    {
+        // A forwarded cancel is being honoured; "waiting" would contradict it.
+        if (exportWriteCancelForwarded) return;
+        const auto tenths = exportWaitElapsedTenths();
+        if (tenths != exportWaitShownTenths)
+        {
+            exportWaitShownTenths = tenths;
+            statusLabel.setText(strings.text("status.exportWaitingPreparation")
+                    .replace("{seconds}", juce::String(tenths / 10.0, 1)),
+                juce::dontSendNotification);
+            repaint();
+        }
+        return; // a queued export never blocks a tick
+    }
     // An export asked for the whole song to be rendered and is waiting for it.
-    // Writing the files is quick -- it is only mixing what is already
-    // rendered -- so it can happen here, where the render has just finished.
+    // Once the render is finished the write itself goes to the owned writer, so
+    // this tick returns instead of mixing the song here -- the window keeps
+    // repainting and the status keeps moving while the files are written.
     if (exportWaitingForRender && !audio.renderProgress())
     {
-        finishExport();
-        return;
+        if (exportWriting)
+        {
+            statusLabel.setText(strings.text("status.exporting") + "  "
+                + juce::String(exportWriteDone->load(std::memory_order_acquire))
+                + "/" + juce::String(int(pendingExport.size())),
+                juce::dontSendNotification);
+        }
+        else if (uiSingleExportPath() || uiExportWorkerEnabled())
+        {
+            beginAsyncExport();
+            if (exportWriting) return; // keep this tick short; the writer reports back
+        }
+        else
+        {
+            finishExport();
+            return;
+        }
+    }
+    if (exportWaitingForRender && !audio.renderProgress()) return;
+    // --- stopping a whole-song pre-render ----------------------------------
+    // The status bar has always reported this pass with a percentage and offered
+    // nothing to do about it. The control appears only after the pass has lasted
+    // long enough to be worth stopping, so a short re-render cannot make a button
+    // flash in the footer.
+    {
+        const auto nowMs = juce::Time::getMillisecondCounterHiRes();
+        const auto preparing = audio.preparationPending() || audio.renderProgress().has_value();
+        if (!preparing) renderProgressSinceMs = 0.0;
+        else if (renderProgressSinceMs == 0.0) renderProgressSinceMs = nowMs;
+        const auto live = uiRenderCancelEnabled() && preparing && !exportBlocksProjectEdits()
+            && !importInProgress && !renderCancelPending && renderProgressSinceMs != 0.0
+            && nowMs - renderProgressSinceMs >= 400.0;
+        if (cancelRenderButton.isVisible() != live)
+        {
+            cancelRenderButton.setVisible(live);
+            resized();
+        }
+        if (renderCancelPending && !audio.preparationPending()
+            && !audio.renderProgress().has_value())
+        {
+            // The engine settles every clip the abandoned pass left unfinished
+            // before it clears "preparing", so reaching here means nothing is in
+            // flight any more: the state ends with a message the user can read.
+            renderCancelPending = false;
+            showStatusText(strings.text("status.renderCancelled"), 4000.0);
+            repaint();
+        }
+    }
+    // Diagnostic bench (HACHI_UI_BENCH_EXPORT=<wav>, needs HACHI_UI_TICK_TRACE):
+    // drives one real export through startExport so the message-thread
+    // heartbeat can be measured across the write. Unset in normal runs.
+    if (uiTickTracePath.isNotEmpty() && uiExportBenchTarget.isNotEmpty()
+        && !uiExportBenchDone && !exportBlocksProjectEdits() && !importInProgress)
+    {
+        const auto benchNow = juce::Time::getMillisecondCounterHiRes();
+        if (uiBenchOpenedMs == 0.0 && currentProjectFile.getFullPathName().isNotEmpty())
+        {
+            uiBenchOpenedMs = benchNow;
+            juce::File(uiTickTracePath).appendText("bench_opened at=" + juce::String(benchNow, 2) + "\n");
+        }
+        if (uiBenchOpenedMs != 0.0 && benchNow - uiBenchOpenedMs > 6000.0 && audio.renderProgress())
+        {
+            // Why the bench cannot start: the song has not pre-rendered.
+            static double lastWaitLog = 0.0;
+            if (benchNow - lastWaitLog > 5000.0)
+            {
+                lastWaitLog = benchNow;
+                const auto data = project.snapshot();
+                juce::File(uiTickTracePath).appendText("bench_wait at=" + juce::String(benchNow, 2)
+                    + " render=" + juce::String(*audio.renderProgress(), 3)
+                    + " tracks=" + juce::String(int(data.tracks.size()))
+                    + " rate=" + juce::String(audio.playbackSampleRate(), 1)
+                    + " warnings=" + audio.activeRenderWarnings().substring(0, 120) + "\n");
+            }
+        }
+        if (uiBenchOpenedMs != 0.0 && benchNow - uiBenchOpenedMs > 6000.0 && !audio.renderProgress())
+        {
+            const auto data = project.snapshot();
+            auto benchTrack = juce::String{};
+            for (const auto& track : data.tracks)
+                if (!track.referenceOnly && !track.muted && !track.clips.empty())
+                {
+                    // A composed track is the interesting case; a backing track
+                    // still mixes the whole song and needs no pre-render.
+                    if (track.compose) { benchTrack = track.id; break; }
+                    if (benchTrack.isEmpty()) benchTrack = track.id;
+                }
+            if (benchTrack.isNotEmpty())
+            {
+                uiExportBenchDone = true;
+                juce::File(uiTickTracePath).appendText("bench_export_started track="
+                    + benchTrack + "\n");
+                startExport({{{}, {}, juce::File(uiExportBenchTarget)}},
+                            {}, {}, {48000, 2, 24});
+            }
+            else
+            {
+                static double lastNoTrackLog = 0.0;
+                if (benchNow - lastNoTrackLog > 5000.0)
+                {
+                    lastNoTrackLog = benchNow;
+                    juce::File(uiTickTracePath).appendText("bench_no_track tracks="
+                        + juce::String(int(data.tracks.size()))
+                        + " warnings=" + audio.activeRenderWarnings().substring(0, 120) + "\n");
+                }
+            }
+        }
     }
     const auto keepDiffSingerStatus = diffSingerBusy
         || juce::Time::getMillisecondCounterHiRes() < diffSingerStatusUntil;
@@ -5332,15 +5830,18 @@ void MainComponent::timerCallback()
                         project.snapshot(), capabilityEngine).joinIntoString("；");
                 }
                 const auto& capability = capabilityWarningsCache;
-                if (!keepDiffSingerStatus) statusLabel.setText((audio.isPlaying() ? strings.text("transport.play")
-                                                        : strings.text("status.ready"))
+                const auto readyText = (audio.isPlaying() ? strings.text("transport.play")
+                                                : strings.text("status.ready"))
                                         + "  " + juce::String(audio.position(), 2) + " s"
                                         + (backend.isNotEmpty() ? utf8("  ·  ") + backend : juce::String())
                                         + (renderWarning.isNotEmpty()
                                             ? utf8("  ·  UTAU: ") + renderWarning : juce::String())
                                         + (capability.isNotEmpty()
-                                            ? utf8("  ·  ⚠ ") + capability : juce::String()),
-                                    juce::dontSendNotification);
+                                            ? utf8("  ·  ⚠ ") + capability : juce::String());
+                if (!keepDiffSingerStatus)
+                    statusLabel.setText(juce::Time::getMillisecondCounterHiRes() < statusHoldUntilMs
+                                            ? statusHoldText : readyText,
+                                        juce::dontSendNotification);
             }
         }
         finishPendingEditingMixPlayback();
@@ -5717,10 +6218,39 @@ void MainComponent::importOto()
         });
 }
 
+bool MainComponent::uiSingleOtoEntryEnabled()
+{
+    // Same switch the manager reads. On (default) the sampling panel has no oto
+    // writer of its own; it opens the one authority on this member instead.
+    return AssetManagerComponent::uiSingleOtoEntryEnabled();
+}
+
+bool MainComponent::revealOtoMemberInAssetManager(const juce::File& member)
+{
+    if (member == juce::File{} || !member.existsAsFile()) return false;
+    setAssetManagerVisible(true);
+    if (assetManager == nullptr) return false;
+    if (assetManager->revealMaterialMember(member)) return true;
+    // Not inside a folder this manager shows. Say so rather than registering a
+    // root (registration would migrate the folder) or writing from here.
+    holdStatusText(strings.text("sample.otoManagerHint").replace("{folder}",
+        member.getParentDirectory().getFullPathName()), 8000.0);
+    return false;
+}
+
 void MainComponent::exportOto()
 {
     commitSampleEditors();
     if (!sampleSettingsFile.existsAsFile() || sampleSettingsRows.empty()) return;
+    if (uiSingleOtoEntryEnabled())
+    {
+        // C-3: one authority writes a standard oto.ini. The panel's own chooser
+        // wrote the same file by a second route with its own wording and no
+        // confirmation, so it only locates the member now.
+        // HACHI_UI_SINGLE_OTO_ENTRY=0 restores the chooser below.
+        revealOtoMemberInAssetManager(sampleSettingsFile);
+        return;
+    }
     chooser = std::make_unique<juce::FileChooser>(strings.text("sample.exportOto"),
         sampleSettingsFile.getParentDirectory().getChildFile("oto.ini"), "*.ini");
     chooser->launchAsync(juce::FileBrowserComponent::saveMode
@@ -5822,10 +6352,27 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         menu.addItem(869, strings.text("melodyne.alignToPlayhead"),
                      !pianoRoll.selectedNoteIds().empty());
         const bool separationAvailable = pianoRoll.separationToolsAvailable();
-        menu.addItem(875, strings.text("melodyne.noteSeparationTool") + " (F6)", separationAvailable,
-                     separationAvailable && pianoRoll.currentTool() == PianoRollComponent::Tool::noteSeparation);
-        menu.addItem(876, strings.text("melodyne.separationTypeTool") + " (F6 × 2)", separationAvailable,
-                     separationAvailable && pianoRoll.currentTool() == PianoRollComponent::Tool::noteSeparationType);
+        if (PianoRollComponent::shortcutTableEnabled())
+        {
+            // The menu rows, their captions and their key suffixes are the
+            // roll's editorShortcuts() table, the same one the handler reads.
+            for (const auto& shortcut : PianoRollComponent::editorShortcuts())
+            {
+                if (shortcut.menuCaptionKey == nullptr || shortcut.menuId == 0) continue;
+                menu.addItem(shortcut.menuId,
+                             PianoRollComponent::shortcutLabel(shortcut, strings),
+                             separationAvailable,
+                             separationAvailable
+                                 && pianoRoll.currentTool() == shortcut.menuTool);
+            }
+        }
+        else
+        {
+            menu.addItem(875, strings.text("melodyne.noteSeparationTool") + " (F6)", separationAvailable,
+                         separationAvailable && pianoRoll.currentTool() == PianoRollComponent::Tool::noteSeparation);
+            menu.addItem(876, strings.text("melodyne.separationTypeTool") + " (F6 × 2)", separationAvailable,
+                         separationAvailable && pianoRoll.currentTool() == PianoRollComponent::Tool::noteSeparationType);
+        }
         const auto dsData = project.snapshot();
         const auto dsTrack = std::find_if(dsData.tracks.begin(), dsData.tracks.end(),
             [this](const auto& t) { return t.id == selectedTrackId; });
@@ -5872,8 +6419,29 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         editingMix.addItem(editingMixFaderMenuItem, strings.text("track.editingMixFader"));
         menu.addSubMenu(strings.text("track.editingMix"),editingMix,
             hasSelectedTrack&&trackShowsAllNativeRegions(*selected)&&!selected->referenceOnly
-            &&!sourceEditActive&&!exportWaitingForRender&&!communityDatasetImportBlocksProjectEdits());
+            &&!sourceEditActive&&!exportBlocksProjectEdits()&&!communityDatasetImportBlocksProjectEdits());
         menu.addSeparator();
+        // Measuring a lane's source F0 again is a project edit, so it follows
+        // exactly the gates an edit does; a lane whose media cannot be read is
+        // not offered at all. HACHI_UI_REANALYSE_SOURCE_PITCH=0 removes it.
+        if (uiReanalyseSourcePitchEnabled())
+            menu.addItem(reanalyseSourcePitchMenuItem,
+                         strings.text("track.reanalyseSourcePitch"),
+                         hasSelectedTrack && !selected->accompaniment && !selected->referenceOnly
+                             && !selected->scoreReferenceOnly && pendingNativeAnalyses == 0
+                             && !exportBlocksProjectEdits()
+                             && !communityDatasetImportBlocksProjectEdits()
+                             && std::any_of(selected->clips.begin(), selected->clips.end(),
+                                 [](const auto& clip)
+                                 {
+                                     const auto regions = clipSourceRegions(clip);
+                                     return std::any_of(regions.begin(), regions.end(),
+                                         [](const ClipData* source)
+                                         {
+                                             return source->sourceFile.existsAsFile()
+                                                 && !source->notes.empty();
+                                         });
+                                 }));
         auto selectedClipMuted = false;
         if (selectedClipId.isNotEmpty())
         {
@@ -6000,6 +6568,7 @@ void MainComponent::menuItemSelected(int id, int)
             project.setTrackMld5UseNativeGrid(selected->id, !selected->mld5UseNativeGrid);
     }
     else if (id == 32) deleteSelectedTrack();
+    else if (id == reanalyseSourcePitchMenuItem) reanalyseSelectedTrackSourcePitch();
     else if (id == 33) deleteSelectedClip();
     else if (id == 34)
     {
@@ -6087,6 +6656,110 @@ void MainComponent::ensureAssetManager()
     // registration has to go through this single asset authority.
     {
         assetManager = std::make_unique<AssetManagerComponent>(strings, *preferences);
+        assetManager->onCollectionRefresh=[this]{refreshMaterialCollections();};
+        assetManager->onCollectRecording=[this](AssetManagerComponent::MaterialSelection selected,bool managed){
+            if(closingUI||!preferences)return;
+            const juce::Component::SafePointer<MainComponent> safe(this);
+            ownedAnnotationExecutor()([safe,selected,managed,library=tuningFragmentLibraryFile()]{
+                ProjectData phrase;juce::String error;TuningFragment saved;
+                const bool raw=selected.regionIds.isEmpty();
+                try{
+                    if(raw)
+                    {
+                        inbox::Excerpt source;
+                        if(inbox::inspect(selected.audio,source.source,error))
+                        {
+                            source.end=source.source.duration;
+                            auto* row=new juce::DynamicObject();row->setProperty("start",0.);row->setProperty("end",source.end);
+                            if(!collection::fromRecording(source,juce::Array<juce::var>{juce::var(row)},phrase,error)&&error.isEmpty())error="Invalid recording";
+                        }
+                    }
+                    else
+                    {
+                        const auto manifest=selected.root.getChildFile("otto.ini");std::vector<SampleRegionSetting> rows;
+                        if(OttoMaterialIO::loadAudio(manifest,selected.audio,rows,error,nullptr,selected.audioVariantId))
+                        {
+                            ProjectModel model;const auto lane=model.addTypedTrack(TrackType::hachi,"Material");
+                            const std::vector<juce::String> ids(selected.regionIds.begin(),selected.regionIds.end());
+                            if(model.addMaterialPronunciations(selected.audio,rows,ids,0.,lane,error,{}).isNotEmpty())phrase=model.snapshot();
+                        }
+                    }
+                    if(error.isEmpty())
+                    {
+                        const auto name=raw?selected.audio.getFileNameWithoutExtension().substring(0,44)+" · "+juce::Uuid().toString().substring(0,6):juce::String{};
+                        collection::store(library,std::move(phrase),name,raw?"raw":"segmented",managed,{},saved,error);
+                    }
+                }catch(...){error="Cannot save this recording";}
+                juce::MessageManager::callAsync([safe,error,name=saved.name]{
+                    if(!safe||safe->closingUI)return;
+                    if(error.isNotEmpty())safe->showStatusText(error,8000);
+                    else{safe->refreshMaterialCollections();safe->showStatusText(I18n::pairText("已收藏：","Saved: ",safe->strings.getLanguage())+name,5000);}
+                });
+            });
+        };
+        assetManager->onPreviewCollection=[this](juce::String id){
+            if(collectionPreviewCancel){collectionPreviewCancel->store(true);collectionPreviewCancel.reset();return;}
+            if(sourcePreviewActive&&sourcePreviewOwner==assetManager.get()){stopSourcePreview(assetManager.get());return;}
+            if(id.isEmpty()||closingUI)return;
+            auto cancel=collectionPreviewCancel=std::make_shared<std::atomic_bool>(false);
+            const auto serial=project.documentIdentity();const juce::Component::SafePointer<MainComponent> safe(this);
+            showStatusText(I18n::pairText("正在准备收藏试听…","Preparing preview…",strings.getLanguage()),4000);
+            ownedAnnotationExecutor()([safe,id,cancel,serial,library=tuningFragmentLibraryFile()]{
+                juce::File wav;juce::String error;
+                try{collection::audition(library,id,wav,error,[cancel]{return cancel->load();});}
+                catch(...){error="Collection preview failed";}
+                juce::MessageManager::callAsync([safe,cancel,serial,wav,error]{
+                    if(!safe||safe->closingUI||safe->collectionPreviewCancel!=cancel)return;
+                    safe->collectionPreviewCancel.reset();
+                    if(cancel->load()||safe->project.documentIdentity()!=serial||!safe->assetManager||!safe->assetManager->isVisible())return;
+                    if(error.isNotEmpty())safe->showStatusText(error,7000);else safe->startSourcePreview(safe->assetManager.get(),wav,0.,-1.);
+                });
+            });
+        };
+        assetManager->onCollectSelection=[this]{const auto ids=pianoRoll.selectedNoteIds();if(ids.empty())showStatusText(I18n::pairText("请先选中要收藏的音符","Select notes first",strings.getLanguage()),4000);else promptCaptureTuningFragment(ids);};
+        assetManager->onPlaceCollection=[this](const auto& id){placeMaterialCollection(id,selectedTrackId,audio.position());};
+        assetManager->onImportLooseRecordings=[this](const juce::StringArray& paths)
+        {
+            if(paths.isEmpty()||closingUI)return;
+            const auto root=preferences->getFile().getSiblingFile("MaterialInbox");
+            const juce::Component::SafePointer<MainComponent> safe(this);
+            showStatusText(I18n::pairText("正在后台收录素材…","Adding recordings in background…",strings.getLanguage()),60000);
+            ownedAnnotationExecutor()([safe,root,paths,cancel=nativeImportCancel,config=makeRegisteredAnalysisBatch()->config]{
+                juce::StringArray errors;juce::File last;int imported=0;
+                std::map<juce::String,inbox::Source> unique;
+                for(const auto& path:paths)
+                {
+                    if(cancel->load())return;
+                    inbox::Source src,managed;juce::String error;const juce::File file(path);
+                    if(!inbox::inspect(file,src,error)||!inbox::adopt(root,src,managed,error))
+                    {errors.add(file.getFileName()+": "+error);continue;}
+                    last=managed.file;if(unique.emplace(managed.sha,managed).second)++imported;
+                }
+                juce::MessageManager::callAsync([safe,root,last,imported,errors]()mutable{
+                    if(!safe||safe->closingUI||!safe->assetManager)return;
+                    juce::String error;
+                    if(imported&&safe->assetManager->registerMaterialRoot(root,error))safe->assetManager->revealMaterialMember(last);
+                    safe->showStatusText(I18n::pairText("已收录素材：","Recordings added: ",safe->strings.getLanguage())+juce::String(imported)
+                        +"  "+error+"  "+errors.joinIntoString("; ").substring(0,300),10000);
+                });
+                if(unique.empty()||cancel->load())return;
+                juce::String issue;const auto signature=MaterialSourceAnalysisCache::signature(config,issue);
+                int reused=0,analysed=0;
+                if(signature.isNotEmpty())for(const auto& [sha,src]:unique)
+                {
+                    if(cancel->load())return;
+                    juce::String why;bool hit=false;
+                    if(inbox::warm(root,src,config,signature,[cancel]{return cancel->load();},hit,why))
+                    {if(hit)++reused;else ++analysed;}
+                    else if(why.isNotEmpty())issue=why;
+                }
+                juce::MessageManager::callAsync([safe,root,analysed,reused,issue]{
+                    if(!safe||safe->closingUI||!safe->assetManager)return;
+                    if(analysed)safe->assetManager->refreshMaterialFolder(root);
+                    safe->showStatusText(I18n::pairText("新分析 / 复用：","Analysed / reused: ",safe->strings.getLanguage())+juce::String(analysed)+" / "+juce::String(reused)+"  "+issue.substring(0,180),7000);
+                });
+            });
+        };
         assetManager->onRequestJapaneseAutoAnnotation = [this](const juce::File& root)
         { showJapaneseAutoAnnotation(root); };
         assetManager->onRequestCommunityDatasetImport = [this](const juce::File& root)
@@ -6518,7 +7191,7 @@ void MainComponent::pasteCopiedNotes(std::optional<double> atSeconds)
         utf8("这一段和轨道上已有的 ") + juce::String(static_cast<int>(replacing.size()))
             + utf8(" 个音符重叠。\n\n继续将删除这些音符并粘贴覆盖；"
                    "其余音符的位置不受影响。"),
-        utf8("覆盖粘贴"), utf8("取消"), this,
+        keyedText("dialog.overwritePaste","覆盖粘贴"), keyedText("dialog.cancel","取消"), this,
         juce::ModalCallbackFunction::create(
             [safe, clipId, target, replacing](int result)
             {
@@ -6608,8 +7281,24 @@ void MainComponent::duplicateSelectedClip()
     }
 }
 
+bool MainComponent::uiDestructiveDetailEnabled()
+{
+    // HACHI_UI_DESTRUCTIVE_DETAIL=0 restores the single generic warning: one
+    // body text and one Delete button for operations whose blast radius is not
+    // comparable.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_DESTRUCTIVE_DETAIL", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
 void MainComponent::confirmDestructive(const juce::String& title,
-                                       std::function<void()> action)
+                                       std::function<void()> action,
+                                       const juce::String& body,
+                                       const juce::String& confirmLabel)
 {
     if (preferences == nullptr
         || !preferences->getBoolValue("operation.confirmDestructive", true))
@@ -6617,9 +7306,16 @@ void MainComponent::confirmDestructive(const juce::String& title,
         if (action) action();
         return;
     }
-    auto* dialog = new juce::AlertWindow(title, strings.text("dialog.destructiveMessage"),
+    // The caller knows what this operation would destroy and can say how much;
+    // the generic sentence is the fallback, not the only thing there is.
+    const auto detailed = uiDestructiveDetailEnabled();
+    const auto message = detailed && body.isNotEmpty()
+        ? body : strings.text("dialog.destructiveMessage");
+    const auto confirmCaption = detailed && confirmLabel.isNotEmpty()
+        ? confirmLabel : strings.text("dialog.delete");
+    auto* dialog = new juce::AlertWindow(title, message,
                                           juce::MessageBoxIconType::WarningIcon);
-    dialog->addButton(strings.text("dialog.delete"), 1);
+    dialog->addButton(confirmCaption, 1);
     dialog->addButton(strings.text("dialog.cancel"), 0,
                       juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<MainComponent> safe(this);
@@ -6630,6 +7326,162 @@ void MainComponent::confirmDestructive(const juce::String& title,
                 if (safe != nullptr && result == 1 && action) action();
                 delete dialog;
             }), false);
+}
+
+void MainComponent::holdStatusText(const juce::String& text, double milliseconds)
+{
+    if (text.isEmpty()) return;
+    statusHoldText = text;
+    statusHoldUntilMs = juce::Time::getMillisecondCounterHiRes() + milliseconds;
+    statusLabel.setText(text, juce::dontSendNotification);
+}
+
+bool MainComponent::uiReanalyseSourcePitchEnabled()
+{
+    // HACHI_UI_REANALYSE_SOURCE_PITCH=0 takes the Track menu entry away again:
+    // the capability itself stays in AnalysisService (MCP keeps its
+    // source_pitch=reanalyze argument), the editor just offers no button.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_REANALYSE_SOURCE_PITCH", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+void MainComponent::reanalyseSelectedTrackSourcePitch()
+{
+    // One authority already owns the analysis channel: its worker, its status
+    // line and the "cannot edit while analysing" gate. Do not race it.
+    if (!uiReanalyseSourcePitchEnabled()) return;
+    if (communityDatasetImportBlocksProjectEdits() || exportBlocksProjectEdits()) return;
+    const auto trackId = selectedTrackId;
+    if (trackId.isEmpty()) return;
+    if (pendingNativeAnalyses > 0 || !nativeAnalysisTasks.empty())
+    {
+        holdStatusText(strings.text("track.reanalyseSourcePitch.busy"), 4000.0);
+        return;
+    }
+    const auto snapshot = project.snapshot();
+    const auto selected = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
+        [&trackId](const auto& candidate) { return candidate.id == trackId; });
+    if (selected == snapshot.tracks.end()) return;
+    // A reference/backing lane has no source of its own to measure.
+    if (selected->accompaniment || selected->referenceOnly || selected->scoreReferenceOnly) return;
+    std::size_t measuredClips = 0, measuredNotes = 0;
+    for (const auto& clip : selected->clips)
+        for (const auto* source : clipSourceRegions(clip))
+            if (source->sourceFile.existsAsFile() && !source->notes.empty())
+            {
+                ++measuredClips;
+                measuredNotes += source->notes.size();
+                break; // one owner per parent clip is enough for the count
+            }
+    // Nothing readable: say nothing, exactly as an unmeasurable lane deserves.
+    if (measuredClips == 0 || measuredNotes == 0) return;
+    const auto body = strings.text("track.reanalyseSourcePitch.body")
+        .replace("{clips}", juce::String(static_cast<juce::int64>(measuredClips)))
+        .replace("{notes}", juce::String(static_cast<juce::int64>(measuredNotes)));
+    const auto confirmLabel = strings.text("track.reanalyseSourcePitch.confirm");
+    juce::Component::SafePointer<MainComponent> safe(this);
+    const auto trackName = selected->name;
+    const auto document = project.documentIdentity();
+    const auto revision = project.revisionNumber();
+    confirmDestructive(strings.text("track.reanalyseSourcePitch"),
+        [safe, trackId, trackName, document, revision]
+        {
+            if (safe == nullptr || safe->closingUI) return;
+            if (safe->project.documentIdentity() != document) return;
+            auto staged = safe->project.snapshot();
+            const auto found = std::find_if(staged.tracks.begin(), staged.tracks.end(),
+                [&trackId](const auto& candidate) { return candidate.id == trackId; });
+            if (found == staged.tracks.end()) return;
+            // The service walks project.tracks, so hand it exactly the lane the
+            // user asked about: no other track's measured F0 may be rewritten.
+            auto only = *found;
+            staged.tracks.clear();
+            staged.tracks.push_back(std::move(only));
+            const auto config = backend::AnalysisService::configFromProperties(safe->preferences.get());
+            // Reuse the existing analysis channel: its counter drives the
+            // status line and the edit guard, and the callback below clears it.
+            ++safe->pendingNativeAnalyses;
+            safe->nativeAnalysisProgress = 0.0;
+            safe->nativeAnalysisName = trackName;
+            safe->statusLabel.setText(safe->strings.text("status.analyzing") + "  " + trackName
+                + "  0%", juce::dontSendNotification);
+            startupLog("SourcePitch: reanalysis requested track=" + trackId);
+            safe->ownedAnnotationExecutor()(
+                [safe, staged = std::move(staged), config, trackId, trackName, document, revision]() mutable
+                {
+                    juce::String error;
+                    backend::AnalysisStatus status;
+                    const auto ok = backend::AnalysisService::reanalyseProjectSourcePitch(
+                        staged, config, error, [safe](double value)
+                        {
+                            juce::MessageManager::callAsync([safe, value]
+                            {
+                                if (safe != nullptr && !safe->closingUI && safe->pendingNativeAnalyses > 0)
+                                    safe->nativeAnalysisProgress = value;
+                            });
+                        }, &status);
+                    juce::MessageManager::callAsync(
+                        [safe, staged = std::move(staged), ok, error, status, trackId,
+                         document, revision]() mutable
+                        {
+                            if (safe == nullptr || safe->closingUI) return;
+                            safe->pendingNativeAnalyses = std::max(0, safe->pendingNativeAnalyses - 1);
+                            safe->nativeAnalysisProgress = ok ? 1.0 : 0.0;
+                            if (safe->project.documentIdentity() != document)
+                            {
+                                startupLog("SourcePitch: abandoned, document changed");
+                                safe->holdStatusText(safe->strings.text("track.reanalyseSourcePitch.stale"), 6000.0);
+                                return;
+                            }
+                            if (!ok || staged.tracks.empty())
+                            {
+                                startupLog("SourcePitch: failed track=" + trackId + " error=" + error);
+                                if (error.isNotEmpty())
+                                    safe->showError(safe->strings.text("track.reanalyseSourcePitch.failed")
+                                        .replace("{error}", error));
+                                else
+                                    safe->holdStatusText(safe->strings.text("status.analysisSkipped"), 6000.0);
+                                return;
+                            }
+                            // Publish against the revision the confirmation was
+                            // taken at: an edit during analysis must not be
+                            // overwritten by a stale measurement.
+                            auto merged = safe->project.snapshot();
+                            const auto target = std::find_if(merged.tracks.begin(), merged.tracks.end(),
+                                [&trackId](const auto& candidate) { return candidate.id == trackId; });
+                            if (target == merged.tracks.end())
+                            {
+                                safe->holdStatusText(safe->strings.text("track.reanalyseSourcePitch.stale"), 6000.0);
+                                return;
+                            }
+                            auto measured = staged.tracks.front();
+                            int updated = 0;
+                            for (const auto& clip : measured.clips)
+                                for (const auto& note : clip.notes)
+                                    updated += note.sourcePitchMeasured ? 1 : 0;
+                            *target = std::move(measured);
+                            if (!safe->project.replaceIfCurrent(std::move(merged), document, revision))
+                            {
+                                startupLog("SourcePitch: discarded, project changed during analysis");
+                                safe->holdStatusText(safe->strings.text("track.reanalyseSourcePitch.stale"), 6000.0);
+                                return;
+                            }
+                            safe->lastNativeAnalysisBackend = backend::AnalysisService::backendText(status);
+                            safe->lastNativeAnalysisTrace = "source_pitch_reanalysis track=" + trackId
+                                + "\nactive=" + status.activeBackend + "\nnotes=" + juce::String(updated);
+                            startupLog("SourcePitch: applied track=" + trackId
+                                + " notes=" + juce::String(updated) + " backend=" + status.activeBackend);
+                            safe->holdStatusText(safe->strings.text("track.reanalyseSourcePitch.done")
+                                .replace("{notes}", juce::String(updated))
+                                + utf8(" · ") + safe->lastNativeAnalysisBackend, 6000.0);
+                        });
+                });
+        }, body, confirmLabel);
 }
 
 void MainComponent::newProject()
@@ -7072,7 +7924,7 @@ void MainComponent::chooseExportDestination(const juce::String& trackId, WavExpo
                                           const std::vector<juce::String>& scopeNoteIds,
                                           juce::Range<double> range)
 {
-    if (exportWaitingForRender) return;
+    if (exportBlocksProjectEdits()) return;
     const bool lastRender = !scopeNoteIds.empty();
     const auto data = project.snapshot();
     auto suggested = data.name;
@@ -7133,7 +7985,7 @@ void MainComponent::showWavExportOptions(std::function<void(WavExportOptions)> c
                                        const std::vector<juce::String>& scopeNoteIds,
                                        juce::Range<double> range)
 {
-    if (exportWaitingForRender) return;
+    if (exportBlocksProjectEdits()) return;
     WavExportOptions options;
     if (preferences != nullptr)
     {
@@ -7222,7 +8074,7 @@ void MainComponent::startExport(std::vector<ExportTarget> targets,
                                const std::vector<juce::String>& scopeNoteIds,
                                juce::Range<double> range, WavExportOptions options)
 {
-    if (targets.empty() || exportWaitingForRender || !options.isValid()) return;
+    if (targets.empty() || exportBlocksProjectEdits() || !options.isValid()) return;
     const auto data = project.snapshot();
     if (options.component != WavExportComponent::full)
     {
@@ -7252,42 +8104,425 @@ void MainComponent::startExport(std::vector<ExportTarget> targets,
         activeUtauSelectionCount = static_cast<int>(scopeNoteIds.size());
     }
     exportWaitingForRender = true;
-    syncAudio(data);
+    exportCancelRequested = false;
+    exportWaitShownTenths = -1;
+    exportWaitStartedMs = juce::Time::getMillisecondCounterHiRes();
+    // The export owns the footer now and has its own cancel (which also stops
+    // this pass), so the pre-render control steps aside instead of lingering.
+    if (cancelRenderButton.isVisible()) { cancelRenderButton.setVisible(false); resized(); }
+    renderProgressSinceMs = 0.0;
+    // The precise generation this export needs. It is a queue token: the write
+    // waits for this preparation to complete instead of asking whether one is
+    // running, so a selection change queued by the very same startExport (which
+    // is what made the first export race) cannot turn into a refusal.
+    pendingExportGeneration = syncAudio(data);
     statusLabel.setText(strings.text("status.exportRendering"), juce::dontSendNotification);
+    repaint();
+}
+
+bool MainComponent::exportBlocksProjectEdits() const
+{
+    // The single authority (ExportWaitAuthority.h). With the switch off, this is
+    // the raw flag read every gate used to spell out inline, so an old path can
+    // be reproduced exactly.
+    if (!hachi::exportWaitAuthorityEnabled()) return exportWaitingForRender;
+    return hachi::exportHoldsProject(exportWaitingForRender, exportWriting);
+}
+
+bool MainComponent::uiSingleExportPath()
+{
+    // HACHI_UI_EXPORT_SINGLE_PATH=0 restores the old dispatch, including the
+    // message-thread inline loop that cannot be cancelled.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_EXPORT_SINGLE_PATH", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+bool MainComponent::uiExportWorkerEnabled()
+{
+    // Which entry the OLD dispatch would pick: HACHI_UI_EXPORT_WORKER=0 mixed the
+    // whole song inside the 30 Hz timer tick. It only has an effect together with
+    // HACHI_UI_EXPORT_SINGLE_PATH=0; by default the writer is the only entry, so
+    // no single switch can route the GUI onto the uncancellable loop.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable("HACHI_UI_EXPORT_WORKER", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+bool MainComponent::uiExportWriterCancelEnabled()
+{
+    // HACHI_UI_EXPORT_CANCEL_WRITER=0 restores the old contradictory state
+    // machine exactly: the control disappears when the writer owns the pass and
+    // a click in that window is silently dropped.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_EXPORT_CANCEL_WRITER", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+bool MainComponent::uiWaveBannerEnabled()
+{
+    // HACHI_UI_WAVE_BANNER=0 restores the banner that borrowed the render key,
+    // showed no counts and had no counterpart on the arrangement lane.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable("HACHI_UI_WAVE_BANNER", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+bool MainComponent::uiRenderCancelEnabled()
+{
+    // HACHI_UI_RENDER_CANCEL=0 restores "a whole-song pre-render cannot be
+    // stopped": no control and no use of the engine's cancel entry point.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable("HACHI_UI_RENDER_CANCEL", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+void MainComponent::cancelPrerender()
+{
+    if (!uiRenderCancelEnabled() || renderCancelPending) return;
+    // An export that is waiting on this same pass has to be released first, or
+    // its writer would sit in the queue for a generation that will never publish.
+    if (exportWaitingForRender) exportCancelRequested = true;
+    if (!audio.cancelPreparationAsync())
+    {
+        // Nothing was in flight (a stale click): refresh the control rather than
+        // claim a cancel that did not happen.
+        cancelRenderButton.setVisible(false);
+        resized();
+        return;
+    }
+    renderCancelPending = true;
+    renderCancelRequestedMs = juce::Time::getMillisecondCounterHiRes();
+    // The request is in; the control has nothing left to do until the engine
+    // settles, so it goes away immediately rather than inviting a second click.
+    if (cancelRenderButton.isVisible()) { cancelRenderButton.setVisible(false); resized(); }
+    statusLabel.setText(strings.text("status.renderCancelling"), juce::dontSendNotification);
+    if (uiTickTracePath.isNotEmpty())
+        juce::File(uiTickTracePath).appendText("render_cancel_requested at="
+            + juce::String(renderCancelRequestedMs, 2) + "\n");
+    repaint();
+}
+
+// ONE write loop for the one export operation.
+//
+// Both entries run this: the owned writer thread, and the inline fallback kept
+// behind HACHI_UI_EXPORT_SINGLE_PATH=0. They had drifted: only the writer passed
+// an ExportWait, so only the writer could be cancelled, only the writer tied the
+// engine to the generation the export was asked for, and only the writer removed
+// the files it had already written when the run was abandoned. A diagnostic
+// entry that behaves like a different export is exactly what "one action, one
+// implementation" forbids, so the loop lives here once and each entry supplies
+// only what it is allowed to do.
+struct ExportWritePass
+{
+    struct Item { juce::File file; juce::String trackId, trackName; };
+    struct Result
+    {
+        bool ok = true;
+        bool cancelled = false;
+        juce::String error;
+        int written = 0;
+        std::vector<juce::File> writtenFiles;
+    };
+    // The one conversion from a queued export target to a write item, so both
+    // entries hand the loop the same list in the same order.
+    static std::vector<Item> itemsFrom(const std::vector<MainComponent::ExportTarget>& targets)
+    {
+        std::vector<Item> items;
+        items.reserve(targets.size());
+        for (const auto& target : targets)
+            items.push_back({ target.file, target.trackId, target.trackName });
+        return items;
+    }
+    // `shouldExit`   : the caller's thread asked to stop (writer shutdown).
+    // `userCancelled`: the user pressed cancel. Only this one counts as a cancel.
+    // Both may be null; a null pair leaves the ExportWait exactly as empty as the
+    // old six-argument call passed it (no cancellation, generation "current").
+    static Result run(AudioEngine& engine, const std::vector<Item>& items, juce::Range<double> range,
+                      const WavExportOptions& options, std::uint64_t generation,
+                      const std::function<bool()>& shouldExit,
+                      const std::function<bool()>& userCancelled,
+                      bool cancelDuringWrite, const std::shared_ptr<std::atomic<int>>& progress)
+    {
+        Result result;
+        for (const auto& item : items)
+        {
+            if (shouldExit && shouldExit()) { result.ok = false; result.error = "Export cancelled"; break; }
+            if (userCancelled && userCancelled())
+            {
+                result.ok = false;
+                result.cancelled = true;
+                result.error = "Export cancelled";
+                break;
+            }
+            juce::String why;
+            // A preparation that is still running is waited for, not reported as
+            // a failure. Only a thread that may block does this; the inline entry
+            // is on the message thread and gets here only when nothing is in
+            // flight (its own defer guard), so it passes no cancellation hooks.
+            ExportWait wait;
+            if (shouldExit || userCancelled)
+                wait.cancelled = [&shouldExit, &userCancelled]
+                { return (shouldExit && shouldExit()) || (userCancelled && userCancelled()); };
+            wait.cancelDuringWrite = cancelDuringWrite;
+            wait.generation = generation;
+            if (!engine.exportWav(item.file, why, item.trackId,
+                                  range.getStart(), range.getEnd(), options, std::move(wait)))
+            {
+                result.ok = false;
+                // Only the user's own cancel is reported as a cancel; a stopped
+                // thread keeps the historic failure path exactly.
+                result.cancelled = userCancelled && userCancelled();
+                result.error = (item.trackName.isNotEmpty() ? item.trackName + "\n" : juce::String{})
+                    + why;
+                break;
+            }
+            // The file landed. It is only kept as "written by this run" so a
+            // cancel can remove the whole set instead of leaving half of it.
+            result.writtenFiles.push_back(item.file);
+            ++result.written;
+            if (progress) progress->store(result.written, std::memory_order_release);
+        }
+        if (result.cancelled)
+            for (const auto& file : result.writtenFiles) file.deleteFile();
+        return result;
+    }
+};
+
+// One owned, single-threaded writer. It touches the engine and nothing else;
+// the outcome is delivered to the message thread, which owns every widget and
+// every piece of MainComponent state. exportWav keeps preparationMutex held for
+// its whole pass, so a concurrent preparation still cannot run.
+struct MainComponent::ExportWriteJob final : juce::Thread
+{
+    using Item = ExportWritePass::Item;
+    AudioEngine& engine;
+    std::vector<Item> items;
+    juce::Range<double> range;
+    WavExportOptions options;
+    std::shared_ptr<std::atomic<int>> written;
+    // The preparation generation this export was asked for. The engine queues
+    // on exactly this one instead of re-reading "the current generation".
+    std::uint64_t generation = 0;
+    // Set by the message thread when the user presses the cancel control while
+    // this writer owns the pass. It is an atomic because it is the only way to
+    // reach a thread that is blocked inside exportWav's preparation wait.
+    std::atomic<bool> cancelRequested { false };
+    // Whether a cancel also abandons a write that has already started (the new
+    // path) or only leaves the preparation wait (the old one).
+    bool cancelDuringWrite = true;
+    std::function<void(bool, juce::String, int, bool)> completed;
+
+    ExportWriteJob(AudioEngine& e, std::vector<Item> list, juce::Range<double> r,
+                   WavExportOptions o, std::shared_ptr<std::atomic<int>> counter,
+                   std::uint64_t wantedGeneration)
+        : juce::Thread("hachi-export-write"), engine(e), items(std::move(list)),
+          range(r), options(o), written(std::move(counter)), generation(wantedGeneration) {}
+
+    [[nodiscard]] bool userCancelled() const
+    { return cancelRequested.load(std::memory_order_acquire); }
+
+    void run() override
+    {
+        auto pass = ExportWritePass::run(engine, items, range, options, generation,
+            [this] { return threadShouldExit(); },
+            [this] { return userCancelled(); },
+            cancelDuringWrite, written);
+        auto callback = std::move(completed);
+        juce::MessageManager::callAsync([callback, pass = std::move(pass)]
+        {
+            if (callback) callback(pass.ok, pass.error, pass.written, pass.cancelled);
+        });
+    }
+};
+
+void MainComponent::stopExportWriter()
+{
+    if (!exportWriteJob) return;
+    exportWriteJob->signalThreadShouldExit();
+    exportWriteJob->stopThread(-1);
+    exportWriteJob.reset();
+    exportWriting = false;
+}
+
+void MainComponent::requestExportWriteCancel()
+{
+    if (!exportWriteJob) return;
+    // Never called on the writer itself: the message thread owns this pointer,
+    // and the flag is the only thing the two threads share.
+    exportWriteJob->cancelRequested.store(true, std::memory_order_release);
+}
+
+void MainComponent::beginAsyncExport()
+{
+    if (exportWriting || exportWriteJob) return;
+    auto items = ExportWritePass::itemsFrom(pendingExport);
+    if (items.empty()) return;
+    exportWriting = true;
+    exportWriteStartedMs = juce::Time::getMillisecondCounterHiRes();
+    exportWriteCancelForwarded = false;
+    exportWriteDone->store(0, std::memory_order_release);
+    statusLabel.setText(strings.text("status.exporting"), juce::dontSendNotification);
+    repaint();
+    exportWriteJob = std::make_unique<ExportWriteJob>(
+        audio, items, pendingExportRange, pendingExportOptions, exportWriteDone,
+        pendingExportGeneration);
+    exportWriteJob->cancelDuringWrite = uiExportWriterCancelEnabled();
+    exportWriteJob->completed =
+        [safe = juce::Component::SafePointer<MainComponent>(this)]
+        (bool ok, juce::String error, int written, bool cancelled)
+        {
+            if (safe == nullptr) return;
+            safe->finishAsyncExport(ok, error, written, cancelled);
+        };
+    exportWriteJob->startThread(juce::Thread::Priority::normal);
+}
+
+void MainComponent::finishAsyncExport(bool ok, const juce::String& error, int written,
+                                      bool cancelled)
+{
+    if (exportWriteJob)
+    {
+        exportWriteJob->stopThread(10000); // run() has already returned
+        exportWriteJob.reset();
+    }
+    finishExportOutcome(ok, error, written, cancelled, exportWriteStartedMs, "export_written");
+}
+
+// The one teardown of a finished export, for either entry. Everything a caller
+// could observe afterwards -- the state machine, the status text, the error
+// dialog, the audition scope, the trace line -- is decided here once, so the
+// inline path cannot end an export differently from the writer.
+void MainComponent::finishExportOutcome(bool ok, const juce::String& error, int written,
+                                        bool cancelled, double startedMs, const char* traceTag)
+{
+    exportWriting = false;
+    exportWaitingForRender = false;
+    exportCancelRequested = false;
+    exportWriteCancelForwarded = false;
+    if (cancelExportButton.isVisible()) { cancelExportButton.setVisible(false); resized(); }
+    pendingExportGeneration = 0;
+    exportWaitStartedMs = 0.0;
+    exportWaitShownTenths = -1;
+    const auto targets = std::exchange(pendingExport, {});
+    pendingExportRange = juce::Range<double>();
+    if (cancelled)
+    {
+        // Not a failure: the writer deleted the files it wrote and the engine
+        // never replaced the one it was mixing, so nothing half-written exists.
+        // The text is held (showStatusText) because the 30 Hz status would
+        // otherwise replace "cancelled" with "ready" 33 ms later.
+        showStatusText(strings.text("status.exportCancelled"), 4000.0);
+    }
+    else
+    {
+        if (!ok) showError(strings.text("error.export") + "\n" + error);
+        statusLabel.setText(written > 0
+                ? strings.text("status.exportDone") + " " + juce::String(written) + " "
+                      + strings.text("status.exportFiles")
+                : strings.text("status.ready"),
+            juce::dontSendNotification);
+    }
+    const auto separated = pendingExportOptions.component != WavExportComponent::full;
+    pendingExportOptions.component = WavExportComponent::full;
+    updateUtauRenderSelection();
+    if (separated) syncAudio(project.snapshot());
+    repaint();
+    juce::ignoreUnused(targets);
+    if (uiTickTracePath.isNotEmpty())
+        juce::File(uiTickTracePath).appendText(juce::String(traceTag) + " ok=" + juce::String(int(ok))
+            + " files=" + juce::String(written)
+            + " ms=" + juce::String(juce::Time::getMillisecondCounterHiRes() - startedMs, 1)
+            + " worker=" + juce::String(int(uiExportWorkerEnabled())) + "\n");
+}
+
+int MainComponent::exportWaitElapsedTenths() const
+{
+    if (exportWaitStartedMs <= 0.0) return 0;
+    return static_cast<int>((juce::Time::getMillisecondCounterHiRes() - exportWaitStartedMs) / 100.0);
+}
+
+void MainComponent::cancelQueuedExport()
+{
+    // Only the queued phase is cancellable here: once the writer owns the pass
+    // the files are already being written and stopExportWriter owns that.
+    if (!exportWaitingForRender || exportWriting) return;
+    exportCancelRequested = false;
+    exportWaitingForRender = false;
+    pendingExport.clear();
+    pendingExportRange = juce::Range<double>();
+    pendingExportGeneration = 0;
+    exportWaitStartedMs = 0.0;
+    exportWaitShownTenths = -1;
+    if (cancelExportButton.isVisible()) { cancelExportButton.setVisible(false); resized(); }
+    const auto separated = pendingExportOptions.component != WavExportComponent::full;
+    pendingExportOptions.component = WavExportComponent::full;
+    // Held, so the user actually sees that the cancel landed.
+    showStatusText(strings.text("status.exportCancelled"), 4000.0);
+    if (uiTickTracePath.isNotEmpty())
+        juce::File(uiTickTracePath).appendText("export_queue_cancelled at="
+            + juce::String(juce::Time::getMillisecondCounterHiRes(), 2) + "\n");
+    // startExport widened the audition scope to the whole song so the export
+    // would render it; hand the scope back exactly as a finished export does.
+    updateUtauRenderSelection();
+    if (separated) syncAudio(project.snapshot());
     repaint();
 }
 
 void MainComponent::finishExport()
 {
+    // The inline entry. It is the OLD path, kept only behind
+    // HACHI_UI_EXPORT_SINGLE_PATH=0 (and used by the smoke tests that drive a
+    // write and assert its file synchronously): it mixes on the message thread
+    // and therefore cannot offer a cancel. With the switch at its default this
+    // function is not reachable from the tick at all -- beginAsyncExport() is
+    // the only export entry.
+    if (AudioEngine::exportQueuesForPreparation() && audio.preparationPending())
+    {
+        // Queued, not failed: if preparation restarted between the tick's check
+        // and here, keep the request and let the next tick try again. Waiting
+        // here would block the message thread, which is the one thing this path
+        // must never do.
+        if (uiTickTracePath.isNotEmpty())
+            juce::File(uiTickTracePath).appendText("export_deferred_for_preparation at="
+                + juce::String(juce::Time::getMillisecondCounterHiRes(), 2) + "\n");
+        return;
+    }
+    const auto syncStartMs = juce::Time::getMillisecondCounterHiRes();
+    exportWriting = false;
     exportWaitingForRender = false;
+    exportCancelRequested = false;
+    pendingExportGeneration = 0;
+    exportWaitStartedMs = 0.0;
+    exportWaitShownTenths = -1;
     const auto targets = std::exchange(pendingExport, {});
     const auto range = std::exchange(pendingExportRange, juce::Range<double>());
     statusLabel.setText(strings.text("status.exporting"), juce::dontSendNotification);
     repaint();
-    auto written = 0;
-    for (const auto& target : targets)
-    {
-        juce::String error;
-        if (!audio.exportWav(target.file, error, target.trackId,
-                             range.getStart(), range.getEnd(), pendingExportOptions))
-        {
-            showError(strings.text("error.export") + "\n" + target.trackName
-                      + "\n" + error);
-            break;
-        }
-        ++written;
-    }
-    statusLabel.setText(written > 0
-            ? strings.text("status.exportDone") + " " + juce::String(written) + " "
-                  + strings.text("status.exportFiles")
-            : strings.text("status.ready"),
-        juce::dontSendNotification);
-    const auto separated = pendingExportOptions.component != WavExportComponent::full;
-    pendingExportOptions.component = WavExportComponent::full;
-    // The audition scope was widened to the whole song to render it; hand it
-    // back to whatever is selected in the roll.
-    updateUtauRenderSelection();
-    if (separated) syncAudio(project.snapshot());
+    // The same loop the writer runs. No cancellation hook and no generation: an
+    // ExportWait with a null `cancelled` and generation 0 is exactly the empty
+    // ExportWait the old six-argument call passed, so the inline behaviour is
+    // unchanged -- it just cannot be a second, differently-behaved export.
+    const auto pass = ExportWritePass::run(audio, ExportWritePass::itemsFrom(targets), range,
+                                           pendingExportOptions, 0, {}, {}, false, nullptr);
+    finishExportOutcome(pass.ok, pass.error, pass.written, pass.cancelled, syncStartMs, "export_sync");
 }
 
 void MainComponent::importAudio()
@@ -7513,7 +8748,7 @@ void MainComponent::resolveSelectedMaterial(const juce::String& requestedNote,
         const auto found = std::find_if(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return n.id==wanted;});
         if (found == clip.notes.end() && !(wanted.isEmpty() && clip.id==selectedClipId)) continue;
         if (trackIsDiffSinger(track))
-        { showError(utf8("神经音源没有可标注的源录音；请在素材管理器选择音频。")); return; }
+        { showError(keyedText("error.annotationDiffSinger","神经音源没有可标注的源录音；请在素材管理器选择音频。")); return; }
         if (!trackUsesVoicebankSynthesis(track))
         {
             const ClipData* owner = &clip;
@@ -7525,13 +8760,13 @@ void MainComponent::resolveSelectedMaterial(const juce::String& requestedNote,
                 if (!owner && clip.parts.size()==1) owner=&clip.parts.front();
             }
             if (!owner || !owner->sourceFile.existsAsFile())
-            { showError(utf8("请选择一个有明确源录音的音符。")); return; }
+            { showError(keyedText("error.annotationNoSource","请选择一个有明确源录音的音符。")); return; }
             then(owner->sourceFile, SampleSettings::annotationFor(owner->sourceFile),
                 found != clip.notes.end() ? found->materialRegionId : juce::String(),
                 found != clip.notes.end() ? found->materialAudioId : juce::String());
             return;
         }
-        if (found == clip.notes.end()) { showError(utf8("请选择要编辑素材的音符。")); return; }
+        if (found == clip.notes.end()) { showError(keyedText("error.annotationNoNote","请选择要编辑素材的音符。")); return; }
         const auto note = *found;
         const auto root = track.voicebankDirectory;
         const auto regions = utauModeUsesRegions(track.utauMode), classes = track.utauMode==UtauMode::mou;
@@ -7543,13 +8778,13 @@ void MainComponent::resolveSelectedMaterial(const juce::String& requestedNote,
             juce::MessageManager::callAsync([safe,root,note,sample,then]
             {
                 if (safe == nullptr) return;
-                if (!sample.found) { safe->showError(utf8("没有找到此发音的源录音。")); return; }
+                if (!sample.found) { safe->showError(keyedText("error.annotationSampleMissing","没有找到此发音的源录音。")); return; }
                 then(sample.file, root.getChildFile("otto.ini"), note.materialRegionId, note.materialAudioId);
             });
         }).detach();
         return;
     }
-    showError(utf8("请先选择需要标注的音频或音符。"));
+    showError(keyedText("error.annotationNothingSelected","请先选择需要标注的音频或音符。"));
 }
 
 int MainComponent::diagnosticMaterialInventoryBuilds() const
@@ -7633,6 +8868,12 @@ void MainComponent::cycleMaterialSource(const juce::String& id,int steps)
 
 void MainComponent::finishMaterialPronunciationInput(bool accepted,const juce::String& error,MaterialInputCompletion completion)
 {
+    if(materialInputSession&&materialInputSession->serial==livePickerSerial)
+    {
+        if(materialInputSession->liveQuery)stopSourcePreview(this);
+        livePickerResult=error.isNotEmpty()?"failed":completion==MaterialInputCompletion::sourceCommitted?"committed":"closed";
+        livePickerError=error.isNotEmpty()?error:materialInputSession->diagnosticFinishReason;
+    }
     // accepted also means merely dismiss/resume the alias UI (e.g. a track
     // interface refresh). Only a changed Model transaction can acknowledge a
     // wheel source operation, retain its cache, and consume an undo step.
@@ -7661,7 +8902,7 @@ void MainComponent::finishMaterialPronunciationInput(bool accepted,const juce::S
         auto ids=std::exchange(safe->materialAliasResumes,{});
         for(const auto& id:ids)safe->pianoRoll.resumeInlineAliasInput(id,accepted);
     };
-    if(error.isNotEmpty()&&!closingUI&&!quietWheel)
+    if(error.isNotEmpty()&&!closingUI&&!quietWheel&&!(session&&session->liveQuery))
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,strings.text("app.title"),error,{},this,
             juce::ModalCallbackFunction::create([resume](int){resume();}));
     else if(!closingUI)juce::MessageManager::callAsync(resume); // after callout's modal-dismiss message
@@ -8014,7 +9255,7 @@ void MainComponent::exportUst()
 {
     const auto trackId=selectedTrackId;const auto data=project.snapshot();juce::String name;
     for(const auto& track:data.tracks)if(track.id==trackId&&track.compose)name=track.name;
-    if(name.isEmpty()){showError(utf8("请选择一个音符轨道导出 UST。"));return;}
+    if(name.isEmpty()){showError(keyedText("error.noTrackToExportUst","请选择一个音符轨道导出 UST。"));return;}
     auto* dialog=new juce::AlertWindow(utf8("导出当前轨道 UST"),name+utf8("\n保持原编码时，未修改的导入字段按原文写回。"),juce::MessageBoxIconType::NoIcon);
     dialog->addComboBox("encoding",{utf8("保持原编码（新轨道为 UTF-8）"),"UTF-8","Shift-JIS","GBK","Big5","GB18030"},utf8("文件编码"));
     dialog->addButton(utf8("选择保存位置"),1);dialog->addButton(strings.text("dialog.cancel"),0);
@@ -8131,7 +9372,7 @@ void MainComponent::loadUstFile(const juce::File& file)
     dialog->getComboBoxComponent("trackType")->setSelectedId(1,juce::dontSendNotification);
     dialog->addComboBox("encoding",{utf8("自动识别"),"UTF-8","Shift-JIS","GBK","Big5","GB18030"},utf8("UST 编码（USTX 固定 UTF-8）"));
     dialog->getComboBoxComponent("encoding")->setEnabled(!file.hasFileExtension("ustx"));
-    dialog->addButton(choice?strings.text("dialog.ustReplace"):utf8("导入"),1);
+    dialog->addButton(choice?strings.text("dialog.ustReplace"):keyedText("dialog.import","导入"),1);
     if(choice)dialog->addButton(strings.text("dialog.ustAddTrack"),2);
     dialog->addButton(strings.text("dialog.cancel"),0,juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<MainComponent> safe(this);

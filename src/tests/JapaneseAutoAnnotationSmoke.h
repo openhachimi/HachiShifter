@@ -1,5 +1,7 @@
 #pragma once
 #include "../JapaneseAutoAnnotation.h"
+#include "../JapaneseAnnotationBatch.h"
+#include "../MaterialSourceAnalysisCache.h"
 #include "../MaterialAnnotationSession.h"
 #include "../MaterialPronunciationCatalog.h"
 #include <juce_cryptography/juce_cryptography.h>
@@ -81,6 +83,36 @@ inline bool runJapaneseAutoAnnotationSmoke(const juce::File& output, const juce:
     check("actual_material_placement", placed.isNotEmpty());
     const auto saved = root.getChildFile("annotated.hjpx"); ProjectModel cold;
     check("project_save_cold_reopen", placed.isNotEmpty() && project.save(saved, error) && cold.load(saved, error));
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_TEST_JA_FUSION",{})=="1")
+    {
+        JapaneseAnnotationBatch::Input request;request.root=folder;request.recordings={copied};request.modelRoot=models;request.execution=execution;
+        auto config=backend::AnalysisService::configFromEnvironment();config.preserveFullSourcePitch=true;request.acoustics=config;
+        if(!correction.isEmpty()){request.mode=JapaneseAutoAnnotation::InferenceMode::alignOnly;request.correctedTokens=correction;}
+        JapaneseAnnotationBatch::Plan plan;const auto prior=juce::SHA256(manifest);
+        const bool valid=JapaneseAnnotationBatch::preview(request,plan,error);
+        root.getChildFile("evidence.txt").replaceWithText(plan.report);
+        check("fusion_preview_isolated",valid&&plan.ready&&plan.acousticCalls==1&&plan.report.contains("FCPE=")&&juce::SHA256(manifest)==prior);
+        if(!ok)return finish();
+        check("fusion_publish_once",JapaneseAnnotationBatch::publish(plan,error)&&!plan.ready);
+        JapaneseAnnotationBatch::Plan again;
+        check("fusion_exact_cache_reuse",JapaneseAnnotationBatch::preview(request,again,error)&&again.acousticHits==1&&again.acousticCalls==0);
+        OttoMaterialIO::Document loaded;backend::AnalysisResult facts;
+        const auto signature=MaterialSourceAnalysisCache::signature(config,error);
+        check("fusion_verified_cold_read",OttoMaterialIO::loadDocument(manifest,loaded,error)&&loaded.audio.size()==2
+            &&MaterialSourceAnalysisCache::lookup(loaded,manifest,copied,sourceHash,signature,facts,error));
+        if(!ok)return finish();
+        auto data=cold.snapshot();auto& lane=data.tracks.front();lane.pitchAlgorithm=PitchAlgorithm::mld5;lane.normalizeVolume=false;
+        lane.renderOrder=RenderOrder::stretchSpliceThenPitch;lane.mld5RenderPolicyInitialized=true;
+        int measured=0;for(auto& clip:lane.clips)
+        {
+            if(!clip.parts.empty()){check("fusion_single_run_fixture",false);return finish();}
+            backend::AnalysisService::applySourcePitch(clip,facts.sourcePitchNotes);
+            clip.materialSourceAnalysisPending=false;clip.nativeSourcePitchPending=false;
+            for(auto& n:clip.notes){if(n.sourceMidiCenter>=0)++measured;std::cout<<"source_note="<<n.label<<" midi="<<n.sourceMidiCenter<<" duration="<<n.durationSeconds<<std::endl;}
+        }
+        ProjectModel measuredModel;measuredModel.resetDocument(data);
+        check("fusion_measured_project",measured>0&&measuredModel.save(root.getChildFile("measured.hjpx"),error));
+    }
     check("original_and_published_PCM_bytes_unchanged", juce::SHA256(audio).toHexString() == sourceHash && juce::SHA256(copied).toHexString() == sourceHash);
     return finish();
 }

@@ -8,7 +8,7 @@ namespace hachi
 // Shared with the native renderer: manual anchors take precedence; otherwise
 // consonant timing and velocity are converted into the same monotonic map.
 inline std::vector<SourceTimePoint> nativeSourceTimeMap(const ClipData& clip,
-    double targetDuration, double targetOffset)
+    double targetDuration, double targetOffset, double maxConsonantRate = 0.0)
 {
     std::vector<SourceTimePoint> result;
     const auto sourceDuration = clip.sourceDurationSeconds > 1.0e-9
@@ -33,8 +33,16 @@ inline std::vector<SourceTimePoint> nativeSourceTimeMap(const ClipData& clip,
             if (note.consonantSeconds <= 1.0e-6 || note.attackSpeed <= 1.0e-6f) continue;
             const auto targetAttack = juce::jlimit(noteTargetStart, targetDuration,
                 noteTargetStart + note.consonantSeconds);
+            // A consonant must not be resampled far from 1:1. When the target note
+            // is much shorter than the source crop, an unclamped consonant speed
+            // stretches the burst several times over and it stops sounding like a
+            // consonant at all. Clamp only the consonant anchor; the rest of the
+            // crop still takes whatever rate the map gives it.
+            auto consonantSpeed = static_cast<double>(note.attackSpeed);
+            if (maxConsonantRate > 0.0)
+                consonantSpeed = juce::jlimit(1.0 / maxConsonantRate, maxConsonantRate, consonantSpeed);
             const auto sourceAttack = juce::jlimit(sourceStart, sourceDuration,
-                sourceStart + note.consonantSeconds * static_cast<double>(note.attackSpeed));
+                sourceStart + note.consonantSeconds * consonantSpeed);
             timeAnchors.push_back({ targetAttack, sourceAttack });
         }
     }

@@ -1,15 +1,21 @@
 #pragma once
 #include "../MainComponent.h"
 #include "ComponentExportSmoke.h"
+#include "SmokeTrace.h"
 #include <iostream>
 
 namespace hachi
 {
+// HACHI_SMOKE_TRACE=<file> appends one line per step, so a fatal exit still
+// shows which statement was executing. Empty (no file) in normal runs.
+inline void smokeTraceWrite(const char* where) { smokeTrace(juce::String(where)); }
+
 inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::function<void(bool)> done)
 {
     folder.createDirectory();
     stopTimer();
     setSize(1400, 860);
+    smokeTraceWrite("diagnosticWavExport:start");
     struct Report { bool ok = true; juce::Array<juce::var> checks; };
     auto report = std::make_shared<Report>();
     const auto check = [report](juce::String name, bool passed)
@@ -20,8 +26,10 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
     };
     const auto finish = [report, folder, done]
     {
+        smokeTraceWrite("finish:begin");
         auto* result = new juce::DynamicObject();result->setProperty("passed",report->ok);result->setProperty("checks",report->checks);
         folder.getChildFile("report.json").replaceWithText(juce::JSON::toString(juce::var(result),true));done(report->ok);
+        smokeTraceWrite("finish:done-called");
     };
     // Native window destruction may dispatch timer messages before its modal
     // callback finishes. Wait for completion, never assume a 100 ms delay.
@@ -44,8 +52,15 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
     };
     const auto read = [](const juce::File& file)
     {
+        smokeTraceWrite(("read:" + file.getFileName() + (file.existsAsFile() ? " exists" : " MISSING")).toRawUTF8());
+        // A missing or unreadable file has no stream at all. WavAudioFormat's
+        // reader constructor dereferences it, so dereferencing here used to end
+        // the whole smoke run with an access violation after every check had
+        // already printed; an absent file must fail the assertion instead.
+        auto stream = std::unique_ptr<juce::InputStream>(file.createInputStream());
+        if (stream == nullptr) return std::unique_ptr<juce::AudioFormatReader>();
         juce::WavAudioFormat wav;
-        return std::unique_ptr<juce::AudioFormatReader>(wav.createReaderFor(file.createInputStream().release(),true));
+        return std::unique_ptr<juce::AudioFormatReader>(wav.createReaderFor(stream.release(),true));
     };
     const auto samples = [](juce::AudioFormatReader& reader)
     {
@@ -159,27 +174,46 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
         juce::PNGImageFormat().writeImageToStream(dialog->createComponentSnapshot(dialog->getLocalBounds()),*stream);
     }
     dialog->exitModalState(1);
-    await([this]{return exportWaitingForRender;},[this,folder,check,finish,read,uiFile,await]
+    // Same condition as the window's own tick (MainComponent.cpp
+    // `exportWaitingForRender && !audio.renderProgress()`): AudioEngine::exportWav
+    // refuses while a preparation is still running, so waiting only for the
+    // flag makes this export a race.
+    await([this]{return exportWaitingForRender && !audio.renderProgress();},[this,folder,check,finish,read,uiFile,await]
     {
         check("confirmed_options_frozen_before_render",exportWaitingForRender && pendingExportOptions.channels==1
             && pendingExportOptions.bitDepth==32 && pendingExportOptions.sampleRate==96000);
         check("preferences_saved_to_disk",preferences->getIntValue("export.wav.channels")==1
             && preferences->getIntValue("export.wav.sampleRate")==96000 && !preferences->needsToBeSaved());
         preferences->setValue("export.wav.sampleRate",44100);
+        smokeTraceWrite("before-finishExport-first");
         finishExport();auto reader=read(uiFile);
+        smokeTraceWrite("after-finishExport-first");
         check("track_export_uses_frozen_settings",reader && reader->numChannels==1 && reader->bitsPerSample==32 && reader->sampleRate==96000);
         const auto lastFile=folder.getChildFile("ui-last-render.wav");
         showWavExportOptions([this,lastFile](WavExportOptions options){startExport({{{},{},lastFile}},{"marquee-note"},{0.25,0.75},options);});
+        smokeTraceWrite("after-showWavExportOptions-second");
         auto* next=dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
         check("range_export_remembers_controls",next && next->getComboBoxComponent("channels")->getSelectedId()==1
             && next->getComboBoxComponent("depth")->getSelectedId()==3 && next->getComboBoxComponent("rate")->getSelectedId()==44100);
         if(!next){finish();return;}
         next->getComboBoxComponent("channels")->setSelectedId(2,juce::dontSendNotification);
         next->getComboBoxComponent("depth")->setSelectedId(1,juce::dontSendNotification);
+        smokeTraceWrite("before-exitModalState-second");
         next->exitModalState(1);
-        await([this]{return exportWaitingForRender;},[this,folder,check,finish,read,lastFile,await]
+        smokeTraceWrite("after-exitModalState-second");
+        // The window's own 30 Hz tick writes only once
+        // `exportWaitingForRender && !audio.renderProgress()` (MainComponent.cpp
+        // tick), because AudioEngine::exportWav refuses with "Project audio
+        // preparation is still running" while a preparation or a pre-render is
+        // unfinished. This smoke stopped the timer, so it has to reproduce that
+        // condition itself: asking only for the flag made the result a race --
+        // whenever the modal callback landed before the 25 ms timer the export
+        // wrote nothing, and the run then read a file that was never created.
+        await([this]{return exportWaitingForRender && !audio.renderProgress();},[this,folder,check,finish,read,lastFile,await]
         {
+            smokeTraceWrite("await-range:ready");
             finishExport();auto reader=read(lastFile);
+            smokeTraceWrite("after-finishExport-range");
             check("last_render_range_uses_settings",reader && reader->numChannels==2 && reader->bitsPerSample==16
                 && reader->sampleRate==44100 && reader->lengthInSamples==22050);
             const auto cancelledFile=folder.getChildFile("cancelled.wav");cancelledFile.replaceWithText("keep");

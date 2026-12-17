@@ -17,7 +17,10 @@ namespace
 {
 juce::String utf8(const char* text) { return I18n::uiText(text); }
 
-bool lightEditor() { return Palette::background == juce::Colour(0xfffffffb); }
+// The palette owns the answer (Theme.h Palette::isLight): this editor had its
+// own exact-value test, so a light theme that was not literally 0xfffffffb was
+// drawn with the hard-coded dark roles below.
+bool lightEditor() { return Palette::isLight(); }
 juce::Colour sourcePitchColour()
 {
     return lightEditor() ? Palette::pitchLine : juce::Colour(0xff7aeeee);
@@ -320,10 +323,17 @@ void OtoWaveformEditorComponent::WaveformView::paintAnalysis(juce::Graphics& g)
     if (analysisReady() && sourceF0Visible && analysis && std::none_of(analysis->pitch.begin(), analysis->pitch.end(),
         [](const auto& point) { return point.voiced; })) caption += utf8(" · 未检测到有声音高");
     if (analysis && analysis->warning.isNotEmpty()) caption += utf8(" · 内置识别回退");
+    // A failed analysis or a fallback recogniser is a warning: say it in the
+    // palette's warning ink where that ink is readable, not in the plain caption
+    // colour. HACHI_UI_PALETTE_WARNING=0 restores the plain caption colour.
+    const auto captionWarns = analysis != nullptr
+        && (analysis->warning.isNotEmpty() || analysis->error.isNotEmpty());
     const auto badge = area.withHeight(18).reduced(4, 0);
     const auto badgeBackground = lightEditor() ? Palette::panel : juce::Colour(0xff101922);
     g.setColour(badgeBackground); g.fillRect(badge);
-    g.setColour(Palette::contrastingText(badgeBackground)); g.setFont(11.0f);
+    g.setColour(captionWarns && Palette::warningTokenEnabled()
+                    ? Palette::warningInk(badgeBackground)
+                    : Palette::contrastingText(badgeBackground)); g.setFont(11.0f);
     g.drawText(caption, badge.reduced(4, 0), juce::Justification::centredLeft, true);
 }
 

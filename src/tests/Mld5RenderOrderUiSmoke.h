@@ -58,8 +58,17 @@ bool MainComponent::diagnosticMld5RenderOrderUi(const juce::File& output)
     check("MLD5_engine_item_is_available", pitchAlgorithm.indexOfItemId(1) >= 0 && pitchAlgorithm.isItemEnabled(1));
     pitchAlgorithm.setSelectedId(1, juce::sendNotificationSync);
     project.dispatchPendingMessages(); refreshProjectControls();
-    check("MLD5_default_is_source_continuity_item3", hasOrder(project.snapshot(), selected, 3)
-        && renderOrder.getSelectedId() == 3);
+    check("MLD5_default_is_splice_first_item2", hasOrder(project.snapshot(), selected, 2)
+        && renderOrder.getSelectedId() == 2);
+    for(auto mode:{PitchAlgorithm::mld3,PitchAlgorithm::mld3Smooth})
+    {
+        pitchAlgorithm.setSelectedId(pitchAlgorithmPickerItem(mode),juce::sendNotificationSync);
+        project.dispatchPendingMessages();refreshProjectControls();
+        check("MLD3_order_visible_and_splice_first",renderOrder.isVisible()&&hasOrder(project.snapshot(),selected,2));
+        renderOrder.setSelectedId(3,juce::sendNotificationSync);check("MLD3_explicit_process",hasOrder(project.snapshot(),selected,3));
+        renderOrder.setSelectedId(2,juce::sendNotificationSync);
+    }
+    pitchAlgorithm.setSelectedId(1,juce::sendNotificationSync);project.dispatchPendingMessages();refreshProjectControls();
     check("MLD5_order_picker_and_all_three_choices_are_visible", renderOrder.isVisible()
         && trackSettingsPanel.isVisible() && renderOrderLabel.isVisible() && renderOrder.getWidth() > 0
         && renderOrder.getNumItems() == 3 && renderOrder.indexOfItemId(1) >= 0

@@ -287,7 +287,7 @@ std::vector<MaterialPronunciationCatalog::Root> MainComponent::collectMaterialCa
 }
 bool MainComponent::automaticMaterialSelectionAvailable() const
 {
-    if (closingUI || importInProgress || exportWaitingForRender || projectRegistrationOperation || communityDatasetImportBlocksProjectEdits()) return false;
+    if (closingUI || importInProgress || exportBlocksProjectEdits() || projectRegistrationOperation || communityDatasetImportBlocksProjectEdits()) return false;
     auto data = project.snapshot(); auto ids = pianoRoll.selectedNoteIds();
     const auto* source=scopeTrack(data,selectedTrackId,ids);
     if(!source)return false;auto trackId=source->id;juce::String error;
@@ -307,7 +307,7 @@ void MainComponent::cancelAutomaticMaterialSelection()
 void MainComponent::showAutomaticMaterialSelection(const std::vector<juce::String>& requested, bool explicitScope)
 {
     if (closingUI) return;
-    if (communityDatasetImportBlocksProjectEdits() || importInProgress || exportWaitingForRender || projectRegistrationOperation)
+    if (communityDatasetImportBlocksProjectEdits() || importInProgress || exportBlocksProjectEdits() || projectRegistrationOperation)
     { showError(strings.text("autoMaterial.busy")); return; }
     autoMaterialSelectionWindows.removeClosed();
     if (autoMaterialSelectionWindows.showExisting("automatic-material-selection")) return;
@@ -395,7 +395,7 @@ void MainComponent::showAutomaticMaterialSelection(const std::vector<juce::Strin
 void MainComponent::previewAutomaticMaterialSelection(const std::shared_ptr<AutoMaterialSelectionState>& state)
 {
     if (closingUI || autoMaterialSelectionState != state || state->cancelled || state->running || !state->panel) return;
-    if (communityDatasetImportBlocksProjectEdits() || importInProgress || exportWaitingForRender || projectRegistrationOperation)
+    if (communityDatasetImportBlocksProjectEdits() || importInProgress || exportBlocksProjectEdits() || projectRegistrationOperation)
     { state->panel->show(strings.text("autoMaterial.busy"), false, false); return; }
     const auto revision = project.revisionNumber(); auto snapshot = project.snapshot();
     if (project.revisionNumber() != revision) { state->panel->show(strings.text("autoMaterial.stale"), false, false); return; }
@@ -479,7 +479,7 @@ void MainComponent::applyAutomaticMaterialSelection(const std::shared_ptr<AutoMa
     if (project.revisionNumber() != state->expectedRevision||project.documentIdentity()!=state->expectedDocument
         ||!containsMaterialFolder(explicitMaterialFolders(assetManager.get(),preferences.get()),state->chosenFolder))
     { state->ready = false; state->panel->show(strings.text("autoMaterial.stale") + "\n\n" + state->preview, false, false); return; }
-    if (importInProgress || exportWaitingForRender || projectRegistrationOperation || !setAnnotationPublicationGate(state->gateOwner, true))
+    if (importInProgress || exportBlocksProjectEdits() || projectRegistrationOperation || !setAnnotationPublicationGate(state->gateOwner, true))
     { state->panel->show(strings.text("autoMaterial.busy") + "\n\n" + state->preview, false, false); return; }
     state->running = true; state->committing = true; state->ready = false;
     state->panel->show(strings.text("autoMaterial.busy") + "\n\n" + state->preview, false, true);

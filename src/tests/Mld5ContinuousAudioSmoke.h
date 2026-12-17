@@ -76,6 +76,38 @@ inline bool runMld5ContinuousAudioSmoke(const juce::File& root)
     const bool spliceOk=render({nonlinear},spliceFirst,count,false,RenderOrder::stretchSpliceThenPitch);
     const auto orderDelta=difference(sourceFirst,spliceFirst);log+="nonlinear_order_PCM_delta="+juce::String(orderDelta,12)+"\n";
     check("single_component_native_layouts_do_not_add_a_second_spectral_stage",sourceOk&&spliceOk&&orderDelta<2.e-6);
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_MLD3_CONTIGUOUS_SOURCE",{}).trim()!="0")
+    for(auto mode:{PitchAlgorithm::mld3,PitchAlgorithm::mld3Smooth})
+    {
+        track.pitchAlgorithm=mode;
+        auto left=clip("left",0,.5),right=clip("right",.5,1),full=whole;
+        full.sourceTimeMap={{0,0},{.5,.5},{1,1}};
+        juce::AudioBuffer<float> one,two;int sessions=0;
+        const bool good=render({full},one,sessions)&&render({left,right},two,sessions);
+        check(mode==PitchAlgorithm::mld3?"crisp_touch_one_decode":"smooth_touch_one_decode",
+            good&&sessions==1&&difference(one,two)<2.e-6);
+        right.materialSourceUsageGroupId="another-performance";
+        check("mld3_independent_takes_stay_separate",render({left,right},two,sessions)&&sessions==0);
+    }
+    // Leading quiet belongs to the source clock. Advancing just the loaded
+    // copy used to read past the rendered buffer and silence its voiced tail.
+    const auto quietFile=root.getChildFile("quiet-head-voiced-end.wav");
+    {
+        juce::AudioBuffer<float> pcm(1,48000);pcm.clear();
+        for(int i=0;i<48000;++i)if(i<9600||i>=9600+1200)
+            pcm.setSample(0,i,float(.15*std::sin(2*juce::MathConstants<double>::pi*261.6255653*i/48000.)));
+        juce::WavAudioFormat wav;auto stream=quietFile.createOutputStream();
+        std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.release(),48000,1,24,{},0));
+        if(!writer||!writer->writeFromAudioSampleBuffer(pcm,0,48000))return false;
+    }
+    for(auto mode:{PitchAlgorithm::mld5,PitchAlgorithm::mld3,PitchAlgorithm::mld3Smooth})
+    {
+        track.pitchAlgorithm=mode;auto part=clip("bounded-quiet-head",.2,.8);part.sourceFile=quietFile;
+        juce::AudioBuffer<float> actual;int sessions=0;
+        const bool complete=render({part},actual,sessions);
+        check("quiet_source_head_preserves_pcm_origin_and_voiced_tail",complete&&actual.getMagnitude(0,8400,1150)<1.e-7f
+            &&actual.getMagnitude(0,38400-960,720)>.005f);
+    }
     root.getChildFile("verification.txt").replaceWithText(log);return ok;
 }
 }

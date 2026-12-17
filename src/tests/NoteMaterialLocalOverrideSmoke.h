@@ -76,7 +76,9 @@ inline bool runNoteMaterialLocalOverrideSmoke(const juce::File& output)
     };
     const auto weighted=[](SampleRegionSetting row)
     {
-        row.name+=" local";row.pronunciationKind=PronunciationKind::transition;row.simplifiedConsonant=true;row.vowelSplitsExplicit=true;row.segments.clear();
+        // A real VC has neither fixed C nor simplified-C alignment. Test
+        // protected consonants and named vowel weights on a normal CV.
+        row.name+=" local";row.pronunciationKind=PronunciationKind::normal;row.simplifiedConsonant=true;row.vowelSplitsExplicit=true;row.segments.clear();
         NativeSegment c;c.id="C";c.alias="C";c.role=NativeSegmentRole::consonant;c.sourceStartSeconds=row.regionStartSeconds;c.sourceEndSeconds=row.regionStartSeconds+.2;
         c.alignmentSeconds=row.alignmentSeconds;c.overlapSeconds=row.overlapSeconds;c.stretchable=false;
         auto a=c;a.id="V-an";a.alias="an";a.role=NativeSegmentRole::vowel;a.sourceStartSeconds=row.regionStartSeconds+.2;a.sourceEndSeconds=row.regionStartSeconds+.6;a.stretchable=true;
@@ -90,7 +92,7 @@ inline bool runNoteMaterialLocalOverrideSmoke(const juce::File& output)
     auto edit=weighted(local);std::uint64_t newRevision=0;
     check("native_full_row_apply_commits_one_project_transaction",model.applyNoteMaterialLocalRow(ticket,edit,newRevision,error)&&newRevision==model.revisionNumber()&&newRevision>beforeRevision);
     const auto applied=model.snapshot();const auto& a=applied.tracks[0].clips[0].notes[0];
-    check("full_annotation_kind_simple_signed_overlap_named_V_weights_persist",a.materialLocalOverride&&a.pronunciationKind==PronunciationKind::transition&&a.simplifiedConsonant&&a.vowelSplitsExplicit
+    check("full_annotation_kind_simple_signed_overlap_named_V_weights_persist",a.materialLocalOverride&&a.pronunciationKind==PronunciationKind::normal&&a.simplifiedConsonant&&a.vowelSplitsExplicit
         &&near(a.utauOverlapSeconds,-.03)&&a.nativeSegments.size()==3&&a.nativeSegments[1].id=="V-an"&&a.nativeSegments[2].alias=="ng"&&near(a.nativeSegments[2].stretchWeight,3));
     check("all_musical_controls_alias_intent_and_author_support_preserved",musicSame(initial.tracks[0].clips[0].notes[0],a));
     check("unselected_note_is_byte_equivalent_and_engine_unchanged",noteHash(applied.tracks[0].clips[0].notes[1])==noteHash(initial.tracks[0].clips[0].notes[1])&&applied.tracks[0].pitchAlgorithm==track.pitchAlgorithm);
@@ -147,7 +149,7 @@ inline bool runNoteMaterialLocalOverrideSmoke(const juce::File& output)
     reject("impossible_protected_C_budget_has_no_mutation",ticket,local);
     auto custom=initial;custom.tracks[0].clips[0].sourceTimeMap={{0,0},{.3,.2},{1,1},{2,2}};custom.tracks[0].clips[0].notes[0].consonantSeconds=.3;
     model.resetDocument(custom);model.getNoteMaterialLocalBinding("A",ticket,local,error);reject("nonunit_existing_C_cannot_be_stretched_by_local_V_edit",ticket,weighted(local));
-    local.pronunciationKind=PronunciationKind::transition;
+    local.name+=" local metadata";
     check("metadata_only_local_edit_preserves_existing_custom_clock",model.applyNoteMaterialLocalRow(ticket,local,newRevision,error)
         &&near(nativeTargetTimeAt(nativeClipClock(model.snapshot().tracks[0].clips[0]),.2),.3));
     auto duplicate=initial;duplicate.tracks[0].clips[0].notes[1].id="A";model.resetDocument(duplicate);

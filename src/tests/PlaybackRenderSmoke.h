@@ -29,6 +29,12 @@ inline bool playbackRenderSmoke(const juce::File& folder, const juce::File& prob
         JobStatus runJob() override {body(*this);return jobHasFinished;}
     };
     const auto rank=playbackRenderRank;
+    {
+        const SilentPhrasePlan plan({{1.4,2.0},{0.,1.},{.95,1.3},{2.5,3.},{3.,3.2}});
+        check("VC_and_preutterance_protect_short_gap",plan.ranges.size()==2&&plan.ranges[0]==SilentPhrasePlan::Span{0.,2.});
+        check("long_silence_separates_phrases",plan.tag({"late",2.5,3.1,{}},"vocal").phraseBegin==2.5);
+        check("never_cut_spanning_request",plan.tag({"bridge",1.9,2.7,{}},"vocal").phraseTrack.empty());
+    }
     check("sounding_before_future",rank(9,12,10)<rank(11,12,10));
     check("future_before_past",rank(100,101,10)<rank(8,9,10));
     check("nearest_past_first",rank(8,9,10)<rank(0,1,10));

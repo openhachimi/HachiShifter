@@ -44,9 +44,10 @@ inline bool runProjectMaterialRegistrationFactsSmoke(const juce::File& outputPre
         && facts.variants[0].rows.size() == 1 && facts.variants[1].rows.size() == 1
         && facts.variants[0].variantKey != facts.variants[1].variantKey);
     const auto plan = R::prepare(project, 4, output, "registered", facts.variants, ProjectModel::registrationMusicSourceFingerprint);
-    check("one_physical_copy_two_independent_variant_IDs", plan.ready && plan.recordings.size() == 1 && plan.document.audio.size() == 2
-        && plan.document.audio[0].id != plan.document.audio[1].id
-        && plan.document.audio[0].relativePath == plan.document.audio[1].relativePath);
+    check("identical_source_annotations_share_one_row_not_project_tuning", plan.ready && plan.recordings.size()==1
+        &&plan.document.audio.size()==1&&plan.variants.size()==2&&plan.bindings.size()==2
+        &&plan.bindings[0].audioId==plan.bindings[1].audioId&&plan.bindings[0].regionId==plan.bindings[1].regionId
+        &&plan.bindings[0].where.noteId!=plan.bindings[1].where.noteId);
     if (!plan.ready) { log += plan.diagnostics.joinIntoString("\n"); output.getChildFile("verification.txt").replaceWithText(log); return false; }
     for (const auto& audio : plan.document.audio) for (const auto& row : audio.rows)
         check("source_rows_unnamed_no_tuning_or_inferred_manual_V", row.name == "-" && !row.vowelSplitsExplicit

@@ -125,6 +125,12 @@ inline bool runProjectMaterialRegistrationSmoke(const juce::File& outputPrefix)
     auto unresolved = facts; unresolved.explicitPronunciationEvidence = false;
     check("pitch_epochs_not_pronunciations", !R::prepare(project, 17, destination, "unknown", {unresolved}, fingerprint).ready);
     auto duplicate = facts; duplicate.variantKey = "independent-v2"; duplicate.rows[0].members.clear();
+    // A usage key alone is not a second annotation. Exercise actual distinct
+    // publication data as well as the identical-set coalescing contract.
+    const auto same=R::prepare(project,17,destination,"identical",{facts,duplicate},fingerprint);
+    check("identical_annotations_coalesce",same.ready&&same.document.audio.size()==1&&same.variants.size()==2
+        &&same.variants[0].audioId==same.variants[1].audioId&&same.variants[0].rowIds==same.variants[1].rowIds);
+    duplicate.rows[0].publicationAlias=juce::String("alternate");
     const auto variants = R::prepare(project, 17, destination, "variants", {facts, duplicate}, fingerprint);
     check("independent_variants_over_one_copy", variants.ready && variants.recordings.size() == 1 && variants.document.audio.size() == 2
         && variants.document.audio[0].id != variants.document.audio[1].id
@@ -150,7 +156,8 @@ inline bool runProjectMaterialRegistrationSmoke(const juce::File& outputPrefix)
         bool explicitReads = true;
         for (const auto& audio : variants.document.audio)
             explicitReads &= OttoMaterialIO::loadAudio(manifest, copied, selected, error, nullptr, audio.id)
-                && selected.size() == 1 && selected[0].materialAudioId == audio.id;
+                && selected.size() == 1 && selected[0].materialAudioId == audio.id
+                && selected[0].name==audio.rows[0].name;
         check("both_independent_variants_read_by_ID", explicitReads);
         std::vector<OttoMaterialIO::Audio> listed;
         check("variant_inventory_preserves_both", OttoMaterialIO::listAudioVariants(manifest, copied, listed, error) && listed.size() == 2);

@@ -37,7 +37,7 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
     const auto created = model.snapshot();
     check("new_track_uses_default_authority", created.tracks.size() == 1
         && created.tracks[0].pitchAlgorithm == defaults.pitchAlgorithm
-        && created.tracks[0].renderOrder == RenderOrder::processThenSplice && created.tracks[0].mergeContiguousSource
+        && created.tracks[0].renderOrder == defaults.renderOrder && !created.tracks[0].mergeContiguousSource
         && created.tracks[0].stretchAlgorithm == defaults.stretchAlgorithm);
     juce::String error;
     const auto seed = root.getChildFile("seed.hjpx");
@@ -51,7 +51,7 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
     ProjectModel modern;
     check("modern_MLD5_track_policy_reopens", modern.load(seed, error)
         && modern.snapshot().tracks.size() == 1 && modern.snapshot().tracks[0].pitchAlgorithm == defaults.pitchAlgorithm
-        && modern.snapshot().tracks[0].renderOrder == RenderOrder::processThenSplice && modern.snapshot().tracks[0].mergeContiguousSource);
+        && modern.snapshot().tracks[0].renderOrder == defaults.renderOrder && !modern.snapshot().tracks[0].mergeContiguousSource);
     const auto writeTree = [](const juce::ValueTree& tree, const juce::File& file)
     {
         juce::MemoryOutputStream stream; tree.writeToStream(stream);

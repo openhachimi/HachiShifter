@@ -196,11 +196,183 @@ struct NativeNoteMovePlan
     double delta = 0;
 };
 
+// Diagnostic only (HACHI_PLAN_MOVE_TRACE=<file>): where one plan call spends
+// its time. The drag preview plans a whole linked clip every frame, so the
+// per-part/per-note sub-loops have to be attributable before anything is
+// rewritten. Nothing here runs unless the variable names a file.
+inline double nativePlanMoveNowSeconds() { return juce::Time::getMillisecondCounterHiRes(); }
+
+struct NativePlanMoveTrace
+{
+    bool initialized=false,enabled=false;
+    int depth=0;
+    juce::String path;
+    double total=0,setup=0,recurse=0,parts=0;
+    // Linked-parts application loop.
+    double lookup=0,partCopy=0,gather=0,clock=0,common=0,asort=0,trim=0,mapb=0,nbind=0;
+    // Single-owner (leaf) pass.
+    double lWarm=0,lEdges=0,lBoundary=0,lZones=0,lKnots=0,lShared=0,lNatural=0,lEnv=0,lTail=0,lWarp=0,lCorners=0;
+    int noteCount=0,partCount=0,calls=0,envHits=0,naturalNotes=0;
+    void reset()
+    {
+        total=setup=recurse=parts=lookup=partCopy=gather=clock=common=asort=trim=mapb=nbind=0;
+        lWarm=lEdges=lBoundary=lZones=lKnots=lShared=lNatural=lEnv=lTail=lWarp=lCorners=0;
+        noteCount=partCount=envHits=naturalNotes=0;
+    }
+    void flush(const int depthOfCall)
+    {
+        if(!enabled)return;
+        if(depthOfCall>0)return; // the recursion reports into its parent's counters
+        ++calls;
+        const auto line="plan-move notes="+juce::String(noteCount)+" parts="+juce::String(partCount)
+            +" total="+juce::String(total,3)+" setup="+juce::String(setup,3)
+            +" recurse="+juce::String(recurse,3)
+            +" | parts-apply="+juce::String(parts,3)+" (lookup="+juce::String(lookup,3)
+            +" copy="+juce::String(partCopy,3)+" gather="+juce::String(gather,3)
+            +" clock="+juce::String(clock,3)+" common="+juce::String(common,3)
+            +" sort="+juce::String(asort,3)+" trim="+juce::String(trim,3)
+            +" map="+juce::String(mapb,3)+" bind="+juce::String(nbind,3)+")"
+            +" | leaf warm="+juce::String(lWarm,3)+" edges="+juce::String(lEdges,3)
+            +" boundary="+juce::String(lBoundary,3)+" zones="+juce::String(lZones,3)
+            +" knots="+juce::String(lKnots,3)+" shared="+juce::String(lShared,3)
+            +" tail="+juce::String(lTail,3)+" warp="+juce::String(lWarp,3)
+            +" corners="+juce::String(lCorners,3)+" natural="+juce::String(lNatural,3)
+            +" env="+juce::String(lEnv,3)+" naturalNotes="+juce::String(naturalNotes)
+            +" envHits="+juce::String(envHits);
+        juce::File(path).appendText(line+"\n");
+    }
+};
+inline NativePlanMoveTrace& nativePlanMoveTrace()
+{
+    static NativePlanMoveTrace state;
+    if(!state.initialized)
+    {
+        state.initialized=true;
+        state.path=juce::SystemStats::getEnvironmentVariable("HACHI_PLAN_MOVE_TRACE",{});
+        state.enabled=state.path.isNotEmpty();
+    }
+    return state;
+}
+// One lap timer per instrumented region; disabled it is a plain conditional.
+struct NativePlanMoveLap
+{
+    double* slot=nullptr;
+    double began=0;
+    double slice=0;
+    NativePlanMoveLap(NativePlanMoveTrace& s,double& value)
+    {
+        if(!s.enabled)return;
+        slot=&value;began=nativePlanMoveNowSeconds();slice=value;
+    }
+    ~NativePlanMoveLap(){if(slot)*slot=slice+(nativePlanMoveNowSeconds()-began);}
+};
+
+using NativeNaturalWarpSlices=std::map<juce::String,std::vector<PitchCurveEditPoint>>;
+
+// Gesture-level reuse of the frozen shared natural spline.
+//
+// prepareNativeSharedNaturalWarp slices every shared line once per note, so a
+// linked clip with 806 notes spends ~3.1 s per call, and a drag asks the
+// identical question on every frame because it plans against ONE immutable
+// baseline (the drag preview re-plans model.snapshot() at an unchanged
+// revision). What it returns depends only on (clip, authoring lines): the clip
+// identity, its note clocks and the lines' own content. The value stored here
+// is exactly what the function returned, so a hit cannot change any result --
+// it only stops recomputing it.
+//
+// The caller owns the key (document revision + track + clip + a content
+// digest). The planner additionally refuses a memo whose note count/start/
+// duration do not match the clip it is planning, so a stale or foreign memo can
+// only cost a recomputation, never a different answer.
+// HACHI_PLAN_MOVE_MEMO=0 restores the old path exactly (nothing is stored).
+struct NativeSharedNaturalMemo
+{
+    // Key, written by the caller that knows which immutable baseline this is.
+    juce::int64 revision=-1;
+    juce::String trackId,clipId;
+    juce::uint64 digest=0;
+    // Value, written by the planner for exactly the key above.
+    bool valid=false,rejected=false;
+    std::size_t noteCount=0;
+    double startSeconds=0,durationSeconds=0;
+    std::shared_ptr<const NativeNaturalWarpSlices> slices;
+    std::int64_t hits=0,misses=0;
+    void resetKey(juce::int64 revisionNumber,const juce::String& track,const juce::String& clip,juce::uint64 contentDigest)
+    {
+        *this=NativeSharedNaturalMemo{};
+        revision=revisionNumber;trackId=track;clipId=clip;digest=contentDigest;
+    }
+};
+inline bool nativeSharedNaturalMemoEnabled()
+{
+    static const bool enabled=[]
+    {
+        const auto value=juce::SystemStats::getEnvironmentVariable("HACHI_PLAN_MOVE_MEMO",{});
+        return !(value=="0"||value.equalsIgnoreCase("false")||value=="off");
+    }();
+    return enabled;
+}
+// Cheap content identity of the baseline a drag plans against. The revision
+// already covers identity; this only makes an accidentally foreign memo cost a
+// recomputation instead of an answer.
+inline juce::uint64 nativeSharedNaturalDigest(const ClipData& clip)
+{
+    juce::uint64 hash=1469598103934665603ull;
+    const auto mix=[&hash](juce::uint64 value){hash^=value;hash*=1099511628211ull;};
+    const auto mixNumber=[&mix](double value)
+    {
+        juce::uint64 bits=0;
+        std::memcpy(&bits,&value,sizeof(bits));
+        mix(bits);
+    };
+    mix(static_cast<juce::uint64>(clip.notes.size()));
+    mix(static_cast<juce::uint64>(clip.parts.size()));
+    mixNumber(clip.startSeconds);
+    mixNumber(clip.durationSeconds);
+    for(const auto& note:clip.notes){mixNumber(note.startSeconds);mixNumber(note.durationSeconds);}
+    return hash;
+}
+
+inline std::optional<NativeNoteMovePlan> planNativeNoteMoveImpl(
+    const ClipData& original, const std::vector<juce::String>& ids,
+    double requested, float pitch, NativeNoteTimeEdit edit,bool connectedSeams,
+    const SharedPitchLines* authoringLines,int planDepth,NativeSharedNaturalMemo* naturalMemo);
+
+// The public entry point only owns the diagnostic accounting: the plan itself
+// stays one function so every return path is the same code it always was.
 inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
     const ClipData& original, const std::vector<juce::String>& ids,
     double requested, float pitch, NativeNoteTimeEdit edit = NativeNoteTimeEdit::move,bool connectedSeams=false,
-    const SharedPitchLines* authoringLines=nullptr)
+    const SharedPitchLines* authoringLines=nullptr,NativeSharedNaturalMemo* naturalMemo=nullptr)
 {
+    auto& trace=nativePlanMoveTrace();
+    if(!trace.enabled)
+        return planNativeNoteMoveImpl(original,ids,requested,pitch,edit,connectedSeams,authoringLines,0,naturalMemo);
+    const bool top=trace.depth==0;
+    if(top)
+    {
+        trace.reset();
+        trace.noteCount=static_cast<int>(original.notes.size());
+        trace.partCount=static_cast<int>(original.parts.size());
+    }
+    ++trace.depth;
+    std::optional<NativeNoteMovePlan> plan;
+    {
+        NativePlanMoveLap whole(trace,trace.total);
+        plan=planNativeNoteMoveImpl(original,ids,requested,pitch,edit,connectedSeams,authoringLines,trace.depth,naturalMemo);
+    }
+    --trace.depth;
+    if(top)trace.flush(0);
+    return plan;
+}
+
+inline std::optional<NativeNoteMovePlan> planNativeNoteMoveImpl(
+    const ClipData& original, const std::vector<juce::String>& ids,
+    double requested, float pitch, NativeNoteTimeEdit edit,bool connectedSeams,
+    const SharedPitchLines* authoringLines,int planDepth,NativeSharedNaturalMemo* naturalMemo)
+{
+    juce::ignoreUnused(planDepth);
+    auto& planTrace=nativePlanMoveTrace();
     connectedSeams=connectedSeams||original.nativeAudioLinked||std::any_of(original.notes.begin(),original.notes.end(),[](const auto& note){return note.connectedToPrevious||note.connectedToNext;});
     const auto moveTrace=juce::SystemStats::getEnvironmentVariable("HACHI_MOVE_TRACE",{});
     const auto moveLog=[&](const juce::String& m){if(moveTrace.isNotEmpty())juce::File(moveTrace).appendText(m+"\n");};
@@ -226,6 +398,8 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
         auto proxy=original;
         // Resolve each child's physical markers BEFORE replacing its clock by
         // the common editor axis. Absolute source seconds are not proxy seconds.
+        {
+        NativePlanMoveLap setupLap(planTrace,planTrace.setup);
         for(auto& note:proxy.notes)
             for(const auto& part:original.parts)if(part.id==note.clipPartId)
             {
@@ -256,53 +430,71 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
                 note.nativeScoreMaterialAligned=false; // temporary editor-time proxy, not persisted source support
                 break;
             }
+        }
         proxy.parts.clear();proxy.nativeAudioLinked=false;
         proxy.audioStartSeconds=0;proxy.audioDurationSeconds=-1;
         proxy.sourceOffsetSeconds=0;proxy.sourceDurationSeconds=proxy.durationSeconds;
         proxy.sourceTimeMap={{0,0},{proxy.durationSeconds,proxy.durationSeconds}};
-        auto plan=planNativeNoteMove(proxy,ids,requested,pitch,edit,true,authoringLines);if(!plan)return {};
+        std::optional<NativeNoteMovePlan> inner;
+        {NativePlanMoveLap recurseLap(planTrace,planTrace.recurse);
+         inner=planNativeNoteMoveImpl(proxy,ids,requested,pitch,edit,true,authoringLines,0,naturalMemo);}
+        if(!inner)return {};
+        auto plan=std::move(inner);
         const auto commonClock=plan->clip.sourceTimeMap;
         const auto warp=[&](double t){return nativeTargetTimeAt(commonClock,t);};
         auto result=std::move(plan->clip);result.nativeAudioLinked=true;
         result.sourceOffsetSeconds=original.sourceOffsetSeconds;result.sourceDurationSeconds=original.sourceDurationSeconds;
         result.sourceTimeMap=original.sourceTimeMap;result.parts=original.parts;
+        {NativePlanMoveLap partsLap(planTrace,planTrace.parts);
         for(auto& part:result.parts)
         {
-            const auto old=std::find_if(original.parts.begin(),original.parts.end(),[&](const auto& p){return p.id==part.id;});
-            auto source=*old;
-            for(auto note:original.notes)if(note.clipPartId==part.id)
-            {note.startSeconds-=old->startSeconds;source.notes.push_back(std::move(note));}
-            const auto clock=nativeClipClock(source);const auto offset=old->startSeconds;
+            const ClipData* old=nullptr;
+            {NativePlanMoveLap lap(planTrace,planTrace.lookup);
+             old=&*std::find_if(original.parts.begin(),original.parts.end(),[&](const auto& p){return p.id==part.id;});}
+            ClipData source;
+            {NativePlanMoveLap lap(planTrace,planTrace.partCopy);source=*old;}
+            {NativePlanMoveLap lap(planTrace,planTrace.gather);
+             for(const auto& note:original.notes)if(note.clipPartId==part.id)
+             {auto placed=note;placed.startSeconds-=old->startSeconds;source.notes.push_back(std::move(placed));}}
+            std::vector<SourceTimePoint> clock;
+            {NativePlanMoveLap lap(planTrace,planTrace.clock);clock=nativeClipClock(source);}
+            const auto offset=old->startSeconds;
             const auto newStart=warp(offset);
             part.startSeconds=newStart;part.durationSeconds=warp(offset+old->durationSeconds)-newStart;
             part.audioStartSeconds=warp(offset+old->audioStartSeconds)-newStart;
             part.audioDurationSeconds=warp(offset+old->audioStartSeconds+old->audioLength())-newStart-part.audioStartSeconds;
-            auto anchors=clock;
-            // Include every common warp breakpoint inside this child's audio.
-            for(const auto& point:commonClock)
-                if(point.sourceSeconds>offset+old->audioStartSeconds && point.sourceSeconds<offset+old->audioStartSeconds+old->audioLength())
-                    anchors.push_back({point.sourceSeconds-offset,nativeSourceTimeAt(clock,point.sourceSeconds-offset)});
-            std::stable_sort(anchors.begin(),anchors.end(),[](const auto& a,const auto& b){return a.targetSeconds<b.targetSeconds;});
+            std::vector<SourceTimePoint> anchors;
+            {NativePlanMoveLap lap(planTrace,planTrace.common);
+             anchors=clock;
+             // Include every common warp breakpoint inside this child's audio.
+             for(const auto& point:commonClock)
+                 if(point.sourceSeconds>offset+old->audioStartSeconds && point.sourceSeconds<offset+old->audioStartSeconds+old->audioLength())
+                     anchors.push_back({point.sourceSeconds-offset,nativeSourceTimeAt(clock,point.sourceSeconds-offset)});}
+            {NativePlanMoveLap lap(planTrace,planTrace.asort);
+             std::stable_sort(anchors.begin(),anchors.end(),[](const auto& a,const auto& b){return a.targetSeconds<b.targetSeconds;});}
             part.sourceTimeMap.clear();
-            part.nativeTrimClock=old->nativeTrimClock;
-            for(auto& point:part.nativeTrimClock)
-            {
-                auto right=std::upper_bound(commonClock.begin(),commonClock.end(),offset+point.targetSeconds,
-                    [](double t,const auto& p){return t<p.sourceSeconds;});
-                if(right==commonClock.begin())++right;if(right==commonClock.end())--right;
-                const auto& a=*std::prev(right);const auto& b=*right;
-                const auto span=b.sourceSeconds-a.sourceSeconds;
-                point.targetSeconds=a.targetSeconds+(b.targetSeconds-a.targetSeconds)
-                    *(offset+point.targetSeconds-a.sourceSeconds)/std::max(1.e-12,span)-newStart;
-            }
-            for(auto point:anchors)
-            {
-                point.targetSeconds=warp(offset+point.targetSeconds)-newStart;
-                if(part.sourceTimeMap.empty()||point.targetSeconds>part.sourceTimeMap.back().targetSeconds+1.e-7)
-                    part.sourceTimeMap.push_back(point);
-            }
+            {NativePlanMoveLap lap(planTrace,planTrace.trim);
+             part.nativeTrimClock=old->nativeTrimClock;
+             for(auto& point:part.nativeTrimClock)
+             {
+                 auto right=std::upper_bound(commonClock.begin(),commonClock.end(),offset+point.targetSeconds,
+                     [](double t,const auto& p){return t<p.sourceSeconds;});
+                 if(right==commonClock.begin())++right;if(right==commonClock.end())--right;
+                 const auto& a=*std::prev(right);const auto& b=*right;
+                 const auto span=b.sourceSeconds-a.sourceSeconds;
+                 point.targetSeconds=a.targetSeconds+(b.targetSeconds-a.targetSeconds)
+                     *(offset+point.targetSeconds-a.sourceSeconds)/std::max(1.e-12,span)-newStart;
+             }}
+            {NativePlanMoveLap lap(planTrace,planTrace.mapb);
+             for(auto point:anchors)
+             {
+                 point.targetSeconds=warp(offset+point.targetSeconds)-newStart;
+                 if(part.sourceTimeMap.empty()||point.targetSeconds>part.sourceTimeMap.back().targetSeconds+1.e-7)
+                     part.sourceTimeMap.push_back(point);
+             }}
             const auto gains=[&](auto& curve){for(auto& point:curve)point.timeSeconds=warp(offset+point.timeSeconds)-newStart;};
             gains(part.gainEnvelope);for(auto& layer:part.inheritedGainEnvelopes)gains(layer);
+            {NativePlanMoveLap lap(planTrace,planTrace.nbind);
             for(auto& note:result.notes)if(note.clipPartId==part.id)
             {
                 auto bound=std::find_if(source.notes.begin(),source.notes.end(),[&](const auto& n){return n.id==note.id;});
@@ -318,8 +510,8 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
                 note.utauPreutteranceOverrideEnabled=bound->utauPreutteranceOverrideEnabled;
                 note.utauPreutteranceSeconds=bound->utauPreutteranceSeconds;
                 note.nativeTransition=bound->nativeTransition;note.nativePronunciationEdges=bound->nativePronunciationEdges;
-            }
-        }
+            }}
+        }}
         return NativeNoteMovePlan{std::move(result),plan->delta};
     }
     // Merged regions keep independent recordings and clocks. Edit each owned
@@ -406,9 +598,22 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
         }
     }
     struct Boundary { double time; double coefficient; };
+    std::vector<Boundary> edges;
+    std::vector<SourceTimePoint> clock;
+    std::vector<Boundary> endpointEdges;
+    const auto endpointCoefficient=[&](double time)
+    {
+        const auto next=std::upper_bound(endpointEdges.begin(),endpointEdges.end(),time,
+            [](double t,const auto& edge){return t<edge.time;});
+        if(next==endpointEdges.begin())return endpointEdges.front().coefficient;
+        if(next==endpointEdges.end())return endpointEdges.back().coefficient;
+        const auto& prev=*std::prev(next);
+        return prev.coefficient+(next->coefficient-prev.coefficient)*(time-prev.time)/(next->time-prev.time);
+    };
+    {
+    NativePlanMoveLap boundaryLap(planTrace,planTrace.lBoundary);
     std::vector<Boundary> boundaries { {original.audioStartSeconds, false},
-        {original.audioStartSeconds + original.audioLength(), false} };
-    for (const auto& note : original.notes)
+        {original.audioStartSeconds + original.audioLength(), false} };    for (const auto& note : original.notes)
     {
         boundaries.push_back({note.startSeconds, selected(note) && edit != NativeNoteTimeEdit::rightEdge ? 1.0 : 0.0});
         boundaries.push_back({note.startSeconds + note.durationSeconds, selected(note) && !leftLike ? 1.0 : 0.0});
@@ -430,22 +635,15 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
             : edgeMoves(last->startSeconds + last->durationSeconds);
     std::stable_sort(boundaries.begin(), boundaries.end(),
         [](const auto& a, const auto& b) { return a.time < b.time; });
-    std::vector<Boundary> edges;
     for (const auto& edge : boundaries)
         if (!edges.empty() && std::abs(edges.back().time - edge.time) < 1.0e-7)
             edges.back().coefficient = std::max(edges.back().coefficient,edge.coefficient);
         else edges.push_back(edge);
-    const auto clock = nativeClipClock(original);
-    const auto endpointEdges=edges;
-    const auto endpointCoefficient=[&](double time)
+    clock = nativeClipClock(original);
+    endpointEdges=edges;
+    }
     {
-        const auto next=std::upper_bound(endpointEdges.begin(),endpointEdges.end(),time,
-            [](double t,const auto& edge){return t<edge.time;});
-        if(next==endpointEdges.begin())return endpointEdges.front().coefficient;
-        if(next==endpointEdges.end())return endpointEdges.back().coefficient;
-        const auto& prev=*std::prev(next);
-        return prev.coefficient+(next->coefficient-prev.coefficient)*(time-prev.time)/(next->time-prev.time);
-    };
+    NativePlanMoveLap zonesLap(planTrace,planTrace.lZones);
     for(const auto& note:original.notes)
     {
         const auto from=note.startSeconds,to=from+note.durationSeconds;
@@ -506,6 +704,10 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
             edges.push_back({zone.to,gStart+(gEnd-gStart)*progress/total});
         }
     }
+    }
+    double delta=0;
+    {
+    NativePlanMoveLap knotsLap(planTrace,planTrace.lKnots);
     std::stable_sort(edges.begin(),edges.end(),[](const auto& a,const auto& b){return a.time<b.time;});
     std::vector<Boundary> knots;
     for(const auto& edge:edges)
@@ -533,7 +735,8 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
         if(slope< -1.e-12)high=std::min(high,(note.durationSeconds-minimum)/-slope);
     }
     if(low>high){moveLog("move-reject low>high");return {};}
-    const auto delta = juce::jlimit(low, high, requested);
+    delta=juce::jlimit(low, high, requested);
+    }
     const auto warp = [&](double time)
     {
         const auto next = std::upper_bound(edges.begin(), edges.end(), time,
@@ -569,9 +772,40 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
     const bool changesRelativeTime=std::abs(delta)>1.e-12&&std::any_of(edges.begin(),edges.end(),
         [&](const auto& edge){return std::abs(edge.coefficient-edges.front().coefficient)>1.e-12;});
     std::map<juce::String,std::vector<PitchCurveEditPoint>> naturalContext;
-    if(!prepareNativeSharedNaturalWarp(original,*authoringLines,naturalContext,!changesRelativeTime)){moveLog("move-reject shared-natural");return {};}
+    const std::map<juce::String,std::vector<PitchCurveEditPoint>>* naturalSlices=&naturalContext;
+    const auto sharedBegin=nativePlanMoveNowSeconds();
+    const auto naturalBegin=nativePlanMoveNowSeconds();
+    const bool validateNatural=!changesRelativeTime;
+    bool naturalServed = false;
+    if(naturalMemo!=nullptr&&!validateNatural&&naturalMemo->valid
+        &&naturalMemo->noteCount==original.notes.size()
+        &&naturalMemo->startSeconds==original.startSeconds
+        &&naturalMemo->durationSeconds==original.durationSeconds)
+    {
+        naturalServed=true;++naturalMemo->hits;
+        if(naturalMemo->rejected){moveLog("move-reject shared-natural");return {};}
+        naturalSlices=naturalMemo->slices.get();
+    }
+    if(!naturalServed)
+    {
+        if(!prepareNativeSharedNaturalWarp(original,*authoringLines,naturalContext,validateNatural)){moveLog("move-reject shared-natural");return {};}
+        if(naturalMemo!=nullptr&&!validateNatural)
+        {
+            ++naturalMemo->misses;
+            naturalMemo->valid=true;naturalMemo->rejected=false;
+            naturalMemo->noteCount=original.notes.size();
+            naturalMemo->startSeconds=original.startSeconds;
+            naturalMemo->durationSeconds=original.durationSeconds;
+            naturalMemo->slices=std::make_shared<NativeNaturalWarpSlices>(naturalContext);
+        }
+    }
+    if(planTrace.enabled){planTrace.lNatural+=nativePlanMoveNowSeconds()-naturalBegin;planTrace.naturalNotes+=static_cast<int>(naturalSlices->size());}
+    const auto envBegin=nativePlanMoveNowSeconds();
     TrackData envelopeTrack;envelopeTrack.pitchAlgorithm=PitchAlgorithm::world;envelopeTrack.clips={original};
     const auto sharedEnvelopes=nativeSharedEnvelopes(envelopeTrack);
+    if(planTrace.enabled)planTrace.lEnv+=nativePlanMoveNowSeconds()-envBegin;
+    if(planTrace.enabled)planTrace.lShared+=nativePlanMoveNowSeconds()-sharedBegin;
+    const auto warpLoopBegin=nativePlanMoveNowSeconds();
     for (auto& note : result.notes)
     {
         // Fragment endpoints may only be storage cuts in one shared fade.
@@ -581,7 +815,7 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
         if(shared!=sharedEnvelopes.end() && (!note.amplitudeEnvelope.empty()
             ||std::any_of(shared->second.points->begin(),shared->second.points->end(),
                 [&](const auto& p){return std::abs(p.gainDb-defaultLevel)>1.e-6;})))
-            materializeNativeSharedEnvelope(note,sharedEnvelopes);
+            {if(planTrace.enabled)++planTrace.envHits;materializeNativeSharedEnvelope(note,sharedEnvelopes);}
         bindNativeNoteSource(note, original, &clock);
         const auto start = warp(note.startSeconds);
         const auto duration = warp(note.startSeconds + note.durationSeconds) - start;
@@ -590,11 +824,12 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
         // follow the recording's common clock, not this note's length ratio:
         // a handle in a rigidly moving neighbour must not be stretched twice.
         const auto local = [&](double t) { return warp(note.startSeconds + t) - start; };
+        const auto noteWarpBegin=nativePlanMoveNowSeconds();
         std::vector<double> pitchCorners;pitchCorners.reserve(edges.size());
         for(const auto& edge:edges)pitchCorners.push_back(edge.time-note.startSeconds);
         if(changesRelativeTime)
         {
-            if(const auto context=naturalContext.find(note.id);context!=naturalContext.end())note.pitchControlPoints=context->second;
+            if(const auto context=naturalSlices->find(note.id);context!=naturalSlices->end())note.pitchControlPoints=context->second;
             moveLog("move-warp-start note="+note.id+" dur="+juce::String(note.durationSeconds,4));
             // Only this note's own span may warp its own data. A corner outside
             // it belongs to a neighbouring note on the same shared line; passing
@@ -617,6 +852,7 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
             note.pitchControlPoints=std::move(warpedControls);note.diffSingerPitchReference=std::move(warpedReference);
             note.diffSingerPitchOffset=std::move(warpedOffset);note.contour=std::move(warpedContour);if(juce::SystemStats::getEnvironmentVariable("HACHI_MOVE_TRACE",{}).isNotEmpty())juce::File(juce::SystemStats::getEnvironmentVariable("HACHI_MOVE_TRACE",{})).appendText("move-warp-ok note="+note.id+"\n");
         }
+        if(planTrace.enabled)planTrace.lCorners+=nativePlanMoveNowSeconds()-noteWarpBegin;
         for (auto& curve : note.utauFlagCurves) for (auto& point : curve.points) point.timeSeconds = local(point.timeSeconds);
         // A linear envelope may cross a change in warp slope without having a
         // handle there. Split that run before warping, retaining its level on
@@ -651,6 +887,7 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMove(
         }
         result.durationSeconds = std::max(result.durationSeconds, note.startSeconds + note.durationSeconds);
     }
+    if(planTrace.enabled)planTrace.lWarp+=nativePlanMoveNowSeconds()-warpLoopBegin;
     const auto gainTime = [&](auto& points) { for (auto& point : points) point.timeSeconds = warp(point.timeSeconds) - origin; };
     for(auto& point:result.nativeTrimClock)point.targetSeconds=warp(point.targetSeconds)-origin;
     gainTime(result.gainEnvelope);

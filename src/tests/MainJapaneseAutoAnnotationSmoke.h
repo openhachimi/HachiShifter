@@ -117,6 +117,11 @@ void MainComponent::diagnosticJapaneseAutoAnnotationUi(const juce::File& output,
             safe->pendingNativeAnalyses=run->pendingBefore;
             run->check("atomic_commit_and_gate_released_before_human_Save",manifest.existsAsFile()&&!safe->communityDatasetImportBlocksProjectEdits()&&safe->isEnabled());
             run->check("SAME_origin_editor_retargets_exact_new_variant",run->human&&run->human->materialAudioVariantId()==run->newId&&safe->japaneseAutoAnnotationState->originEditor==run->human.getComponent());
+            if(safe->project.contentFingerprint()!=run->musicHash)
+            {
+                ProjectModel before,after;before.resetDocument(run->seed);after.resetDocument(safe->project.snapshot());
+                before.save(run->base.getChildFile("before.hjpx"),error);after.save(run->base.getChildFile("after.hjpx"),error);
+            }
             run->check("append_does_not_rebind_or_modify_existing_music",safe->project.contentFingerprint()==run->musicHash);
             if(!run->human||run->human->materialAudioVariantId()!=run->newId){run->log+=ui->reportText();run->finish();return;}
             // Old-ID lookup must open a distinct old-ID editor after rekeying;

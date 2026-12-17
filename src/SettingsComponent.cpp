@@ -6,6 +6,21 @@
 
 namespace hachi
 {
+namespace
+{
+// The inference picker's ids, the ones saveValues() writes:
+// 1 auto, 2 CPU, 3 DirectML, 4 CUDA, 5 CoreML.  Kept here so the self-check can
+// ask about the choice on screen before Apply has written it.
+backend::InferenceBackend inferenceFromPickerId(int id)
+{
+    if (id == 2) return backend::InferenceBackend::cpu;
+    if (id == 3) return backend::InferenceBackend::directML;
+    if (id == 4) return backend::InferenceBackend::cuda;
+    if (id == 5) return backend::InferenceBackend::coreML;
+    return backend::InferenceBackend::automatic;
+}
+}
+
 SettingsComponent::PathPicker::PathPicker()
 {
     addAndMakeVisible(editor);
@@ -171,6 +186,20 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     algorithmPage.addRow(hifiganPathLabel, hifiganPath);
     algorithmPage.addRow(inferenceLabel, inference);
     algorithmPage.addRow(inferenceDeviceLabel, inferenceDevice);
+    // Read-only self-check under the algorithm choices: whether the GAME pack,
+    // the FCPE model and the inference runtime this configuration names are
+    // actually there, so a missing model visible here rather than half way
+    // through an import.  With HACHI_UI_SETTINGS_ANALYSIS_STATUS=0 the rows are
+    // never added, so the page is the one it was before they existed.
+    if (analysisStatusEnabled())
+    {
+        analysisStatus.setJustificationType(juce::Justification::centredLeft);
+        analysisStatus.setComponentID("settings-analysis-status");
+        algorithmPage.addWide(analysisStatus, 34);
+        recheckAnalysis.setComponentID("settings-analysis-recheck");
+        recheckAnalysis.onClick = [this] { refreshAnalysisStatus(); };
+        algorithmPage.addWide(recheckAnalysis, 26);
+    }
     algorithmPage.addRow(utauVoicebankLabel, utauVoicebankPath);
     utauOutputEngine.setComponentID("settings-utau-output-engine");
     utauOutputEngine.addItem("UTAU resampler / wavtool", 1);
@@ -396,6 +425,69 @@ void SettingsComponent::lookAndFeelChanged()
     repaint();
 }
 
+bool SettingsComponent::analysisStatusEnabled()
+{
+    // HACHI_UI_SETTINGS_ANALYSIS_STATUS=0 removes the read-only self-check row,
+    // which is what the page had before: three path boxes and no answer about
+    // whether they point at a working configuration.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_SETTINGS_ANALYSIS_STATUS", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+void SettingsComponent::refreshAnalysisStatus()
+{
+    const auto enabled = analysisStatusEnabled();
+    if (!enabled) { analysisStatusReady = false; return; }
+    recheckAnalysis.setButtonText(strings.text("settings.analysisRecheck"));
+    // The values on screen, not only the saved ones: a path typed here can be
+    // checked before Apply writes it.  The keys and picker ids are the ones
+    // saveValues() writes and AnalysisService::configFromProperties() reads.
+    backend::AnalysisConfig config;
+    const auto game = gamePath.getText().trim();
+    const auto fcpe = fcpePath.getText().trim();
+    if (game.isNotEmpty()) config.gameModelDirectory = juce::File(game);
+    if (fcpe.isNotEmpty()) config.fcpeModelPath = juce::File(fcpe);
+    config.gameModel = gameModel.getSelectedId() == 2 ? "small"
+        : gameModel.getSelectedId() == 1 ? "large" : "medium";
+    config.inference = inferenceFromPickerId(inference.getSelectedId());
+    config.deviceIndex = inferenceDevice.getSelectedId() <= 1
+        ? -1 : inferenceDevice.getSelectedId() - 2;
+    // The check itself is the one behind the MCP analysis_status command.
+    const auto status = backend::AnalysisService::status(config);
+    analysisStatusReady = status.gameModelReady && status.fcpeModelReady && status.onnxRuntimeReady;
+    if (analysisStatusReady)
+        analysisStatus.setText(strings.text("settings.analysisReady")
+                .replace("{variant}", status.gameModel)
+                .replace("{inference}", status.activeInference),
+            juce::dontSendNotification);
+    else
+    {
+        juce::StringArray missing;
+        if (!status.gameModelReady) missing.add("GAME " + status.gameModel);
+        if (!status.fcpeModelReady) missing.add("FCPE");
+        if (!status.onnxRuntimeReady) missing.add("ONNX");
+        analysisStatus.setText(strings.text("settings.analysisMissing")
+                .replace("{items}", missing.joinIntoString(" / ")),
+            juce::dontSendNotification);
+    }
+    // Missing parts take the palette's alarm ink, which is the readable warning
+    // colour on either theme, and stay bold; the resolved paths are in the
+    // tooltip, so the row itself stays one line.
+    analysisStatus.setColour(juce::Label::textColourId,
+        analysisStatusReady ? Palette::contrastingText(Palette::panel)
+                            : Palette::warningInk(Palette::panel));
+    analysisStatus.setFont(juce::FontOptions(13.0f,
+        analysisStatusReady ? juce::Font::plain : juce::Font::bold));
+    analysisStatus.setTooltip(status.message + "\n"
+        + status.gameModelDirectory.getFullPathName() + "\n"
+        + status.fcpeModelPath.getFullPathName());
+}
+
 void SettingsComponent::refreshDiffSingerControls()
 {
     dsDevice.setEnabled(dsBackend.getSelectedId() != 2);
@@ -544,6 +636,7 @@ void SettingsComponent::setTexts()
     reloadTranslations.setButtonText(strings.text("settings.reloadTranslations"));
     locateMediaRecursively.setButtonText(strings.text("settings.recursiveMedia"));
     applyButton.setButtonText(strings.text("dialog.apply"));
+    refreshAnalysisStatus();
 }
 
 void SettingsComponent::refreshImportedStretchItems(int preferredId)

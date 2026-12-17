@@ -1,6 +1,8 @@
 #pragma once
 #include "../MainComponent.h"
 #include "../OttoMaterialIO.h"
+#include "../MaterialInbox.h"
+#include "../TuningFragmentStore.h"
 #include "../OtoWaveformEditorComponent.h"
 #include <iostream>
 #if JUCE_WINDOWS
@@ -53,6 +55,7 @@ inline bool MainComponent::diagnosticMaterialVariantHandoffUi(const juce::File& 
     ProjectData seed;TrackData track;track.id="variant-host";track.pitchAlgorithm=PitchAlgorithm::world;seed.tracks={track};project.resetDocument(seed);project.dispatchPendingMessages();selectedTrackId=track.id;pianoRoll.setFocusedTrack(track.id);audio.setPosition(0);setSize(1320,850);resized();
     const auto beforeRevision=project.revisionNumber();
     assetManager->onLoadMaterialSelection({source,root,b.materialAudioId,{b.materialRegionId}});
+    check("typed_read_commits_on_message_thread",wait([&]{return project.revisionNumber()!=beforeRevision;},10000));
     const auto placed=project.snapshot();
     check("typed_callback_inserts_exact_variant_not_same_path_sibling",placed.tracks.size()==1&&placed.tracks[0].clips.size()==1&&placed.tracks[0].clips[0].notes.size()==1
         &&placed.tracks[0].clips[0].notes[0].materialAudioId==b.materialAudioId&&placed.tracks[0].clips[0].notes[0].label==b.name
@@ -76,19 +79,60 @@ inline bool MainComponent::diagnosticMaterialVariantHandoffUi(const juce::File& 
     const auto payload=assetManager->pronunciationDragDescription(source,{a.materialRegionId},a.materialAudioId);
     check("actual_drag_payload_contains_variant",payload["audioVariantId"].toString()==a.materialAudioId&&bool(payload["nativeMaterial"]));
     const auto dropPoint=pianoViewport.getPosition()+juce::Point<int>(58,40);juce::DragAndDropTarget::SourceDetails drop(payload,assetManager.get(),dropPoint);
+    const auto beforeDrop=project.revisionNumber();
     check("Main_accepts_real_manager_variant_drag",isInterestedInDragSource(drop));itemDropped(drop);
+    check("drop_read_commits_on_message_thread",wait([&]{return project.revisionNumber()!=beforeDrop;},10000));
     const auto dragged=project.snapshot();
     check("actual_drop_preserves_explicit_variant_and_shared_row_id",dragged.tracks[0].clips.size()==1&&dragged.tracks[0].clips[0].notes.size()==1
         &&dragged.tracks[0].clips[0].notes[0].materialAudioId==a.materialAudioId&&dragged.tracks[0].clips[0].notes[0].label==a.name);
     check("drag_analysis_finishes",wait([&]{return pendingNativeAnalyses==0;},180000));
     const auto unchanged=project.contentFingerprint();const auto unchangedRevision=project.revisionNumber();
-    const auto closeWarnings=[&]{for(int i=0;i<8;++i){auto* modal=juce::Component::getCurrentlyModalComponent();if(!modal)break;modal->exitModalState(0);pump();}};
+    const auto closeWarnings=[&]{
+        auto done=std::make_shared<std::atomic<bool>>(false);
+        ownedAnnotationExecutor()([done]{juce::MessageManager::callAsync([done]{done->store(true);});});
+        check("rejected_read_drained",wait([&]{return done->load();},10000));
+        for(int i=0;i<8;++i){auto* modal=juce::Component::getCurrentlyModalComponent();if(!modal)break;modal->exitModalState(0);pump();}};
     assetManager->onLoadMaterialSelection({source,root,"unknown-registration",{a.materialRegionId}});closeWarnings();
     check("unknown_explicit_variant_does_not_fall_back_or_mutate",project.contentFingerprint()==unchanged&&project.revisionNumber()==unchangedRevision);
     importAssetAudio(source,root,1,2,track.id,{},"unknown-registration");closeWarnings();
     check("generic_audio_branch_unknown_variant_never_falls_back",project.contentFingerprint()==unchanged&&project.revisionNumber()==unchangedRevision);
     importMaterialPronunciations(source,manifest,{"removed-row"},2,track.id,{},a.materialAudioId);closeWarnings();
     check("stale_explicit_region_never_selects_sibling",project.contentFingerprint()==unchanged&&project.revisionNumber()==unchangedRevision);
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_TEST_INBOX",{})=="1"&&preferences
+        &&preferences->getFile().getParentDirectory().isAChildOf(output))
+    {
+        const auto inboxRoot=preferences->getFile().getSiblingFile("MaterialInbox");
+        const auto config=backend::AnalysisService::configFromEnvironment();
+        if(config.fcpeModelPath.existsAsFile())
+        {
+            preferences->setValue("algorithm.gamePath",config.gameModelDirectory.getFullPathName());
+            preferences->setValue("algorithm.fcpePath",config.fcpeModelPath.getFullPathName());
+        }
+        const auto original=project.contentFingerprint();
+        assetManager->filesDropped({source.getFullPathName(),source.getFullPathName()},0,0);
+        auto done=std::make_shared<std::atomic<bool>>(false);
+        ownedAnnotationExecutor()([done]{juce::MessageManager::callAsync([done]{done->store(true);});});
+        check("loose_drop_completed",wait([&]{return done->load();},90000));
+        const auto copies=inboxRoot.getChildFile("Audio").findChildFiles(juce::File::findFiles,false,"*.wav");
+        check("loose_drop_deduplicated_and_verified",copies.size()==1&&juce::SHA256(copies[0])==juce::SHA256(source));
+        check("loose_drop_registered_and_selected",copies.size()==1&&assetManager->selectedMaterialAudio()==copies[0]
+            &&assetManager->registeredMaterialRoots().contains(inboxRoot.getFullPathName()));
+        check("loose_drop_no_project_edit",project.contentFingerprint()==original);
+        if(config.fcpeModelPath.existsAsFile()&&copies.size()==1)
+        {
+            const auto manifestPath=inboxRoot.getChildFile("otto.ini");auto document=OttoMaterialIO::sharedDocument(manifestPath,error);
+            check("drop_warmed_without_guessing_phonemes",document&&document->audio.size()==1&&document->audio[0].rows.empty()&&document->audio[0].analysisCache.isNotEmpty());
+            auto cfg=backend::AnalysisService::configFromProperties(preferences.get());cfg.preserveFullSourcePitch=true;const auto signature=MaterialSourceAnalysisCache::signature(cfg,error);
+            inbox::Source input;bool hit=false;
+            check("warm_again_no_nn",inbox::inspect(copies[0],input,error)&&inbox::warm(inboxRoot,input,cfg,signature,[]{return false;},hit,error)&&hit);
+        }
+        assetManager->onCollectRecording({source,root,{},{}},true);
+        assetManager->onCollectRecording({source,root,a.materialAudioId,{a.materialRegionId}},false);
+        auto collected=std::make_shared<std::atomic_bool>(false);ownedAnnotationExecutor()([collected]{collected->store(true);});
+        std::vector<TuningFragment> saved;
+        check("collect_audio_and_specific_variant",wait([&]{return collected->load();},15000)&&TuningFragmentStore(tuningFragmentLibraryFile()).load(saved,error)&&saved.size()==2
+            &&saved[0].storage=="managed"&&saved[0].kind=="raw"&&saved[1].storage=="reference"&&saved[1].sourceAudios.contains(a.materialAudioId));
+    }
     juce::MemoryBlock sourceAfter,manifestAfter;source.loadFileAsData(sourceAfter);manifest.loadFileAsData(manifestAfter);
     check("handoff_does_not_rewrite_source_or_annotation_variants",sourceBefore==sourceAfter&&manifestBefore==manifestAfter);
     const auto written=root.getChildFile("main-variant-handoff-ui.txt").replaceWithText(log);std::cout<<"variant_handoff_fixture="<<root.getFullPathName()<<std::endl;return ok&&written;

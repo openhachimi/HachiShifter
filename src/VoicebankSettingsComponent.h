@@ -10,6 +10,12 @@
 
 namespace hachi
 {
+// D-3 batch 1: the dialog buttons and error prompts that existed only as
+// Chinese literals now read a key from resources/lang/translations.tsv.
+// HACHI_UI_I18N_BATCH1=0 puts the literals back, exactly as they were. It is
+// declared here because this header is the one both dialog owners already see.
+[[nodiscard]] bool uiKeyedDialogTextEnabled();
+
 class OtoWaveformEditorComponent;
 class VoicebankSettingsComponent final : public juce::Component,
                                          private juce::TableListBoxModel

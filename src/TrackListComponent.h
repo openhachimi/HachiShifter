@@ -8,6 +8,12 @@
 
 namespace hachi
 {
+// HACHI_UI_TRACK_SETTINGS_TOGGLES=0 restores the 28-pixel single-letter boxes
+// and their 22-pixel hit strip, and hides the labelled copies in the track
+// settings dock -- the two switches would then be reachable only from tooltips
+// on the header squares, which is what they were.
+[[nodiscard]] bool trackSettingsTogglesEnabled();
+
 // A one-line field wide enough for a track name is not wide enough for a
 // string of flags, and a value you cannot see all of is one you cannot check.
 // This one opens out when it is clicked into and folds back when it is done

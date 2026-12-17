@@ -23,6 +23,9 @@ inline bool runMld3MelodicSmoke(const juce::File& out)
     backend::Mld3RenderRequest r;r.input=&source;r.sampleRate=sr;r.targetSamples=targetCount;
     r.sourceMidi.assign(126,60.f);r.targetMidi.assign(126,63.f);r.timeMap={{0.,0.},{.18,.13},{.625,.5}};
     backend::Mld3Renderer dsp;
+    const auto clockMode=juce::SystemStats::getEnvironmentVariable("HACHI_MLD_UV_TRANSPORT",{}).trim();
+    const bool mappedClock=juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_UV_NORESAMPLE",{}).trim()=="0";
+    const bool spanClock=!mappedClock&&(clockMode.isEmpty()||clockMode=="2");
     juce::AudioBuffer<float> results[2];
     for(int k=0;k<2;++k)
     {
@@ -38,8 +41,56 @@ inline bool runMld3MelodicSmoke(const juce::File& out)
             &&std::abs(f0(shaped)-311.127)<6.&&std::abs(shaped.getRMSLevel(0,9000,5000)-full.getRMSLevel(0,9000,5000))>1.e-4f);
         edited=r;std::fill_n(edited.sourceMidi.begin(),24,0.f);std::fill_n(edited.targetMidi.begin(),24,0.f);
         const auto uv=dsp.render(edited);bool clean=uv.getNumSamples()==targetCount;
-        if(clean)for(int i=0;i<5760;++i){const auto pos=double(i)*(.13/.18);const int a=int(pos);const float dry=source.getSample(0,a)+float(pos-a)*(source.getSample(0,a+1)-source.getSample(0,a));clean&=std::abs(dry-uv.getSample(0,i))<1.e-6f;}
-        check(k?"smooth_unvoiced_preserves_dry_clock":"crisp_unvoiced_preserves_dry_clock",clean);
+        if(mappedClock)
+        {
+            if(clean)for(int i=0;i<5760;++i){const auto pos=double(i)*(.13/.18);const int a=int(pos);const float dry=source.getSample(0,a)+float(pos-a)*(source.getSample(0,a+1)-source.getSample(0,a));clean&=std::abs(dry-uv.getSample(0,i))<1.e-6f;}
+            check(k?"smooth_unvoiced_preserves_dry_clock":"crisp_unvoiced_preserves_dry_clock",clean);
+        }
+        else
+        {
+            // An unstretched attack must read the source, not the slower map.
+            if(clean)for(int i=0;i<288;++i)clean&=std::abs(source.getSample(0,i)-uv.getSample(0,i))<1.e-6f;
+            check(k?"smooth_uv_native_attack":"crisp_uv_native_attack",clean);
+        }
+    }
+    if(spanClock)for(int rate:{32000,44100,48000,96000})for(bool mixed:{false,true})
+    {
+        // Both ends are voiced in the mixed case. Within UV start at 1:1,
+        // then compress 2x, then expand 2x. A single entry-rate test misses it.
+        juce::AudioBuffer<float> input(2,rate/2);
+        for(int i=0;i<rate/2;++i)
+        {
+            const float v=float(.2*std::sin(juce::MathConstants<double>::twoPi*3000.*i/rate));
+            input.setSample(0,i,v);input.setSample(1,i,-v);
+        }
+        backend::Mld5RenderRequest a;a.input=&input;a.sampleRate=rate;a.targetSamples=rate/2;a.exportMix=true;
+        a.timeMap={{0,0},{.15,.15},{.23,.31},{.39,.39},{.5,.5}};
+        a.sourceMidi.assign(101,0);a.targetMidi.assign(101,72);a.noteGain.assign(101,.5f);
+        if(mixed)for(int i=0;i<=100;++i)if(i<20||i>=84)a.sourceMidi[i]=69;
+        const auto verify=[&](const auto& pcm){
+            if(pcm.getNumChannels()!=2||pcm.getNumSamples()!=rate/2)return false;
+            for(double t:{.17,.20,.27,.34})
+            {
+                int changes=0;double power=0.;const int begin=int(t*rate);
+                for(int i=begin;i<begin+rate/50;++i)
+                {
+                    const auto v=pcm.getSample(0,i);power+=v*v;
+                    if(!std::isfinite(v)||std::abs(v+pcm.getSample(1,i))>1.e-6f||std::abs(v)>.10001f)return false;
+                    changes+=v>0&&pcm.getSample(0,i-1)<=0;
+                }
+                if(std::abs(changes-60)>3||power<.001*rate/50)return false;
+            }
+            return true;
+        };
+        for(bool native:{false,true})
+        {
+            a.mld5UseNativeGrid=native;
+            check(native?"m5_uv_native_grid_no_varispeed":"m5_uv_converted_grid_no_varispeed",verify(backend::Mld5Renderer{}.render(a)));
+        }
+        backend::Mld3RenderRequest b;b.input=&input;b.sampleRate=rate;b.targetSamples=a.targetSamples;b.exportMix=true;
+        b.timeMap=a.timeMap;b.sourceMidi=a.sourceMidi;b.targetMidi=a.targetMidi;b.noteGain=a.noteGain;
+        for(auto mode:{backend::Mld3Mode::crisp,backend::Mld3Mode::smooth})
+        {b.mode=mode;check(mode==backend::Mld3Mode::crisp?"crisp_uv_no_varispeed":"smooth_uv_no_varispeed",verify(dsp.render(b)));}
     }
     check("two_distinct_kernels",results[0].getNumSamples()==targetCount&&results[1].getNumSamples()==targetCount&&
         !std::equal(results[0].getReadPointer(0),results[0].getReadPointer(0)+targetCount,results[1].getReadPointer(0)));

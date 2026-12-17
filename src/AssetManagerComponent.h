@@ -23,7 +23,8 @@ class OtoWaveformEditorComponent;
 class AssetManagerComponent final : public juce::Component,
                                     public juce::FileDragAndDropTarget,
                                     public juce::TooltipClient,
-                                    private juce::ScrollBar::Listener
+                                    private juce::ScrollBar::Listener,
+                                    private juce::ListBoxModel
 {
 public:
     AssetManagerComponent(I18n& stringsToUse, juce::PropertiesFile& propertiesToUse);
@@ -44,6 +45,14 @@ public:
         juce::StringArray regionIds;
     };
     std::function<void(const MaterialSelection&)> onLoadMaterialSelection;
+    std::function<void(MaterialSelection,bool)> onCollectRecording;
+    std::function<void(const juce::StringArray&)> onImportLooseRecordings;
+    struct CollectionRow {juce::String id,name,details;};
+    std::function<void()> onCollectionRefresh,onCollectSelection;
+    std::function<void(const juce::String&)> onPlaceCollection,onPreviewCollection;
+    juce::ListBox& diagnosticCollectionList(){return collectionList;}
+    void showCollections(bool show);
+    void setCollectionRows(std::vector<CollectionRow> rows);
     std::function<void(const juce::File&)> onLoadAudio;
     // Raw source only. end < 0 requests the whole physical recording.
     std::function<void(const juce::File&,double start,double end)> onPreviewSource;
@@ -55,6 +64,19 @@ public:
     void notifyExternalMaterialChange(const juce::File& source);
     // Select one exact pronunciation row and scroll it into view.
     bool selectPronunciationForReveal(const juce::File& audio, const juce::String& audioId, const juce::String& regionId);
+    // Put an existing member in front of the user: select its folder and its
+    // row and scroll it into view.  Pure view work -- no registration, no
+    // migration, no write; a folder this manager does not know about is reported
+    // as not found rather than being adopted behind the user's back.
+    bool revealMaterialMember(const juce::File& member);
+    // The one authority for writing a standard UTAU oto.ini out of native OTTO
+    // annotations: which scope is exported, the confirmation that says what the
+    // format loses, the target chooser, and how failure and success are reported
+    // all live here instead of in each caller.
+    void exportStandardOto(const juce::File& folder);
+    // HACHI_UI_SINGLE_OTO_ENTRY=0 puts the two independent entries back: the
+    // sampling panel's own chooser and this manager's older flow.
+    [[nodiscard]] static bool uiSingleOtoEntryEnabled();
     std::function<void(const juce::File&, const juce::StringArray&)> onLoadPronunciations;
     std::function<void(const juce::File&)> onUseMaterialFolder;
     // Host owns the existing async dataset wizard/publication service.
@@ -286,6 +308,16 @@ private:
     I18n& strings;
     juce::PropertiesFile& properties;
     juce::TextButton folderActionsButton;
+    juce::TextButton collectionTab,saveSelection,placeSelection,previewSelection;
+    std::vector<CollectionRow> collectionRows;
+    std::vector<int> shownCollections;
+    juce::ListBox collectionList{"Material collections",this};
+    bool collectionsVisible=false;
+    int getNumRows()override{return int(shownCollections.size());}
+    void paintListBoxItem(int,juce::Graphics&,int,int,bool)override;
+    void listBoxItemDoubleClicked(int,const juce::MouseEvent&)override;
+    juce::var getDragSourceDescription(const juce::SparseSet<int>&)override;
+    void filterCollections();
     std::vector<MaterialFolder> folders;
     std::vector<juce::File> members;
     std::set<juce::String> draggedOnce;

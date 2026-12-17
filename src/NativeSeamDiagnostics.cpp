@@ -578,6 +578,29 @@ std::optional<int> runNativeSeamDiagnostic(const juce::StringArray& args)
         const auto phaseTrial=juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_ENGINE_PHASE_TRIAL",{}).trim();
         const auto tapAtText=juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_OWNER_TAP_AT",{}).trim();
         const auto tapAt=tapAtText.isNotEmpty()?tapAtText.getDoubleValue():-1.;
+        // Capture an entire processed owner before and after handover gain.
+        // Use the existing bounded mixer probes; no alternate decoder or crop.
+        const auto tapOwner=juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TAP_OWNER_ID",{}).trim();
+        if(tapOwner.isNotEmpty())
+        {
+            if(tapAt<from||tapAt>=to)return fail("Owner tap must start inside the diagnostic range");
+            const int frames=int(std::min(48000.,std::floor((to-tapAt)*48000.)));
+            juce::Array<juce::var> channels;
+            for(bool weighted:{false,true})
+            {
+                juce::Array<juce::var> samples;
+                for(int i=0;i<frames;i+=4800)
+                {
+                    const int n=std::min(4800,frames-i);
+                    const auto block=engine.diagnosticWeightedOwnerWindow(tapOwner,tapAt+i/48000.,n,weighted);
+                    if(int(block.size())!=n)return fail("Requested owner is absent or not rendered");
+                    for(float sample:block)samples.add(sample);
+                }
+                channels.add(juce::var(samples));
+            }
+            if(!out.getChildFile("owner-pair.json").replaceWithText(juce::JSON::toString(juce::var(channels),true)))
+                return fail("Could not write owner taps");
+        }
         for(const auto& route:routes)if(const auto* edges=route.getProperty("handovers",{}).getArray())for(const auto& edge:*edges)
         {
             const auto a=double(edge.getProperty("from",0.)),b=double(edge.getProperty("to",0.));

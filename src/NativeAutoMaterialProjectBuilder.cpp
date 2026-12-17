@@ -365,12 +365,23 @@ bool NativeAutoMaterialProjectBuilder::buildWithSignature(const Input& input,Out
     const std::function<void(const String&)>& progress,const String& inheritedAnalysisSignature)
 {
     String analysisSignature=inheritedAnalysisSignature;
+    const bool compressionCost=juce::SystemStats::getEnvironmentVariable("HACHI_TEST_VOWEL_COMPRESSION_COST",{}).trim()=="1";
+    const bool matchedChains=juce::SystemStats::getEnvironmentVariable("HACHI_TEST_MATCHED_CHAIN_COST",{}).trim()=="1";
+    const bool localFitBands=juce::SystemStats::getEnvironmentVariable("HACHI_TEST_LOCAL_FIT_BANDS",{}).trim()=="1";
+    const bool guardedBody=juce::SystemStats::getEnvironmentVariable("HACHI_MLD_BODY_BUDGET",{}).trim()=="1";
+    const bool decayRank=juce::SystemStats::getEnvironmentVariable("HACHI_MLD_DECAY_RANK",{}).trim()=="1";
+    if((compressionCost||matchedChains||localFitBands||decayRank)&&input.reuseCompletedTracks){error="Selection experiments require a fresh output directory";return false;}
     error.clear();result={};auto evidence=object();put(evidence,"producerSemanticsVersion",producerSemanticsVersion);juce::StringArray messages;
     const auto originalOtoSHA=input.utauReferenceOto.existsAsFile()?juce::SHA256(input.utauReferenceOto).toHexString():String{};
     put(evidence,"originalUtauOtoSHA256",originalOtoSHA);
     put(evidence,"recoverAvailablePronunciations",input.recoverAvailablePronunciations);
     put(evidence,"retainSourceMacroDrift",input.retainSourceMacroDrift);
     put(evidence,"bodyCenteredSourcePitch",input.bodyCenteredSourcePitch);
+    if(compressionCost)put(evidence,"compressionCostV1",true);
+    if(matchedChains)put(evidence,"matchedChainCostV1",true);
+    if(localFitBands)put(evidence,"localFitBandsV1",true);
+    put(evidence,"guardedVowelBodyV1",guardedBody);
+    if(decayRank)put(evidence,"decayRankV1",true);
     put(evidence,"mod100Policy",input.bodyCenteredSourcePitch?"source-body-centered-full-expression":input.retainSourceMacroDrift?"legacy-raw-source-trend":"source-modulation100-full-source-drift");
     const auto started=juce::Time::getMillisecondCounterHiRes();
     std::mutex messagesMutex;
@@ -445,6 +456,12 @@ bool NativeAutoMaterialProjectBuilder::buildWithSignature(const Input& input,Out
             if(!identityFile.existsAsFile()||identityFile.getSize()>1024*1024)return fail("Resume requires this output directory's original stamped build identity; legacy/v9 outputs cannot be promoted");
             const auto identity=juce::JSON::parse(identityFile.loadFileAsString());
             if(identity.getProperty("producerSemanticsVersion",{}).toString()!=producerSemanticsVersion
+                ||bool(identity.getProperty("compressionCostV1",false))!=compressionCost
+                ||bool(identity.getProperty("matchedChainCostV1",false))!=matchedChains
+                ||bool(identity.getProperty("localFitBandsV1",false))!=localFitBands
+                ||bool(identity.getProperty("guardedVowelBodyV1",false))!=guardedBody
+                ||bool(identity.getProperty("decayRankV1",false))!=decayRank
+                ||identity.getProperty("reviewHoldRow",{}).toString().isNotEmpty()
                 ||identity.getProperty("inputSHA256",{}).toString()!=result.inputSHA
                 ||identity.getProperty("dictionarySHA256",{}).toString()!=dictionarySHA
                 ||identity.getProperty("sourceSignature",{}).toString()!=expectedSourceSignature
@@ -463,6 +480,11 @@ bool NativeAutoMaterialProjectBuilder::buildWithSignature(const Input& input,Out
         else
         {
             auto identity=object();put(identity,"producerSemanticsVersion",producerSemanticsVersion);put(identity,"inputSHA256",result.inputSHA);put(identity,"dictionarySHA256",dictionarySHA);
+            if(compressionCost)put(identity,"compressionCostV1",true);
+            if(matchedChains)put(identity,"matchedChainCostV1",true);
+            if(localFitBands)put(identity,"localFitBandsV1",true);
+            put(identity,"guardedVowelBodyV1",guardedBody);
+            if(decayRank)put(identity,"decayRankV1",true);
             put(identity,"recoverAvailablePronunciations",input.recoverAvailablePronunciations);put(identity,"retainSourceMacroDrift",input.retainSourceMacroDrift);put(identity,"bodyCenteredSourcePitch",input.bodyCenteredSourcePitch);
             put(identity,"originalUtauOtoSHA256",originalOtoSHA);put(identity,"automaticContinuity",input.automaticContinuity);put(identity,"glideAmplitude",input.glideAmplitude);put(identity,"glideSeconds",input.glideSeconds);put(identity,"modulationSlopeLimit",input.modulationSlopeLimitSemitonesPerSecond);put(identity,"preferSmoothMaterial",input.preferSmoothMaterial);
             put(identity,"sourceSignature",expectedSourceSignature);put(identity,"manifestSHA256",expectedManifestSHA);put(identity,"analysisSignature",analysisSignature);put(identity,"outputDirectory",input.outputDirectory.getFullPathName());
@@ -539,6 +561,7 @@ bool NativeAutoMaterialProjectBuilder::buildWithSignature(const Input& input,Out
                     return fail("Partial/unverifiable completed lane evidence exists; it was preserved, not overwritten: "+child.outputDirectory.getFullPathName());
                 const auto old=juce::JSON::parse(priorReport.loadFileAsString());const auto variants=old.getProperty("variants",{});const auto* array=variants.getArray();
                 if(!bool(old.getProperty("success",false))||old.getProperty("producerSemanticsVersion",{}).toString()!=producerSemanticsVersion
+                     ||bool(old.getProperty("guardedVowelBodyV1",false))!=guardedBody
                     ||old.getProperty("inputSHA256",{}).toString()!=result.inputSHA||int(old.getProperty("sourceTrackIndex",-1))!=int(i)
                     ||old.getProperty("dictionarySHA256",{}).toString()!=dictionarySHA||old.getProperty("sourceSignature",{}).toString()!=expectedSourceSignature
                     ||old.getProperty("originalUtauOtoSHA256",{}).toString()!=originalOtoSHA
@@ -770,6 +793,10 @@ bool NativeAutoMaterialProjectBuilder::buildWithSignature(const Input& input,Out
     selectionOptions.utauReferenceOto=input.utauReferenceOto;
     selectionOptions.automaticContinuity=input.automaticContinuity;
     selectionOptions.policy.preferSmoothMaterial=input.preferSmoothMaterial;
+    selectionOptions.policy.penaliseCompressedVowels=compressionCost;
+    selectionOptions.policy.preferMatchedChains=matchedChains;
+    selectionOptions.policy.localFitBands=localFitBands;
+    selectionOptions.policy.rankDecayingVowels=decayRank;
     selectionOptions.nonlinearSegmentStretch=input.nonlinearSegmentStretch;
     selectionOptions.policy.automaticContinuity=input.automaticContinuity;
     selectionOptions.maximumChainNotes=input.automaticContinuity?4:1; // short verified phrases, not longest-chain-at-any-cost

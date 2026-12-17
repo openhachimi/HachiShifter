@@ -62,6 +62,28 @@ inline bool runNativeVirtualHopCurveSmoke(const juce::File& folder)
     model.undo();check("resize_undo_restores_both_local_curve_writers_exactly",model.contentFingerprint()==beforeResize&&curves(model.snapshot()).size()==2);
     const auto saved=folder.getChildFile("manual-hops.hjpx");ProjectModel cold;
     check("both_hop_curves_and_anchor_identities_survive_cold_reload",model.save(saved,error)&&cold.load(saved,error)&&cold.snapshot().nativeVirtualGroups[0].hopPitchCurves.size()==2&&curves(cold.snapshot())[0].connectionId==first&&curves(cold.snapshot())[1].connectionId==second);
+    {
+        ProjectData phrase;juce::StringArray files,audios;
+        const bool captured=cold.captureTuningFragment(track.id,{"note0","note1","note2"},phrase,files,audios,error);
+        check("phrase_capture_retains_both_hops",captured&&phrase.nativeVirtualGroups.size()==1&&phrase.nativeVirtualGroups[0].hopPitchCurves.size()==2);
+        ProjectModel destination;const auto target=destination.addTypedTrack(TrackType::hachi,"Target");
+        const auto original=destination.contentFingerprint();
+        const auto placed=destination.applyTuningFragment(phrase,target,4.,error);
+        const auto after=destination.snapshot();
+        bool linked=placed.isNotEmpty()&&after.nativeVirtualGroups.size()==1&&after.tracks.size()==1;
+        if(linked)
+        {
+            const auto& g=after.nativeVirtualGroups[0];const auto& t=after.tracks[0];NativeVirtualConnectionPlan geometry;
+            linked=g.trackId==target&&g.id!=phrase.nativeVirtualGroups[0].id&&g.hopPitchCurves.size()==2
+                &&g.orderedNoteIds.size()==3&&g.orderedNoteIds[0]!="note0"&&g.hopPitchCurves[0].leftNoteId==g.orderedNoteIds[0]
+                &&resolveNativeVirtualGroup(t,g,geometry,error)&&planNativeVirtualPitch(t,g,geometry).active;
+        }
+        check("cross_project_phrase_fresh_ids_and_live_pitch",linked);
+        ProjectModel reopened;
+        check("pasted_phrase_cold_reopen",linked&&destination.save(folder.getChildFile("pasted.hjpx"),error)
+            &&reopened.load(folder.getChildFile("pasted.hjpx"),error)&&reopened.snapshot().nativeVirtualGroups.size()==1);
+        check("phrase_undo_removes_all_hops",destination.undo()&&destination.contentFingerprint()==original);
+    }
     auto schema=nativeVirtualGroupTree(model.snapshot().nativeVirtualGroups[0]);for(const auto child:schema)if(child.hasType("VirtualHopPitchCurve")){schema.addChild(child.createCopy(),-1,nullptr);break;}NativeVirtualGroup decoded;
     check("duplicate_hop_payload_is_strictly_rejected",!nativeVirtualGroupFromTree(schema,decoded,error));
     // Prepend the previously unrelated fourth source. Existing IDs must not

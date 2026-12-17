@@ -6,6 +6,7 @@
 #include "backend/RenderService.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <atomic>
+#include <map>
 #include <memory>
 #include <optional>
 #include <condition_variable>
@@ -56,6 +57,26 @@ struct UtauNoteWaveform
     std::vector<float> unshapedMaxima;
 };
 
+// Optional cancel/progress channel for a queued export. Both callbacks are
+// optional: a caller with no way to cancel passes nothing and still gets the
+// queueing behaviour. At namespace scope because a nested struct cannot carry
+// a default member initializer while its enclosing class is still incomplete.
+struct ExportWait
+{
+    std::function<bool()> cancelled;      // null: never cancelled
+    std::function<void(double)> waited;   // waited seconds; null: unreported
+    // The preparation generation this export was built from. Zero means
+    // "whatever is current when exportWav is entered". A non-zero value ties
+    // the export to the snapshot the caller asked for: preparation may coalesce
+    // past it, but never before it.
+    std::uint64_t generation = 0;
+    // Whether `cancelled` is also consulted while the file is being mixed, not
+    // only while waiting for preparation. Off by default: every existing caller
+    // keeps the historic "a write that has started finishes" behaviour, and only
+    // the window's writer opts in, so a cancelled export never leaves a file.
+    bool cancelDuringWrite = false;
+};
+
 class AudioEngine final : public juce::AudioSource, public juce::ChangeBroadcaster
 {
 public:
@@ -71,8 +92,11 @@ public:
     // coalescing API below; both run the same preparation/cache/render authority.
     void syncProject(const ProjectData& project, bool diffSingerExport = false,
                      WavExportComponent component = WavExportComponent::full);
-    void syncProjectAsync(ProjectData project, bool diffSingerExport = false,
-                          WavExportComponent component = WavExportComponent::full);
+    // Returns the preparation generation this call asked for, so a caller (an
+    // export) can wait for exactly that snapshot instead of polling a boolean.
+    // Zero means the engine is stopping and nothing was queued.
+    std::uint64_t syncProjectAsync(ProjectData project, bool diffSingerExport = false,
+                                   WavExportComponent component = WavExportComponent::full);
     [[nodiscard]] bool preparationPending() const
     { return completedPreparation.load(std::memory_order_acquire) < requestedPreparation.load(std::memory_order_acquire); }
     [[nodiscard]] std::uint64_t completedPreparationGeneration() const
@@ -277,6 +301,28 @@ public:
     // is where a render finishing is noticed.
     void refreshUtauWaveforms();
     void refreshNativeWaveforms();
+    // Tell the waveform rebuild which part of the song the editor is showing.
+    // Visible clips are remeasured before the rest; the ordering never changes
+    // what is measured, only when.  Main's 30 Hz tick calls this every frame.
+    void prioritiseNativeWaveformRefresh(double fromSeconds,double toSeconds);
+    // True while a re-render is still being measured, i.e. the displayed
+    // waveform of some clip belongs to the previous render.
+    [[nodiscard]] bool nativeWaveformRefreshPending() const;
+    // The same fact with the numbers the rebuilt snapshot already knows. This is
+    // a WAVEFORM measurement, not an audio render: a panel that says "pre-
+    // rendering" while it waits for it is describing the wrong operation, so the
+    // counts are exposed here for a banner that names the real one.
+    // Message thread only (it reads the job the tick advances).
+    struct NativeWaveformRefreshStatus
+    {
+        bool pending = false;
+        int settled = 0;      // clips whose peaks are already final
+        int total = 0;        // clips this rebuild covers
+        double elapsedMs = 0.0;
+        double maxSliceMs = 0.0;
+        int slices = 0;
+    };
+    [[nodiscard]] NativeWaveformRefreshStatus nativeWaveformRefreshStatus() const;
     [[nodiscard]] std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeClipWaveforms() const;
     // Virtual groups change the rendered audio without touching the clip, so
     // the drawn waveform must follow them too. Callers that know the project
@@ -314,17 +360,44 @@ public:
         UtauOutputEngine defaultEngine = UtauOutputEngine::resampler,
         const juce::File& resampler = {}, const juce::File& wavtool = {});
 
+    // An export that arrives while the song's audio is still being prepared is
+    // QUEUED, not refused: it waits for a completed preparation generation (the
+    // one current at entry) and then exports that finished snapshot. The wait
+    // is a condition-variable wait on the completion signal -- preparationMutex
+    // is never held across it, and once it is taken the published snapshot is
+    // complete, so a half-prepared project is never read and two generations
+    // are never mixed. HACHI_EXPORT_PREP_QUEUE=0 restores the old immediate
+    // refusal (still needed by diagnostics that assert the refusal exists).
     bool exportWav(const juce::File& file, juce::String& error,
                    const juce::String& trackId = {},
                    double fromSeconds = 0.0, double toSeconds = 0.0,
-                   WavExportOptions options = {});
+                   WavExportOptions options = {}, ExportWait wait = {});
+    [[nodiscard]] static bool exportQueuesForPreparation();
+    // Stop the preparation pass that is in flight. The request is handed to the
+    // owned preparation thread (never blocking the message thread) and that
+    // thread, in turn, drains the render workers and settles every clip the
+    // cancelled pass left unfinished, so "preparing" cannot outlive the cancel.
+    // It returns false when nothing was in flight, so a stale click is a no-op.
+    bool cancelPreparationAsync();
+    // The generation whose preparation was cancelled, or zero. A caller reads it
+    // to tell "finished" from "the user stopped it".
+    [[nodiscard]] std::uint64_t cancelledPreparationGeneration() const
+    { return cancelledPreparation.load(std::memory_order_acquire); }
+    [[nodiscard]] std::uint64_t requestedPreparationGeneration() const
+    { return requestedPreparation.load(std::memory_order_acquire); }
     [[nodiscard]] std::optional<float> diagnosticNativeSourceEdgeGain(const juce::String& clipId,double localSeconds) const;
     [[nodiscard]] std::vector<std::pair<double,int>> diagnosticInstallAllMld5HandoverSupport();
     int diagnosticInstallMld5HandoverSupport(const juce::String& outgoing,const juce::String& bridge,const juce::String& incoming,double at);
     bool diagnosticInstallMld5PhasePair(const juce::String& left,const juce::String& right,double from,double to);
+    // Diagnostic: publish the measured leading silence of an owner as a bounded
+    // hold on its incoming handover. Both sides read the same snapshot.
+    void publishOwnerHandoverHold(const void* renderedKey,const std::vector<float>& rmsFrames,float meanRms);
     [[nodiscard]] std::vector<unsigned char> diagnosticPeriodicOwnerWindow(const juce::String& clipId,double start,int samples) const;
     [[nodiscard]] std::vector<float> diagnosticWeightedOwnerWindow(const juce::String& clipId,double start,int samples,bool weighted=true) const;
     [[nodiscard]] std::optional<float> diagnosticRenderedOwnerRms(const juce::String& clipId,double fromLocal,double toLocal) const;
+    // Offline diagnostic only: freeze native owner buffers before any mixer envelopes/pan.
+    bool diagnosticDumpOwners(const juce::File& directory,const TrackData& sourceTrack,
+                              const juce::File& project,juce::String& error) const;
     [[nodiscard]] double playbackSampleRate() const { return outputSampleRate.load(); }
     [[nodiscard]] bool isPlaying() const { return playing.load(); }
     [[nodiscard]] juce::AudioDeviceManager& devices() { return deviceManager; }
@@ -343,6 +416,12 @@ private:
         double mld5PeriodicFrameSeconds = 0.;
         int firstAudibleSample = 0;
         int lastAudibleSample = -1;
+        // 5 ms RMS profile of THIS owner's rendered PCM plus its own mean, used
+        // only for diagnostic equal-loudness crossfade compensation.
+        std::vector<float> rmsFrames;
+        float meanRms = 0.0f;
+        // Measured leading silence of this owner's PCM (diagnostic placement).
+        double leadSeconds = 0.0;
         juce::String backend;
         juce::String warning;
         std::atomic<bool> scheduled { false };
@@ -391,6 +470,10 @@ private:
         std::shared_ptr<const NativeVirtualConnectionPlan> plan;
         std::size_t member=0;
         NativeVirtualRoute route=NativeVirtualRoute::assemblyReplace;
+        // Prepared off the audio thread; the PCM state owns no bindings.
+        std::shared_ptr<const RenderedClip> incoming;
+        double incomingStart=0.;
+        std::size_t incomingMember=0;
     };
     struct LoadedClip
     {
@@ -402,11 +485,20 @@ private:
             double start = 0.;
             std::vector<float> offsets48k;
             float fixedOffset48k = 0.f; // nonzero: offsets48k stores blend amounts
+            std::vector<float> recovery48k; // optional shared gain delta for a certified overlap
         };
         std::vector<PhaseTrialWindow> phaseTrialWindows;
         struct HandoverTrial { double start=0.; int length=0; bool outgoing=false; };
         HandoverTrial handoverTrial;
         std::vector<NativeSourceEdgeSpan> sourceEdges; // ephemeral, never serialized or baked into render buffers
+        // Diagnostic equal-power split at a zero-width touching join: both sides
+        // meet at -3 dB so the summed power stays flat instead of dipping to zero.
+        bool powerJoinIn = false, powerJoinOut = false;
+        double powerJoinMs = 0.6;
+        // Diagnostic post-roll: extra rendered samples past the authored end.
+        // The author envelope stays identical up to durationSeconds; only this
+        // tail is faded out inside the mixer.
+        double tailReadSeconds = 0.0;
         std::string trackId;
         std::uint64_t nativeWaveformHash = 0;
         std::shared_ptr<const NativeRenderedPeaks> contributionPeaks; // control thread only
@@ -423,6 +515,18 @@ private:
         std::shared_ptr<RenderedClip> fallbackRendered;
         std::shared_ptr<juce::AudioFormatReader> reader;
         juce::AudioBuffer<float> scratch;
+        // Mixer block scratch. The overlap pass evaluates the author fade for
+        // every smooth clip once per output sample; it parks the value (and
+        // whether an explicit source/group route suppressed it) here so the mix
+        // loop multiplies a prepared gain instead of re-evaluating four curves.
+        // Audio thread only, sized to the device block length, never serialized.
+        std::vector<float> blockEnvelopeScratch;
+        std::vector<unsigned char> blockRouteScratch;
+        int blockEnvelopeBegin = 0, blockEnvelopeEnd = 0;
+        std::vector<float> blockGainScratch;
+        // Slot in the published overlap-normalisation scratch; resolved by the
+        // preparation lane so the audio thread never hashes this clip's track id.
+        int overlapScratchIndex = -1;
     };
 
     struct PreparedTrack
@@ -441,7 +545,19 @@ private:
     static const NativeSourceEdgeSpan* sourceEdgeAt(const LoadedClip&,double localSeconds);
     static const NativeVirtualBinding* virtualBindingAt(const LoadedClip&,double localSeconds,
         double absoluteSeconds=std::numeric_limits<double>::quiet_NaN());
-    static float virtualContribution(const LoadedClip&,double localSeconds,double absoluteSeconds);
+    // The route weight reads one diagnostic switch. Reading it from the
+    // environment once per SAMPLE (as the per-sample weighting used to) costs
+    // thousands of times more than the weighting itself, so the offline
+    // waveform measurement hoists it into this context. The value cannot change
+    // inside one snapshot, so the measured result is bit-identical.
+    struct VirtualContributionContext
+    {
+        double leadShiftMs = 0.0;
+        static VirtualContributionContext fromEnvironment();
+    };
+    static float virtualContribution(const LoadedClip&,double localSeconds,double absoluteSeconds,
+        const VirtualContributionContext&);
+    static float virtualContribution(const LoadedClip& loaded,double localSeconds,double absoluteSeconds);
     static float fadeEnvelope(const LoadedClip&,double localSeconds,
         double absoluteSeconds=std::numeric_limits<double>::quiet_NaN());
     juce::String nativeSourceEdgeError;
@@ -451,9 +567,29 @@ private:
         bool diffSingerExport = false;
         WavExportComponent component = WavExportComponent::full;
         std::uint64_t generation = 0;
+        // A cancel is a request like any other: it must wait for the pass in
+        // front of it to leave the lane, and it must be able to supersede a
+        // queued project request instead of queueing behind it.
+        bool cancelOnly = false;
     };
     void prepareProject(const PreparationRequest&);
     void preparationLoop();
+    // Preparation thread only: drain the render workers and make every clip the
+    // abandoned pass left unfinished terminal, so no "still preparing" state and
+    // no half-published snapshot survives.
+    void settleCancelledPreparation(std::uint64_t generation);
+    // The export body proper: runs with the preparation lane pinned, so it can
+    // only ever see the one published snapshot. Split out of exportWav so the
+    // queued entry point and the legacy immediate-refusal entry point share
+    // exactly one implementation of the pinned pass.
+    bool exportWavPinned(std::unique_lock<std::mutex>& lane, const juce::File& file,
+                         juce::String& error, const juce::String& trackId,
+                         double fromSeconds, double toSeconds, WavExportOptions options,
+                         const ExportWait* wait = nullptr);
+    // Signalled whenever completedPreparation advances. Waiting on this leaves
+    // preparationMutex untouched; it is the completion signal, not the lane.
+    std::mutex preparationCompletionMutex;
+    std::condition_variable preparationCompletion;
     bool rebuildLoadedClips(const ProjectData& project, bool diffSingerExport,
                             WavExportComponent component, std::uint64_t generation);
     // Only preparation owns caches. Never take this potentially long-running
@@ -465,6 +601,9 @@ private:
     std::thread preparationThread;
     bool preparationStopping = false; // preparationRequestMutex
     std::atomic<std::uint64_t> requestedPreparation { 0 }, completedPreparation { 0 };
+    // The generation the user stopped, or zero. Written by the preparation
+    // thread when it settles a cancel, read by the window for its status line.
+    std::atomic<std::uint64_t> cancelledPreparation { 0 };
     std::uint64_t settingsGeneration = 0; // renderLock; settings invalidate snapshots, not active playback
     std::uint64_t cacheInvalidationGeneration = 0; // renderLock; backend settings only
     std::uint64_t cacheSettingsGeneration = 0; // preparationMutex
@@ -502,9 +641,14 @@ private:
     std::unordered_map<std::string, std::shared_ptr<std::atomic<float>>> trackMeters;
     // Overlap-normalisation scratch, owned here so getNextAudioBlock reuses its
     // capacity instead of constructing two maps and zero-filling one vector per
-    // track on every audio block. Audio thread only; not guarded by renderLock.
-    std::unordered_map<std::string, std::vector<float>> overlapEnvelopeSumScratch;
-    std::unordered_map<std::string, std::vector<unsigned short>> overlapCountScratch;
+    // track on every audio block. Slots are resolved once per publish by the
+    // preparation lane, so the audio thread only fills and indexes: no
+    // std::string hash, no map insert and no vector assignment per clip.
+    // A track that left the project is absent from the rebuilt slot list, which
+    // is the erase. Audio thread only; not guarded by renderLock.
+    std::unordered_map<std::string, int> overlapScratchIndex; // preparation lane
+    std::vector<std::vector<float>> overlapEnvelopeSumScratch;
+    std::vector<std::vector<unsigned short>> overlapCountScratch;
     // The last block actually mixed for live playback. When a writer holds
     // renderLock the callback cannot read, and clearing the buffer would drop to
     // silence mid-phrase; repeating one block is a far smaller artefact.
@@ -549,6 +693,91 @@ private:
     std::shared_ptr<std::atomic<std::uint64_t>> nativeWaveformGeneration
         = std::make_shared<std::atomic<std::uint64_t>>(0);
     std::uint64_t nativeWaveformSnapshotGeneration = 0;
+    // --- incremental native clip-waveform snapshot -------------------------
+    // One re-render invalidates the displayed waveform of every clip it owns,
+    // and rebuilding those measurements inside a single 30 Hz tick froze the
+    // window for 2.56-3.40 s on the reference project: 1189 clips, 6.98 M
+    // route-weighted samples, 99% of it inside the per-sample route weight.
+    // The rebuild is now a job the 30 Hz tick advances by a bounded amount of
+    // work (HACHI_NATIVE_WAVE_REFRESH_BUDGET_MS, default 12 ms), and the tick
+    // never walks a clip's samples itself. Measurements are published while
+    // they land, so the window keeps repainting and the visible region is
+    // remeasured first.
+    // HACHI_NATIVE_WAVE_REFRESH=0 restores the historic one-shot rebuild.
+    struct NativeWaveformRefreshJob
+    {
+        struct Item
+        {
+            // Resolved once when the job starts, never inside the sample loop:
+            // the assembly output a replaced member reads and where it starts.
+            struct Assembly
+            {
+                std::shared_ptr<RenderedClip> output;
+                double startSeconds = 0.0;
+            };
+            std::uint64_t hash = 0;
+            std::size_t order = 0;      // position in loadedClips; publish order
+            double clipStart = 0.0;
+            double durationSeconds = 0.0;
+            std::shared_ptr<RenderedClip> entry;
+            // Copied out of the LoadedClip, so the probe that feeds the shared
+            // route-weight functions is exactly the one they would see.
+            std::vector<NativeVirtualBinding> bindings;
+            std::vector<Assembly> assembly;      // parallel to bindings
+            LoadedClip::HandoverTrial trial;
+            // Filled in place, so one clip can stop and resume across ticks:
+            // its weighted samples become peaks directly, with no composite
+            // copy of the rendered buffer.
+            std::shared_ptr<NativeRenderedPeaks> build;      // being written
+            std::shared_ptr<const NativeRenderedPeaks> peaks; // published answer
+            int cursor = 0;             // next sample this job still has to weigh
+            bool started = false;
+            bool ready = false;         // peaks were already known at capture
+            bool writtenBack = false;   // peaks adopted by the LiveClip again
+            bool visible = false;
+        };
+        std::uint64_t generation = 0;
+        std::vector<Item> items;
+        std::vector<std::size_t> work;      // indices still to measure; visible first
+        std::size_t workIndex = 0;
+        // The snapshot a consumer must keep showing for clips this job has not
+        // remeasured yet, so nothing ever borrows the new identity for old PCM.
+        std::vector<NativeRenderedWaveform> previous;
+        bool publishedOnce = false;
+        // Items whose peaks are final, and how many of those the last published
+        // snapshot already carried: nothing is republished when nothing moved,
+        // so an editor tick with no new measurement keeps the same pointer.
+        int settled = 0;
+        int publishedSettled = 0;
+        double startedMs = 0.0;
+        double captureMs = 0.0;
+        double lastPublishMs = 0.0;
+        double lastSliceMs = 0.0;
+        double maxSliceMs = 0.0;
+        int slices = 0;
+        int publishes = 0;
+        double computeMs = 0.0;
+        double publishMs = 0.0;
+        long long measuredSamples = 0;
+        // Attribution carried by the historic one-shot trace, so the two paths
+        // stay directly comparable in HACHI_WAVE_REFRESH_TRACE.
+        int clipsSeen = 0, plain = 0, waiting = 0, skipped = 0, computed = 0, cached = 0;
+        long long plainSamples = 0, mixSamples = 0, assemblySamples = 0;
+        int maxClipSamples = 0;
+        juce::String slowestClip;
+    };
+    std::unique_ptr<NativeWaveformRefreshJob> nativeWaveformJob; // message thread
+    // Time span the editor currently shows, so the region the user is looking
+    // at finishes first instead of waiting behind the whole project.
+    std::pair<double,double> nativeWaveformPriorityRange { 0.0, -1.0 };
+    std::atomic<bool> nativeWaveformPending { false };
+    void refreshNativeWaveformsLegacy();
+    void beginNativeWaveformRefresh(std::uint64_t generation);
+    bool advanceNativeWaveformRefresh(double budgetMs);
+    void publishNativeWaveformRefresh(bool complete);
+    static bool nativeWaveformRefreshIncremental();
+    static double nativeWaveformRefreshBudgetMs();
+    static double nativeWaveformPublishIntervalMs();
     backend::OrtExecutionConfig inferenceConfiguration;
     std::shared_ptr<juce::AudioFormatReader> auditionReader;
     juce::AudioBuffer<float> auditionScratch;
@@ -563,6 +792,9 @@ private:
     // Playing a selection should finish with the selection.
     std::atomic<double> playUntilSeconds { 0.0 };
     std::atomic<double> outputSampleRate { 48'000.0 };
+    // The device block length the preparation lane sizes its per-clip mixer
+    // scratch for, so the first block after a publish never has to allocate.
+    std::atomic<int> expectedBlockSamples { 512 };
     std::atomic<double> projectDurationSeconds { 0.0 };
     std::atomic<double> nativeScorePrerollStartSeconds { 0.0 };
     std::atomic<float> masterLimiterGain { 1.0f };

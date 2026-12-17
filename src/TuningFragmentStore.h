@@ -25,6 +25,8 @@ struct TuningFragment
     juce::StringArray sourceAudios;  // stable material audio ids
     juce::String payloadBase64;      // project codec bytes, base64
     juce::String summary;            // short human description for the list
+    juce::String kind="performance",storage="reference",tags;
+    juce::StringArray sourceHashes;
 };
 
 // A separate user library, like the envelope presets: never stored inside an
@@ -58,10 +60,16 @@ public:
             f.capturedSeconds = static_cast<double>(row.getProperty("capturedSeconds", 0.0));
             f.payloadBase64 = row.getProperty("payload", "").toString();
             f.summary = row.getProperty("summary", "").toString();
-            if (const auto* files = row.getProperty("sourceFiles", {}).getArray())
-                for (const auto& v : *files) f.sourceFiles.add(v.toString());
-            if (const auto* audios = row.getProperty("sourceAudios", {}).getArray())
-                for (const auto& v : *audios) f.sourceAudios.add(v.toString());
+            f.kind=row.getProperty("kind","performance").toString();
+            f.storage=row.getProperty("storage","reference").toString();
+            f.tags=row.getProperty("tags","").toString();
+            if(const auto hashes=row.getProperty("sourceHashes",{});hashes.isArray())
+                for(const auto& h:*hashes.getArray())f.sourceHashes.add(h.toString());
+            if (const auto files = row.getProperty("sourceFiles", {});files.isArray())
+                for (const auto& v : *files.getArray()) f.sourceFiles.add(v.toString());
+            if (const auto audios = row.getProperty("sourceAudios", {});audios.isArray())
+                for (const auto& v : *audios.getArray()) f.sourceAudios.add(v.toString());
+            if(!f.sourceHashes.isEmpty()&&f.sourceHashes.size()!=f.sourceFiles.size())return fail(error,"收藏文件校验信息不完整。");
             // A fragment without a decodable payload is corrupt, not empty.
             juce::MemoryBlock bytes;
             if (f.id.isEmpty() || f.name.trim().isEmpty() || f.name.length() > 64
@@ -78,7 +86,7 @@ public:
     bool add(const juce::String& requestedName, const juce::MemoryBlock& payload,
              int noteCount, double capturedSeconds, const juce::StringArray& sourceFiles,
              const juce::StringArray& sourceAudios, const juce::String& summary,
-             TuningFragment& added, juce::String& error) const
+             TuningFragment& added, juce::String& error,const TuningFragment* metadata=nullptr) const
     {
         const auto name = requestedName.trim();
         if (name.isEmpty() || name.length() > 64) return fail(error, "名称不能为空，且最多 64 个字符。");
@@ -91,6 +99,7 @@ public:
         for (const auto& old : rows)
             if (old.name.equalsIgnoreCase(name)) return fail(error, "已有同名收藏，请使用其他名称。");
         added = {};
+        if(metadata){added.kind=metadata->kind;added.storage=metadata->storage;added.tags=metadata->tags;added.sourceHashes=metadata->sourceHashes;}
         added.id = juce::Uuid().toString();
         added.name = name;
         added.noteCount = noteCount;
@@ -180,6 +189,8 @@ private:
             o->setProperty("capturedSeconds", f.capturedSeconds);
             o->setProperty("payload", f.payloadBase64);
             o->setProperty("summary", f.summary);
+            o->setProperty("kind",f.kind);o->setProperty("storage",f.storage);o->setProperty("tags",f.tags);
+            juce::Array<juce::var> hashes;for(const auto& h:f.sourceHashes)hashes.add(h);o->setProperty("sourceHashes",hashes);
             juce::Array<juce::var> files, audios;
             for (const auto& s : f.sourceFiles) files.add(s);
             for (const auto& s : f.sourceAudios) audios.add(s);

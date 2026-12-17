@@ -37,6 +37,38 @@ juce::String algorithmLabel(const TrackData& track, const juce::String& outputNa
             + (outputName.isEmpty() ? juce::String{} : " / " + outputName);
     return pitch + " / " + stretch;
 }
+
+// The five switch slots of a track row.  Each is a 32-pixel target with a
+// 28-pixel pill drawn inside it, so widening the target does not change the
+// picture.  The old geometry (28-pixel boxes at 10/41/72/103/134, a 22-pixel
+// hit strip) is what HACHI_UI_TRACK_SETTINGS_TOGGLES=0 still draws.
+constexpr int toggleFirstX = 10;
+constexpr int toggleSlotWidth = 32;
+constexpr int togglePillWidth = 28;
+constexpr int togglePillHeight = 21;
+constexpr int toggleCount = 5;
+constexpr int toggleHitTop = 30;
+constexpr int toggleHitBottom = toggleHitTop + toggleSlotWidth;
+// Where the old strip put each box, kept for the switch-off path.
+constexpr std::array<int, toggleCount> legacyToggleX { 10, 41, 72, 103, 134 };
+// The five targets must stay at least 32 pixels wide and stop before the volume
+// slider; the compiler checks both, so a later edit cannot quietly shrink them
+// back to the 28-pixel boxes this replaces.
+static_assert(toggleSlotWidth >= 32, "a track switch must stay a 32-pixel target");
+static_assert(toggleHitBottom - toggleHitTop >= 32, "the switch strip must stay 32 pixels tall");
+static_assert(toggleFirstX + toggleCount * toggleSlotWidth <= 170,
+              "the switch row must not run into the volume slider at x = 170");
+}
+
+bool trackSettingsTogglesEnabled()
+{
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_TRACK_SETTINGS_TOGGLES", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
 }
 
 TrackListComponent::TrackListComponent(ProjectModel& modelToUse, I18n& stringsToUse)
@@ -45,7 +77,7 @@ TrackListComponent::TrackListComponent(ProjectModel& modelToUse, I18n& stringsTo
     model.addChangeListener(this);
     consonantVelocityLabel.setText(I18n::uiText("辅音速度"),
                                    juce::dontSendNotification);
-    consonantVelocityLabel.setFont(juce::FontOptions(9.0f));
+    consonantVelocityLabel.setFont(juce::FontOptions(ui::Metrics::captionFont()));
     consonantVelocityLabel.setColour(juce::Label::textColourId, Palette::textMuted);
     consonantVelocityLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(consonantVelocityLabel);
@@ -59,7 +91,7 @@ TrackListComponent::TrackListComponent(ProjectModel& modelToUse, I18n& stringsTo
 
     globalFlagsLabel.setText(I18n::uiText("全局 Flags"),
                              juce::dontSendNotification);
-    globalFlagsLabel.setFont(juce::FontOptions(9.0f));
+    globalFlagsLabel.setFont(juce::FontOptions(ui::Metrics::captionFont()));
     globalFlagsLabel.setColour(juce::Label::textColourId, Palette::textMuted);
     globalFlagsLabel.setJustificationType(juce::Justification::centredLeft);
     addAndMakeVisible(globalFlagsLabel);
@@ -201,7 +233,7 @@ bool TrackListComponent::refreshMeters()
         track.compose&&!track.accompaniment&&outputEngineNameProvider?outputEngineNameProvider(track):juce::String{});
     const bool changed=captions!=meterEngineCaptions;
     if(changed){meterEngineCaptions=std::move(captions);repaint();}
-    else {const auto x=std::max(0,getWidth()-28);repaint(x,0,getWidth()-x,getHeight());}
+    else {const auto x=std::max(0,getWidth()-juce::roundToInt(ui::Metrics::meterRailWidth));repaint(x,0,getWidth()-x,getHeight());}
     return changed;
 }
 
@@ -225,7 +257,12 @@ void TrackListComponent::paint(juce::Graphics& g)
         Palette::accent, Palette::accentLight, Palette::noteFill,
         juce::Colour(0xff9b8bdd), juce::Colour(0xffdedcff), juce::Colour(0xffffd94f)
     };
-    const bool metersOnly=Palette::panel.isOpaque()&&g.getClipBounds().getX()>=std::max(0,getWidth()-28);
+    // The meter strip is the one part of a row that changes on its own, so a
+    // repaint limited to its width must still produce the whole strip. That
+    // width is a token now: two copies of "28" in this file and one in the
+    // repaint request had to agree, and only the request was checked by a test.
+    const auto meterWidth = juce::roundToInt(ui::Metrics::meterRailWidth);
+    const bool metersOnly=Palette::panel.isOpaque()&&g.getClipBounds().getX()>=std::max(0,getWidth()-meterWidth);
     for (std::size_t index = 0; index < snapshot.tracks.size(); ++index)
     {
         const auto& track = snapshot.tracks[index];
@@ -258,7 +295,7 @@ void TrackListComponent::paint(juce::Graphics& g)
         g.fillEllipse(9.0f, static_cast<float>(row.getY() + 12), 9.0f, 9.0f);
         g.setColour(light ? Palette::contrastingText(rowSurface, track.muted)
                           : track.muted ? Palette::textMuted : Palette::text);
-        g.setFont(13.0f);
+        g.setFont(ui::Metrics::body);
         const auto displayedName = track.name
             + (track.scoreReferenceOnly ? "  [" + strings.text("track.scoreReference") + "]"
                 : track.accompaniment ? "  [" + strings.text("track.accompaniment") + "]"
@@ -269,23 +306,39 @@ void TrackListComponent::paint(juce::Graphics& g)
         if (track.scoreReferenceOnly) continue;
 
         const auto buttonY = static_cast<float>(row.getY() + 34);
-        const auto drawToggle = [&](float x, const char* label, bool active, juce::Colour activeColour)
+        // Painted size and touch target are not the same thing: the slot is 32
+        // pixels wide and the pill inside it is 28, so the row still reads as
+        // five small boxes while every one of them is big enough to hit.
+        const auto toggleSlots = trackSettingsTogglesEnabled();
+        const auto slotX = [toggleSlots](int index)
         {
-            const juce::Rectangle<float> bounds(x, buttonY, 28.0f, 21.0f);
+            const auto slot = toggleSlots ? toggleFirstX + index * toggleSlotWidth
+                                          : legacyToggleX[static_cast<std::size_t>(index)];
+            return static_cast<float>(slot) + (toggleSlots ? 2.0f : 0.0f);
+        };
+        const auto drawToggle = [&](int slot, const char* label, bool active, juce::Colour activeColour)
+        {
+            const juce::Rectangle<float> bounds(slotX(slot), buttonY,
+                static_cast<float>(togglePillWidth), static_cast<float>(togglePillHeight));
             const auto surface = active ? (light ? Palette::primaryButton : activeColour)
                                         : light ? Palette::button : Palette::panelRaised;
             g.setColour(surface);
             g.fillRoundedRectangle(bounds, 3.0f);
             g.setColour(light ? Palette::contrastingText(surface, !active)
                               : active ? activeColour.contrasting(0.85f) : Palette::textMuted);
-            g.setFont(11.0f);
+            g.setFont(ui::Metrics::small);
             g.drawText(label, bounds.toNearestInt(), juce::Justification::centred);
         };
-        if (!track.accompaniment) drawToggle(10.0f, "C", track.compose, Palette::accentLight);
-        drawToggle(41.0f, "M", track.muted, Palette::noteFill);
-        drawToggle(72.0f, "S", track.solo, Palette::accent);
-        drawToggle(103.0f, "A", track.smoothOverlaps, juce::Colour(0xff34b56f));
-        if (!track.accompaniment) drawToggle(134.0f, "N", track.normalizeVolume, juce::Colour(0xffff9f2f));
+        // Both switches take their active colour from the palette now: the
+        // header used to draw them in a hard-coded green and orange that no
+        // theme could follow.
+        const auto smoothColour = toggleSlots ? Palette::noteEdge : juce::Colour(0xff34b56f);
+        const auto normalizeColour = toggleSlots ? Palette::warning : juce::Colour(0xffff9f2f);
+        if (!track.accompaniment) drawToggle(0, "C", track.compose, Palette::accentLight);
+        drawToggle(1, "M", track.muted, Palette::noteFill);
+        drawToggle(2, "S", track.solo, Palette::accent);
+        drawToggle(3, "A", track.smoothOverlaps, smoothColour);
+        if (!track.accompaniment) drawToggle(4, "N", track.normalizeVolume, normalizeColour);
 
         const auto slider = juce::Rectangle<float>(170.0f, buttonY + 6.0f,
                                                      std::max(20.0f, static_cast<float>(getWidth()) - 210.0f), 8.0f);
@@ -301,7 +354,7 @@ void TrackListComponent::paint(juce::Graphics& g)
         const auto db = displayedVolume <= 0.0001f ? juce::String("-inf")
             : juce::String(20.0f * std::log10(displayedVolume), 1);
         g.setColour(light ? Palette::contrastingText(rowSurface, true) : Palette::textMuted);
-        g.setFont(10.0f);
+        g.setFont(ui::Metrics::smallFont());
         const auto showingUtauEditors = track.id == selectedTrack
             && !track.accompaniment && track.pitchAlgorithm == PitchAlgorithm::utau && rowHeight >= 80;
         if (!showingUtauEditors)
@@ -324,31 +377,51 @@ void TrackListComponent::paint(juce::Graphics& g)
         g.setColour(colour.brighter(0.4f));
         g.fillEllipse(panX - 3.5f, panRail.getCentreY() - 3.5f, 7.0f, 7.0f);
         g.setColour(light ? Palette::contrastingText(rowSurface, true) : Palette::textMuted);
-        g.setFont(9.0f);
-        g.drawText("P " + juce::String(displayedPan, 2), 80, row.getY() + 77, 30, 16,
+        g.setFont(ui::Metrics::captionFont());
+        // "P -0.12" needs 36 pixels at the caption size, so the box grew with
+        // the font instead of clipping the number it exists to show.
+        g.drawText("P " + juce::String(displayedPan, 2), 80, row.getY() + 77,
+                   ui::Metrics::typeTokensEnabled() ? 46 : 30, 16,
                    juce::Justification::centredRight);
 
         }
         const auto peak = peakProvider ? std::max(0.0f, peakProvider(track.id)) : 0.0f;
         const auto peakDb = peak > 1.0e-6f ? 20.0f * std::log10(peak) : -60.0f;
         const auto meterAmount = juce::jlimit(0.0f, 1.0f, (peakDb + 48.0f) / 51.0f);
-        const juce::Rectangle<float> meterRail(static_cast<float>(getWidth() - 28),
-                                                static_cast<float>(row.getY()), 28.0f,
+        const juce::Rectangle<float> meterRail(static_cast<float>(getWidth()) - ui::Metrics::meterRailWidth,
+                                                static_cast<float>(row.getY()), ui::Metrics::meterRailWidth,
                                                 static_cast<float>(rowHeight));
         g.setColour(Palette::panel);
         g.fillRect(meterRail);
-        g.setColour(peak >= 1.0f ? juce::Colours::red : Palette::textMuted);
-        g.setFont(8.0f);
-        g.drawText(peak >= 1.0f ? juce::String("+") + juce::String(std::max(0.0f, peakDb), 1)
-                               : juce::String(peakDb, 0),
-                   meterRail.withHeight(15.0f).toNearestInt(), juce::Justification::centred);
+        // Clipping is the one genuine alarm a level meter has, so it goes
+        // through the palette's warning token instead of a literal red, and the
+        // well behind it is the palette's graph surface instead of a near-black
+        // square that ignored the theme. HACHI_UI_PALETTE_WARNING=0 restores the
+        // literals (red / 0xff1d1d1d / 0xffff9f2f / 0xff34b56f).
+        const auto clipping = peak >= 1.0f;
+        const auto themedAlarm = Palette::warningTokenEnabled();
+        g.setColour(clipping ? (themedAlarm ? Palette::warningInk(Palette::panel)
+                                            : juce::Colours::red)
+                             : Palette::textMuted);
+        g.setFont(ui::Metrics::tinyFont());
+        // "+12.3" is wider than the rail at the readable size, and a clipped
+        // number is worse than a small one: fitted, never cut.
+        g.drawFittedText(clipping ? juce::String("+") + juce::String(std::max(0.0f, peakDb), 1)
+                            : juce::String(peakDb, 0),
+                   meterRail.withHeight(15.0f).toNearestInt(), juce::Justification::centred, 1);
         auto well = meterRail.withTrimmedTop(17.0f).reduced(6.0f, 0.0f);
-        g.setColour(juce::Colour(0xff1d1d1d));
+        g.setColour(themedAlarm ? Palette::graphBackground : juce::Colour(0xff1d1d1d));
         g.fillRect(well);
         auto fill = well.withTrimmedTop(well.getHeight() * (1.0f - meterAmount));
-        g.setColour(peak >= 1.0f ? juce::Colours::red
-                    : peakDb >= -6.0f ? juce::Colour(0xffff9f2f)
-                    : peakDb >= -18.0f ? Palette::noteFill : juce::Colour(0xff34b56f));
+        // Three level steps, one token family: the alarm token at full strength
+        // is clipping, a dimmer step of it is the last 6 dB before the ceiling
+        // (the same warning zone any meter paints amber), and the note tokens
+        // carry the healthy steps.
+        g.setColour(clipping ? (themedAlarm ? Palette::warning : juce::Colours::red)
+                    : peakDb >= -6.0f ? (themedAlarm ? Palette::warning.darker(0.25f)
+                                                     : juce::Colour(0xffff9f2f))
+                    : peakDb >= -18.0f ? Palette::noteFill
+                    : (themedAlarm ? Palette::noteEdge : juce::Colour(0xff34b56f)));
         g.fillRect(fill);
     }
 }
@@ -372,15 +445,32 @@ void TrackListComponent::diagnosticRightClick(int x, int y)
 
 TrackListComponent::TrackToggle TrackListComponent::toggleAt(int x, int localY)
 {
-    // The row the switches are painted in, and the 28-pixel box each one is
-    // drawn into.  Kept beside nothing: paint, click and tooltip all read it.
-    if (localY < 34 || localY >= 56) return TrackToggle::none;
-    if (x >= 10 && x < 38) return TrackToggle::compose;
-    if (x >= 41 && x < 69) return TrackToggle::muted;
-    if (x >= 72 && x < 100) return TrackToggle::solo;
-    if (x >= 103 && x < 131) return TrackToggle::smoothOverlaps;
-    if (x >= 134 && x < 162) return TrackToggle::normalizeVolume;
-    return TrackToggle::none;
+    // The row the switches are painted in, and the square each one occupies.
+    // Kept beside nothing: paint, click and tooltip all read it.
+    if (!trackSettingsTogglesEnabled())
+    {
+        if (localY < 34 || localY >= 56) return TrackToggle::none;
+        if (x >= 10 && x < 38) return TrackToggle::compose;
+        if (x >= 41 && x < 69) return TrackToggle::muted;
+        if (x >= 72 && x < 100) return TrackToggle::solo;
+        if (x >= 103 && x < 131) return TrackToggle::smoothOverlaps;
+        if (x >= 134 && x < 162) return TrackToggle::normalizeVolume;
+        return TrackToggle::none;
+    }
+    if (localY < toggleHitTop || localY >= toggleHitBottom) return TrackToggle::none;
+    const auto offset = x - toggleFirstX;
+    if (offset < 0) return TrackToggle::none;
+    const auto index = offset / toggleSlotWidth;
+    if (index >= toggleCount) return TrackToggle::none;
+    switch (index)
+    {
+        case 0: return TrackToggle::compose;
+        case 1: return TrackToggle::muted;
+        case 2: return TrackToggle::solo;
+        case 3: return TrackToggle::smoothOverlaps;
+        default: break;
+    }
+    return TrackToggle::normalizeVolume;
 }
 
 const char* TrackListComponent::tooltipKeyFor(TrackToggle toggle)

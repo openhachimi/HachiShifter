@@ -4,6 +4,7 @@
 #include "pitch_cache.hpp"
 #include "NativeExpression.h"
 #include "Mld3Renderer.h"
+#include "MldSourceAssemblyTrial.h"
 #include "NsfHifiganRenderer.h"
 #include "Llsm2Renderer.h"
 #include "WorldRenderer.h"
@@ -740,14 +741,23 @@ public:
         }
         if (request.sourceAssembly && (request.sourceAssembly->empty()
             || (request.pitchBackend != PitchRenderBackend::nsfHifigan && request.pitchBackend != PitchRenderBackend::world
-                 && !((request.pitchBackend==PitchRenderBackend::mld3||request.pitchBackend==PitchRenderBackend::mld5)
-                      &&request.sourceBuffer&&juce::SystemStats::getEnvironmentVariable("HACHI_MLD_ASSEMBLY_ACCEPTANCE",{})=="1"))
+                 && !((request.pitchBackend==PitchRenderBackend::mld3||request.pitchBackend==PitchRenderBackend::mld3Smooth||request.pitchBackend==PitchRenderBackend::mld5)
+                      &&request.sourceBuffer&&request.mld5SpliceBeforePitch))
             || separate || request.stretchAlgorithm == 5 || request.stretchAlgorithm == 6))
         {
             RenderedAudio failure;
             failure.warning = "Virtual source assembly is unsupported for this backend or export component";
             if (completion) completion(std::move(failure));
             return jobHasFinished;
+        }
+        if(request.sourceAssembly&&request.mld5SpliceBeforePitch)
+        {
+            if(!prepareMldSourceAssemblyTrial(*request.sourceAssembly,request,[this]{return shouldExit();}))
+            {
+                RenderedAudio failure;failure.warning="Could not prepare native splice-first audio";
+                if(!shouldExit()&&completion)completion(std::move(failure));return jobHasFinished;
+            }
+            if(shouldExit())return jobHasFinished;
         }
         formats.registerBasicFormats();
         // The file and immutable-memory inputs share all downstream renderers,
@@ -792,6 +802,47 @@ public:
         source.clear();
         readSource(source, sourceSamples, sourceStart);
         if (shouldExit()) return jobHasFinished;
+        // Read-only context around an owner crop. The emitted range, time map and
+        // author controls stay exactly as authored; only the decoder sees the real
+        // neighbouring source samples instead of a zero-padded edge. Opt-in only.
+        double sourceTimeShift = 0.0;
+        if (request.pitchBackend == PitchRenderBackend::mld5 && !request.sourceAssembly)
+        {
+            const auto contextMs = juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_TEST_SOURCE_CONTEXT_MS", {}).getDoubleValue();
+            // Separate head/tail budgets: the dropout lives at the owner's end,
+            // while a head pre-roll changes the starting phase.
+            const auto headText = juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_TEST_SOURCE_HEAD_MS", {});
+            const auto tailText = juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_TEST_SOURCE_TAIL_MS", {});
+            const auto headMs = headText.isNotEmpty() ? headText.getDoubleValue() : contextMs;
+            const auto tailMs = tailText.isNotEmpty() ? tailText.getDoubleValue() : contextMs;
+            if ((headMs > 0.0 || tailMs > 0.0) && std::isfinite(headMs) && std::isfinite(tailMs))
+            {
+                const auto padHead = juce::jlimit<juce::int64>(0,
+                    static_cast<juce::int64>(sourceRate * 0.05),
+                    static_cast<juce::int64>(std::llround(sourceRate * juce::jmax(0.0, headMs) / 1000.0)));
+                const auto padTail = juce::jlimit<juce::int64>(0,
+                    static_cast<juce::int64>(sourceRate * 0.08),
+                    static_cast<juce::int64>(std::llround(sourceRate * juce::jmax(0.0, tailMs) / 1000.0)));
+                if (padHead > 0 || padTail > 0)
+                {
+                    const auto newStart = std::max<juce::int64>(0, sourceStart - padHead);
+                    const auto leading = static_cast<int>(sourceStart - newStart);
+                    const auto trailing = static_cast<int>(std::max<juce::int64>(0,
+                        std::min<juce::int64>(padTail, sourceLength - (sourceStart + sourceSamples))));
+                    if (leading > 0 || trailing > 0)
+                    {
+                        juce::AudioBuffer<float> padded(channels, sourceSamples + leading + trailing);
+                        padded.clear();
+                        readSource(padded, padded.getNumSamples(), newStart);
+                        source = std::move(padded);
+                        sourceTimeShift = double(leading) / sourceRate;
+                    }
+                }
+            }
+        }
 
         const auto targetSamples = std::max(1, static_cast<int>(std::llround(
             std::max(0.0, request.targetDurationSeconds) * sourceRate)));
@@ -888,10 +939,41 @@ public:
             mld5Request.input = &source;
             mld5Request.sampleRate = sourceRate;
             mld5Request.mld5UseNativeGrid = request.mld5UseNativeGrid;
+            mld5Request.forceUvClock = request.sourceAssembly!=nullptr;
+            mld5Request.diagnosticContinuousSession = request.diagnosticContinuousSession;
+            mld5Request.exportMix = request.offlineExportMix;
              mld5Request.referencePitchHz = request.referencePitchHz;
             mld5Request.framePeriodMs = request.framePeriodMs;
             mld5Request.diagnosticPiecewisePitch=request.diagnosticPiecewisePitch;
             mld5Request.sourceMidi = request.sourceMidi;
+            // Diagnostic: the source-pitch track should describe the recording's
+            // own trend, not frame-to-frame analysis jitter. Smooth it only for
+            // the period table; the target curve and every authored control stay
+            // exactly as authored.
+            {
+                const auto smoothMs = juce::SystemStats::getEnvironmentVariable(
+                    "HACHI_MLD5_TEST_SOURCE_SMOOTH_MS", {}).getDoubleValue();
+                if (std::isfinite(smoothMs) && smoothMs > 0.0 && !mld5Request.sourceMidi.empty())
+                {
+                    const auto half = std::clamp(int(std::llround(smoothMs / 5.0)) / 2, 1, 12);
+                    const auto& in = request.sourceMidi;
+                    std::vector<float> out(in.size(), 0.f);
+                    for (std::size_t i = 0; i < in.size(); ++i)
+                    {
+                        double sum = 0.0; int count = 0;
+                        for (int k = -half; k <= half; ++k)
+                        {
+                            const auto j = int(i) + k;
+                            if (j < 0 || j >= int(in.size())) continue;
+                            if (in[std::size_t(j)] <= 0.f) continue;
+                            sum += in[std::size_t(j)]; ++count;
+                        }
+                        // Unvoiced frames keep their exact 0 so UV gating is unchanged.
+                        out[i] = in[i] > 0.f && count > 0 ? float(sum / count) : in[i];
+                    }
+                    mld5Request.sourceMidi = std::move(out);
+                }
+            }
             mld5Request.targetMidi = request.targetMidi;
             mld5Request.formantSemitones = request.formantSemitones;
             mld5Request.noteGain = request.noteGain;
@@ -929,6 +1011,8 @@ public:
             m3.sourceMidi=request.sourceMidi; m3.targetMidi=request.targetMidi;
             m3.formantSemitones=request.formantSemitones; m3.noteGain=request.noteGain; m3.timeMap=request.timeMap;
             m3.mode=request.pitchBackend==PitchRenderBackend::mld3Smooth?Mld3Mode::smooth:Mld3Mode::crisp;
+            m3.forceUvClock=request.sourceAssembly!=nullptr;
+            m3.exportMix=request.offlineExportMix;
             rendered=Mld3Renderer{}.render(m3);
             if(rendered.getNumSamples()!=targetSamples)
             {
@@ -1071,6 +1155,13 @@ public:
             if (completion) completion(std::move(disabled));
             return jobHasFinished;
         }
+        if(request.mldAssemblyDry)
+        {
+            const auto& dry=*request.mldAssemblyDry;
+            if(dry.getNumChannels()!=rendered.getNumChannels()||dry.getNumSamples()!=rendered.getNumSamples())
+            {RenderedAudio failure;failure.warning="MLD assembly dry grid mismatch";if(completion)completion(std::move(failure));return jobHasFinished;}
+            for(int c=0;c<rendered.getNumChannels();++c)rendered.addFrom(c,0,dry,c,0,rendered.getNumSamples());
+        }
         if (request.normalizeVolume && !usedNsfModel)
             matchActiveRms(rendered, source, noiseOutput);
         auto backend = request.pitchBackend == PitchRenderBackend::mld5
@@ -1197,10 +1288,11 @@ private:
 };
 
 RenderService::RenderService()
-    // Scale with the DEVICE: a 16-core/32-thread machine previously rendered on
-    // at most 4 workers. One core stays free for the audio and message threads;
-    // the cap only guards absurd future core counts, never a real workstation.
-    : queue(std::clamp(juce::SystemStats::getNumCpus() - 1, 1, 32))
+    // Prefer physical cores to oversubscribed SMT siblings. A user override
+    // still leaves one hardware thread for the audio and message callbacks.
+    : queue([]{const int cap=std::clamp(juce::SystemStats::getNumCpus()-1,1,32);
+        const int requested=juce::SystemStats::getEnvironmentVariable("HACHI_RENDER_WORKERS",{}).getIntValue();
+        return requested>0?std::min(requested,cap):std::clamp(juce::SystemStats::getNumPhysicalCpus(),1,cap);}())
 {
 }
 
@@ -1232,7 +1324,7 @@ void RenderService::renderMld5File(Mld5FileRenderRequest request, FileCompletion
                                  RenderSchedule schedule)
 {
     const auto lane = request.pitchBackend == PitchRenderBackend::llsm2 ? RenderLane::llsm
-        : request.pitchBackend == PitchRenderBackend::nsfHifigan ? RenderLane::neural : RenderLane::parallel;
+        : request.pitchBackend == PitchRenderBackend::nsfHifigan ? RenderLane::nativeNsf : RenderLane::parallel;
     queue.add(std::make_unique<FileRenderJob>(std::move(request), std::move(completion)),
               std::move(schedule), lane);
 }

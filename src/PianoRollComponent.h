@@ -43,6 +43,55 @@ public:
     // An explicit view/tool choice, never inferred from a track's sound engine.
     enum class DrawAction { pitchCurve, notes };
     enum class PitchScope { focusedClip, currentTrack };
+    // One row per editor shortcut: which key, on which kind of track, what it
+    // does, and whether the Edit menu lists it.  keyPressed, the tool buttons'
+    // tips and the menu all read this table, so a key cannot mean one thing in
+    // the handler and another in the menu.  F2 is a tool cycle and nothing
+    // else; the inline alias rename is Shift+F2 on every track.
+    enum class ShortcutAction
+    {
+        mainTool, pitchToolCycle, formantTool, amplitudeTool,
+        separationTool, separationTypeTool, inlineAliasEdit
+    };
+    enum class ShortcutCondition
+    {
+        always,
+        // The lane draws the delivered regions, which is what the pitch sub-tools
+        // and the separation tools act on.
+        showsAllNativeRegions,
+        showsAllNativeRegionsWithoutVoicebank,
+        separationTools
+    };
+    struct EditorShortcut
+    {
+        int keyCode = 0;                      // juce::KeyPress code; 0 = menu row only
+        bool shift = false;                   // Shift must be held for this row
+        ShortcutAction action = ShortcutAction::mainTool;
+        ShortcutCondition condition = ShortcutCondition::always;
+        const char* labelKey = nullptr;       // caption for a tool tip, nullptr = none
+        const char* menuCaptionKey = nullptr; // caption in the Edit menu, nullptr = not listed
+        const char* keyCaption = nullptr;     // "F2" / "Shift+F2" / "F6 x 2"
+        int menuId = 0;
+        Tool menuTool = Tool::note;           // which tool the menu entry ticks
+        bool menuOnly = false;                // listed in the menu, never read from a key
+    };
+    [[nodiscard]] static const std::array<EditorShortcut, 7>& editorShortcuts();
+    // "F2", "Shift+F2": the key part of a caption, from the same row.
+    [[nodiscard]] static juce::String shortcutKeyCaption(const EditorShortcut& shortcut);
+    // "Note Separation Tool (F6)", or empty when the row has no caption.
+    [[nodiscard]] static juce::String shortcutLabel(const EditorShortcut& shortcut,
+                                                   const I18n& strings);
+    [[nodiscard]] static juce::String shortcutLabelFor(ShortcutAction action, const I18n& strings);
+    // The key alone ("F3", "Shift+F2"), for a tool tip that supplies its own
+    // caption; empty when the action is not in the table.
+    [[nodiscard]] static juce::String shortcutKeyCaptionFor(ShortcutAction action);
+    // What the roll is showing decides whether a row may act: a pitch sub-tool
+    // needs a lane that draws the delivered regions.
+    [[nodiscard]] bool shortcutConditionHolds(ShortcutCondition condition) const;
+    // HACHI_UI_TOOL_SHORTCUT_TABLE=0 restores the handler where F2 was the pitch
+    // tool cycle on one kind of track and the inline alias rename on every
+    // other, plus the hand-written "(F6)" menu captions.
+    [[nodiscard]] static bool shortcutTableEnabled();
 
     PianoRollComponent(ProjectModel& modelToUse, const I18n& stringsToUse);
     void setNoteDanceEnabled(bool enabled)
@@ -170,6 +219,23 @@ public:
     // whatever has been rendered.
     void setShowNativeRenderedWaveforms(bool show);
     void setNativeClipWaveforms(std::shared_ptr<const std::vector<NativeRenderedWaveform>> waveforms);
+    // The span of song time this roll currently shows, so a re-render can be
+    // measured for the visible clips first. Read-only; it never starts work.
+    [[nodiscard]] std::pair<double,double> visibleTimeRange() const;
+    // True while the engine is still remeasuring the drawn waveforms after a
+    // re-render. Paint-only badge: the roll says the picture is catching up
+    // instead of appearing frozen.
+    void setNativeWaveformRefreshPending(bool pending);
+    // The same fact with the engine's counts. This measures a WAVEFORM, not the
+    // song's audio, so it has its own key and never borrows the render one.
+    // `fullBanner == false` restores the historic badge (render key, no counts,
+    // fixed width, shown on the very first pending tick).
+    void setNativeWaveformRefreshState(bool pending, int settled, int total,
+                                       double elapsedMs, bool fullBanner = true);
+    // The exact caption the badge draws, or an empty string while it is hidden
+    // (not pending, or short enough that a caption would only flash). The paint
+    // and this share one implementation, so what a check reads is what is drawn.
+    [[nodiscard]] juce::String nativeWaveformBannerText() const;
     void setShowNativeWaveforms(bool show) { showNativeWaveforms = show; repaint(); }
     void setShowLyrics(bool show) { showLyrics = show; repaint(); }
     // Melodyne's "Show Intended Notes": thin frames at every note's imported
@@ -378,6 +444,23 @@ public:
         double visibleReferenceMaxError=0;
         bool visibleReferenceMatches=true;
         juce::Rectangle<int> clip;
+        // Native note move/resize preview phases of this frame (same values the
+        // HACHI_UI_PAINT_TRACE line prints), so a profile can report where a
+        // drag frame spends its time without reading a file per frame.
+        bool dragPreview=false;
+        double dragPreviewMs=0,dragBaselineMs=0,dragCopyMs=0,dragPlanMs=0,dragSeamMs=0,dragExpandMs=0;
+        // Plan-phase split (coupled probe / authoring lines / note plans / delta
+        // constraint / apply), so the profile names the term that dominates.
+        double dragCoupledMs=0,dragLinesMs=0,dragNotePlanMs=0,dragConstrainMs=0,dragApplyMs=0;
+        std::size_t dragReplacedClips=0;    // clips whose preview replaced their contents
+        std::size_t dragCopiedTracks=0;     // tracks this frame had to rebuild
+        std::uint64_t dragBaselineCopies=0, dragBaselineReuses=0;
+        // What this drag frame actually drew: the absolute clock of every note
+        // of a replaced clip and the waveform identity it resolved for it. The
+        // profile compares these with the committed project, which is the
+        // contract the preview exists for.
+        std::vector<std::pair<juce::String,std::array<double,2>>> dragNoteClocks;
+        std::vector<std::pair<juce::String,std::uint64_t>> dragClipHashes;
     };
     double diagnosticThumbnailCallbackMs = 0.;
     void setPaintDiagnosticEnabled(bool enabled) { paintDiagnosticEnabled=enabled;paintDiagnostic={};diagnosticThumbnailCallbackMs=0.; }
@@ -916,6 +999,7 @@ public:
     static constexpr int alignNativePreutteranceMenuItem = 44003;
     static constexpr int separateNotesAsTrillsMenuItem = 44004;
     static constexpr int placeScoreReferenceNoteMenuItem = 44002;
+    static constexpr int placeAndChooseMaterialMenuItem = 44009;
     static constexpr int automaticMaterialNoteMenuItem = 44001;
     // Empty scope means the current track, not the right-click's implicit selection.
     std::function<void(const std::vector<juce::String>&)> onRequestAutomaticMaterialSelection;
@@ -1408,6 +1492,9 @@ private:
     ProjectModel& model;
     const I18n& strings;
     ProjectData snapshot;
+    // Model revision `snapshot` was taken at (set by rebuildLayout), so the
+    // 30 Hz pass can tell "the view is already current" from "the model moved".
+    std::uint64_t layoutRevision = 0;
     bool paintDiagnosticEnabled=false;
     mutable PaintDiagnostic paintDiagnostic;
     struct ForcedNativeSeamView
@@ -1550,6 +1637,11 @@ private:
     void showRegistrationMenu(juce::Point<float> at, double seconds);
     void requestRegistrationPitch();    std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeWaveforms;
     std::unordered_map<std::uint64_t, const NativeRenderedPeaks*> nativePeaksByHash;
+    // Paint-only: a re-render is still having its waveforms remeasured.
+    bool nativeWaveformRefreshPending = false;
+    int nativeWaveformSettled = 0, nativeWaveformTotal = 0;
+    double nativeWaveformElapsedMs = 0.0;
+    bool nativeWaveformBannerFull = true;
     std::unordered_map<const ClipData*, std::uint64_t> nativeClipHashes;
     // clip id -> its track, built once with nativeClipHashes. During a note drag
     // the snapshot is rebuilt every repaint, so no address matches and the
@@ -1559,6 +1651,18 @@ private:
     [[nodiscard]] bool nativeNoteTimingEnabled(const juce::String& id) const;
     void rebuildNativeWaveformHashes();
     [[nodiscard]] const NativeRenderedPeaks* nativeRenderedPeaksFor(const ClipData&) const;
+    // Diagnostic only (HACHI_UI_PAINT_TRACE): how many real
+    // AudioEngine::nativeClipWaveformHash calls one drag-preview frame made.
+    mutable int paintNativeHashCalls = 0;
+    // One paint's answer per clip. The drag preview resolves the same clip's
+    // waveform identity from three drawing paths (waveform, labels, spans) and
+    // each miss used to walk the whole track again. Cleared at both paint
+    // boundaries by SharedReadPass, so no answer outlives its snapshot.
+    mutable std::unordered_map<const ClipData*, const NativeRenderedPeaks*> paintNativePeakAnswers;
+    // Clips whose contents this preview replaced. Their waveform identity must
+    // be recomputed from the preview clock: reusing the baseline's hash would
+    // draw already-rendered audio over an edited source (the stale-peaks bug).
+    std::set<juce::String> previewReplacedClipIds;
     std::shared_ptr<const std::vector<UtauNoteWaveform>> utauWaveforms;
     std::unordered_map<std::string, std::vector<backend::UtauPhonemeSpan>> diffSingerPhonemes;
     std::unordered_set<std::string> diffSingerNoteIds;
@@ -1637,6 +1741,12 @@ private:
     DrawAction drawActionMode = DrawAction::pitchCurve;
     PitchScope pitchScopeMode = PitchScope::focusedClip;
     [[nodiscard]] const TrackData* currentPitchTrack() const;
+    // The focused track only, the same lookup the shortcut rows used inline
+    // before the table: no fall back to the clip's track.
+    [[nodiscard]] const TrackData* shortcutTrack() const;
+    // The action behind an editor shortcut row. Every mode change still goes
+    // through setTool, so the cancellations stay in one place.
+    void applyEditorShortcut(ShortcutAction action);
     [[nodiscard]] static std::pair<double,double> trackPitchEditDomain(const NoteData&);
     // Both scopes edit the same resolved final domains. A note scope only
     // limits the timeline interval; it never selects a hidden note writer.

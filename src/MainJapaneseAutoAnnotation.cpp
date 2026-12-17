@@ -47,7 +47,7 @@ void MainComponent::cancelJapaneseAutoAnnotation()
 void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juce::File& currentAudio, OtoWaveformEditorComponent* origin)
 {
     if (closingUI) return;
-    if (communityDatasetImportBlocksProjectEdits() || importInProgress || exportWaitingForRender || projectRegistrationOperation)
+    if (communityDatasetImportBlocksProjectEdits() || importInProgress || exportBlocksProjectEdits() || projectRegistrationOperation)
     { showError(strings.text("jaAuto.busy")); return; }
     if (!root.isDirectory() || (currentAudio != juce::File{} && (!currentAudio.existsAsFile() || !currentAudio.isAChildOf(root))))
     { showError(strings.text("jaAuto.unavailable")); return; }
@@ -69,6 +69,7 @@ void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juc
     state->currentAudio = currentAudio; state->requestedRoot = root;state->originEditor=origin;
     juce::Component::SafePointer<MainComponent> safe(this);
     JapaneseAutoAnnotationDialog::Host host;
+    host.acoustics=backend::AnalysisService::configFromProperties(preferences.get());
     host.runOnWorker = ownedAnnotationExecutor(); // same Main-owned pool as CSV, never detached/global
     host.publishing = [safe,state](bool acquiring)
     {
@@ -83,7 +84,7 @@ void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juc
         if (!safe || safe->closingUI || state->stopping || safe->japaneseAutoAnnotationState != state
             || !safe->annotationPublicationGateHeldBy(japaneseGateOwner))
             return reject(safe ? safe->strings.text("jaAuto.unavailable") : juce::String("Main unavailable"));
-        if (safe->importInProgress || safe->exportWaitingForRender || safe->projectRegistrationOperation)
+        if (safe->importInProgress || safe->exportBlocksProjectEdits() || safe->projectRegistrationOperation)
             return reject(safe->strings.text("jaAuto.busy"));
         if (!safe->assetManager || !plan.ready || plan.results.empty() || plan.manifest != plan.root.getChildFile("otto.ini"))
             return reject(safe->strings.text("jaAuto.unavailable"));
@@ -175,8 +176,9 @@ void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juc
         const auto focus=plan.focusAudio!=juce::File{}?plan.focusAudio:state->currentAudio;
         for(const auto& result:plan.results)
         {
-            // Shared fan-out: manager node, other open editors, project bindings.
-            safe->materialSourcesChanged({result.audio.getFullPathName()},true);
+            // Append-only publication adds a new ID, never a change to old
+            // rows. Rebinding by file here overwrites existing tuned lyrics.
+            safe->materialSourcesChanged({result.audio.getFullPathName()},false);
             juce::Component::SafePointer<OtoWaveformEditorComponent> target;
             if(state->originEditor&&state->originEditor->materialSourceAudio()==result.audio)target=state->originEditor;
             else

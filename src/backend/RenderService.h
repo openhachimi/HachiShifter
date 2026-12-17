@@ -57,9 +57,15 @@ struct Mld5FileRenderRequest
     std::shared_ptr<const juce::AudioBuffer<float>> sourceBuffer;
     double sourceRate = 0.0;
     std::shared_ptr<const NsfHifiganSourceAssembly> sourceAssembly;
+    std::shared_ptr<const juce::AudioBuffer<float>> mldAssemblyDry;
     double sourceOffsetSeconds = 0.0;
     double sourceDurationSeconds = 0.0;
     double targetDurationSeconds = 0.0;
+    // True for a merged same-source session whose slices must stay bit-identical
+    // to one-shot decoding; boundary diagnostics are not applied to it.
+    bool diagnosticContinuousSession = false;
+    // Offline export mix: the wet/dry lanes are phase-aligned here only.
+    bool offlineExportMix = false;
     double framePeriodMs = 5.0;
     std::vector<float> sourceMidi;
     std::vector<float> targetMidi;

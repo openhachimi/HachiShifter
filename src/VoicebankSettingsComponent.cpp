@@ -11,6 +11,25 @@ namespace
 {
 juce::String utf8(const char* text) { return I18n::uiText(text); }
 
+// A keyed row from resources/lang/translations.tsv (see uiKeyedDialogTextEnabled).
+// The literal is the pre-D-3 text, kept for HACHI_UI_I18N_BATCH1=0.
+juce::String keyedDialogText(const char* key, const char* literal)
+{
+    return uiKeyedDialogTextEnabled() ? I18n{}.text(key) : utf8(literal);
+}
+}
+bool uiKeyedDialogTextEnabled()
+{
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_I18N_BATCH1", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+namespace
+{
 constexpr std::array<const char*, 9> detailNames {
     "文件名", "别名", "偏移", "辅音", "截止", "先行声音", "重叠", "oto.ini",
     "界•OTO"
@@ -174,7 +193,7 @@ VoicebankSettingsComponent::VoicebankSettingsComponent(juce::File voicebankRoot,
         const auto i=encodingFolder.getSelectedId()-1;if(i<0||i>=(int)encodingFolders.size())return;
         const auto dir=encodingFolders[(size_t)i];const auto cp=encodingChoice.getSelectedId();juce::String error;
         if(!backend::LegacyTextCodec::setDirectoryCodePage(dir,cp==1?0:cp,error))
-        {juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,utf8("无法保存编码设置"),error);refreshEncodingChoice();return;}
+        {juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,keyedDialogText("error.saveEncodingSetting","无法保存编码设置"),error);refreshEncodingChoice();return;}
         refreshFromDisk();encodingFolder.setSelectedId(i+1,juce::dontSendNotification);refreshEncodingChoice();
     };
     refreshEncodingChoice();
@@ -528,7 +547,7 @@ void VoicebankSettingsComponent::setSelectedRegionCount(int count)
     if (!SampleSettings::updateMouOtoEntry(original, edited, error))
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-            utf8("无法保存谋•OTO（otomou.ini）"), error);
+            keyedDialogText("error.saveMouOto","无法保存谋•OTO（otomou.ini）"), error);
         syncRegionButtons();
         return;
     }
@@ -604,8 +623,8 @@ void VoicebankSettingsComponent::duplicateSelectedEntry()
     dialog->addTextEditor("alias", suggested, utf8("新别名："));
     if (auto* editor = dialog->getTextEditor("alias"))
         editor->setSelectAllWhenFocused(true);
-    dialog->addButton(utf8("复制"), 1);
-    dialog->addButton(utf8("取消"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    dialog->addButton(keyedDialogText("dialog.duplicateOto","复制"), 1);
+    dialog->addButton(keyedDialogText("dialog.cancel","取消"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
     juce::Component::SafePointer<VoicebankSettingsComponent> safe(this);
     dialog->enterModalState(true,
         juce::ModalCallbackFunction::create(
@@ -620,7 +639,7 @@ void VoicebankSettingsComponent::duplicateSelectedEntry()
                     {
                         juce::AlertWindow::showMessageBoxAsync(
                             juce::MessageBoxIconType::WarningIcon,
-                            utf8("无法复制 OTO"), error);
+                            keyedDialogText("error.duplicateOto","无法复制 OTO"), error);
                     }
                     else
                     {
@@ -661,7 +680,7 @@ void VoicebankSettingsComponent::createMouOto()
     if (!SampleSettings::createMouOto(root, written, kept, merged, error))
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-            utf8("无法生成谋•OTO"), error);
+            keyedDialogText("error.createMouOto","无法生成谋•OTO"), error);
         return;
     }
     backend::UtauRenderer::invalidateVoicebankCache();
@@ -682,7 +701,7 @@ void VoicebankSettingsComponent::createJieFromMou()
     {
         if (result.written > 0) refreshFromDisk();
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-            utf8("无法根据谋•OTO生成界•OTO"), error);
+            keyedDialogText("error.createJieFromMou","无法根据谋•OTO生成界•OTO"), error);
         return;
     }
     if (result.written > 0) refreshFromDisk();
@@ -700,7 +719,7 @@ void VoicebankSettingsComponent::createJieOto()
     if (!SampleSettings::createJieOto(root, written, kept, error))
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-            utf8("无法生成界•OTO"), error);
+            keyedDialogText("error.createJieOto","无法生成界•OTO"), error);
         return;
     }
     backend::UtauRenderer::invalidateVoicebankCache();

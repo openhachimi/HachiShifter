@@ -12,11 +12,28 @@ namespace hachi::material_preparation
 // Shared worker-only scheduling primitive. Callbacks write only their own slot;
 // callers merge slots in original order. Never invokes UI or NN. Cancellation
 // callbacks run ONLY on the owning coordinator, not concurrently on pool jobs.
+//
+// The old 6-worker ceiling left large machines idle: preparation is CPU-only
+// file/analysis work that scales with cores. Raise the automatic limit to
+// cpus-1 (bounded by jobs) and let an environment override cap it when memory
+// pressure matters:  HACHI_MATERIAL_PREP_CONCURRENCY=<n>.
+inline unsigned automaticConcurrency()
+{
+    const auto hardware = std::max(1, juce::SystemStats::getNumCpus());
+    const auto ceiling = unsigned(std::max(1, hardware - 1));
+    const auto text = juce::SystemStats::getEnvironmentVariable(
+        "HACHI_MATERIAL_PREP_CONCURRENCY", {}).trim();
+    if (text.isNotEmpty())
+    {
+        const auto requested = text.getIntValue();
+        if (requested > 0) return unsigned(juce::jlimit(1, 64, requested));
+    }
+    return ceiling;
+}
 inline unsigned concurrency(unsigned requested,std::size_t jobs)
 {
-    const auto hardware=std::max(1,juce::SystemStats::getNumCpus());
-    const auto automatic=unsigned(hardware>2?std::min(6,hardware-1):1);
-    return unsigned(std::min<std::size_t>(std::max(1u,std::min(6u,requested?requested:automatic)),std::max<std::size_t>(1,jobs)));
+    const auto automatic=automaticConcurrency();
+    return unsigned(std::min<std::size_t>(std::max(1u,requested?requested:automatic),std::max<std::size_t>(1,jobs)));
 }
 inline bool run(std::size_t count,unsigned requested,const std::function<void(std::size_t)>& work,
                 juce::String& error,const std::function<bool()>& cancel={})

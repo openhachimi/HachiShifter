@@ -5,6 +5,7 @@
 #include "tests/NativeBodyPitchCalibrationSmoke.h"
 #include "tests/NativeArticulationBudgetSmoke.h"
 #include "NativeSeamDiagnostics.h"
+#include "backend/Mld3SourceFrontend.h"
 #include "tests/NativeHnsepDefaultSmoke.h"
 #include "tests/NativeAnalysisContextSmoke.h"
 #include "tests/NativeMod100DriftSmoke.h"
@@ -32,6 +33,7 @@
 #include "tests/NativeMaterialPitchCompatibilitySmoke.h"
 #include "tests/NativeFinalPitchEditingSmoke.h"
 #include "tests/NativePitchEditingPerformance.h"
+#include "tests/NativeNoteDragPerformance.h"
 #include "tests/PitchCurveNaturalLocalSmoke.h"
 #include "tests/PitchOverlaySharingSmoke.h"
 #include "tests/TrackMeterRefreshSmoke.h"
@@ -433,12 +435,28 @@ std::optional<int> runNativeAutoMaterialDiagnostic(const juce::StringArray& argu
             <<"|repeat_max_ms="<<times[4]<<"|source_unchanged="<<unchanged<<'\n';
         return unchanged?0:4;
     }
+    if(arguments[0]=="--profile-native-note-drag")
+    {
+        // Task card 2 of the perf audit: the note move/resize drag path, which
+        // --profile-native-pitch-editing does not cover.
+        if(arguments.size()<3){std::cerr<<"Required: PROJECT_HJPX OUTPUT [--native-peer]\n";return 4;}
+        int frames=0;
+        for(int i=3;i<arguments.size();++i)
+            if(arguments[i].startsWith("--frames="))frames=arguments[i].fromFirstOccurrenceOf("=",false,false).getIntValue();
+        return runNativeNoteDragPerformance(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),
+            arguments.contains("--native-peer"),arguments.contains("--plain-paint"),frames)?0:4;
+    }
     if(arguments[0]=="--profile-native-pitch-editing")
     {
         if(arguments.size()<3){std::cerr<<"Required: PROJECT_HJPX OUTPUT [--check-budget]\n";return 4;}
         return runNativePitchEditingPerformance(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),arguments.contains("--check-budget"),arguments.contains("--native-peer"),arguments.contains("--software-peer"),arguments.contains("--verify-visible"))?0:4;
     }
     if(const auto seam=runNativeSeamDiagnostic(arguments))return seam;
+    if(!arguments.isEmpty()&&(arguments[0]=="--mld3-frontend-analyze"||arguments[0]=="--mld3-frontend-calibrate"||arguments[0]=="--mld3-frontend-rows"))
+    {
+        const auto frontend=backend::runMld3SourceFrontendAnalyze(arguments);
+        if(frontend>=0)return frontend;
+    }
     if(arguments[0]=="--smoke-native-hnsep-default")
     {
         if(arguments.size()<2)return 4;

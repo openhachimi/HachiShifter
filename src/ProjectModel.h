@@ -787,7 +787,7 @@ struct TrackData
     RenderOrder renderOrder = defaultRenderOrder();
     // Optional same-source decode continuity, also valid in process order.
     bool mergeContiguousSource = false;
-    // Initial MLD5 choice defaults to continuous same-source processing. Once
+    // Initial MLD3/5 choice defaults to stretch/splice before pitch. Once
     // initialized, explicit saved/user orders survive switching engines.
     bool mld5RenderPolicyInitialized = false;
     std::vector<ClipData> clips;
@@ -873,6 +873,11 @@ struct SharedPitchLineMember
     // line, consumers must retain the old request outside these graph windows.
     bool connectionPitchOnly = false;
     bool virtualSinglePitch = false; // derived complete target, vibrato already included
+    std::vector<juce::Range<double>> splitPitchWindows; // physical halves have no independent score centre
+    std::vector<juce::Range<double>> manualPitchWindows;
+    bool inSplitPitch(double t)const
+    {const auto covers=[&](const auto& r){return t>=r.getStart()-1.e-9&&t<=r.getEnd()+1.e-9;};
+     return std::any_of(splitPitchWindows.begin(),splitPitchWindows.end(),covers)||std::any_of(manualPitchWindows.begin(),manualPitchWindows.end(),covers);}
     [[nodiscard]] bool owns(double absoluteSeconds) const
     {
         if(virtualSinglePitch)
@@ -990,6 +995,7 @@ struct ResolvedConnectionPitchCurve
     // Empty retains legacy pair behaviour; no extra persisted source identity.
     std::vector<juce::String> affectedNoteIds;
     bool virtualSinglePitch = false; // derived full-group reference, not serialized
+    bool manualGroupPitch = false;
 };
 // Graphless sharedPitchLines remains the legacy oracle. Render AND editor must
 // explicitly use this overload to hear/draw forced curves, including other files.
@@ -1604,6 +1610,13 @@ public:
         std::uint64_t expectedRevision, juce::String& error, bool requireEditableSource = true);
     // A note-local final-target policy; a valid no-op succeeds without an undo entry.
     bool setNoteBodyResidualScale(const juce::String& id, float value, juce::String& error);
+    struct NativeTuningPatch
+    {
+        juce::String id;
+        std::optional<float> gain,breath,tension,formant,modulation,drift,residual;
+    };
+    bool applyNativeTuning(const std::vector<NativeTuningPatch>&,std::uint64_t document,
+                           std::uint64_t expectedRevision,bool preview,juce::String& error);
     void setNoteTension(const juce::String& noteId, float tension);
     void setNoteBreath(const juce::String& noteId, float breath);
     void setNoteFormant(const juce::String& noteId, float semitones);
@@ -2046,6 +2059,23 @@ private:
     std::map<juce::String, std::shared_ptr<const std::vector<NoteData>>> materialSourceAnalysisCache;
     mutable juce::CriticalSection lock;
     ProjectData project;
+    // Non-owning read view for the ONE state codec (toValueTree). Only a
+    // function-local ProjectModel built by canonicalStateFingerprint sets it, and
+    // only for the duration of that call, so no other thread can ever observe
+    // this instance while it points at the caller's immutable ProjectData. It
+    // exists so the fingerprint can serialise the caller's own snapshot instead
+    // of copying the whole state into `project` and then copying it again inside
+    // toValueTree(); both copies were pure waste (measured 11 ms of 1017 ms).
+    const ProjectData* codecStateView = nullptr;
+    // Only the fingerprint path sets this: every clip's `startSeconds` becomes
+    // its distance from THAT TRACK'S ANCHOR (the earliest clip start) instead
+    // of an absolute project time. The anchor itself is never serialised, so a
+    // rigid horizontal translation of a track cannot change the bytes while
+    // every relative layout - and every other field - still can. Saving,
+    // recovery and content hashing leave it false, so their bytes and the
+    // parts sub-tree (whose `startSeconds` is already parent-relative) are
+    // untouched. HACHI_FP_TRACK_ANCHOR=0 restores the absolute form.
+    bool clipStartsRelativeToTrackAnchor = false;
     std::vector<ProjectData> undoHistory;
     std::vector<ProjectData> redoHistory;
     std::uint64_t revision = 0, documentSerial = 1;

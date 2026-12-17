@@ -31,6 +31,20 @@ struct Palette
     static juce::Colour selection;
     static juce::Colour primaryButton;
     static juce::Colour warning;
+    // One definition of "this palette draws on a light surface". A component
+    // that has to choose a dark or a light drawing role asks this; comparing
+    // Palette::background against one literal colour made the answer depend on
+    // that exact value, so any other light theme silently fell back to the dark
+    // roles. Derived from the palette's perceived brightness, the same rule the
+    // theme-independent components already used.
+    [[nodiscard]] static bool isLight();
+    // HACHI_UI_PALETTE_WARNING=0 restores the hard-coded alarm colour each site
+    // used before it adopted Palette::warning.
+    [[nodiscard]] static bool warningTokenEnabled();
+    // The warning token where it is readable on `backgroundColour`, otherwise
+    // the palette's readable text colour there: warning text must stay legible
+    // on a light surface, where the yellow token is not.
+    [[nodiscard]] static juce::Colour warningInk(juce::Colour backgroundColour);
     // Opaque WCAG sRGB contrast, compositing translucent colours over base.
     [[nodiscard]] static double contrastRatio(juce::Colour foreground, juce::Colour background);
     // Prefer semantic text (muted when requested), then a >=4.5:1 fallback.
@@ -39,6 +53,52 @@ struct Palette
     static void applyTheme(const juce::String& theme, juce::Colour accentColour,
                            juce::Colour accentLightColour, juce::Colour noteColour);
 };
+
+// The type scale and the few fixed distances more than one component draws
+// with. Before this, each component picked its own size and the track header
+// read its level off a 8 pt font -- a size that a high-DPI window renders as a
+// smear. A component asks here instead of choosing a number, so "how big is
+// small text" has one answer.
+//
+// HACHI_UI_TYPE_TOKENS=0 restores the per-site literals (8 / 9 / 10 pt);
+// HACHI_UI_METRICS_GEOMETRY=0 restores the un-measured 128 x 20 banner pill.
+//
+// It sits in hachi::ui because the material planner already owns a hachi::
+// native_auto_material::Metrics and a smoke test pulls both into one namespace.
+namespace ui
+{
+struct Metrics
+{
+    // Type scale, in JUCE logical points.
+    static constexpr float tiny = 10.0f;   // meter readout; was 8
+    static constexpr float small = 11.0f;  // captions, note labels; was 10
+    static constexpr float body = 13.0f;   // track name, inline editors
+    static constexpr float title = 15.0f;  // section titles
+    // Spacing and fixed geometry shared by more than one component.
+    static constexpr float textPadding = 10.0f;    // each side of a measured pill
+    static constexpr float compactInsetX = 2.0f;   // footer button inset
+    static constexpr float compactInsetY = 3.0f;
+    static constexpr float bannerHeight = 20.0f;   // waveform banner pill
+    static constexpr float bannerMargin = 8.0f;    // pill distance from the edge
+    static constexpr float meterRailWidth = 28.0f; // track level meter rail
+
+    // The old 8 pt level readout, or the readable floor.
+    [[nodiscard]] static float tinyFont();
+    // The old 9 pt small labels (pan readout, editor captions).
+    [[nodiscard]] static float captionFont();
+    // The old 10 pt captions and in-note labels.
+    [[nodiscard]] static float smallFont();
+    // False only under HACHI_UI_TYPE_TOKENS=0.
+    [[nodiscard]] static bool typeTokensEnabled();
+    // False only under HACHI_UI_METRICS_GEOMETRY=0: the banner pill goes back to
+    // a fixed 128-pixel box that cannot grow with a longer translation.
+    [[nodiscard]] static bool geometryTokensEnabled();
+    // Text that has to fit a box: never taller than the box it is drawn in, and
+    // never above the small step. oldFloor/oldCeiling reproduce the exact
+    // literal clamp each site used when HACHI_UI_TYPE_TOKENS=0.
+    [[nodiscard]] static float fittedFontHeight(float boxHeight, float oldFloor, float oldCeiling);
+};
+}
 
 class HachiLookAndFeel final : public juce::LookAndFeel_V4
 {

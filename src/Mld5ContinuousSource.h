@@ -104,7 +104,9 @@ inline void uniqueTimes(std::vector<double>& times)
             || std::abs(r.sourceOffsetSeconds - c.sourceOffsetSeconds) > epsilon
             || std::abs(r.sourceDurationSeconds - sourceDuration) > epsilon)
             return fail("Clip/request source or duration mismatch");
-        if (r.pitchBackend != backend::PitchRenderBackend::mld5 || r.sourceAssembly
+        if ((r.pitchBackend != backend::PitchRenderBackend::mld5
+             && r.pitchBackend != backend::PitchRenderBackend::mld3
+             && r.pitchBackend != backend::PitchRenderBackend::mld3Smooth) || r.sourceAssembly
             || !std::isfinite(r.framePeriodMs) || r.framePeriodMs <= 0
             || !std::isfinite(r.sourceRate) || r.sourceRate < 0 || !optionsMatch(requests[order.front()], r))
             return fail("Incompatible engine/options/frame periods");
@@ -210,7 +212,8 @@ inline void uniqueTimes(std::vector<double>& times)
     result.merged = result.requests.front(); auto& merged = result.merged;
     merged.sourceOffsetSeconds = sourceBegin; merged.sourceDurationSeconds = sourceEnd - sourceBegin;
     merged.targetDurationSeconds = result.endSeconds - result.startSeconds;
-    merged.pitchBackend = backend::PitchRenderBackend::mld5; merged.isGlideMerged = true;
+    // optionsMatch already proved all members share the first request's kernel.
+    merged.isGlideMerged = true;
     merged.preserveUneditedSource = std::all_of(result.requests.begin(),result.requests.end(),[](const auto& r){ return r.preserveUneditedSource; });
     merged.timeMap.clear();
     std::vector<double> times;

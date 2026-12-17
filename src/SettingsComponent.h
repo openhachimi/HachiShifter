@@ -36,6 +36,10 @@ public:
             return page->getNumChildComponents();
         return 0;
     }
+    // The algorithm page's read-only self-check: what the window says about the
+    // configuration that is typed into it right now.
+    [[nodiscard]] juce::String diagnosticAnalysisStatusText() const { return analysisStatus.getText(); }
+    [[nodiscard]] bool diagnosticAnalysisStatusReady() const { return analysisStatusReady; }
 
 private:
     class PathPicker final : public juce::Component
@@ -122,6 +126,16 @@ private:
     juce::Label shortcutLabel;
     juce::ComboBox shortcutPreset;
     juce::ToggleButton spacePlayback, confirmDestructive;
+
+    // Read-only answer to "will this configuration run?".  It calls
+    // backend::AnalysisService::status() -- the same check the MCP
+    // analysis_status command runs -- and prints the result; it probes nothing
+    // of its own.
+    juce::Label analysisStatus;
+    juce::TextButton recheckAnalysis;
+    bool analysisStatusReady = false;
+    void refreshAnalysisStatus();
+    [[nodiscard]] static bool analysisStatusEnabled();
 
     juce::Label melodyneComposeLabel, melodynePitchLabel, importedAlgorithmLabel,
                 importedStretchAlgorithmLabel;

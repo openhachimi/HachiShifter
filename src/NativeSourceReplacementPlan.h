@@ -368,10 +368,27 @@ inline bool planNativeScoreMaterialClocks(const std::vector<NativeScoreMaterialS
             // head/tail cannot fit these same P/outer anchors, remove ONLY the
             // derived protection and use the original vowel budget. No source
             // samples, C/P rules, or authoring cuts are dropped to make it fit.
-            if((targetLength-fixedLength<=epsilon||(weight<=epsilon&&std::abs(targetLength-fixedLength)>1.e-7))
+            // An advisory head/tail can leave a positive but vanishingly small
+            // sustain window. Do not squeeze the body harder than twice the
+            // unavoidable whole-vowel rate (with a 4:1 allowance). Reuse the
+            // existing fallback; neither consonant nor explicit P is released.
+            static const bool guardBody=juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD_BODY_BUDGET",{}).trim()=="1";
+            bool starved=false;
+            if(guardBody&&nativeAutomaticQualityActive(first.automaticQuality)&&targetLength>fixedLength+epsilon)
+            {
+                double edges=0.,body=0.;
+                for(const auto& piece:pieces)
+                    if(piece.sustainProtected)edges+=piece.length;
+                    else if(!piece.fixed)body+=piece.length;
+                const double free=targetLength-fixedLength;
+                starved=edges>epsilon&&body>epsilon&&body/free>std::max(4.,2.*(edges+body)/(edges+free));
+            }
+            if((starved||targetLength-fixedLength<=epsilon||(weight<=epsilon&&std::abs(targetLength-fixedLength)>1.e-7))
                 &&std::any_of(pieces.begin(),pieces.end(),[](const auto& piece){return piece.sustainProtected;}))
             {
-                if(diagnostics)diagnostics->add("Source sustain risk: protected source head/tail cannot fit score/P budget; legacy vowel clock retained");
+                if(diagnostics)diagnostics->add(starved?"Source sustain risk: derived edges starve vowel body; redistributed vowel only"
+                    :"Source sustain risk: protected source head/tail cannot fit score/P budget; legacy vowel clock retained");
                 for(auto& piece:pieces)if(piece.sustainProtected){piece.fixed=false;fixedLength-=piece.length;weight+=piece.weight;}
             }
             // Explicit UST preutterance is already the final TARGET lead-in;

@@ -30,6 +30,7 @@ struct NativeExpressionBudget
     bool diagnosticScoreAnchor = false;
     juce::StringArray diagnosticHalfResidualNotes;
     juce::StringArray diagnosticOnsetOffsetNotes; // isolated causal test only; never saved
+    bool characterScoreCentre = false;
 };
 // Below ~0.6 s the slow estimate stops describing drift and starts describing
 // the sweep of the source across the note, so the body allowance narrows to this
@@ -53,6 +54,8 @@ inline NativeExpressionBudget nativeExpressionBudgetFromEnvironment()
     // Causal control, not a tuning policy: remove automatic residual while
     // keeping the authored reference, actual UV mask, and source clock.
     budget.diagnosticScoreAnchor = flag == "score-anchor";
+    // A/B only: change the reference, not the knee, modulation or saved bend.
+    budget.characterScoreCentre = flag == "character-score-centre";
     if (flag == "onset-down-one")
         budget.diagnosticOnsetOffsetNotes.addTokens(juce::SystemStats::getEnvironmentVariable("HACHI_EXPRESSION_NOTE_IDS", {}), ",", {});
     if (flag == "half-residual")
@@ -100,11 +103,20 @@ inline void boundNativeExpressionFrames(std::vector<float>& targetMidi,
                 targetMidi[i] = frames[i].centreMidi();
         return;
     }
+    const auto reference=[&](const NativeOwnedFrame& f)->float
+    {
+        if(budget.characterScoreCentre && f.note->nativeSourceTrendTranspose
+            && f.note->materialTargetPitchLocked && !f.note->pitchUserAuthored
+            && f.note->pronunciationKind==PronunciationKind::normal && !f.note->nativeUnpitched
+            && !f.note->nativeAuthorPitchBaseline.empty() && f.referenceMidi<0.f)
+            return f.note->midiNote;
+        return f.centreMidi();
+    };
     std::vector<double> deviation(targetMidi.size(), 0.);
     for (std::size_t frame = 0; frame < targetMidi.size(); ++frame)
     {
         if (!(targetMidi[frame] > 0) || !frames[frame].note) continue; // UV stays UV
-        deviation[frame] = double(targetMidi[frame]) - double(frames[frame].centreMidi());
+        deviation[frame] = double(targetMidi[frame]) - double(reference(frames[frame]));
     }
     for (std::size_t frame = 0; frame < targetMidi.size(); ++frame)
     {
@@ -180,7 +192,7 @@ inline void boundNativeExpressionFrames(std::vector<float>& targetMidi,
             const auto x=std::clamp(inside/.025,0.,1.);
             limitMagnitude*=1.-(1.-bodyScale)*x*x*(3.-2.*x);
         }
-        targetMidi[frame] = float(double(owner.centreMidi())
+        targetMidi[frame] = float(double(reference(owner))
             + std::copysign(limitMagnitude, measured));
         if (!budget.diagnosticOnsetOffsetNotes.isEmpty() && budget.diagnosticOnsetOffsetNotes.contains(owner.note->id)
             && owner.note->pronunciationKind==PronunciationKind::normal && !owner.note->nativeUnpitched)

@@ -104,6 +104,12 @@ inline bool runProjectMaterialRegistrationModelSmoke(const juce::File& outputPre
     const auto saved = output.getChildFile("registered-copy.hjpx");
     check("save_new_project_copy", model.save(saved, error));
     ProjectModel cold; const bool loaded = cold.load(saved, error);
+    if(loaded&&ProjectModel::registrationMusicSourceFingerprint(cold.snapshot())!=fingerprint)
+    {
+        juce::String diagnostic;
+        cold.save(output.getChildFile("cold-roundtrip.hjpx"),diagnostic);
+        log+="roundtrip diagnostic: "+diagnostic+"\n";
+    }
     check("cold_reopen_keeps_full_fingerprint", loaded && error.isEmpty()
         && ProjectModel::registrationMusicSourceFingerprint(cold.snapshot()) == fingerprint
         && cold.snapshot().tracks[0].clips[0].sourceFile == adopted.tracks[0].clips[0].sourceFile);

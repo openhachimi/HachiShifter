@@ -7,6 +7,9 @@
 #include <memory>
 #include <thread>
 #include <unordered_set>
+#include <map>
+#include <cstdio>
+#include <tuple>
 
 namespace hachi::backend
 {
@@ -16,11 +19,39 @@ struct RenderSchedule
     double startSeconds = std::numeric_limits<double>::quiet_NaN();
     double endSeconds = std::numeric_limits<double>::quiet_NaN();
     std::function<void()> discarded;
+    // One track's absolute support union. Never split a logical source job.
+    std::string phraseTrack;
+    double phraseBegin=0.,phraseEnd=0.;
+};
+
+// Use scheduled physical support, not an RMS gate, note velocity or a UV
+// mask. A VC, breath, explicit rest owner or spanning connection bridges a
+// gap. Cached owners are included by the host even if they need no new job.
+class SilentPhrasePlan
+{
+public:
+    using Span=std::pair<double,double>;
+    explicit SilentPhrasePlan(std::vector<Span> spans,double silence=.15)
+    {
+        for(const auto& [a,b]:spans)if(!std::isfinite(a)||!std::isfinite(b)||b<a)return;
+        std::sort(spans.begin(),spans.end());
+        for(const auto& s:spans)
+            if(ranges.empty()||s.first-ranges.back().second>=silence)ranges.push_back(s);
+            else ranges.back().second=std::max(ranges.back().second,s.second);
+    }
+    RenderSchedule tag(RenderSchedule job,const std::string& track)const
+    {
+        auto it=std::upper_bound(ranges.begin(),ranges.end(),job.startSeconds+1.e-8,[](double t,const Span& s){return t<s.first;});
+        if(it!=ranges.begin()&&job.endSeconds<=std::prev(it)->second+1.e-8)
+        {job.phraseTrack=track;job.phraseBegin=std::prev(it)->first;job.phraseEnd=std::prev(it)->second;}
+        return job;
+    }
+    std::vector<Span> ranges;
 };
 
 // Serial engines must wait in the priority queue, not occupy every worker
 // while waiting for the engine's own mutex. DS retains each complete request.
-enum class RenderLane { parallel, classicUtau, diffSinger, llsm, neural };
+enum class RenderLane { parallel, classicUtau, diffSinger, llsm, neural, nativeNsf };
 
 class PlaybackRenderQueue
 {
@@ -74,7 +105,7 @@ public:
         {
             const std::scoped_lock lock(mutex);
             if (!stopping && !cancelling)
-            { pending.push_back(std::move(item)); changed.notify_all(); return; }
+            { pending.push_back(std::move(item)); if(updateDepth==0)changed.notify_one(); return; }
         }
         discard(item);
     }
@@ -105,17 +136,59 @@ private:
     };
     static void discard(Item& item)
     { if (item.schedule.discarded) item.schedule.discarded(); }
+    // Per-lane concurrency quota. GPU/vocoder lanes are limited by DEVICE
+    // MEMORY, not CPU cores, so the default stays 1 for every heavy lane and
+    // the behaviour is identical to the old hard exclusion. The quota is now a
+    // number instead of an all-or-nothing rule so a machine that can afford it
+    // (or a CPU execution provider) can actually use more than one worker:
+    //   HACHI_RENDER_NEURAL_CONCURRENCY=<n>       default 1
+    //   HACHI_RENDER_LLSM_CONCURRENCY=<n>         default 1
+    //   HACHI_RENDER_DIFFSINGER_CONCURRENCY=<n>   default 1
+    //   HACHI_RENDER_CLASSIC_UTAU_CONCURRENCY=<n> default 1
+    // DirectML is NOT safe for concurrent Ort::Session runs on one device, so
+    // raising the neural quota is only meaningful with a CPU/CUDA provider that
+    // can open its own session; the AudioEngine still serialises per device.
+    static int laneConcurrency(RenderLane lane)
+    {
+        const char* name = nullptr;
+        switch (lane)
+        {
+            case RenderLane::nativeNsf:
+            {
+                static const int limit=[] {
+                const int count=juce::SystemStats::getEnvironmentVariable("HACHI_NSF_PHRASE_WORKERS",
+                    juce::SystemStats::getEnvironmentVariable("HACHI_RENDER_NEURAL_CONCURRENCY",{})).getIntValue();
+                    return std::clamp(count>0?count:juce::SystemStats::getNumCpus()/4,1,4);
+                }();
+                return limit;
+            }
+            case RenderLane::neural:       name = "HACHI_RENDER_NEURAL_CONCURRENCY"; break;
+            case RenderLane::llsm:         name = "HACHI_RENDER_LLSM_CONCURRENCY"; break;
+            case RenderLane::diffSinger:   name = "HACHI_RENDER_DIFFSINGER_CONCURRENCY"; break;
+            case RenderLane::classicUtau:  name = "HACHI_RENDER_CLASSIC_UTAU_CONCURRENCY"; break;
+            default: return 0;   // 0 = unlimited; the CPU lane already scales with workers
+        }
+        static const std::map<juce::String, int> limits = []{
+            std::map<juce::String, int> built;
+            for (const char* key : {"HACHI_RENDER_NEURAL_CONCURRENCY", "HACHI_RENDER_LLSM_CONCURRENCY",
+                                    "HACHI_RENDER_DIFFSINGER_CONCURRENCY",
+                                    "HACHI_RENDER_CLASSIC_UTAU_CONCURRENCY"})
+            {
+                const auto text = juce::SystemStats::getEnvironmentVariable(key, {}).trim();
+                const auto value = text.getIntValue();
+                built[key] = text.isNotEmpty() && value > 0 ? juce::jlimit(1, 16, value) : 1;
+            }
+            return built;
+        }();
+        return limits.at(juce::String(name));
+    }
     bool eligible(const Item& item) const
     {
-        // GPU/vocoder lanes are limited by DEVICE MEMORY, not by CPU cores.
-        // Running several neural jobs at once multiplies activation and model
-        // residency and can exhaust VRAM, so every heavy lane is exclusive.
-        if(item.lane==RenderLane::neural||item.lane==RenderLane::llsm
-           ||item.lane==RenderLane::diffSinger||item.lane==RenderLane::classicUtau)
-            return std::none_of(active.begin(),active.end(),
-                [&](const auto* other){return other->lane==item.lane;});
-        // Parallel (CPU) work scales with the worker count.
-        return true;
+        const auto limit = laneConcurrency(item.lane);
+        if (limit <= 0) return true;   // CPU work scales with the worker count
+        const auto running = std::count_if(active.begin(), active.end(),
+            [&](const auto* other) { return other->lane == item.lane; });
+        return running < limit;
     }
     void run()
     {
@@ -133,14 +206,23 @@ private:
                 if (stopping) return;
                 auto best = pending.end();
                 const auto position = clock->load(std::memory_order_relaxed);
+                // Fill independent silence-separated phrases first. Then steal
+                // ready work within busy phrases; never repartition DSP input.
+                const auto rank=[&](const Item& work){
+                    const auto& s=work.schedule;
+                    const auto priority=playbackRenderRank(s.startSeconds,s.endSeconds,position);
+                    const bool busy=!s.phraseTrack.empty()&&std::any_of(active.begin(),active.end(),[&](const auto* a){
+                        return a->schedule.phraseBegin==s.phraseBegin&&a->schedule.phraseTrack==s.phraseTrack;});
+                    // Protect the immediate playback neighbourhood from starvation.
+                    return std::tuple{priority.first,priority.first==1&&priority.second>1.&&busy,priority.second};
+                };
                 for (auto it = pending.begin(); it != pending.end(); ++it)
-                    if (eligible(*it) && (best == pending.end()
-                        || playbackRenderRank(it->schedule.startSeconds, it->schedule.endSeconds, position)
-                         < playbackRenderRank(best->schedule.startSeconds, best->schedule.endSeconds, position)))
-                        best = it;
+                    if (eligible(*it) && (best == pending.end()||rank(*it)<rank(*best)))best=it;
                 item.emplace(std::move(*best));
                 pending.erase(best);
                 active.push_back(&*item);
+                static const bool trace=juce::SystemStats::getEnvironmentVariable("HACHI_RENDER_QUEUE_TRACE",{})=="1";
+                if(trace)std::fprintf(stderr,"render-claim active=%zu lane=%d start=%.6f end=%.6f phrase=%.6f..%.6f\n",active.size(),int(item->lane),item->schedule.startSeconds,item->schedule.endSeconds,item->schedule.phraseBegin,item->schedule.phraseEnd);
             }
             try { item->job->runJob(); }
             catch (...) { item->job->signalJobShouldExit(); }

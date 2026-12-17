@@ -33,6 +33,13 @@ struct Mld5RenderRequest
     // this grid; F0/gesture lanes remain spaced by framePeriodMs (seconds map).
     double sampleRate = 48'000.0;
     double framePeriodMs = 5.0;
+    // Marks a host-routed owner pre-render, not the export stage. AudioEngine
+    // sets it unconditionally in the shared owner request builder
+    // (AudioEngine.cpp, nativeRequest->offlineExportMix = true), so playback and
+    // export both carry it and the renderer must treat the two identically.
+    // Direct renderer calls leave it false and keep the exact sample-for-sample
+    // mix their identity tests require. Do not read the name as "export only".
+    bool exportMix = false;
     std::shared_ptr<const Mld5PiecewisePitch> diagnosticPiecewisePitch;
     std::vector<float> sourceMidi;
     std::vector<float> targetMidi;
@@ -52,6 +59,11 @@ struct Mld5RenderRequest
     // Explicit, persisted per-track opt-in. Unstamped requests/old projects
     // retain the v5 48 kHz working grid and v5 voiced-identity semantics.
     bool mld5UseNativeGrid = false;
+    // A pre-assembled (splice) buffer carries an identity clock that is still a
+    // resampling clock for unvoiced material; keep the grain read in that case.
+    bool forceUvClock = false;
+    // Merged same-source session: keep the decoded PCM bit-identical.
+    bool diagnosticContinuousSession = false;
     double referencePitchHz = 440.0;
 };
 

@@ -192,6 +192,7 @@ struct JapaneseAutoAnnotationDialog::Impl
                 else
                 {
                     Batch::Input request;request.root=selected.selectedFolderRoot;request.modelRoot=selected.modelRoot;request.execution=selected.execution;request.mode=mode;request.focusAudio=focus;
+                    request.acoustics=job->host.acoustics;
                     if(mode==Mode::alignOnly){request.recordings.push_back(focus);request.correctedTokens=selected.correctedTokens;}
                     else if(selected.currentAudio!=File{})request.recordings.push_back(selected.currentAudio);
                     valid=Batch::preview(request,candidate->plan,error,[job]{return job->cancelled.load();},[job,safe](const String& progress)

@@ -142,7 +142,10 @@ public:
                             x(segment.sourceEndSeconds), static_cast<float>(area.getBottom())), dash, 2, 1.0f);
                 const double times[]{row.regionStartSeconds + row.fixedDurationSeconds,
                                      row.alignmentSeconds, row.regionStartSeconds + row.overlapSeconds};
-                const bool light = Palette::background == juce::Colour(0xfffffffb);
+                // One definition of "this palette is light" (Theme.h), not a
+                // comparison against the built-in light background: any other
+                // light theme fell back to the dark marker colours.
+                const bool light = Palette::isLight();
                 const juce::Colour colours[]{Palette::noteLight, light ? Palette::heading : Palette::accentLight,
                                               light ? Palette::textMuted : Palette::pitchLine};
                 const char* labels[]{"F", "P", "O"};

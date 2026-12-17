@@ -106,11 +106,28 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
                 const auto end=pi+1<pieces.size()?pieces[pi+1].from:std::numeric_limits<double>::infinity();
                 if(pi&&(!std::isfinite(start)||start>end||!addCorner(start)))
                     return rejected("Invalid or oversized virtual single-target piece boundaries");
+                // A shared line may carry the whole track for each member.
+                // In assembly mode only active pieces can supply group corners;
+                // do not spend the bounded inspection count on other phrases.
+                if(track.renderOrder==RenderOrder::stretchSpliceThenPitch&&(end<from||start>to))continue;
                 previous=-std::numeric_limits<double>::infinity();
-                for(const auto& point:pieces[pi].points)
+                const auto& knots=pieces[pi].points;
+                auto begin=knots.begin(),finish=knots.end();
+                if(track.renderOrder==RenderOrder::stretchSpliceThenPitch)
                 {
-                    if(++inspectedPoints>maximumInspectedPoints||!std::isfinite(point.timeSeconds)||!std::isfinite(point.targetMidi)||point.timeSeconds<previous)
-                        return rejected("Invalid virtual single-target resolved corners");
+                    if(std::max(from,start)>=std::min(to,end))continue;
+                    // An overlay may restore the same dense base after each
+                    // hop. Locate its active slice on the shared line's sorted
+                    // time grid rather than rescanning every restored copy.
+                    begin=std::upper_bound(begin,finish,std::max(from,start),[](double t,const auto& p){return t<p.timeSeconds;});
+                    finish=std::lower_bound(begin,finish,std::min(to,end),[](const auto& p,double t){return p.timeSeconds<t;});
+                }
+                for(auto it=begin;it!=finish;++it)
+                {
+                    const auto& point=*it;
+                    if(++inspectedPoints>maximumInspectedPoints)return rejected("Virtual target inspection budget exceeded");
+                    if(!std::isfinite(point.timeSeconds)||!std::isfinite(point.targetMidi)||point.timeSeconds<previous)
+                        return rejected("Invalid virtual single-target resolved corners: delta="+juce::String(point.timeSeconds-previous,17));
                     previous=point.timeSeconds;
                     if(point.timeSeconds>std::max(from,start)&&point.timeSeconds<std::min(to,end)&&!addCorner(point.timeSeconds))
                         return rejected("Virtual single-target resolved-corner budget exceeded");
@@ -275,6 +292,10 @@ inline void bindNativeVirtualSinglePitch(SharedPitchLines& lines,const TrackData
     for(std::size_t i=0;i<temporal.size();++i)
     {
         auto& member=lines.byNote[temporal[i].id];member.line=common;member.virtualSinglePitch=true;
+        member.splitPitchWindows.clear();
+        if(!plan.contributionMembers.empty())for(const auto& role:plan.contributionMembers)
+            if(role.transition&&role.from<=temporal[i].to&&role.to>=temporal[i].from)
+                member.splitPitchWindows.emplace_back(role.from,role.to);
         member.nativeSharedCurve=true;member.renderSharedCurve=true;member.connectionPitchOnly=false;
         member.drawFrom=std::max(temporal[i].from,drawnTo);
         member.drawTo=i+1<temporal.size()?std::max(member.drawFrom,std::min(temporal[i].to,temporal[i+1].from)):std::max(member.drawFrom,temporal[i].to);

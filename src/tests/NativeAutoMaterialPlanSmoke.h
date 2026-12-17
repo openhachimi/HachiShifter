@@ -92,6 +92,22 @@ inline bool runNativeAutoMaterialPlanSmoke(const juce::File& output)
         check("longest_phrase_policy_cannot_revive_hard_unsafe_material",unsafe.ready&&unsafe.steps.size()==2);
     }
     const auto before = snapshot(notes, choices, bridgeChoices);
+    {
+        // Two equally supported vowels vs a slightly more expensive real pair.
+        // Editing the phrase BEFORE cl must not move the next phrase's fit band.
+        auto prefix=candidate("pre",0,0,"a"),x=candidate("x",2,1,"a"),y=candidate("y",3,2,"i");
+        auto pair=candidate("pair",2,1,"a");pair.kind=Kind::Chain;pair.chainVerified=true;
+        pair.noteCount=2;pair.entryIndices={1,2};pair.perNote={metric(60.45),metric()};pair.trailingVowel="i";
+        const std::vector<ScoreNote> phrase{note("p","a",0,"","a"),note("gap","cl",.2,"",""),
+            note("x","a",.4,"","a"),note("y","i",.6,"","i")};
+        Options opt;opt.automaticContinuity=true;opt.topKPerPositionAndKind=0;
+        const auto solve=[&](double pitch,bool local){opt.localFitBands=local;prefix.perNote[0].toneMidi=pitch;
+            return plan(phrase,{prefix,x,y,pair},{},3,opt);};
+        const auto a=solve(60.25,true),b=solve(60.65,true),legacy=solve(60.65,false);
+        check("fit_band_resets_at_closed_mora",a.ready&&b.ready&&a.steps.size()==2&&b.steps.size()==2
+            &&a.steps.back().candidateId==pair.id&&b.steps.back().candidateId==pair.id);
+        check("fit_band_fixture_detects_legacy_leak",legacy.ready&&legacy.steps.size()==3);
+    }
     const auto selected = plan(notes, choices, bridgeChoices, 8);
     check("da_re_chain_plus_actual_e_g_plus_ga_vowel_body", selected.ready && selected.steps.size() == 2
         && selected.steps[0].candidateId == chain.id && selected.steps[0].count == 2

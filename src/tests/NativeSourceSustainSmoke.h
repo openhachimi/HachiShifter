@@ -159,6 +159,20 @@ inline bool runNativeSourceSustainSmoke(const juce::File& output)
     for(auto& p:longPoints)if(p.sourceSeconds>=longRow.regionStartSeconds+.3&&p.sourceSeconds<=longRow.regionStartSeconds+.4)p.withoutVibratoMidi=69;
     auto longEvidence=deriveNativeSustainEvidence(longRow,longPoints,sha,"receipt");std::vector<NativeScoreMaterialGroup> shortGroups;juce::StringArray shortRisks;
     check("short-target fixture has genuine middle support",bool(longEvidence));
+    if(longEvidence)
+    {
+        NativeScoreMaterialSource q;q.noteId="tight";q.row=longRow;q.scoreStart=5;q.sustainEvidence=longEvidence;
+        q.audioId=longRow.materialAudioId;q.regionId=longRow.materialRegionId;
+        q.automaticQuality.epoch=nativeAutomaticMaterialQualityEpoch;
+        const double span=longRow.regionEndSeconds-longRow.regionStartSeconds;
+        const double kernel=longEvidence->bodyEnd-longEvidence->bodyBegin;
+        q.scoreDuration=span-kernel+.001;
+        std::vector<NativeScoreMaterialGroup> tight;
+        const bool guarded=juce::SystemStats::getEnvironmentVariable("HACHI_MLD_BODY_BUDGET",{}).trim()=="1";
+        const bool valid=planNativeScoreMaterialClocks({q},tight,error)&&tight.size()==1;
+        const double allocated=valid?nativeTargetTimeAt(tight[0].clock,longEvidence->bodyEnd)-nativeTargetTimeAt(tight[0].clock,longEvidence->bodyBegin):0.;
+        check("automatic_positive_sliver_does_not_starve_sustain",valid&&std::abs(allocated-(guarded?q.scoreDuration*kernel/span:.001))<1.e-7);
+    }
     check("insufficient head-tail budget keeps usable old clock",longEvidence&&plan(longRow,.12,longEvidence,shortGroups,&shortRisks)&&!shortRisks.isEmpty()
         &&std::abs(nativeTargetTimeAt(shortGroups.front().clock,longRow.regionStartSeconds+.45)-5.06)<1.e-7);
     // Canonical score clock survives further stretching; unregistered hand-cut

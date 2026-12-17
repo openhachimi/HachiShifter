@@ -268,6 +268,7 @@
 #include "tests/ClassicFlagUiSmoke.h"
 #include "tests/ContinuousFlagSmoke.h"
 #include "tests/WavExportSmoke.h"
+#include "tests/ExportPreparationQueueSmoke.h"
 #include "tests/AccompanimentSmoke.h"
 #include "tests/AccompanimentTempoSmoke.h"
 #include "tests/DiffSingerPitchOffsetSmoke.h"
@@ -1271,6 +1272,21 @@ public:
         {
             auto component = std::make_shared<MainComponent>();
             component->diagnosticWavExport(juce::File(arguments[1].unquoted()), [this, component](bool ok)
+            {
+                setApplicationReturnValue(ok ? 0 : 4);
+                juce::MessageManager::callAsync([this, component] { quit(); });
+            });
+            return;
+        }
+        // Export-queue acceptance: with HACHI_EXPORT_PREP_QUEUE unset an export
+        // asked for while preparation is pending must succeed; with
+        // HACHI_EXPORT_PREP_QUEUE=0 it must still be refused.
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-export-preparation-queue")
+        {
+            auto component = std::make_shared<MainComponent>();
+            component->diagnosticExportPreparationQueue(juce::File(arguments[1].unquoted()),
+                arguments.size() > 2 ? juce::File(arguments[2].unquoted()) : juce::File(),
+                [this, component](bool ok)
             {
                 setApplicationReturnValue(ok ? 0 : 4);
                 juce::MessageManager::callAsync([this, component] { quit(); });
@@ -20570,7 +20586,9 @@ public:
         }
         if (arguments.size() >= 3 && (arguments[0] == "--render-project" || arguments[0] == "--render-project-world"
             || arguments[0] == "--render-project-mld3" || arguments[0] == "--render-project-mld5"
-            || arguments[0] == "--render-project-mld3-splice" || arguments[0] == "--render-project-mld5-splice"))
+            || arguments[0] == "--render-project-mld3-splice" || arguments[0] == "--render-project-mld5-splice"
+            || arguments[0] == "--render-project-mld5-no-transition"
+            || arguments[0] == "--render-project-mld3-no-transition"))
         {
             // Headless render of a UTAU project through the same AudioEngine +
             // RenderService the GUI uses, so a consistency check renders exactly
@@ -20635,9 +20653,43 @@ public:
                         {
                             track.pitchAlgorithm=arguments[0].startsWith("--render-project-mld3")?PitchAlgorithm::mld3:PitchAlgorithm::mld5;
                             track.renderOrder=arguments[0].endsWith("-splice")?RenderOrder::stretchSpliceThenPitch:RenderOrder::processThenSplice;
-                            track.mergeContiguousSource=false;
+                            // Follow the project's rolling default (contiguous same-source
+                            // owners share one decode). '-no-merge' reproduces the old
+                            // forced-per-owner diagnostic only.
+                            track.mergeContiguousSource=!arguments[0].endsWith("-no-merge")
+                                &&(track.pitchAlgorithm==PitchAlgorithm::mld5||track.renderOrder==RenderOrder::processThenSplice);
                         }
                     }
+            if (arguments[0].endsWith("-no-transition"))
+            {
+                // Diagnostic listening reference: remove transition pronunciations and
+                // their routing from the in-memory snapshot only. Ordinary notes keep
+                // their own audio, source clock and pitch; no VC is invented.
+                std::set<juce::String> removed;
+                const auto strip = [&](std::vector<NoteData>& notes)
+                {
+                    for (const auto& note : notes)
+                        if (note.pronunciationKind == PronunciationKind::transition) removed.insert(note.id);
+                    std::erase_if(notes, [](const NoteData& note)
+                        { return note.pronunciationKind == PronunciationKind::transition; });
+                };
+                for (auto& track : data.tracks)
+                    for (auto& clip : track.clips)
+                    {
+                        strip(clip.notes);
+                        for (auto& part : clip.parts) strip(part.notes);
+                        for (auto& note : clip.notes) { note.connectedToPrevious = false; note.connectedToNext = false; }
+                        for (auto& part : clip.parts)
+                            for (auto& note : part.notes) { note.connectedToPrevious = false; note.connectedToNext = false; }
+                    }
+                std::erase_if(data.nativeVirtualGroups, [&](const NativeVirtualGroup& group)
+                    { return std::any_of(group.orderedNoteIds.begin(), group.orderedNoteIds.end(),
+                        [&](const juce::String& id) { return removed.count(id) != 0; }); });
+                std::erase_if(data.nativeConnections, [&](const NativeConnection& connection)
+                    { return removed.count(connection.leftNoteId) != 0 || removed.count(connection.rightNoteId) != 0; });
+                std::cout << "no_transition|removed=" << removed.size()
+                          << "|groups_left=" << data.nativeVirtualGroups.size() << std::endl;
+            }
             const auto nsfDiagnostic = arguments.size() > 8 ? arguments[8].unquoted().toLowerCase() : juce::String();
             const bool hostPitSharedNominal = nsfDiagnostic == "host-pit-shared-nominal-bridge";
             const bool hostPitNominalBridge = hostPitSharedNominal || nsfDiagnostic == "host-pit-own-nominal-bridge";
@@ -20658,6 +20710,11 @@ public:
                 if (nativeReference) track.nsfSmoothPitchTransitions = true;
             }
             cliAudioEngine = std::make_unique<AudioEngine>(false);
+            if(juce::SystemStats::getEnvironmentVariable("HACHISHIFTER_INFERENCE",{}).isNotEmpty())
+            {
+                const auto config=backend::AnalysisService::configFromEnvironment();
+                cliAudioEngine->setInferenceConfiguration(config.inference,config.deviceIndex);
+            }
             if (nsfOverride)
                 cliAudioEngine->setDiagnosticNsfRendering(!noChunks, legacyUvCarrier, skipSharedPitch);
             if (hostPitSampled) cliAudioEngine->setDiagnosticUtauTimelinePitch(false);
@@ -20697,6 +20754,13 @@ public:
                 juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TEST_HANDOVER_SUPPORT",{})=="1")
                 for(const auto& [time,frames]:cliAudioEngine->diagnosticInstallAllMld5HandoverSupport())
                     std::cout<<"handover_support|time="<<juce::String(time,15)<<"|frames="<<frames<<std::endl;
+            const auto ownerDir=juce::SystemStats::getEnvironmentVariable("HACHI_DIAGNOSTIC_MLD5_OWNER_DIR",{});
+            if(arguments[0]=="--render-project-mld5"&&ownerDir.isNotEmpty())
+            {
+                const auto track=std::find_if(data.tracks.begin(),data.tracks.end(),[](const auto& t){return trackShowsAllNativeRegions(t)&&t.compose&&!t.muted&&!t.accompaniment&&!t.scoreReferenceOnly&&t.pitchAlgorithm==PitchAlgorithm::mld5;});
+                if(track==data.tracks.end()||!cliAudioEngine->diagnosticDumpOwners(juce::File(ownerDir),*track,juce::File(arguments[1].unquoted()),exportError))
+                {std::cerr<<"owner_dump_failed: "<<exportError<<std::endl;setApplicationReturnValue(4);juce::MessageManager::callAsync([this]{quit();});return;}
+            }
             const auto ok = cliAudioEngine->exportWav(juce::File(arguments[2].unquoted()),
                 exportError);
             std::cout << "rendered=" << (ok ? 1 : 0)

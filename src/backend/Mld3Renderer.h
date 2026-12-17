@@ -17,6 +17,8 @@ struct Mld3RenderRequest
     const juce::AudioBuffer<float>* input = nullptr;
     double sampleRate = 48'000.0;
     double framePeriodMs = 5.0;
+    // True only for the offline export mix (see Mld5RenderRequest::exportMix).
+    bool exportMix = false;
     std::vector<float> sourceMidi;
     std::vector<float> targetMidi;
     std::vector<float> formantSemitones;
@@ -25,6 +27,9 @@ struct Mld3RenderRequest
     int targetSamples = 0;
     double referencePitchHz = 440.0;
     Mld3Mode mode = Mld3Mode::crisp;
+    // A pre-assembled (splice) buffer uses an identity clock; its unvoiced
+    // material still needs the grain transport rather than a mapped read.
+    bool forceUvClock = false;
 };
 
 // Adapter for the supplied Melodyne 3.2 melodic Case 5 / Case 6 kernels.

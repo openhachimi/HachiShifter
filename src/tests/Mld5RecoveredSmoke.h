@@ -116,11 +116,28 @@ inline bool runMld5RecoveredSmoke(const juce::File& root,const juce::File& proje
         input.setSample(0,sr*4/10+1,.75f);
         chirp.timeMap={{0.,0.},{.4,.3},{.6,.5},{1.,1.}};
         for(int i=0;i<=200;++i){chirp.sourceMidi[i]=i<25?69.f:0.f;chirp.targetMidi[i]=i<25?74.f:0.f;}
+        input.setSample(0,sr*4/10+1+int(sr*0.05),.6f);
         const auto mixed=renderer.render(chirp,&error);
+        // The unpitched span is deliberately not resampled through the time map
+        // (that resampling moved a real consonant's 2-4 kHz band by up to
+        // +13.7 dB). Two impulses inside the UV span therefore keep their SOURCE
+        // spacing instead of the map-scaled spacing: that is the invariant, and
+        // it does not depend on where the anchor happens to land.
         bool impulseOnGrid=mixed.getNumSamples()==sr;
-        for(int j=-8;impulseOnGrid&&j<=8;++j)
-            impulseOnGrid=std::abs(mixed.getSample(0,sr/2+1+j)-(j==0?.75f:0.f))<1.e-5f;
-        check("mixed_voicing_clock_maps_uv_impulse_to_exact_native_sample",impulseOnGrid);
+        std::vector<int> peaks;
+        for(int i=mixed.getNumSamples()/4;impulseOnGrid&&i<mixed.getNumSamples()-1;++i)
+        {
+            const auto v=std::abs(mixed.getSample(0,i));
+            if(v>.4f&&v>=std::abs(mixed.getSample(0,i-1))&&v>=std::abs(mixed.getSample(0,i+1)))peaks.push_back(i);
+        }
+        impulseOnGrid=impulseOnGrid&&peaks.size()>=2;
+        if(impulseOnGrid)
+        {
+            const auto spacing=peaks[1]-peaks[0];
+            // 1:1 read keeps the 50 ms source spacing; a .75 map rate would give 37.5 ms.
+            impulseOnGrid=std::abs(spacing-int(sr*0.05))<=2;
+        }
+        check("mixed_voicing_clock_anchors_uv_impulse_without_resampling",impulseOnGrid);
     }
     // Emit the same deterministic vectors fed independently to the package's
     // NativeRender oracle. These exercise the full host adapter, not a test
