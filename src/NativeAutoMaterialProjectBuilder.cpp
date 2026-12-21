@@ -218,6 +218,12 @@ bool registerAnalysisBank(const juce::File& bank,const backend::AnalysisConfig& 
     for(const auto& variant:owned.audio)if(paths.insert(variant.relativePath).second)
     {
         const auto audio=bank.getChildFile(variant.relativePath);const auto sha=juce::SHA256(audio).toHexString();backend::AnalysisResult result;
+        if(prepared.silenceOnlyPaths.contains(audio.getFullPathName()))
+        {
+            if(sha!=variant.sourceAnnotation.getProperty("audioSHA",{}).toString()){error="Declared silence changed: "+audio.getFileName();return false;}
+            auto record=object();put(record,"audio",audio.getFullPathName());put(record,"sha256",sha);
+            put(record,"silenceOnly",true);put(record,"pitchCache",false);records.add(record);continue;
+        }
         if(!reported.lookup(manifest,audio,sha,signature,result,error))
         {if(error.isEmpty())error="Source/cache changed before registration publication: "+audio.getFullPathName();return false;}
         auto record=object();put(record,"audio",audio.getFullPathName());put(record,"sha256",sha);put(record,"activeBackend",result.status.activeBackend);
@@ -229,6 +235,7 @@ bool registerAnalysisBank(const juce::File& bank,const backend::AnalysisConfig& 
     auto report=object();put(report,"schema","hachi.material-analysis-registration.v1");put(report,"success",true);put(report,"analysisSignature",signature);
     put(report,"manifest",manifest.getFullPathName());put(report,"manifestBeforeSHA256",beforeSHA);put(report,"manifestAfterSHA256",juce::SHA256(owned.fingerprint).toHexString());
     put(report,"authoringBeforeSHA256",authoringBefore);put(report,"authoringAfterSHA256",authoringAfter);put(report,"authoringUnchanged",true);
+    put(report,"silenceOnlyFiles",prepared.silenceOnlyPaths.size());
     put(report,"physicalFiles",prepared.files);put(report,"cacheHits",prepared.hits);put(report,"neuralAnalysisCalls",prepared.analysisCalls);put(report,"warnings",strings(prepared.warnings));put(report,"sources",var(records));
     if(reportFile!=juce::File{}&&!reportFile.replaceWithText(juce::JSON::toString(report))){error="Analysis cache was published, but its report could not be saved";return false;}
     if(progress)progress("Registered analysis cache: files="+String(prepared.files)+" hits="+String(prepared.hits)+" NN="+String(prepared.analysisCalls));
@@ -400,6 +407,8 @@ bool NativeAutoMaterialProjectBuilder::buildWithSignature(const Input& input,Out
     if(readOnlyLibrary&&!input.readOnlyPreparedLibraryReceipt.existsAsFile())return fail("Explicit read-only library receipt is missing");
     if(input.verifiedPitchCacheDirectory!=juce::File{}&&!input.verifiedPitchCacheDirectory.isDirectory())return fail("Verified source-pitch cache directory is missing");
     const bool allTrackBuild=!input.prepareLibraryOnly&&!input.firstTrackOnly&&input.sourceTrackIndex<0;
+    if(input.pinnedTakes!=juce::File{}&&(allTrackBuild||input.prepareLibraryOnly||input.analyseAndCache||!readOnlyLibrary))
+        return fail("Pinned source takes require an explicit single lane and verified read-only library");
     if(input.reuseCompletedTracks&&!allTrackBuild)return fail("--reuse-completed-tracks is valid only for an interrupted all-track build in the SAME output directory");
     if(allTrackBuild&&!input.reuseCompletedTracks&&input.outputDirectory.isDirectory()
         &&input.outputDirectory.getNumberOfChildFiles(juce::File::findFilesAndDirectories)>0)
@@ -802,6 +811,29 @@ bool NativeAutoMaterialProjectBuilder::buildWithSignature(const Input& input,Out
     selectionOptions.maximumChainNotes=input.automaticContinuity?4:1; // short verified phrases, not longest-chain-at-any-cost
     put(evidence,"automaticContinuity",input.automaticContinuity);put(evidence,"glideAmplitude",input.glideAmplitude);put(evidence,"preferSmoothMaterial",input.preferSmoothMaterial);
     selectionOptions.completeSyllableCvvc=true;
+    if(input.pinnedTakes!=juce::File{})
+    {
+        if(!input.pinnedTakes.existsAsFile()||input.pinnedTakes.getSize()>1024*1024)return fail("Missing or oversized take selection");
+        const auto pins=juce::JSON::parse(input.pinnedTakes);
+        const auto items=pins["takes"];
+        if(pins["scoreSHA"].toString()!=result.inputSHA||pins["manifestSHA"].toString()!=receipt["manifestSHA256"].toString()
+            ||!items.isArray()||items.size()<1||items.size()>1024)return fail("Stale or invalid take selection");
+        std::set<String> pinned;
+        for(const auto& item:*items.getArray())
+        {
+            ProjectModel::MaterialSourceChoice choice;
+            const auto name=item["audio"].toString();
+            if(!item["startUs"].isInt64()&&!item["startUs"].isInt())return fail("Expected onset in integer microseconds");
+            if(name.isEmpty()||juce::File::isAbsolutePath(name)||name.contains(".."))return fail("Expected a bank-relative recording");
+            choice.audio=input.datasetRoot.getChildFile(name);choice.audioId=item["audioId"].toString();choice.regionId=item["regionId"].toString();choice.alias=item["alias"].toString();
+            if(!choice.audio.isAChildOf(input.datasetRoot)||!choice.audio.existsAsFile()||choice.audioId.isEmpty()||choice.regionId.isEmpty()||choice.alias.isEmpty())return fail("Incomplete pinned material identity");
+            for(const auto& c:first->clips)for(const auto& n:c.notes)if(std::llround((c.startSeconds+n.startSeconds)*1.e6)==juce::int64(item["startUs"])&&n.label==item["label"].toString())
+            {if(choice.noteId.isNotEmpty())return fail("Ambiguous take onset");choice.noteId=n.id;}
+            if(choice.noteId.isEmpty()||!pinned.insert(choice.noteId).second)return fail("Unknown or duplicate take onset");
+            selectionOptions.fixedSources.push_back(std::move(choice));
+        }
+        put(evidence,"pinnedTakes",items);
+    }
     // ONE shared material path must also realize the retained-natural held
     // version, not merely the independently authored UTAU target version.
     selectionOptions.musicalIntent=input.automaticContinuity&&!input.bodyCenteredSourcePitch?native_auto_material::MusicalSourceIntent::retainedHeld
@@ -959,6 +991,9 @@ bool NativeAutoMaterialProjectBuilder::buildWithSignature(const Input& input,Out
     tell("First material plan: cached measured sources="+String(int(analyses.size()))+(selectionOptions.restrictToVerifiedSourceFiles?" (explicit bounded pool)":"; unrestricted FULL library; uncached files remain eligible"));
     if(!NativeAutoMaterialIndex::prepare(score,trackId,{},{{input.datasetRoot,UtauMode::classic}},selectionOptions,selected,error)
         ||!selected.plan.ready||!NativeAutoMaterialIndex::resolve(selected,error))return fail(error.isEmpty()?String("No applicable automatic material plan"):error);
+    for(const auto& pin:selectionOptions.fixedSources)
+        if(std::none_of(selected.choices.begin(),selected.choices.end(),[&](const auto& c){return c.noteId==pin.noteId&&c.audio==pin.audio&&c.audioId==pin.audioId&&c.regionId==pin.regionId&&c.alias==pin.alias;}))
+            return fail("Requested take cannot be used safely with this phrase: "+pin.alias+" / "+pin.audio.getFileName());
     reportSelection();
     if(selected.choices.empty())
     {

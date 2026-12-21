@@ -1,0 +1,307 @@
+#pragma once
+#include "../SpliceEditor.h"
+#include "../ImportedScoreReference.h"
+namespace hachi
+{
+inline bool runSpliceSmoke(const juce::File& dir)
+{
+    if(dir.createDirectory().failed())return false;
+    bool ok=true;juce::String err;
+    auto check=[&](const char* name,bool pass){std::cout<<name<<"="<<pass<<" "<<err<<std::endl;ok&=pass;err.clear();};
+    ProjectData seed;TrackData t;t.id="lead";t.trackType=TrackType::hachi;t.name="Vocal";t.pitchAlgorithm=PitchAlgorithm::mld5;seed.tracks.push_back(t);
+    ProjectModel m;m.resetDocument(seed);AudioEngine engine(false);engine.prepareToPlay(256,48000);I18n strings;
+    strings.setLanguage(I18n::Language::zhCN);SpliceEditor editor(m,engine,strings);editor.setSize(1420,710);editor.setVisible(true);editor.showTrack("lead",0);
+    check("default_score_snap",editor.snap.getSelectedId()==SpliceReference::automatic);
+    editor.snap.setSelectedId(SpliceReference::tenMs,juce::dontSendNotification);
+    const auto wav=dir.getChildFile("wa.wav");juce::WavAudioFormat f;auto stream=wav.createOutputStream();if(!stream)return false;
+    std::unique_ptr<juce::AudioFormatWriter> writer(f.createWriterFor(stream.release(),48000,1,24,{},0));if(!writer)return false;
+    juce::AudioBuffer<float> pcm(1,24000);for(int i=0;i<24000;++i)pcm.setSample(0,i,.3f*std::sin(float(i)*.036f)*std::sin(float(i)*.000131f));
+    if(!writer->writeFromAudioSampleBuffer(pcm,0,24000))return false;writer.reset();
+    check("default_three",m.snapshot().tracks[0].spliceLanes==defaultSpliceLanes);
+    ProjectModel custom;custom.resetDocument(seed);const auto customFile=dir.getChildFile("custom.hjpx");
+    check("manual_one_survives_reload",custom.setSpliceLanes(t.id,{SpliceKind::normal},err)&&custom.save(customFile,err)&&custom.load(customFile,err)&&custom.snapshot().tracks.front().spliceLanes.size()==1);
+    const std::vector<SpliceKind> lanes{SpliceKind::normal,SpliceKind::transition,SpliceKind::raw};
+    check("three_types",m.setSpliceLanes("lead",lanes,err));auto four=lanes;four.push_back(SpliceKind::normal);
+    check("no_fourth",!m.setSpliceLanes("lead",four,err));m.dispatchPendingMessages();
+    auto drop=[&](int x,int y){editor.filesDropped({wav.getFullPathName()},x,y);m.dispatchPendingMessages();};
+    drop(203,545);auto raw=m.snapshot();check("drop_raw",raw.tracks[0].clips.size()==1&&isRawSpliceClip(raw.tracks[0],raw.tracks[0].clips.front()));if(!ok)return false;
+    const auto id=raw.tracks[0].clips.front().id;
+    check("gain",m.editSpliceClip("lead",id,2,.2,.5,.5,0,0,m.revisionNumber(),err));m.dispatchPendingMessages();
+    engine.syncProject(m.snapshot());WavExportOptions options;options.sampleRate=48000;options.channels=2;options.bitDepth=32;
+    const auto file=dir.getChildFile("dry.wav");check("raw_export",engine.exportWav(file,err,t.id,0,.7,options));
+    juce::AudioFormatManager fm;fm.registerBasicFormats();std::unique_ptr<juce::AudioFormatReader> r(fm.createReaderFor(file));
+    juce::AudioBuffer<float> output(2,33600);output.clear();if(r)r->read(&output,0,33600,0,true,true);
+    check("raw_audible_gain_and_offset",r&&output.getMagnitude(0,9000)<.00001f&&output.getMagnitude(10500,20000)>.06f&&output.getMagnitude(10500,20000)<.16f);
+    drop(203,180);check("overlap_two",m.snapshot().tracks[0].clips.size()==2);const auto rev=m.revisionNumber();drop(203,350);
+    check("third_rejected_atomically",m.revisionNumber()==rev&&m.snapshot().tracks[0].clips.size()==2);
+    drop(450,350);check("third_lane_free_time",m.snapshot().tracks[0].clips.size()==3);
+    const auto projectFile=dir.getChildFile("splice.hjpx");ProjectModel cold;
+    check("save_reload",m.save(projectFile,err)&&cold.load(projectFile,err)&&cold.snapshot().tracks[0].spliceLanes==lanes&&cold.snapshot().tracks[0].clips.size()==3);
+    check("split",m.splitSpliceClip("lead",id,.45,err)&&m.snapshot().tracks[0].clips.size()==4);
+    check("undo_split",m.undo()&&m.snapshot().tracks[0].clips.size()==3);
+    check("remove",m.removeSpliceClip("lead",id,err)&&m.snapshot().tracks[0].clips.size()==2);
+    check("undo_remove",m.undo()&&m.snapshot().tracks[0].clips.size()==3);
+    m.dispatchPendingMessages();editor.refresh();
+    const auto deadline=juce::Time::getMillisecondCounterHiRes()+3000.;while(!editor.diagnosticWaveReady()&&juce::Time::getMillisecondCounterHiRes()<deadline)juce::Thread::sleep(10);
+    check("waveforms_decoded",editor.diagnosticWaveReady());
+    const auto& live=m.snapshot();auto dragged=live.tracks[0].clips.back();
+    check("stretch",m.editSpliceClip(t.id,dragged.id,1,1.2,.63,.7,.035,.055,m.revisionNumber(),err));m.dispatchPendingMessages();
+    check("raw_no_stretch",!m.editSpliceClip(t.id,id,2,.2,.8,.4,0,0,m.revisionNumber(),err));
+    auto image=editor.createComponentSnapshot(editor.getLocalBounds());
+    if(auto out=dir.getChildFile("splice.png").createOutputStream())juce::PNGImageFormat().writeImageToStream(image,*out);
+    const auto mouse=[&](float x,float y,float from,float top){return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),{x,y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,&editor,&editor,juce::Time::getCurrentTime(),{from,top},juce::Time::getCurrentTime(),1,x!=from||y!=top);};
+    editor.mouseDown(mouse(590,330,590,330));editor.mouseDrag(mouse(651,170,590,330));editor.mouseUp(mouse(651,170,590,330));m.dispatchPendingMessages();
+    const auto after=m.snapshot();check("drag_across_lanes",after.tracks.front().clips.back().spliceLane==0&&std::abs(after.tracks.front().clips.back().startSeconds-1.4)<.00001);
+    check("undo_drag",m.undo()&&m.snapshot().tracks.front().clips.back().spliceLane==1);
+    MainComponent main;main.setSize(1500,970);main.diagnosticProject().resetDocument(m.snapshot());main.diagnosticProject().dispatchPendingMessages();main.resized();
+    auto* open=dynamic_cast<juce::TextButton*>(main.findChildWithID("view.splice"));auto* close=dynamic_cast<juce::TextButton*>(main.findChildWithID("view.tuning"));
+    auto icon=[&](const char* name){return dynamic_cast<juce::Button*>(main.findChildWithID(juce::String("icon.")+name));};
+    const auto toolBounds=icon("separation")->getBounds();
+    if(open)open->onClick();auto* view=dynamic_cast<SpliceEditor*>(main.findChildWithID("editor.splice"));
+    check("open_main_editor",view&&view->isVisible()&&view->getHeight()>160);
+    check("one_shared_tool_row",view&&toolBounds==icon("separation")->getBounds()&&toolBounds.getBottom()<=view->getY()&&icon("separation")->isEnabled()&&icon("separationType")->isEnabled()&&!icon("draw")->isEnabled()&&!icon("trim")->isEnabled()&&!icon("wrench")->isEnabled());
+    icon("separation")->onClick();check("icon_selects_split",view&&view->splitting()&&icon("separation")->getToggleState());
+    if(view)view->keyPressed(juce::KeyPress(juce::KeyPress::F6Key));check("f6_updates_shared_icon",icon("separationType")->getToggleState());
+    icon("pointer")->onClick();check("icon_selects_pointer",view&&view->mode==SpliceEditor::pointer&&icon("pointer")->getToggleState());
+    if(view){const auto until=juce::Time::getMillisecondCounterHiRes()+2500.;while(!view->diagnosticWaveReady()&&juce::Time::getMillisecondCounterHiRes()<until)juce::Thread::sleep(10);
+        if(auto out=dir.getChildFile("main.png").createOutputStream())juce::PNGImageFormat().writeImageToStream(main.createComponentSnapshot(main.getLocalBounds()),*out);}
+    if(close)close->onClick();check("return_single_parent_track",view&&!view->isVisible()&&main.diagnosticProject().snapshot().tracks.size()==1);
+    check("restore_tuning_toolbar",icon("draw")->isEnabled()&&icon("wrench")->isEnabled()&&icon("trim")->isEnabled());
+    if(view&&open&&close)
+    {
+        const auto chosen=dragged.notes.front().id;
+        main.diagnosticSelectNotes({chosen});open->onClick();
+        check("tuning_selection_to_splice",view->selectedId()==chosen);
+        view->adjust(.025);
+        const auto notes=main.diagnosticPianoRoll().diagnosticNotes();
+        check("splice_to_tuning_without_reopening",std::any_of(notes.begin(),notes.end(),[&](const auto& n){return n.id==chosen&&std::abs(n.start-1.225)<1.e-6;}));
+        close->onClick();main.diagnosticProject().undo();open->onClick();
+        check("immediate_switch_after_undo",view->current()&&std::abs(view->current()->start-1.2)<1.e-6);
+        close->onClick();
+    }
+    if(view&&open&&close)
+    {
+        auto input=seed;auto& clip=input.tracks.front().clips.emplace_back();clip.id="melody";clip.durationSeconds=4.;
+        for(int i=0;i<5;++i){auto& n=clip.notes.emplace_back();n.id="song-"+juce::String(i);n.startSeconds=.5+.625*i;n.durationSeconds=.5;n.midiNote=float(65-i*2);n.label=juce::StringArray{"wa","ta","shi","no","a"}[i];}
+        const auto midi=dir.getChildFile("score.mid");check("write_input_midi",ProjectModel::writeMidiFile(input,midi,err));
+        auto& project=main.diagnosticProject();project.resetDocument({});project.dispatchPendingMessages();open->onClick();
+        main.openExternalFile(midi);project.dispatchPendingMessages();
+        const auto layered=project.snapshot();const auto* ref=project.scoreReferenceFor(layered,view->track);
+        check("gui_midi_score_layer",ref&&layered.tracks.size()==2&&ref->scoreReferenceOnly&&!ref->compose&&ref->clips.front().notes.size()==5);
+        check("empty_tuning_has_score_guides",view->editable&&view->blocks.empty()&&view->reference.guides.size()==5&&!view->alignPitch.isEnabled());
+        if(ref&&view->reference.guides.size()==5)
+        {
+            const auto score=view->reference.guides;
+            for(int i=0;i<5;++i)view->filesDropped({wav.getFullPathName()},juce::roundToInt(view->px(score[i].start))+3,view->row(0).getCentreY());
+            check("drop_to_imported_onsets",view->blocks.size()==5&&std::abs(view->blocks[0].start-score.front().start)<1.e-7&&std::abs(view->blocks.back().start-score.back().start)<1.e-7);
+            main.keyPressed(juce::KeyPress('A',juce::ModifierKeys::commandModifier,0));
+            check("splice_select_all_and_connect_icon",view->selection.size()==5&&icon("connect")->isEnabled()&&view->alignPitch.isEnabled());
+            const auto before=project.snapshot();const auto revision=project.revisionNumber();view->alignPitch.onClick();
+            const auto after=project.snapshot();bool pitch=after.tracks.back().clips.size()==5&&revision+1==project.revisionNumber();
+            for(size_t i=0;pitch&&i<5;++i){const auto& c=after.tracks.back().clips[i];pitch=c.notes.front().midiNote==score[i].midi&&c.startSeconds==before.tracks.back().clips[i].startSeconds&&c.durationSeconds==before.tracks.back().clips[i].durationSeconds&&c.notes.front().sourceMidiCenter==60;}
+            check("one_click_pitch_only_up_down",pitch);
+            const auto* original=project.scoreReferenceFor(after,view->track);
+            check("reference_not_edited",original&&original->id==ref->id&&original->clips.front().notes.front().midiNote==65&&original->clips.front().notes.back().midiNote==57);
+            const auto until=juce::Time::getMillisecondCounterHiRes()+2000.;while(!view->diagnosticWaveReady()&&juce::Time::getMillisecondCounterHiRes()<until)juce::Thread::sleep(10);
+            if(auto out=dir.getChildFile("reference-main.png").createOutputStream())juce::PNGImageFormat().writeImageToStream(main.createComponentSnapshot(main.getLocalBounds()),*out);
+            check("one_undo_all_pitches",project.undo());project.dispatchPendingMessages();
+            check("undo_pitch_in_splice",view->blocks.size()==5&&std::all_of(view->blocks.begin(),view->blocks.end(),[](const auto& b){return b.midi==60;}));
+            project.redo();project.dispatchPendingMessages();close->onClick();
+            check("redo_pitch_in_tuning",project.snapshot().tracks.back().clips.back().notes.front().midiNote==57&&main.diagnosticPianoRoll().selectedNoteIds().size()==5);
+            const auto saved=dir.getChildFile("aligned.hjpx");ProjectModel cold;
+            check("pitch_and_pair_saved",project.save(saved,err)&&cold.load(saved,err)&&cold.snapshot().tracks.back().referenceTrackId==ref->id&&cold.snapshot().tracks.back().clips.front().notes.front().midiNote==65);
+            open->onClick();main.diagnosticSelectTrack(ref->id);
+            check("reference_tools_readonly",!view->editable&&!icon("separation")->isEnabled()&&!icon("separationType")->isEnabled()&&!icon("connect")->isEnabled()&&!view->alignPitch.isEnabled());
+            main.diagnosticSelectTrack(layered.tracks.back().id);check("tools_return_on_tuning_track",view->editable&&icon("separation")->isEnabled()&&view->reference.guides.size()==5);
+            view->snap.setSelectedId(SpliceReference::grid,juce::dontSendNotification);
+            project.setGridDivision("1/8t");project.dispatchPendingMessages();
+            check("live_grid_change",view->snap.getSelectedId()==SpliceReference::grid&&view->snap.getText().contains("1/8t")&&std::abs(view->snapped(.46)-.5)<1.e-6);
+            close->onClick();
+        }
+        auto recorded=input;recorded.tracks.front().clips.front().sourceFile=wav;
+        attachImportedScoreReferences(recorded);attachImportedScoreReferences(recorded);
+        check("audio_import_one_light_reference",recorded.tracks.size()==2&&recorded.tracks.front().clips.front().sourceFile==wav&&recorded.tracks.back().scoreReferenceOnly&&recorded.tracks.back().clips.front().sourceFile==juce::File{}&&recorded.tracks.back().clips.front().notes.size()==5);
+        auto& grid=recorded;grid.beatOriginSeconds=.137;grid.bpm=120;grid.tempoChanges={{2.,60.}};grid.gridDivision="1/8T";grid.numerator=3;grid.denominator=4;grid.noteEditDivision=8;
+        SpliceReference geometry;geometry.reload(grid,grid.tracks.front());
+        check("tempo_change_triplet_grid",std::abs(geometry.quantise(SpliceReference::grid,1.48,305)-(1.137+1./3.))<1.e-7);
+        check("meter_relative_edge",std::abs(geometry.quantise(SpliceReference::editUnit,1.68,305,true,1.6)-1.69375)<1.e-7);
+        grid.gridDivision="1/8.";geometry.reload(grid,grid.tracks.front());
+        check("dotted_grid_nonzero_origin",std::abs(geometry.quantise(SpliceReference::grid,.51,305)-.512)<1.e-7);
+        auto chord=grid.tracks.back().clips.front().notes.front();chord.id="chord";chord.midiNote+=4;grid.tracks.back().clips.front().notes.push_back(chord);geometry.reload(grid,grid.tracks.front());
+        check("ambiguous_chord_not_guessed",!geometry.pitchAt(.5)&&!geometry.pitchAt(.85));
+        auto mixed=after;auto& mixedLane=mixed.tracks.front();mixedLane.referenceTrackId="guide";
+        auto& reference=mixed.tracks.emplace_back();reference.id="guide";reference.compose=false;reference.scoreReferenceOnly=true;
+        auto& guide=reference.clips.emplace_back();guide.id="guides";guide.durationSeconds=4.;
+        for(const auto& c:mixed.tracks.front().clips){auto& n=guide.notes.emplace_back();n.id="score-"+c.id;n.startSeconds=c.startSeconds;n.durationSeconds=.5;n.midiNote=73;}
+        m.resetDocument(mixed);m.dispatchPendingMessages();editor.showTrack("lead",0);editor.selectAllSamples();
+        editor.alignPitch.onClick();const auto result=m.snapshot();bool rawExcluded=false,normalMatched=false;
+        for(const auto& c:result.tracks.front().clips){if(c.spliceLane==2)rawExcluded=c.notes.front().midiNote==60;else if(c.spliceLane==0)normalMatched=c.notes.front().midiNote==73;}
+        check("raw_excluded_from_score_pitch",rawExcluded&&normalMatched);
+        auto anchored=seed;auto& recording=anchored.tracks.front().clips.emplace_back();recording=after.tracks.front().clips.back();recording.startSeconds=.32;recording.spliceLane=0;
+        auto& syllable=recording.notes.front();syllable.utauPreutteranceOverrideEnabled=true;syllable.utauPreutteranceSeconds=.08;syllable.pitchControlPoints={{0.,60.3f},{.12,59.6f}};
+        anchored.tracks.front().referenceTrackId=reference.id;anchored.tracks.push_back(reference);
+        auto& scoreNotes=anchored.tracks.back().clips.front().notes;scoreNotes.resize(1);scoreNotes.front().startSeconds=.5;scoreNotes.front().midiNote=65;
+        m.resetDocument(anchored);m.dispatchPendingMessages();editor.showTrack("lead",0.);editor.snap.setSelectedId(SpliceReference::automatic,juce::dontSendNotification);
+        const auto sample=editor.blocks.front();editor.choose(sample.note);check("unaligned_pitch_disabled",!editor.alignPitch.isEnabled());
+        const auto centre=editor.bounds(sample).getCentre();const auto x=centre.x,y=centre.y;
+        // 40 ms attack stayed rigid during the original .50 -> .63 s edge drag.
+        // P is 40 ms into the expanded .46 -> .59 s body, not at 16% of .63.
+        const auto physicalP=.04+.04*(.59/.46);
+        std::cout<<"P clock actual="<<sample.p<<" expected="<<physicalP;
+        for(const auto& p:recording.sourceTimeMap)std::cout<<" ["<<p.targetSeconds<<":"<<p.sourceSeconds<<"]";
+        std::cout<<std::endl;
+        check("p_uses_stretched_source_clock",std::abs(sample.p-physicalP)<1.e-7&&std::abs(physicalP-.08)>.01);
+        const float nearLine=x+float((.5-sample.start-physicalP)*editor.pps)+3.f;
+        editor.mouseDown(mouse(x,y,x,y));editor.mouseDrag(mouse(nearLine,y,x,y));editor.mouseUp(mouse(nearLine,y,x,y));m.dispatchPendingMessages();
+        check("drag_p_not_wav_edge",editor.current()&&editor.alignPitch.isEnabled()&&std::abs(editor.current()->start-(.5-physicalP))<1.e-7&&std::abs(editor.current()->anchor()-.5)<1.e-7);
+        editor.alignPitch.onClick();const auto pitchResult=m.snapshot();const auto& note=pitchResult.tracks.front().clips.front().notes.front();
+        check("pitch_curve_keeps_relative_shape",note.midiNote==65&&std::abs(note.pitchControlPoints[0].targetMidi-65.3)<.0001&&std::abs(note.pitchControlPoints[1].targetMidi-64.6)<.0001);
+        editor.snap.setSelectedId(SpliceReference::tenMs,juce::dontSendNotification);
+    }
+    m.resetDocument(seed);m.dispatchPendingMessages();drop(203,175);
+    engine.setPosition(.35);editor.keyPressed(juce::KeyPress('S'));engine.setPosition(.53);editor.keyPressed(juce::KeyPress('S'));
+    auto shared=m.snapshot();const auto& src=shared.tracks.front().clips.front();
+    check("two_soft_cuts_one_recording",shared.tracks.front().clips.size()==1&&src.notes.size()==3);
+    if(src.notes.size()==3)
+    {
+        auto& notes=shared.tracks.front().clips.front().notes;
+        notes[1].utauPreutteranceOverrideEnabled=true;notes[1].utauPreutteranceSeconds=.04;
+        m.resetDocument(shared);m.dispatchPendingMessages();editor.choose(notes[1].id);
+        check("mapped_preutterance",editor.current()&&editor.current()->marked&&std::abs(editor.current()->p-.04)<1.e-6);
+        editor.inMs.setText("40",juce::sendNotificationSync);editor.outMs.setText("30",juce::sendNotificationSync);
+        const auto withFades=m.snapshot();const auto& faded=withFades.tracks[0].clips[0].notes;
+        check("per_note_fades_only_selected",faded[0].spliceFadeOut==0&&faded[1].spliceFadeIn==.04&&faded[1].spliceFadeOut==.03&&faded[2].spliceFadeIn==0);
+        ProjectModel readBack;const auto saved=dir.getChildFile("note-fades.hjpx");
+        check("fades_cold_read",m.save(saved,err)&&readBack.load(saved,err)&&readBack.snapshot().tracks.front().clips.front().notes[1].spliceFadeIn==.04);
+        engine.syncProject(withFades);const auto fadeFile=dir.getChildFile("note-fades.wav");
+        const auto finish=juce::Time::getMillisecondCounterHiRes()+30000.;while(engine.renderProgress()&&juce::Time::getMillisecondCounterHiRes()<finish)juce::Thread::sleep(10);
+        check("fades_export",engine.exportWav(fadeFile,err,t.id,0,.7,options));
+        std::unique_ptr<juce::AudioFormatReader> fr(fm.createReaderFor(fadeFile));juce::AudioBuffer<float> rendered(2,33600);rendered.clear();if(fr)fr->read(&rendered,0,33600,0,true,true);
+        const auto rms=[&](double at){return rendered.getRMSLevel(0,int(at*48000),144);};
+        std::cout<<"fade windows "<<rms(.34)<<" "<<rms(.35)<<" "<<rms(.43)<<" "<<rms(.527)<<" "<<rms(.54)<<std::endl;
+        check("audible_fades_only_inside_note",fr&&rms(.34)>.01f&&rms(.43)>.01f&&rms(.54)>.01f&&rms(.35)<.2f*rms(.43)&&rms(.527)<.2f*rms(.43));
+        editor.execute(12,0);check("reset_both_fades",editor.current()&&editor.current()->in==0&&editor.current()->out==0);
+        editor.mouseDown(mouse(276,170,276,170));editor.mouseDrag(mouse(288,170,276,170));editor.mouseUp(mouse(288,170,276,170));m.dispatchPendingMessages();
+        const auto shifted=m.snapshot();const auto& actual=shifted.tracks.front().clips.front().notes;
+        check("soft_move_stretches_neighbours",actual.size()==3&&actual[0].durationSeconds>notes[0].durationSeconds&&actual[2].durationSeconds<notes[2].durationSeconds
+            &&std::abs(actual[1].durationSeconds-notes[1].durationSeconds)<1.e-7&&std::abs(actual[0].startSeconds+actual[0].durationSeconds-actual[1].startSeconds)<1.e-7
+            &&std::abs(actual[1].startSeconds+actual[1].durationSeconds-actual[2].startSeconds)<1.e-7);
+        check("soft_move_undo",m.undo());m.dispatchPendingMessages();
+        check("tuning_updates_splice",m.moveNativeNotes({notes[1].id},.02,0));m.dispatchPendingMessages();
+        check("splice_reflects_model",editor.current()&&std::abs(editor.current()->start-.37)<1.e-6);
+        editor.choose(notes[0].id);editor.choose(notes[1].id,true);editor.execute(4,.37);
+        check("switch_soft",m.snapshot().tracks[0].clips[0].notes[0].connectedToNext);
+        editor.execute(4,.37);check("switch_back",!m.snapshot().tracks[0].clips[0].notes[0].connectedToNext);
+        editor.execute(3,.37);check("join_only_selected_pair",m.snapshot().tracks[0].clips[0].notes.size()==2);
+    }
+    m.resetDocument(seed);m.dispatchPendingMessages();drop(203,175);
+    const auto other=dir.getChildFile("ta.wav");wav.copyFileTo(other);editor.filesDropped({other.getFullPathName()},356,175);m.dispatchPendingMessages();
+    editor.mouseDown(mouse(260,170,260,170));editor.mouseUp(mouse(260,170,260,170));
+    auto second=mouse(420,170,420,170);
+    const auto shift=juce::MouseEvent(second.source,second.position,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier|juce::ModifierKeys::shiftModifier),0,0,0,0,0,&editor,&editor,juce::Time::getCurrentTime(),second.position,juce::Time::getCurrentTime(),1,false);
+    editor.mouseDown(shift);editor.mouseUp(shift);check("adjacent_multiselect",editor.ids().size()==2);
+    editor.execute(5,.8);check("context_virtual_link",m.snapshot().nativeVirtualGroups.size()==1&&m.snapshot().tracks[0].clips.size()==2);
+    if(!m.snapshot().nativeVirtualGroups.empty()){editor.execute(7,.8);check("disable_group",!m.snapshot().nativeVirtualGroups.front().enabled);editor.execute(8,.8);check("dissolve_group",m.snapshot().nativeVirtualGroups.empty());}
+    check("f6_separator",editor.keyPressed(juce::KeyPress(juce::KeyPress::F6Key))&&editor.mode==SpliceEditor::separate);
+    check("f6_type",editor.keyPressed(juce::KeyPress(juce::KeyPress::F6Key))&&editor.mode==SpliceEditor::separationType);
+    const auto realPath=juce::SystemStats::getEnvironmentVariable("HACHI_SPLICE_FIXTURE",{});
+    if(realPath.isNotEmpty())
+    {
+        const juce::File input(realPath);check("legacy_load",m.load(input,err));m.dispatchPendingMessages();
+        const auto real=m.snapshot();for(const auto& lane:real.tracks)if(trackShowsAllNativeRegions(lane)&&!lane.clips.empty())
+        {
+            editor.showTrack(lane.id,0);int expected=0,bridges=0,marks=0;for(const auto& c:lane.clips)expected+=int(c.notes.size());
+            for(const auto& b:editor.blocks){bridges+=b.lane==1;marks+=b.marked;}
+            check("legacy_blocks",int(editor.blocks.size())>=expected&&editor.lanes.size()==3&&bridges>0&&marks>0);
+            std::cout<<"blocks="<<editor.blocks.size()<<" bridges="<<bridges<<" P="<<marks<<std::endl;
+            editor.offset=23.75;editor.pps=460;editor.updateScroll();editor.setMode(SpliceEditor::pointer);
+            check("real_score_paired",!editor.reference.guides.empty()&&editor.reference.pitchAt(25.0187)!=nullptr);
+            const auto until=juce::Time::getMillisecondCounterHiRes()+3500.;while(!editor.diagnosticWaveReady()&&juce::Time::getMillisecondCounterHiRes()<until)juce::Thread::sleep(10);
+            if(auto out=dir.getChildFile("legacy.png").createOutputStream())juce::PNGImageFormat().writeImageToStream(editor.createComponentSnapshot(editor.getLocalBounds()),*out);
+            for(const auto& parent:lane.clips)for(const auto& part:expandedClipParts(parent))for(const auto& n:part.notes)
+            {
+                const auto start=part.startSeconds+n.startSeconds;
+                if(start<23.7||start>25.8)continue;
+                std::cout<<"placed "<<n.label<<" parentParts="<<parent.parts.size()<<" ownerNotes="<<part.notes.size()<<" aligned="<<n.nativeScoreMaterialAligned<<" start="<<start<<" len="<<n.durationSeconds<<" part="<<part.startSeconds<<"+"<<part.durationSeconds<<" src="<<part.sourceOffsetSeconds<<"+"<<part.sourceDurationSeconds<<" C="<<n.consonantSeconds<<" P="<<n.utauPreutteranceSeconds<<" base="<<n.nativeSourceStartSeconds<<".."<<n.nativeSourceEndSeconds;
+                for(const auto& p:n.nativeSegments)std::cout<<" zone="<<int(p.role)<<":"<<p.sourceStartSeconds<<"-"<<p.sourceEndSeconds<<"/"<<p.stretchable;
+                for(const auto& p:part.sourceTimeMap)std::cout<<" map="<<p.targetSeconds<<":"<<p.sourceSeconds;
+                std::cout<<std::endl;
+            }
+            int tested=0;
+            for(const auto name:{"ta","a_t","wa","br"})for(int edge:{0,-1,1})
+            {
+                const auto it=std::find_if(editor.blocks.begin(),editor.blocks.end(),[&](const auto& b){return b.label==name&&b.start>23.7&&b.start<25.85;});
+                if(it==editor.blocks.end())continue;
+                std::cout<<"body "<<name<<" "<<it->vowel.getStart()<<".."<<it->vowel.getEnd()<<" file="<<it->file.getFileName()<<" src="<<it->source<<"+"<<it->span<<std::endl;
+                const auto original=*it;editor.choose(original.note);const auto rect=editor.bounds(original);
+                const auto x=edge==0?rect.getCentreX():edge<0?rect.getX()+2:rect.getRight()-2,y=rect.getCentreY();
+                const auto revision=m.revisionNumber();editor.mouseDown(mouse(x,y,x,y));const auto target=editor.selected;
+                editor.mouseDrag(mouse(x+9,y,x,y));editor.mouseUp(mouse(x+9,y,x,y));m.dispatchPendingMessages();
+                const auto changed=m.revisionNumber()!=revision;const auto* b=editor.current();
+                ++tested;
+                const auto tag=juce::String(name)+"_edge_"+juce::String(edge);
+                check((tag+"_drag_commits").toRawUTF8(),changed&&b&&b->note==original.note&&m.revisionNumber()==revision+1
+                    &&std::abs(b->start-original.start-(edge==1?0.:.02))<1.e-6&&std::abs(b->length-original.length-.02*edge)<1.e-6);
+                if(b&&!original.continuous)
+                {
+                    const auto mapped=[](const auto& block,double t){return nativeSourceTimeAt(block.map,t/block.support());};
+                    bool exact=std::abs(b->prefix-original.prefix)<1.e-7&&std::abs(b->source-original.source)<1.e-7&&std::abs(b->span-original.span)<1.e-7;
+                    const auto from=original.prefix+original.vowel.getStart(),to=original.prefix+original.vowel.getEnd();
+                    for(double t=0;t<original.support();t+=.0005)
+                    {
+                        const auto newTime=t<=from?t:t>=to?t+.02*edge:t+.02*edge*(t-from)/(to-from);
+                        exact&=std::abs(mapped(original,t)-mapped(*b,newTime))<1.e-6;
+                    }
+                    check((tag+"_vowel_only_clock").toRawUTF8(),exact);
+                }
+                std::cout<<"gesture "<<name<<" edge="<<edge<<" hit="<<(target==original.note)<<" changed="<<changed<<" dx="<<(b?b->start-original.start:0)<<" dur="<<(b?b->length-original.length:0)<<" prefix="<<original.prefix<<" now="<<(b?b->prefix:0)<<" reason="<<editor.message<<std::endl;
+                if(changed){m.undo();m.dispatchPendingMessages();}
+            }
+            check("all_fixture_gestures_exercised",tested==12);
+            const auto ta=std::find_if(editor.blocks.begin(),editor.blocks.end(),[](const auto& b){return b.label=="ta"&&b.start>25&&b.start<25.2;});
+            if(ta!=editor.blocks.end())
+            {
+                const auto sample=*ta;editor.choose(sample.note);const auto rect=editor.bounds(sample);
+                editor.snap.setSelectedId(SpliceReference::automatic,juce::dontSendNotification);
+                check("real_p_prefers_score_line",std::abs(editor.dragDelta(sample.anchor(),.01,false))<1.e-6&&editor.dragDelta(sample.anchor(),.01,true)==.01);
+                editor.snap.setSelectedId(SpliceReference::tenMs,juce::dontSendNotification);
+                const auto x=rect.getX()+1.f,y=rect.getY()+34.f;
+                editor.mouseDown(mouse(x,y,x,y));editor.mouseDrag(mouse(x+14,y,x,y));editor.mouseUp(mouse(x+14,y,x,y));m.dispatchPendingMessages();
+                check("linked_sample_mouse_fade",editor.current()&&std::abs(editor.current()->in-14./editor.pps)<1.e-6);
+                editor.outMs.setText("22",juce::sendNotificationSync);
+                check("linked_sample_numeric_fade",editor.current()&&std::abs(editor.current()->out-.022)<1.e-6);
+                if(auto out=dir.getChildFile("fades.png").createOutputStream())juce::PNGImageFormat().writeImageToStream(editor.createComponentSnapshot(editor.getLocalBounds()),*out);
+                main.diagnosticProject().resetDocument(m.snapshot());main.diagnosticProject().dispatchPendingMessages();main.diagnosticSelectTrack(lane.id);
+                if(!view->isVisible())open->onClick();view->pps=460;view->offset=23.75;view->choose(sample.note);view->snap.setSelectedId(SpliceReference::automatic,juce::dontSendNotification);view->updateScroll();
+                const auto readyBy=juce::Time::getMillisecondCounterHiRes()+4000.;while(!view->diagnosticWaveReady()&&juce::Time::getMillisecondCounterHiRes()<readyBy)juce::Thread::sleep(10);
+                check("legacy_shared_toolbar_and_guides",view->alignPitch.isEnabled()&&view->reference.guides.size()>300&&!icon("trim")->isEnabled()&&icon("separation")->isEnabled());
+                if(auto out=dir.getChildFile("legacy-main.png").createOutputStream())juce::PNGImageFormat().writeImageToStream(main.createComponentSnapshot(main.getLocalBounds()),*out);
+                close->onClick();main.diagnosticProject().resetDocument(seed);main.diagnosticProject().dispatchPendingMessages();
+                editor.adjustEdge(false,.01);check("marked_edge_nudge",editor.current()&&std::abs(editor.current()->length-sample.length-.01)<1.e-6);
+                editor.execute(17,0);check("seek_to_P",std::abs(engine.position()-sample.start-sample.p)<.00005);
+                engine.setPosition(sample.start+sample.p+.01);editor.execute(16,0);check("aligned_to_P",editor.current()&&std::abs(editor.current()->start-sample.start-.01)<.00005);
+                const auto saved=dir.getChildFile("edited-copy.hjpx");ProjectModel loaded;
+                check("real_edits_save_reload",m.save(saved,err)&&loaded.load(saved,err));
+                const auto data=loaded.snapshot();bool retained=false;
+                for(const auto& tr:data.tracks)for(const auto& c:tr.clips)for(const auto& n:c.notes)if(n.id==sample.note)
+                    retained=std::abs(c.startSeconds+n.startSeconds-sample.start-.01)<.00005&&std::abs(n.durationSeconds-sample.length-.01)<1.e-6&&std::abs(n.spliceFadeIn-14./editor.pps)<1.e-6&&std::abs(n.spliceFadeOut-.022)<1.e-6;
+                check("real_saved_clock_fades_groups",retained&&data.nativeVirtualGroups.size()==real.nativeVirtualGroups.size());
+                engine.syncProject(data);const auto deadline=juce::Time::getMillisecondCounterHiRes()+75000.;
+                while(engine.renderProgress()&&juce::Time::getMillisecondCounterHiRes()<deadline)juce::Thread::sleep(20);
+                const auto excerpt=dir.getChildFile("edited-phrase.wav");
+                check("real_edited_render",engine.exportWav(excerpt,err,lane.id,24.5,26.,options));
+                std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(excerpt));juce::AudioBuffer<float> segment(2,72000);segment.clear();
+                if(reader)reader->read(&segment,0,72000,0,true,true);
+                check("real_edited_phrase_audible",reader&&segment.getRMSLevel(0,26000,10800)>.0001f&&std::isfinite(segment.getMagnitude(0,72000)));
+                editor.execute(12,0);
+            }
+            Palette::applyTheme("light",Palette::accent,Palette::accentLight,Palette::noteFill);editor.lookAndFeelChanged();
+            const auto light=editor.createComponentSnapshot(editor.getLocalBounds());
+            check("theme_tracks_palette",light.getPixelAt(738,25)==Palette::panel&&Palette::isLight());
+            if(auto out=dir.getChildFile("light.png").createOutputStream())juce::PNGImageFormat().writeImageToStream(light,*out);
+            break;
+        }
+    }
+    engine.releaseResources();return ok;
+}
+}

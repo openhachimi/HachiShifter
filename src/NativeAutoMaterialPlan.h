@@ -13,6 +13,7 @@
 #include "NativeAutomaticMaterialQuality.h"
 #include "NativeMaterialAudibility.h"
 #include "JapaneseDevoicing.h"
+#include "NativeScoreLyric.h"
 
 namespace hachi::native_auto_material
 {

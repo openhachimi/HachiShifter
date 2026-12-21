@@ -196,13 +196,29 @@ inline bool runNativeNoteDragPerformance(const juce::File& input,const juce::Fil
                 <<" hashes="<<diagnostic.dragClipHashes.size()<<std::endl;
             check(gesture+"_preview_revision_and_paint_"+juce::String(i),painted&&model.revisionNumber()==revision);
         }
-        // Exactly what the last drag frame drew: the absolute clock of every
-        // note of a replaced clip, and the waveform identity it resolved.
+        // Allow the latest-only worker to publish the actual last request.
+        roll.diagnosticDragProbe=std::pair{noteId,origin+duration*.5};
+       #if JUCE_WINDOWS
+        const auto deadline=now()+10000.;
+        while(roll.diagnosticTimingPending()&&now()<deadline){MSG msg{};if(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}else MsgWaitForMultipleObjectsEx(0,nullptr,5,QS_ALLINPUT,MWMO_INPUTAVAILABLE);}
+       #endif
+        check(gesture+"_latest_request_resolved",!roll.diagnosticTimingPending()&&paint()&&roll.diagnosticPaint().dragPreview);
+        previewActive|=roll.diagnosticPaint().dragPreview;
         const auto previewClocks=roll.diagnosticPaint().dragNoteClocks;
+        if(!plainPaint){roll.setDiagnosticVisiblePitchReference(true);
+            check(gesture+"_identity_paint",paint()&&previewClocks==roll.diagnosticPaint().dragNoteClocks);
+            check(gesture+"_full_clock_pitch_reference",roll.diagnosticPaint().visibleReferenceMatches);
+            roll.setDiagnosticVisiblePitchReference(false);}
         const auto previewHashes=roll.diagnosticPaint().dragClipHashes;
+        const auto previewPitch=roll.diagnosticPaint().dragPitch;
+        roll.diagnosticDragProbe.reset();
         const auto commitStart=now();roll.mouseUp(mouse(last,down));const auto commitMs=now()-commitStart;
         refresh();
         const auto committed=model.snapshot();
+       #if JUCE_WINDOWS
+        const auto committedPitch=roll.diagnosticPitchLineAt(noteId,origin+duration*.5);
+        check(gesture+"_published_pitch_visible_after_release",previewPitch&&committedPitch&&std::abs(*previewPitch-*committedPitch)<.001f);
+       #endif
         double committedStart=-1,committedDuration=0;
         std::map<juce::String,std::array<double,2>> committedClocks;
         const TrackData* committedTrack=nullptr;const ClipData* committedClip=nullptr;

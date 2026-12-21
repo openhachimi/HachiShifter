@@ -26,6 +26,7 @@ public:
         int files=0,hits=0,analysisCalls=0;
         juce::String configSig;
         juce::StringArray warnings;
+        juce::StringArray silenceOnlyPaths; // declared SP only; no pitch cache claimed
     };
     static bool prepare(OttoMaterialIO::Document& candidate, const juce::File& manifest,
         const backend::AnalysisConfig&, Report&, juce::String& error,

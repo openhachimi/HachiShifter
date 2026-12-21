@@ -126,6 +126,8 @@ private:
     juce::Label shortcutLabel;
     juce::ComboBox shortcutPreset;
     juce::ToggleButton spacePlayback, confirmDestructive;
+    juce::ToggleButton showAiButton, injectAiGuide;
+    void storeAiPreferences();
 
     // Read-only answer to "will this configuration run?".  It calls
     // backend::AnalysisService::status() -- the same check the MCP

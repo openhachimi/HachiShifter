@@ -491,6 +491,11 @@ inline bool runNativeAutoMaterialIndexSmoke(const juce::File& output)
             &&c.continuousPredecessorIds.empty();
     }
     check("ga_plus_7_semitones_uses_real_V_body_without_new_g",pureExtension&&foundExtension);
+    auto slur=extenderProject;slur.tracks[0].clips[0].notes[1].label="+~";
+    NativeAutoMaterialIndex::Prepared slurPlan;
+    check("ustx_plus_tilde_reuses_vowel_without_new_attack",NativeAutoMaterialIndex::prepare(slur,"track",{},{{root,UtauMode::classic}},options,slurPlan,error)
+        &&slurPlan.plan.ready&&slurPlan.notes.size()==2&&slurPlan.notes[1].extend&&slurPlan.notes[1].currentVowel=="a"
+        &&slurPlan.notes[1].currentConsonant.isEmpty()&&!isNativeVowelExtension("+ka")&&NativeAutoMaterialIndex::resolve(slurPlan,error)&&slurPlan.bridgeChoices.empty());
     if(extendedReady&&NativeAutoMaterialIndex::resolve(extended,error))
     {
         bool exactAlias=extended.choices.size()==2;

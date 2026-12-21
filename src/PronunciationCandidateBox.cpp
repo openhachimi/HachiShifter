@@ -20,7 +20,7 @@ PronunciationCandidateBox::PronunciationCandidateBox(I18n& i18n, std::vector<Can
     waveforms.setOnChanged([safe]{if(safe)safe->repaint();});
     setWantsKeyboardFocus(true);
     juce::Component* const fixedControls[]{&query, &list, &help, &empty,
-         &chooseButton, &previewButton, &cancelButton, &previousPageButton, &nextPageButton, &pageLabel,&lookupMode,&retryButton,&browseButton};
+         &chooseButton, &previewButton, &contextButton, &cancelButton, &previousPageButton, &nextPageButton, &pageLabel,&lookupMode,&retryButton,&browseButton};
     static_assert(sizeof(fixedControls)/sizeof(fixedControls[0])==fixedControlCount,"Update the explicit fixed-chrome inventory, not candidate-dependent children");
     for(auto* component:fixedControls)addAndMakeVisible(component);
     retryButton.setButtonText(strings.text("material.lookupRetry"));browseButton.setButtonText(strings.text("material.browseAll"));
@@ -52,6 +52,8 @@ PronunciationCandidateBox::PronunciationCandidateBox(I18n& i18n, std::vector<Can
     cancelButton.setButtonText(strings.text("dialog.cancel"));
     chooseButton.onClick = [this] { choose(list.getSelectedRow()); };
     previewButton.onClick = [this] { preview(); };
+    contextButton.setComponentID("material.candidate.context");contextButton.setButtonText(strings.text("material.contextListen"));
+    contextButton.onClick=[this]{preview(true);};contextButton.setVisible(false);
     cancelButton.onClick = [this] { cancel(); };
     previousPageButton.setButtonText(juce::String::fromUTF8("‹"));
     nextPageButton.setButtonText(juce::String::fromUTF8("›"));
@@ -326,7 +328,7 @@ void PronunciationCandidateBox::cancel()
     if (callback) callback();
 }
 
-void PronunciationCandidateBox::preview()
+void PronunciationCandidateBox::preview(bool context)
 {
     auto row = list.getSelectedRow();
     // Preview must never look dead: with a visible listing but no explicit
@@ -338,7 +340,7 @@ void PronunciationCandidateBox::preview()
         list.selectRow(0);
     }
     const auto result = candidates[visible[static_cast<std::size_t>(row)]];
-    const auto callback = onPreview;
+    const auto callback = context?onContextPreview:onPreview;
     if (callback) callback(result);
 }
 
@@ -402,6 +404,8 @@ void PronunciationCandidateBox::resized()
     cancelButton.setBounds(buttons.removeFromRight(80)); buttons.removeFromRight(4);
     chooseButton.setBounds(buttons.removeFromRight(80)); buttons.removeFromRight(4);
     previewButton.setBounds(buttons.removeFromRight(80));
+    contextButton.setVisible(bool(onContextPreview));
+    if(onContextPreview){buttons.removeFromRight(4);contextButton.setBounds(buttons.removeFromRight(112));}
     help.setBounds(area.removeFromBottom(24));
     auto paging = area.removeFromBottom(24);
     previousPageButton.setBounds(paging.removeFromLeft(28));

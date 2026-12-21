@@ -42,7 +42,7 @@ public:
     // Direct fixed chrome: query/list/help/empty, 5 action/page buttons,
     // page label, lookup-mode label, retry and browse. Physical source-focus
     // buttons are separately counted; candidate rows never add direct children.
-    static constexpr int fixedControlCount = 13;
+    static constexpr int fixedControlCount = 14;
     PronunciationCandidateBox(I18n&, std::vector<Candidate>,
         std::function<void(const Candidate&)> onChosen, std::function<void()> onCancelled,
         juce::String initialQuery = {}, bool targetScoped = false);
@@ -63,6 +63,7 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     std::function<void(const Candidate&)> onPreview;
+    std::function<void(const Candidate&)> onContextPreview;
     std::function<void(const Candidate&)> onRequestSourcePitch;
     void setSourcePitch(const Candidate& c,std::shared_ptr<const std::vector<NativeSourcePitchPoint>> points)
     {sourcePitch[Candidate::pitchKey(c)]=std::move(points);list.repaint();}
@@ -114,7 +115,7 @@ private:
     void changePage(int);
     void choose(int);
     void cancel();
-    void preview();
+    void preview(bool context=false);
     juce::String tr(const char* zh, const char* en) const;
     juce::String candidateLabel(const Candidate&) const;
     mutable CandidateWaveformCache waveforms;
@@ -128,7 +129,7 @@ private:
     juce::TextEditor query;
     juce::ListBox list;
     juce::Label help, empty,lookupMode;
-    juce::TextButton chooseButton, previewButton, cancelButton, previousPageButton, nextPageButton,retryButton,browseButton;
+    juce::TextButton chooseButton, previewButton, contextButton, cancelButton, previousPageButton, nextPageButton,retryButton,browseButton;
     double queryDueMs=0;
     juce::Label pageLabel;
     juce::String targetQuery;

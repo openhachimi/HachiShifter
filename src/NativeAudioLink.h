@@ -25,11 +25,11 @@ inline ClipData assembledLinkedAudio(const std::vector<ClipData>& clips)
     {
         result.showNoteHints |= clip.showNoteHints;result.showNormalDisplay |= clip.showNormalDisplay;
         result.durationSeconds=std::max(result.durationSeconds,clip.startSeconds+clip.durationSeconds-result.startSeconds);
-        for(auto part:expandedClipParts(clip))
+        for(auto& part:expandedClipParts(clip))
         {
             part.id="audio-part-"+juce::String(static_cast<int>(result.parts.size()));
             part.startSeconds-=result.startSeconds;part.nativeAudioLinked=false;
-            for(auto note:part.notes)
+            for(auto& note:part.notes)
             {note.startSeconds+=part.startSeconds;note.clipPartId=part.id;result.notes.push_back(std::move(note));}
             part.notes.clear();result.parts.push_back(std::move(part));
         }
@@ -58,7 +58,9 @@ inline bool stageNativeAudioLink(TrackData& track,const std::vector<juce::String
         }
     }
     if(chosen.size()<2){error="Select at least two distinct native source owners";return false;}
-    auto linked=assembledLinkedAudio(chosen);linked.id="clip-"+juce::Uuid().toString();kept.push_back(std::move(linked));
+    auto linked=assembledLinkedAudio(chosen);linked.id="clip-"+juce::Uuid().toString();
+    for(auto& note:linked.notes)note.nativeLocalEnvelope=false;
+    kept.push_back(std::move(linked));
     track.clips=std::move(kept);return true;
 }
 }

@@ -220,6 +220,18 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     operationPage.addRow(shortcutLabel, shortcutPreset);
     operationPage.addWide(spacePlayback);
     operationPage.addWide(confirmDestructive);
+    // Full rows leave room for translated captions without crowding the
+    // interface page. A click must not apply other unfinished form edits.
+    showAiButton.setComponentID("settings.showAiButton");
+    injectAiGuide.setComponentID("settings.injectAiGuide");
+    operationPage.addWide(showAiButton);
+    operationPage.addWide(injectAiGuide);
+    showAiButton.onClick = injectAiGuide.onClick = [this]
+    {
+        storeAiPreferences();
+        properties.saveIfNeeded();
+        if (onApplied) onApplied();
+    };
 
     melodyneCompose.addItem("Ask", 1);
     melodyneCompose.addItem("Melodic tracks", 2);
@@ -372,6 +384,8 @@ void SettingsComponent::loadValues()
     shortcutPreset.setSelectedId(properties.getIntValue("operation.shortcutPreset", 1), juce::dontSendNotification);
     spacePlayback.setToggleState(properties.getBoolValue("operation.spacePlayback", true), juce::dontSendNotification);
     confirmDestructive.setToggleState(properties.getBoolValue("operation.confirmDestructive", true), juce::dontSendNotification);
+    showAiButton.setToggleState(properties.getBoolValue("ui.showAiButton", true), juce::dontSendNotification);
+    injectAiGuide.setToggleState(properties.getBoolValue("ui.injectAiGuide", false), juce::dontSendNotification);
     melodyneCompose.setSelectedId(juce::jlimit(1, 4,
         properties.getIntValue("import.melodyneCompose", 1)), juce::dontSendNotification);
     melodynePitchSource.setSelectedId(properties.getIntValue("import.melodynePitchSource", 1), juce::dontSendNotification);
@@ -500,6 +514,12 @@ void SettingsComponent::refreshDiffSingerControls()
     dsStatus.setTooltip(text);
 }
 
+void SettingsComponent::storeAiPreferences()
+{
+    properties.setValue("ui.showAiButton", showAiButton.getToggleState());
+    properties.setValue("ui.injectAiGuide", injectAiGuide.getToggleState());
+}
+
 void SettingsComponent::saveValues()
 {
     applyAudioValues();
@@ -531,6 +551,7 @@ void SettingsComponent::saveValues()
     properties.setValue("operation.shortcutPreset", shortcutPreset.getSelectedId());
     properties.setValue("operation.spacePlayback", spacePlayback.getToggleState());
     properties.setValue("operation.confirmDestructive", confirmDestructive.getToggleState());
+    storeAiPreferences();
     properties.setValue("import.melodyneCompose", juce::jlimit(1, 4, melodyneCompose.getSelectedId()));
     properties.setValue("import.melodynePitchSource", melodynePitchSource.getSelectedId());
     properties.setValue("import.algorithm", importedAlgorithm.getSelectedId() > 0
@@ -582,6 +603,10 @@ void SettingsComponent::setTexts()
     noteColourLabel.setText(strings.text("settings.noteColour"), juce::dontSendNotification);
     noteStyleLabel.setText(strings.text("settings.noteStyle"), juce::dontSendNotification);
     showNoteLabels.setButtonText(strings.text("settings.showNoteLabels"));
+    showAiButton.setButtonText(strings.text("localAi.showButton"));
+    injectAiGuide.setButtonText(strings.text("localAi.injectGuide"));
+    showAiButton.setTooltip(showAiButton.getButtonText());
+    injectAiGuide.setTooltip(injectAiGuide.getButtonText());
     softwareRendering.setButtonText(strings.text("settings.softwareRendering"));
     uiScaleLabel.setText(strings.text("settings.uiScale"), juce::dontSendNotification);
     theme.changeItemText(1, strings.text("settings.themeDark"));

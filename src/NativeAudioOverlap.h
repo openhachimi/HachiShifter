@@ -35,8 +35,9 @@ inline NativeOwnerOverlapExemptions nativeVirtualOverlapExemptions(const TrackDa
     for(const auto& group:*groups)if(group.trackId==track.id)
     {
         std::set<juce::String> owners;
+        const std::unordered_set<juce::String> members(group.orderedNoteIds.begin(),group.orderedNoteIds.end());
         for(const auto& clip:track.clips)
-            if(!clip.notes.empty()&&std::all_of(clip.notes.begin(),clip.notes.end(),[&](const auto& note){return std::find(group.orderedNoteIds.begin(),group.orderedNoteIds.end(),note.id)!=group.orderedNoteIds.end();}))owners.insert(clip.id);
+            if(!clip.notes.empty()&&std::all_of(clip.notes.begin(),clip.notes.end(),[&](const auto& note){return members.contains(note.id);}))owners.insert(clip.id);
         for(const auto& a:owners)for(const auto& b:owners)if(a!=b)exempt.emplace(a,b);
     }
     return exempt;
@@ -50,8 +51,8 @@ inline double nativeCollisionScale(const std::vector<NativeAudioWindow>& before,
         if(std::abs(before[i].start-after[i].start)<1.e-9&&std::abs(before[i].end-after[i].end)<1.e-9)continue;
         for(std::size_t j=0;j<before.size();++j)
         {
-            if(i==j||(exempt&&exempt->count({before[i].owner,before[j].owner})))continue;
-            const auto constrain=[&](double gap,double nextGap){if(gap>=-1.e-7&&nextGap< -1.e-9)
+            if(i==j)continue;
+            const auto constrain=[&](double gap,double nextGap){if(gap>=-1.e-7&&nextGap< -1.e-9&&(!exempt||!exempt->count({before[i].owner,before[j].owner})))
                 scale=std::min(scale,std::max(0.0,gap)/(gap-nextGap));};
             if(before[i].end<=before[j].start+1.e-7)constrain(before[j].start-before[i].end,after[j].start-after[i].end);
             if(before[j].end<=before[i].start+1.e-7)constrain(before[i].start-before[j].end,after[i].start-after[j].end);
@@ -61,19 +62,35 @@ inline double nativeCollisionScale(const std::vector<NativeAudioWindow>& before,
 }
 inline double constrainedNativeNoteDelta(const TrackData& track,const std::vector<juce::String>& ids,double delta,
                                          NativeNoteTimeEdit edit=NativeNoteTimeEdit::move,const std::vector<NativeVirtualGroup>* groups=nullptr,
-                                         NativeSharedNaturalMemo* naturalMemo=nullptr)
+                                         NativeSharedNaturalMemo* naturalMemo=nullptr,
+                                         const SharedPitchLines* knownLines=nullptr,const ClipData* plannedSource=nullptr,
+                                         const NativeNoteMovePlan* planned=nullptr)
 {
     if(!trackShowsAllNativeRegions(track)||track.allowNativeAudioOverlap)return delta;
-    auto candidate=track;const auto authoringLines=sharedPitchLines(track);
-    for(auto& clip:candidate.clips)
-        if(auto plan=planNativeNoteMove(clip,ids,delta,0,edit,false,&authoringLines,
-            naturalMemo!=nullptr&&naturalMemo->clipId==clip.id?naturalMemo:nullptr))clip=std::move(plan->clip);
+    const auto touches=[&](const ClipData& c){return std::any_of(c.notes.begin(),c.notes.end(),[&](const auto& n){return std::find(ids.begin(),ids.end(),n.id)!=ids.end();});};
+    if(std::none_of(track.clips.begin(),track.clips.end(),touches))return delta;
+    const auto localLines=knownLines?SharedPitchLines{}:sharedPitchLines(track);
+    const auto& authoringLines=knownLines?*knownLines:localLines;
+    std::vector<NativeAudioWindow> after;
+    for(const auto& clip:track.clips)
+    {
+        std::optional<NativeNoteMovePlan> plan;
+        const bool reuse=planned&&plannedSource==&clip&&clip.nativeAudioLinked&&!clip.parts.empty()&&planned->delta==delta;
+        if(!reuse&&touches(clip))plan=planNativeNoteMove(clip,ids,delta,0,edit,false,&authoringLines,
+            naturalMemo!=nullptr&&naturalMemo->clipId==clip.id?naturalMemo:nullptr);
+        const auto& owner=reuse?planned->clip:plan?plan->clip:clip;
+        const auto add=[&](const ClipData& c,double offset){if(c.audioLength()>1.e-9&&c.sourceFile!=juce::File{})
+            after.push_back({owner.id,offset+c.audioStartSeconds,offset+c.audioStartSeconds+c.audioLength()});};
+        if(owner.parts.empty())add(owner,owner.startSeconds);
+        else for(const auto& part:owner.parts)add(part,owner.startSeconds+part.startSeconds);
+    }
     // A neighbour's audio window is an immovable obstacle unless overlap was
     // explicitly enabled. Group members are exempt because their shared clock
     // already constrains them.
-    const auto exempt=nativeVirtualOverlapExemptions(track,groups);
-    const auto before=nativeAudioWindows(track),after=nativeAudioWindows(candidate);
+    const auto before=nativeAudioWindows(track);
     if(before.size()!=after.size())return delta;
+    if(nativeCollisionScale(before,after)==1.)return delta;
+    const auto exempt=nativeVirtualOverlapExemptions(track,groups);
     if(edit==NativeNoteTimeEdit::move)return delta*nativeCollisionScale(before,after,&exempt);
     // An edge stretch legitimately grows the edited window. Clamp only against
     // collisions with OTHER owners: the growing window must not be treated as

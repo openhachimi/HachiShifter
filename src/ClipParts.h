@@ -3,6 +3,8 @@
 #include "TrackGainEnvelope.h"
 #include <algorithm>
 #include <cmath>
+#include <type_traits>
+#include <unordered_map>
 
 namespace hachi
 {
@@ -14,14 +16,21 @@ inline std::vector<const ClipData*> clipSourceRegions(const ClipData& clip)
     return sources;
 }
 // Keep source data separate while presenting one editable timeline rectangle.
-inline std::vector<ClipData> expandedClipParts(const ClipData& parent, bool forView = false)
+template<class Parent>
+inline std::vector<ClipData> expandOwnedParts(Parent& parent, bool forView)
 {
-    if (parent.parts.empty()) return {parent};
-    auto result = parent.parts;
+    static_assert(std::is_same_v<std::remove_const_t<Parent>,ClipData>);
+    std::vector<ClipData> result;
+    if (parent.parts.empty()) {result.push_back(std::move(parent));return result;}
+    result=std::move(parent.parts); // const parent copies; disposable view transfers ownership
+    std::unordered_map<juce::String,std::size_t> byId;
+    if(result.size()>8)for(std::size_t i=0;i<result.size();++i)byId.try_emplace(result[i].id,i);
     for (auto& part : result) part.notes.clear();
-    for (const auto& note : parent.notes)
+    for (auto& note : parent.notes)
     {
-        auto owner = std::find_if(result.begin(), result.end(), [&](const auto& part) { return part.id == note.clipPartId; });
+        auto owner=result.end();
+        if(byId.empty())owner=std::find_if(result.begin(),result.end(),[&](const auto& p){return p.id==note.clipPartId;});
+        else if(const auto match=byId.find(note.clipPartId);match!=byId.end())owner=result.begin()+match->second;
         if (owner == result.end())
             owner = std::min_element(result.begin(), result.end(), [&](const auto& a, const auto& b)
             {
@@ -29,7 +38,7 @@ inline std::vector<ClipData> expandedClipParts(const ClipData& parent, bool forV
                 { return std::max({p.startSeconds-note.startSeconds, note.startSeconds-p.startSeconds-p.durationSeconds, 0.0}); };
                 return distance(a) < distance(b);
             });
-        owner->notes.push_back(note);
+        owner->notes.push_back(std::move(note));
     }
     for (auto& part : result)
     {
@@ -79,21 +88,27 @@ inline std::vector<ClipData> expandedClipParts(const ClipData& parent, bool forV
     return result;
 }
 
+inline std::vector<ClipData> expandedClipParts(const ClipData& parent,bool forView=false)
+{
+    return expandOwnedParts(parent,forView);
+}
+
 inline void expandProjectClipParts(ProjectData& data, bool forView = false)
 {
     for (auto& track : data.tracks)
     {
         if(std::none_of(track.clips.begin(),track.clips.end(),[](const auto& c){return !c.parts.empty();}))continue;
         std::vector<ClipData> expanded;
-        for (const auto& clip : track.clips)
+        std::size_t count=0;for(const auto& clip:track.clips)count+=std::max<std::size_t>(1,clip.parts.size());
+        expanded.reserve(count);
+        for (auto& clip : track.clips)
         {
-            auto parts = expandedClipParts(clip, forView);
+            if(clip.parts.empty()){expanded.push_back(std::move(clip));continue;}
             // Only the read-only expanded project carries this metadata.
             // Material assembled through expandedClipParts during real edits
             // must not retain a stale group after disconnecting or copying.
-            if (!clip.parts.empty())
-                for (std::size_t i = 0; i < parts.size(); ++i)
-                    parts[i].nativePitchGroupId = clip.nativeAudioLinked ? clip.id : clip.id + ":" + clip.parts[i].id;
+            for(auto& part:clip.parts)part.nativePitchGroupId=clip.nativeAudioLinked?clip.id:clip.id+":"+part.id;
+            auto parts=expandOwnedParts(clip,forView);
             expanded.insert(expanded.end(), std::make_move_iterator(parts.begin()), std::make_move_iterator(parts.end()));
         }
         track.clips = std::move(expanded);

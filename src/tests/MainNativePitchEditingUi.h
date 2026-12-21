@@ -46,6 +46,48 @@ inline bool MainComponent::diagnosticNativePitchEditingUi(const juce::File& inpu
     const auto engine=[&](){if(auto* peer=getPeer()){const auto names=peer->getAvailableRenderingEngines();const int i=peer->getCurrentRenderingEngine();if(i>=0&&i<names.size())return names[i];}return juce::String("no-peer");};
     check("real_Main_Direct2D",engine()=="Direct2D");
     juce::Array<juce::var> scenarios;
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_PROFILE_ZOOM",{})=="1")
+    {
+        selectedTrackId=trackId;focusClip(parentId);pianoRoll.setSelectedNoteIds({noteId});
+        zoomSlider.setValue(220,juce::sendNotificationSync);setView(origin,nominal);
+        check("zoom_warm",paint());const auto revision=project.revisionNumber();
+        const auto centre=[&]{return pianoRoll.secondsForPixel(pianoViewport.getViewPositionX()+pianoViewport.getViewWidth()/2);};
+        audio.setPosition(origin);const auto timelineX=timelineViewport.getViewPositionX();
+        std::vector<double> zoom,frames,scroll;double drift=0;
+        for(int i=0;i<36;++i)
+        {
+            const auto start=now();zoomSlider.setValue(220+10*(i<18?i+1:35-i),juce::sendNotificationSync);
+            zoom.push_back(now()-start);drift=std::max(drift,std::abs(centre()-origin));
+            if(!paint()){ok=false;break;}frames.push_back(now()-start);
+        }
+        check("zoom_anchor_and_timeline",drift<.006&&timelineViewport.getViewPositionX()==timelineX);
+        const auto startX=pianoViewport.getViewPositionX();
+        timeline.paintStats.enabled=true;
+        bool synced=true;
+        for(int i=0;i<36;++i){
+            const auto previous=timeline.paintStats;const auto count=pianoRoll.diagnosticPaint().count;
+            const auto start=now();pianoViewport.setViewPosition(startX+31*(i<18?i+1:35-i),pianoViewport.getViewPositionY());if(!paint()){ok=false;break;}scroll.push_back(now()-start);
+            const auto& current=timeline.paintStats;
+            if(timelineViewport.isVisible())synced&=std::abs(timelineViewport.getViewPositionX()-timeline.pixelForSeconds(pianoRoll.secondsForPixel(pianoViewport.getViewPositionX())))<=1;
+            std::cout<<"scroll_frame ms="<<scroll.back()<<" roll_count="<<pianoRoll.diagnosticPaint().count-count<<" roll="<<pianoRoll.diagnosticPaint().cpuMs<<" timeline_count="<<current.count-previous.count<<" timeline="<<current.total-previous.total<<" media="<<current.media-previous.media<<std::endl;
+        }
+        timeline.paintStats.enabled=false;
+        check("timeline_tracks_pan_within_one_pixel",synced);
+        check("zoom_scroll_selection_and_revision",revision==project.revisionNumber()&&pianoRoll.selectedNoteIds()==std::vector<juce::String>{noteId}&&pianoViewport.getViewPositionX()==startX);
+        const auto report=[&](const char* label,auto& samples){if(samples.size()!=36){ok=false;return;}std::sort(samples.begin(),samples.end());std::cout<<label<<" median="<<samples[18]<<" p95="<<samples[34]<<" max="<<samples.back()<<" drift="<<drift<<std::endl;};
+        report("zoom_dispatch",zoom);report("zoom_present",frames);report("scroll_present",scroll);
+        if(timelineViewport.isVisible())
+        {
+            const auto pianoBefore=pianoViewport.getViewPositionX();
+            adjustHorizontalZoom(1.25,true);check("upper_zoom_leaves_roll_still",pianoViewport.getViewPositionX()==pianoBefore);
+            adjustHorizontalZoom(.8,true);
+            const auto x=timelineViewport.getViewPositionX();std::vector<double> reverse;bool aligned=true;
+            for(int i=0;i<36;++i){const auto start=now();timelineViewport.setViewPosition(x+20*(i<18?i+1:35-i),timelineViewport.getViewPositionY());
+                if(!paint()){ok=false;break;}reverse.push_back(now()-start);
+                aligned&=std::abs(pianoViewport.getViewPositionX()-pianoRoll.pixelForSeconds(timeline.secondsForPixel(timelineViewport.getViewPositionX())))<=1;}
+            check("roll_tracks_pan_within_one_pixel",aligned);report("reverse_scroll_present",reverse);
+        }
+    }
     for(const auto* kind:{"anchor","graph-anchor","track-line"})
     {
         project.resetDocument(base);project.dispatchPendingMessages();selectedTrackId=trackId;focusClip(parentId);pianoRoll.setSelectedNoteIds({noteId});
@@ -87,15 +129,24 @@ inline bool MainComponent::diagnosticNativePitchEditingUi(const juce::File& inpu
             check("pitch_point_does_not_open_source_overlap_panel",pianoRoll.diagnosticOverlapSelectorTarget().isEmpty());
         }
         std::vector<double> frames;juce::Point<float> last=down;
+        double dragTotal=0,paintTotal=0,resolveTotal=0,graphTotal=0,sampleTotal=0,handleTotal=0,baseTotal=0;
+        std::array<double,6> stages{},paintStages{};
+        const auto firstPaint=pianoRoll.diagnosticPaint().count;
         constexpr int frameSamples=60; // estimate p95, not the maximum of 12 samples
         for(int i=1;i<=frameSamples;++i)
         {
             last=juce::String(kind)=="track-line"?juce::Point<float>{pianoRoll.diagnosticEdgeX(origin+duration*(.25+.5*i/frameSamples)),pianoRoll.diagnosticYForMidi(nominal+1.f+.4f*i/frameSamples)}:down.translated(0,-12.f*i/frameSamples);
-            const auto start=now();pianoRoll.mouseDrag(mouse(last,down));const bool painted=paint();frames.push_back(now()-start);
+            const auto start=now();pianoRoll.mouseDrag(mouse(last,down));dragTotal+=now()-start;const bool painted=paint();frames.push_back(now()-start);
+            const auto& d=pianoRoll.diagnosticPaint();paintTotal+=d.cpuMs;resolveTotal+=d.sharedResolveMs;graphTotal+=d.connectionResolveMs;sampleTotal+=d.midiSamplingMs;handleTotal+=d.handleQueryMs;
+            baseTotal+=d.baseSharedMs;for(size_t j=0;j<stages.size();++j)stages[j]+=d.virtualStages[j];
+            for(size_t j=0;j<paintStages.size();++j)paintStages[j]+=d.paintStages[j];
             // Diagnostic stdout flushing is not part of an editor frame.
             check(juce::String(kind)+"_paint_"+juce::String(i),painted);
             check(juce::String(kind)+"_no_preview_transactions_"+juce::String(i),project.revisionNumber()==revision);
         }
+        std::cout<<kind<<" paints="<<(pianoRoll.diagnosticPaint().count-firstPaint)<<" avg_drag="<<dragTotal/frameSamples<<" avg_paint="<<paintTotal/frameSamples<<" shared="<<resolveTotal/frameSamples<<" graph="<<graphTotal/frameSamples<<" sample="<<sampleTotal/frameSamples<<" handles="<<handleTotal/frameSamples<<std::endl;
+        std::cout<<"base="<<baseTotal/frameSamples;for(auto v:stages)std::cout<<" stage="<<v/frameSamples;std::cout<<std::endl;
+        std::cout<<"paint-stages";for(auto v:paintStages)std::cout<<" "<<v/frameSamples;std::cout<<std::endl;
         const auto preview=pianoRoll.diagnosticPitchLineAt(probeNote,probe);
         const auto release=now();pianoRoll.mouseUp(mouse(last,down));const auto commitMs=now()-release;
         const auto notification=now();project.dispatchPendingMessages();const auto notificationMs=now()-notification;

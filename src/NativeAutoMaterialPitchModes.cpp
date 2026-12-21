@@ -760,7 +760,12 @@ bool Modes::verify(const ProjectData& data, const juce::String& trackId, Mode mo
         // Same-source compositions live in the saved note PCs, not a graph
         // edge. Re-derive their maximum legal seam budget on cold reads instead
         // of trusting report-only exemptions. No source expression outside this
-        // ordinary 20%/50ms seam window can be excused as a glide.
+        // ordinary 20%/requested half-window can be excused as a glide.
+        // Recompute from the caller's policy, never infer the allowed duration
+        // from edited controls. Legacy reports without a policy use 100 ms.
+        const auto requestedSeconds=preparation.maximumNewGlideSeconds==0.0?.1:preparation.maximumNewGlideSeconds;
+        if(!std::isfinite(requestedSeconds)||requestedSeconds<.002||requestedSeconds>30.)
+            return fail(error,"Invalid same-source verification window");
         auto rawBaseline = data; Report baselinePolicy; juce::String baselineError;
         if (!prepare(rawBaseline, trackId, mode, baselinePolicy, baselineError)) return fail(error, "Cold source baseline: " + baselineError);
         const auto* baselineTrack = findTrack(rawBaseline, trackId);
@@ -780,7 +785,7 @@ bool Modes::verify(const ProjectData& data, const juce::String& trackId, Mode mo
             // Reuse the actual canonical composer, not a second glide
             // algorithm. A legal time window alone never excuses a bad target.
             CurveProof full; juce::String whyGlide;
-            if (!composeSameSourceGlide(canonical,trackId,a.note->id,b.note->id,.1,false,1.,full,whyGlide)) continue;
+            if (!composeSameSourceGlide(canonical,trackId,a.note->id,b.note->id,requestedSeconds,false,1.,full,whyGlide)) continue;
             const auto baseA=locate(*baselineTrack,a.note->id),baseB=locate(*baselineTrack,b.note->id);
             std::vector<double> times {full.fromSeconds,full.toSeconds};
             const auto count=std::max(1,int(std::ceil((full.toSeconds-full.fromSeconds)/.001)));

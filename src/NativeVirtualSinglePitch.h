@@ -4,10 +4,39 @@
 // Derived target data only: never a second stored source/curve or DSP backend.
 namespace hachi
 {
+    // Sorted evaluation normally advances by zero or one knot. Preserve
+    // upper_bound's last-equal rule; less common curves still use the codec.
+    struct NativePitchCursor
+    {
+        const SharedPitchLine* source=nullptr;std::size_t piece=0,right=0;
+        const PitchCurveEditPoint* data=nullptr;double last=-std::numeric_limits<double>::infinity();
+        float value(const SharedPitchLine* line,const std::vector<PitchCurveEditPoint>& own,double t)
+        {
+            if(line&&line->pieces.empty())return 60.f;
+            if(source!=line||t<last){piece=0;data=nullptr;source=line;}
+            last=t;
+            if(line)while(piece+1<line->pieces.size()&&line->pieces[piece+1].from<=t)++piece;
+            const auto& points=line?static_cast<const std::vector<PitchCurveEditPoint>&>(line->pieces[piece].points):own;
+            if(points.empty())return 60.f;
+            if(data!=points.data())
+            {
+                data=points.data();right=std::upper_bound(points.begin(),points.end(),t,[](double time,const auto& p){return time<p.timeSeconds;})-points.begin();
+            }
+            else while(right<points.size()&&points[right].timeSeconds<=t)++right;
+            if(right==0)return points.front().targetMidi;
+            if(right==points.size())return points.back().targetMidi;
+            const auto& a=points[right-1];const auto& b=points[right];
+            if(t==a.timeSeconds)return a.targetMidi;
+            const auto span=b.timeSeconds-a.timeSeconds;
+            if(span<=1.e-9)return b.targetMidi;
+            if(b.shape!=PitchCurveShape::linear)return evaluatePitchCurve(points,t);
+            return a.targetMidi+(b.targetMidi-a.targetMidi)*static_cast<float>(juce::jlimit(0.,1.,(t-a.timeSeconds)/span));
+        }
+    };
 inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(const TrackData& track,
     const juce::String& groupId,const NativeVirtualConnectionPlan& plan,const SharedPitchLines& lines,
     const juce::String& replacedNoteId={},const std::vector<PitchCurveEditPoint>* replacedPoints=nullptr,
-    const NativeVirtualEndpointIndex* endpoints=nullptr)
+    const NativeVirtualEndpointIndex* endpoints=nullptr,const juce::Range<double>* paintRange=nullptr)
 {
     struct Source {const NoteData* note=nullptr;const SharedPitchLineMember* shared=nullptr;double origin=0,from=0,to=0;std::vector<PitchCurveEditPoint> own;};
     const auto count=plan.members.size();if(count<2)return {};
@@ -36,8 +65,9 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
     for(std::size_t role=0;role<plan.contributionRanges.size()&&role<plan.contributionMembers.size();++role)
         if(plan.contributionMembers[role].transition)for(std::size_t i=plan.contributionRanges[role].first;i<=plan.contributionRanges[role].second&&i<count;++i)transition[i]=true;
     const auto eligible=[&](std::size_t i){return !sources[i].note->nativeUnpitched&&!sources[i].own.empty()&&!transition[i];};
+    std::vector<NativePitchCursor> cursors(count);
     const auto baseAt=[&](std::size_t i,double t)
-    {if(const auto* member=sources[i].shared;member&&member->line)return member->line->midiAt(t);return evaluatePitchCurve(sources[i].own,t);};
+    {const auto& s=sources[i];return cursors[i].value(s.shared?s.shared->line.get():nullptr,s.own,t);};
     const auto vibrato=[&](std::size_t i,double t){return float(vibratoCentsAt(*sources[i].note,juce::jlimit(0.,sources[i].note->durationSeconds,t-sources[i].origin))/100.);};
     ResolvedConnectionPitchCurve curve;curve.connectionId=groupId+"/single-target";curve.active=true;curve.virtualSinglePitch=true;
     for(const auto& member:plan.members)curve.affectedNoteIds.push_back(member.noteId);
@@ -69,17 +99,27 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
         sampleTimes.push_back(t);
         return sampleTimes.size() < 2 * maximumPoints || compactTimes();
     };
+    std::vector<double> corners;
     const auto addCorner=[&](double t)
     {
         if(!std::isfinite(t))return false;
         if(t<from||t>to)return true;
-        return addTime(t)&&addTime(std::max(from,std::nextafter(t,-std::numeric_limits<double>::infinity())))
-            &&addTime(std::min(to,std::nextafter(t,std::numeric_limits<double>::infinity())));
+        corners.push_back(t);
+        if(corners.size()>=maximumPoints*2)
+        {
+            std::sort(corners.begin(),corners.end());corners.erase(std::unique(corners.begin(),corners.end()),corners.end());
+            if(corners.size()>maximumPoints)return false;
+        }
+        return true;
     };
     const auto steps=int(std::clamp(std::ceil((to-from)/.001-1.e-9),1.,200000.));
     for(int step=0;step<=steps;++step)if(!addTime(from+(to-from)*step/steps))
         return rejected("Virtual single-target sampling point budget exceeded");
     std::set<const SharedPitchLine*> visitedLines;std::size_t inspectedPoints=0;
+    // Overlays on different members can reuse the same immutable base. Its
+    // active ranges overlap; count each inspection for the original budget,
+    // but emit the corner and its ULP neighbours just once per knot.
+    std::unordered_map<const PitchCurveEditPoint*,std::vector<unsigned char>> emitted;
     constexpr std::size_t maximumInspectedPoints=maximumPoints*16;
     for(const auto& s:sources)
     {
@@ -122,6 +162,13 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
                     begin=std::upper_bound(begin,finish,std::max(from,start),[](double t,const auto& p){return t<p.timeSeconds;});
                     finish=std::lower_bound(begin,finish,std::min(to,end),[](const auto& p,double t){return p.timeSeconds<t;});
                 }
+                std::vector<unsigned char>* seen=nullptr;
+                if(knots.size()>64&&begin!=finish)
+                {
+                    auto& flags=emitted[&knots.front()];
+                    if(flags.empty())flags.resize(knots.size());
+                    seen=&flags;
+                }
                 for(auto it=begin;it!=finish;++it)
                 {
                     const auto& point=*it;
@@ -129,8 +176,11 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
                     if(!std::isfinite(point.timeSeconds)||!std::isfinite(point.targetMidi)||point.timeSeconds<previous)
                         return rejected("Invalid virtual single-target resolved corners: delta="+juce::String(point.timeSeconds-previous,17));
                     previous=point.timeSeconds;
-                    if(point.timeSeconds>std::max(from,start)&&point.timeSeconds<std::min(to,end)&&!addCorner(point.timeSeconds))
-                        return rejected("Virtual single-target resolved-corner budget exceeded");
+                    if(point.timeSeconds>std::max(from,start)&&point.timeSeconds<std::min(to,end))
+                    {
+                        if(seen&&std::exchange((*seen)[std::size_t(it-knots.begin())],1))continue;
+                        if(!addCorner(point.timeSeconds))return rejected("Virtual single-target resolved-corner budget exceeded");
+                    }
                 }
             }
             for(const auto& window:member->connectionPitchWindows)
@@ -139,7 +189,40 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
     }
     for(const auto& handover:plan.handovers)if(!addCorner(handover.from)||!addCorner(handover.to))
         return rejected("Invalid or oversized virtual single-target handovers");
-    if (!compactTimes()) return rejected("Virtual single-target sampling point budget exceeded");
+    // Only sort distinct corner centres, then merge their ordered ULP triples
+    // with the uniform grid. Adjacent doubles may overlap; emit each once.
+    std::sort(corners.begin(),corners.end());
+    std::vector<double> merged;merged.reserve(std::min(maximumPoints,sampleTimes.size()+3*corners.size()));
+    auto grid=sampleTimes.begin();
+    const auto emit=[&](double time){if(merged.empty()||time>merged.back())merged.push_back(time);};
+    double previousCorner=-std::numeric_limits<double>::infinity();
+    for(const auto t:corners)
+    {
+        if(t==previousCorner)continue;previousCorner=t;
+        while(grid!=sampleTimes.end()&&*grid<t)emit(*grid++);
+        emit(std::max(from,std::nextafter(t,-std::numeric_limits<double>::infinity())));
+        emit(t);emit(std::min(to,std::nextafter(t,std::numeric_limits<double>::infinity())));
+        if(merged.size()>maximumPoints)return rejected("Virtual single-target sampling point budget exceeded");
+    }
+    while(grid!=sampleTimes.end())emit(*grid++);
+    if(merged.size()>maximumPoints)return rejected("Virtual single-target sampling point budget exceeded");
+    sampleTimes.swap(merged);
+    // The complete sample grid and point budget are still authoritative. For
+    // a paint-only read, evaluate just the full spans of members visible in
+    // this strip. Include score bodies (the limiter samples the entire note),
+    // source support, and both adjacent linear interpolation guards. The
+    // ownership window stays [from,to], never the clipped sample extent.
+    if(paintRange&&sampleTimes.size()>128)
+    {
+        auto lo=paintRange->getStart(),hi=paintRange->getEnd();
+        for(const auto& s:sources)if(s.from<=paintRange->getEnd()&&s.to>=paintRange->getStart())
+        {lo=std::min(lo,s.from);hi=std::max(hi,s.to);}
+        auto begin=std::lower_bound(sampleTimes.begin(),sampleTimes.end(),lo);
+        auto end=std::upper_bound(begin,sampleTimes.end(),hi);
+        if(begin!=sampleTimes.begin())--begin;
+        if(end!=sampleTimes.end())++end;
+        if(end-begin>=2){sampleTimes.erase(end,sampleTimes.end());sampleTimes.erase(sampleTimes.begin(),begin);}
+    }
     curve.points.reserve(sampleTimes.size());
     std::vector<std::size_t> nominal;
     bool orderedDisjoint=true;
@@ -169,6 +252,9 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
     const bool disjointWindows=std::adjacent_find(windows.begin(),windows.end(),[](const auto& a,const auto& b)
         {return a.to>b.from;})==windows.end();
     std::size_t nominalCursor=0,windowCursor=0;
+    NativePitchCursor overrideCursor;
+    std::vector<PitchCurveEditPoint> bridge;
+    std::optional<std::pair<std::size_t,std::size_t>> bridgeOwners;
     for(const auto t:sampleTimes)
     {
         std::optional<std::size_t> owner;double best=-1.;
@@ -220,8 +306,13 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
                 // exactly what these two ordinary notes would produce if they were
                 // connected directly. A natural (monotone cubic) segment is that
                 // glide; a straight line was a different, harsher shape.
-                const std::vector<PitchCurveEditPoint> reference{{a,baseAt(*left,a),PitchCurveShape::natural},{b,baseAt(*right,b),PitchCurveShape::natural}};
-                pitch=evaluatePitchCurve(reference,t);
+                const auto pair=std::pair{*left,*right};
+                if(!bridgeOwners||*bridgeOwners!=pair)
+                {
+                    bridgeOwners=pair;
+                    bridge={{a,baseAt(*left,a),PitchCurveShape::natural},{b,baseAt(*right,b),PitchCurveShape::natural}};
+                }
+                pitch=evaluatePitchCurve(bridge,t);
                 modulation=std::lerp(vibrato(*left,a),vibrato(*right,b),float(b>a?std::clamp((t-a)/(b-a),0.,1.):0.));
             }
             else if(left){pitch=baseAt(*left,t);modulation=vibrato(*left,t);}
@@ -238,12 +329,12 @@ inline std::vector<ResolvedConnectionPitchCurve> nativeVirtualContinuityCurves(c
         {
             while(windowCursor<windows.size()&&t>=windows[windowCursor].to)++windowCursor;
             if(windowCursor<windows.size()&&t>=windows[windowCursor].from)
-                pitch=windows[windowCursor].member->line->midiAt(t);
+                pitch=overrideCursor.value(windows[windowCursor].member->line.get(),bridge,t);
         }
         else for(const auto* member:overrides)
         {
             if(std::any_of(member->connectionPitchWindows.begin(),member->connectionPitchWindows.end(),[&](const auto& w){return t>=w.getStart()&&t<w.getEnd();}))
-            {pitch=member->line->midiAt(t);break;}
+            {pitch=overrideCursor.value(member->line.get(),bridge,t);break;}
         }
         if(!std::isfinite(pitch)||!std::isfinite(modulation))return rejected("Nonfinite virtual single-target evaluation");
         curve.points.push_back({t,juce::jlimit(0.f,127.f,pitch+modulation),PitchCurveShape::linear});

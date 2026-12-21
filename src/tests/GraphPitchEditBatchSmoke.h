@@ -76,6 +76,19 @@ inline bool runGraphPitchEditBatchSmoke(const juce::File& output)
     // all note edits before deriving its new live endpoint chord.
     const std::vector<ProjectModel::PointCurveEdit> edits{stroke,noteA,noteB};model.resetDocument(base);
     const auto before=model.contentFingerprint();const auto revision=model.revisionNumber();ProjectModel::PointCurvePlanPreview preview;
+    {
+        ProjectModel::PointCurvePlanPreview spare;
+        bool matches=true;
+        for(const auto& turn:std::vector<std::vector<ProjectModel::PointCurveEdit>>{{noteA,noteB},{noteB},{noteA},{stroke,noteA,noteB},{noteB}})
+        {
+            ProjectModel::PointCurvePlanPreview current,reference;
+            matches&=model.previewPointCurves(turn,revision,current,error,true,&spare)
+                &&model.previewPointCurves(turn,revision,reference,error)
+                &&fp(stageScene(base,current))==fp(stageScene(base,reference));
+            spare=std::move(current);
+        }
+        check("shrinking_stroke_and_graph_reuse_match_fresh_draft",matches&&model.contentFingerprint()==before&&!model.canUndo());
+    }
     check("mixed_preview_is_pure_and_only_copies_affected_real_track",model.previewPointCurves(edits,revision,preview,error)&&preview.changed&&preview.tracks.size()==1
         &&preview.tracks[0].id=="primary"&&model.contentFingerprint()==before&&model.revisionNumber()==revision&&!model.canUndo());
     const auto proposed=stageScene(base,preview);const auto proposedCurve=getCurve(proposed);

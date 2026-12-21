@@ -465,7 +465,7 @@ juce::var McpServer::diagnosticTools()
                   .description = "Where to write the .hjpx", .required = true },
             }),
             makeTool("project_snapshot", "Read every current track, clip, note, pitch and marker / 读取全部工程内容"),
-            makeTool("import_audio", "Import an audio file at start_seconds / 导入音频",
+            makeTool("import_audio", "Import audio at start_seconds. Accompaniment tracks keep raw audio without vocal analysis / 伴奏轨直接导入，不分析人声",
                 withAnalysis({
                     { .name = "path", .type = "string",
                       .description = "The recording to bring in", .required = true },
@@ -1102,9 +1102,20 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         const juce::File file(string(args, "path"));
         if (auto reader = createAudioReader(formats, file))
         {
+            const auto target=string(args,"track_id");
+            bool backing=false;
+            if(target.isNotEmpty())
+            {
+                const auto snapshot=project.snapshot();
+                const auto lane=std::find_if(snapshot.tracks.begin(),snapshot.tracks.end(),[&](const auto& t){return t.id==target;});
+                if(lane==snapshot.tracks.end()||lane->scoreReferenceOnly)return toolResult("Missing or read-only destination track",true);
+                backing=lane->accompaniment;
+            }
             const auto clipId = project.addAudioFile(file,
                 static_cast<double>(reader->lengthInSamples) / reader->sampleRate,
-                number(args, "start_seconds"), string(args, "track_id"));
+                number(args, "start_seconds"),target,nullptr,UtauMode::classic,!backing);
+            if(clipId.isEmpty())return toolResult("Audio placement was rejected",true);
+            if(backing)return toolResult("ok; backend=accompaniment; notes=0; clip_id="+clipId);
             auto analysis = AnalysisService::analyse(file, analysisConfig(args), error);
             const auto backend = AnalysisService::backendText(analysis.status);
             const auto noteCount = analysis.notes.size();

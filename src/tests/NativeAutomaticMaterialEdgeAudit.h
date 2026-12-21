@@ -5,6 +5,7 @@
 #include "../NativeNoteTiming.h"
 #include "../NativeContextMaterialViews.h"
 #include "../NativeCvvcSyllablePlan.h"
+#include "../NativeScoreLyric.h"
 #include <map>
 
 namespace hachi
@@ -170,7 +171,7 @@ inline NativeAutomaticMaterialEdgeAudit auditNativeAutomaticMaterialEdges(const 
                 }
             if(routed){++out.bridged;out.verifiedBridges.push_back({track.id,l.id,r.id});if(contained)++out.containedBridges;continue;}
             const auto label=r.label.trim();
-            const bool explicitV=label=="+"||label==juce::String::fromUTF8("ー")||label.endsWith(" R");
+            const bool explicitV=isNativeVowelExtension(label)||label.endsWith(" R");
             if(!r.nativeUnpitched&&(explicitV||declaredPureVowel(right))&&!r.nativeSegments.empty()&&std::all_of(r.nativeSegments.begin(),r.nativeSegments.end(),[](const auto& s){return s.role==NativeSegmentRole::vowel;}))
             {++out.pureVowelExceptions;out.diagnostics.add("Explicit pure-V exception, no new C "+edge);continue;}
             ++out.unbridged;

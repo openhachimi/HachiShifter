@@ -2,6 +2,7 @@
 
 #include "ProjectModel.h"
 #include "RenderedWaveformPeaks.h"
+#include "WaveformIdentityQueue.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <functional>
 #include <memory>
@@ -57,6 +58,7 @@ public:
     [[nodiscard]] int getRowHeight() const { return rowHeight; }
     [[nodiscard]] int diagnosticRulerHeight() const { return getRulerHeight(); }
     [[nodiscard]] int diagnosticRowHeight() const { return getRowHeight(); }
+    struct PaintStats { bool enabled=false; int count=0; double total=0,media=0; } paintStats;
     [[nodiscard]] std::size_t diagnosticPendingWaveforms() const { return pendingThumbnails.size(); }
     [[nodiscard]] std::size_t diagnosticStartedWaveforms() const { return thumbnails.size(); }
     // Takes the model's current state, as a change message would.
@@ -116,10 +118,13 @@ private:
     juce::AudioFormatManager formats;
     juce::AudioThumbnailCache thumbnailCache { 96 };
     void rebuildNativeWaveformHashes();
+    void resizeFromSnapshot();
     bool showNativeRenderedWaveforms=false;
     std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeWaveforms;
     std::unordered_map<std::uint64_t,const NativeRenderedPeaks*> nativePeaksByHash;
     std::unordered_map<std::string,std::uint64_t> nativeClipHashes;
+    WaveformIdentityQueue waveformIdentities;
+    std::unordered_map<const ClipData*,std::vector<ClipData>> waveformParts;
     std::unordered_map<std::string, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
     std::vector<juce::File> pendingThumbnails;
     std::vector<ClipHit> clipHits;

@@ -122,7 +122,7 @@ inline bool prepareNativeVirtualHandoverWindow(const TrackData& track,const Nati
 inline juce::String nativeVirtualHopPitchId(const juce::String& group,const juce::String& left,const juce::String& right)
 {return group+"/hop/"+juce::String(left.length())+":"+left+right;}
 inline bool nativeVirtualCurveTarget(const NativeVirtualGroup& group,const juce::String& id)
-{return group.id==id||id.startsWith(group.id+"/hop/");}
+{return group.id==id||(id.startsWith(group.id)&&id.substring(group.id.length(),group.id.length()+5)=="/hop/");}
 struct NativeVirtualPitchHop
 {
     NativeVirtualGroup group;

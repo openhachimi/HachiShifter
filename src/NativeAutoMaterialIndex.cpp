@@ -1040,7 +1040,7 @@ bool NativeAutoMaterialIndex::prepareInternal(const ProjectData& project,const S
     {
         const auto raw=target.note->label.trim();auto words=juce::StringArray::fromTokens(raw," \t","\"");words.removeEmptyStrings();
         A::ScoreNote n;n.id=target.note->id;n.startSeconds=target.start;n.durationSeconds=target.note->durationSeconds;n.midi=target.note->midiNote;
-        n.extend=raw=="+"||raw==juce::String::fromUTF8("ー");n.breakAfter=words.size()==2&&words[1]=="R";
+        n.extend=isNativeVowelExtension(raw);n.breakAfter=words.size()==2&&words[1]=="R";
         bool multiMora=false;juce::String moraTail;
         n.label=resolveMultiMoraLabel(grammar,n.breakAfter?words[0]:raw,multiMora,moraTail);
         if(multiMora)out.warnings.add("Multi-mora lyric '"+raw+"' is sung as its first mora '"+n.label

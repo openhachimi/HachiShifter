@@ -20,7 +20,7 @@ struct NativeVirtualPitchProfile
 };
 inline NativeVirtualPitchProfile& nativeVirtualPitchProfile()
 {
-    static NativeVirtualPitchProfile profile=[]{
+    static thread_local NativeVirtualPitchProfile profile=[]{
         NativeVirtualPitchProfile value;
         value.enabled=juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TRACE",{}).isNotEmpty();
         return value;

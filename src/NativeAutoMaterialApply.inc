@@ -639,7 +639,7 @@ ProjectModel::MaterialSourceReplacementReport ProjectModel::applyAutomaticMateri
             // source/inventory facts as Index, never a larger literal whitelist.
             if(!endpointPhoneFacts(*selected.at(ordered[i]),true))return reject(error);
             const auto& phones=endpointPhones.at(ordered[i]);
-            const bool explicitVIntent=right.label=="+"||right.label==juce::String::fromUTF8("ー")||right.label.endsWith(" R");
+            const bool explicitVIntent=isNativeVowelExtension(right.label)||right.label.endsWith(" R");
             const auto target=bridgeTargetPhones.find(ordered[i]);const bool targetNeedsC=target!=bridgeTargetPhones.end()&&target->second.first.isNotEmpty();
             if(targetNeedsC&&target->second.first!=phones.first)continuous=false; // source-origin C is absent from this V-only playback
             pureVowel=!targetNeedsC&&phones.second.isNotEmpty()&&(explicitVIntent||phones.first.isEmpty());

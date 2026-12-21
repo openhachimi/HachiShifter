@@ -248,7 +248,8 @@ inline NativeVirtualPitchPlan planNativeVirtualPitch(const TrackData& track,
     const NativeVirtualGroup& group,const NativeVirtualConnectionPlan& geometry,
     double automaticFrom=-std::numeric_limits<double>::infinity(),double automaticTo=std::numeric_limits<double>::infinity(),
     bool reliableAutomaticAnchors=false,const NativeVirtualAutomaticBodyPolicy* automaticBodyPolicy=nullptr,
-    double automaticGlideAmplitude=1.0,const NativeVirtualClipExpansionCache* expansion=nullptr)
+    double automaticGlideAmplitude=1.0,const NativeVirtualClipExpansionCache* expansion=nullptr,
+    const NativeVirtualEndpointIndex* endpointIndex=nullptr,bool segmentsOnly=false)
 {
     auto& profile=nativeVirtualPitchProfile();
     const auto profileStart=profile.enabled?juce::Time::getMillisecondCounterHiRes():0.;
@@ -269,7 +270,8 @@ inline NativeVirtualPitchPlan planNativeVirtualPitch(const TrackData& track,
         for(const auto& id:group.orderedNoteIds)
         {
             const NoteData* found=nullptr;
-            for(const auto& parent:track.clips)for(const auto& n:parent.notes)if(n.id==id)found=&n;
+            if(endpointIndex){const auto it=endpointIndex->endpoints.find(id);if(it!=endpointIndex->endpoints.end())found=it->second.note;}
+            else for(const auto& parent:track.clips)for(const auto& n:parent.notes)if(n.id==id)found=&n;
             if(!found){eligible=false;break;}
             if(found->pronunciationKind==PronunciationKind::transition)continue;
             bodyEligible&=!found->nativePitchHandlesPlaced;
@@ -300,7 +302,7 @@ inline NativeVirtualPitchPlan planNativeVirtualPitch(const TrackData& track,
         const auto hops=nativeVirtualPitchHops(group,geometry);
         for(const auto& hop:hops)
         {
-            auto segment=planNativeVirtualPitch(track,hop.group,hop.geometry,automaticFrom,automaticTo,reliableAutomaticAnchors,automaticBodyPolicy,automaticGlideAmplitude,expansion);
+            auto segment=planNativeVirtualPitch(track,hop.group,hop.geometry,automaticFrom,automaticTo,reliableAutomaticAnchors,automaticBodyPolicy,automaticGlideAmplitude,expansion,endpointIndex);
             if(segment.active)out.segments.push_back(std::move(segment));
             else if(segment.issue.isNotEmpty()){if(out.issue.isNotEmpty())out.issue+="; ";out.issue+=(reliableAutomaticAnchors?hop.group.id+": ":juce::String())+segment.issue;}
         }
@@ -321,7 +323,7 @@ inline NativeVirtualPitchPlan planNativeVirtualPitch(const TrackData& track,
         for(std::size_t i=0;i<out.segments.size();++i)if(std::isfinite(bounds[i].first)||std::isfinite(bounds[i].second))
         {
             const auto hop=std::find_if(hops.begin(),hops.end(),[&](const auto& candidate){return candidate.group.id==out.segments[i].groupId;});
-            if(hop==hops.end())continue;auto adjusted=planNativeVirtualPitch(track,hop->group,hop->geometry,bounds[i].first,bounds[i].second,reliableAutomaticAnchors,automaticBodyPolicy,automaticGlideAmplitude,expansion);
+            if(hop==hops.end())continue;auto adjusted=planNativeVirtualPitch(track,hop->group,hop->geometry,bounds[i].first,bounds[i].second,reliableAutomaticAnchors,automaticBodyPolicy,automaticGlideAmplitude,expansion,endpointIndex);
             if(adjusted.active)out.segments[i]=std::move(adjusted); // unsupported anchors retain explicit conflict diagnostics
         }
         // Non-overlap alone is insufficient on short syllables: two legal
@@ -427,7 +429,7 @@ inline NativeVirtualPitchPlan planNativeVirtualPitch(const TrackData& track,
                 if(!rebudget[i])continue;
                 const auto hop=std::find_if(hops.begin(),hops.end(),[&](const auto& h){return h.group.id==segment.groupId;});
                 if(hop==hops.end())continue;
-                auto adjusted=planNativeVirtualPitch(track,hop->group,hop->geometry,bounds[i].first,bounds[i].second,reliableAutomaticAnchors,automaticBodyPolicy,automaticGlideAmplitude,expansion);
+                auto adjusted=planNativeVirtualPitch(track,hop->group,hop->geometry,bounds[i].first,bounds[i].second,reliableAutomaticAnchors,automaticBodyPolicy,automaticGlideAmplitude,expansion,endpointIndex);
                 if(adjusted.active)segment=std::move(adjusted);
                 else
                 {
@@ -448,7 +450,16 @@ inline NativeVirtualPitchPlan planNativeVirtualPitch(const TrackData& track,
         const auto& member=geometry.members[i];
         if(member.noteId!=group.orderedNoteIds[i]){out.issue="Pitch route and source route disagree";return out;}
         Endpoint endpoint;
-        for(const auto& parent:track.clips)for(const auto& note:parent.notes)if(note.id==member.noteId)
+        if(endpointIndex)
+        {
+            const auto it=endpointIndex->endpoints.find(member.noteId);
+            if(it!=endpointIndex->endpoints.end())
+            {
+                if(!it->second.note){out.issue="Ambiguous virtual pitch endpoint";return out;}
+                endpoint={it->second.note,it->second.parent->startSeconds+it->second.note->startSeconds};
+            }
+        }
+        else for(const auto& parent:track.clips)for(const auto& note:parent.notes)if(note.id==member.noteId)
         {if(endpoint.note){out.issue="Ambiguous virtual pitch endpoint";return out;}endpoint={&note,parent.startSeconds+note.startSeconds};}
         if(!endpoint.note){out.issue="Missing virtual pitch endpoint";return out;}
         // A hand-edited note is never silently reshaped by import optimization.
@@ -461,7 +472,9 @@ inline NativeVirtualPitchPlan planNativeVirtualPitch(const TrackData& track,
     {
         const auto sharedStart=anchorStart();
         if(profile.enabled)++profile.sharedCalls;
-        const auto lines=nativeVirtualSharedPitchLines(track,group,{},nullptr,nullptr,expansion);
+        // Single-line overlays already own the shared base. They only consume
+        // explicit hop segments, never this duplicate millisecond projection.
+        const auto lines=segmentsOnly?SharedPitchLines{}:nativeVirtualSharedPitchLines(track,group,{},nullptr,nullptr,expansion);
         const SharedPitchLineMember* shared=nullptr;
         for(const auto& id:group.orderedNoteIds)if(const auto* member=lines.memberFor(id)){shared=member;break;}
         if(shared&&shared->line)
@@ -489,10 +502,10 @@ inline NativeVirtualPitchPlan planNativeVirtualPitch(const TrackData& track,
             }
             std::stable_sort(out.points.begin(),out.points.end(),[](const auto& a,const auto& b){return a.timeSeconds<b.timeSeconds;});
         }
-        else out.issue="Shared virtual source line is unavailable";
+        else if(!segmentsOnly)out.issue="Shared virtual source line is unavailable";
         for(auto hop:nativeVirtualPitchHops(group,geometry))if(!hop.group.pitchCurve.empty())
         {
-            hop.group.automaticPitch=false;auto segment=planNativeVirtualPitch(track,hop.group,hop.geometry,automaticFrom,automaticTo,reliableAutomaticAnchors,automaticBodyPolicy,automaticGlideAmplitude,expansion);
+            hop.group.automaticPitch=false;auto segment=planNativeVirtualPitch(track,hop.group,hop.geometry,automaticFrom,automaticTo,reliableAutomaticAnchors,automaticBodyPolicy,automaticGlideAmplitude,expansion,endpointIndex);
             if(segment.active)out.segments.push_back(std::move(segment));
         }
         isolateNativeVirtualPitchWindowConflicts(out);

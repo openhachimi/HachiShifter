@@ -1,9 +1,13 @@
 #include "NativeAudioClipboard.h"
 #include "MainComponent.h"
+#include "SpliceEditor.h"
+#include "LocalAiPanel.h"
+#include "AboutPanel.h"
 #include "ExportWaitAuthority.h"
 #include "TuningFragmentStore.h"
 #include "MaterialInbox.h"
 #include "MaterialCollection.h"
+#include "NativeSourceTimeMap.h"
 #include "StartupLog.h"
 #include "backend/NsfHifiganRenderer.h"
 #include "backend/DiffSingerRenderer.h"
@@ -202,7 +206,10 @@ struct MainComponent::MaterialInputSession
     juce::StringArray lyrics;
     std::map<juce::String,juce::String> bindingKeys;
     std::size_t nextNote=0;
-    std::uint64_t expectedRevision=0,previewSerial=0;
+    std::uint64_t expectedRevision=0;
+    std::atomic<std::uint64_t> previewSerial{0};
+    juce::String contextState,contextError,contextCandidate;
+    juce::File contextWave;
     bool scoreSequence=false,wheelMode=false;
     bool liveQuery=false;
     int wheelSteps=0;
@@ -690,10 +697,14 @@ MainComponent::MainComponent()
     // Item ids are the denominators themselves, so the id is the setting.
     for (const auto value : { 2, 4, 8, 16, 32, 64, 128 })
         stretchSelector.addItem("1/" + juce::String(value), value);
-    gridSelector.onChange = [this] { project.setGridDivision(gridSelector.getText()); };
+    gridSelector.onChange = [this] {
+        project.setGridDivision(gridSelector.getText());
+        if(spliceView)spliceEditor->followGrid(true);
+    };
     stretchSelector.onChange = [this]
     {
         project.setNoteEditDivision(stretchSelector.getSelectedId());
+        if(spliceView)spliceEditor->followGrid(false);
     };
     scaleSelector.onChange = [this] { project.setBaseScale(scaleSelector.getText()); };
 
@@ -756,6 +767,21 @@ MainComponent::MainComponent()
     timelineViewport.onWheel = wheelFor(timelineViewport);
     trackViewport.onWheel = wheelFor(trackViewport);
     pianoViewport.onWheel = wheelFor(pianoViewport);
+    // Move both viewports before the next paint instead of posting a second
+    // full-window invalidation up to one timer tick later. The timer remains
+    // the fallback for layout changes, and playback owns both views itself.
+    pianoViewport.onHorizontalPan=[this](int x){
+        if(syncingScroll||closingUI||sourceEditActive||audio.isPlaying()||!isShowing()||!timelineViewport.isVisible())return;
+        const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
+        timelineViewport.setViewPosition(std::max(0,timeline.pixelForSeconds(pianoRoll.secondsForPixel(x))),timelineViewport.getViewPositionY());
+        lastPianoX=x;lastTimelineX=timelineViewport.getViewPositionX();
+    };
+    timelineViewport.onHorizontalPan=[this](int x){
+        if(syncingScroll||closingUI||sourceEditActive||audio.isPlaying()||!isShowing()||!timelineViewport.isVisible())return;
+        const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
+        pianoViewport.setViewPosition(std::max(0,pianoRoll.pixelForSeconds(timeline.secondsForPixel(x))),pianoViewport.getViewPositionY());
+        lastTimelineX=x;lastPianoX=pianoViewport.getViewPositionX();
+    };
 
     pitchAlgorithm.addItem("MLD5", 1);
     pitchAlgorithm.addItem(strings.text("algo.pitch.mld3Crisp"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3));
@@ -1001,6 +1027,7 @@ MainComponent::MainComponent()
     zoomSlider.setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
     zoomSlider.onValueChange = [this]
     {
+        const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
         const auto zoom = static_cast<float>(zoomSlider.getValue());
         // What the zoom should hold still, decided before the scale changes.
         // The red playhead is the editing focus and stays centred whenever it
@@ -1064,6 +1091,7 @@ MainComponent::MainComponent()
     };
     timelineViewport.onZoomDrag = [this](bool vertical, double scale)
     {
+        const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
         const auto& anchor = timelineScrollZoomAnchor;
         if (vertical)
         {
@@ -1110,6 +1138,7 @@ MainComponent::MainComponent()
     };
     pianoViewport.onZoomDrag = [this](bool vertical, double scale)
     {
+        const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
         if (vertical)
         {
             vZoomSlider.setValue(scrollZoomAnchor.zoom * scale, juce::sendNotificationSync);
@@ -1204,6 +1233,24 @@ MainComponent::MainComponent()
     pianoRoll.onEditRejected=[this](const juce::String& message){showStatusText(I18n::message(message),8000);};
     pianoRoll.onNoteSelected = [this](const juce::String& noteId)
     {
+        if(!sourceEditActive&&!focusingNote&&!focusingClip&&noteId.isNotEmpty())
+        {
+            const auto ids=pianoRoll.selectedNoteIds();
+            if(const auto facts=project.nativeSelection(ids,noteId,selectedTrackId,selectedClipId);
+                facts&&(facts->keepRegion||(pianoRoll.hasFocusedClip(facts->clip)&&selectedClipId==facts->clip&&timeline.isClipSelected(facts->clip))))
+            {
+                if(!facts->keepRegion)stopSourcePreview();
+                selectedNoteId=noteId;refreshSelectedNoteParameter();timeline.setNativeFocusedNote(noteId);
+                activeUtauSelectionCount=int(ids.size());audio.setUtauRenderNoteSelection(ids);
+                if(!ids.empty()&&!audio.isPlaying())
+                {
+                    accumulatedUtauNoteIds.clear();for(const auto& id:facts->found)accumulatedUtauNoteIds.insert(id.toStdString());
+                    if(facts->first)audio.setPosition(std::max(0.,*facts->first-.05));
+                    audio.setAuditionTrack(selectedTrackId);
+                }
+                refreshSpliceButton();return;
+            }
+        }
         focusNote(noteId);
         timeline.setNativeFocusedNote(noteId);
         updateUtauRenderSelection();
@@ -1271,9 +1318,14 @@ MainComponent::MainComponent()
     };
 
     collapseTracksButton.onClick = [this] { setTracksCollapsed(!tracksCollapsed); };
+    aiChatButton.setComponentID("aiChat.toggle");
+    aiChatButton.onClick=[this]{toggleAiChat();};
+    addChildComponent(aiChatButton);
+    aiChatButton.setVisible(!preferences||preferences->getBoolValue("ui.showAiButton",true));
     playButton.onClick = [this] { togglePlayback(); };
     stopButton.onClick = [this]
     {
+        if(spliceEditor)spliceEditor->cancelLoop();
         pendingEditingMixTrack.clear();
         playWhenRenderReady = false;
         audio.stop();
@@ -1281,6 +1333,7 @@ MainComponent::MainComponent()
     };
     noteEditButton.onClick = [this]
     {
+        if(spliceView){spliceEditor->selectTool();return;}
         closeEnvelopeLanes();
         setSourceEditMode(false);
         pianoRoll.setTool(PianoRollComponent::Tool::note);
@@ -1288,7 +1341,7 @@ MainComponent::MainComponent()
     };
     wrenchButton.onClick = [this] { toggleRegistrationView(); };
     drawButton.onSecondaryClick = [this](juce::Point<int> at)
-    { showDrawSettingsMenu(at); };
+    { if(drawButton.isEnabled())showDrawSettingsMenu(at); };
     drawButton.onClick = [this]
     {
         closeEnvelopeLanes();
@@ -1303,7 +1356,7 @@ MainComponent::MainComponent()
         pianoRoll.setTool(PianoRollComponent::Tool::line);
         setToolButton(lineButton);
     };
-    pointButton.onSecondaryClick = [this](juce::Point<int> at) { showPitchPointModeMenu(at); };
+    pointButton.onSecondaryClick = [this](juce::Point<int> at) { if(pointButton.isEnabled())showPitchPointModeMenu(at); };
     pianoRoll.onPitchPointModeChanged = [this]
     {
         if (pianoRoll.diffSingerPitchOffsetMode())
@@ -1334,6 +1387,7 @@ MainComponent::MainComponent()
     };
     connectButton.onClick = [this]
     {
+        if(spliceView){spliceEditor->connectSelection();return;}
         closeEnvelopeLanes();
         setSourceEditMode(false);
         pianoRoll.setTool(PianoRollComponent::Tool::connect);
@@ -1341,6 +1395,7 @@ MainComponent::MainComponent()
     };
     separationButton.onClick = [this]
     {
+        if(spliceView){spliceEditor->selectTool(true);return;}
         if (!pianoRoll.separationToolsAvailable()) return;
         closeEnvelopeLanes();
         setSourceEditMode(false);
@@ -1349,6 +1404,7 @@ MainComponent::MainComponent()
     };
     separationTypeButton.onClick = [this]
     {
+        if(spliceView){spliceEditor->selectTool(false,true);return;}
         if (!pianoRoll.separationToolsAvailable()) return;
         closeEnvelopeLanes();
         setSourceEditMode(false);
@@ -1397,6 +1453,9 @@ MainComponent::MainComponent()
     trackSettingsButton.setClickingTogglesState(false);
     trackSettingsButton.onClick=[this]{setTrackSettingsVisible(!(trackSettingsVisible&&dockShowsTrack));};
     addAndMakeVisible(trackSettingsButton);
+    addAndMakeVisible(tuneViewButton);addAndMakeVisible(spliceViewButton);
+    tuneViewButton.setComponentID("view.tuning");spliceViewButton.setComponentID("view.splice");
+    tuneViewButton.onClick=[this]{setSpliceView(false);};spliceViewButton.onClick=[this]{setSpliceView(true);};
     const std::array<std::pair<juce::TextButton*,const char*>,5> zoomButtons{{{&zoomOutHButton,"zoom.hOut"},{&zoomInHButton,"zoom.hIn"},
         {&zoomOutVButton,"zoom.vOut"},{&zoomInVButton,"zoom.vIn"},{&zoomFitButton,"zoom.fit"}}};
     for(auto& [button,id]:zoomButtons){button->setComponentID(id);button->setAlpha(.88f);addAndMakeVisible(*button);}
@@ -1471,6 +1530,9 @@ MainComponent::~MainComponent()
     for (int i = 0; i < smoothSlider.getNumChildComponents(); ++i)
         if (auto* label = dynamic_cast<juce::Label*>(smoothSlider.getChildComponent(i))) label->removeListener(this);
     closingUI = true;nativeImportCancel->store(true);
+    spliceEditor.reset();
+    pianoViewport.onHorizontalPan={};timelineViewport.onHorizontalPan={};
+    aiSession.reset();aiChatResizer.reset();aiDock.reset();aiChat.reset();
     // The export writer touches the engine, which this destructor is about to
     // destroy. Same rule as the old synchronous write: quitting during an
     // export waits for it instead of pulling the engine out from under it.
@@ -1528,6 +1590,8 @@ void MainComponent::applyRenderingPreference()
 void MainComponent::applyPreferences()
 {
     if (preferences == nullptr) return;
+    aiChatButton.setVisible(preferences->getBoolValue("ui.showAiButton",true));
+    if(aiChatButton.getParentComponent())resized();
     // The capability warning is cached on (project revision, default UTAU output
     // engine). Settings just changed, so force one recomputation.
     capabilityWarningsRevision = -1;
@@ -1555,6 +1619,7 @@ void MainComponent::applyPreferences()
         juce::File(preferences->getValue("algorithm.utauWavtool").trim().unquoted()));
     timeline.repaint();
     trackList.repaint();
+    if(spliceEditor&&spliceView)spliceEditor->refresh();
     // The HF daemon takes 10-20 s to load its model.  Started now, that wait
     // is over by the time anything is played rather than spent on the first
     // HF note.
@@ -1636,6 +1701,8 @@ void MainComponent::applyUiScale()
 
 void MainComponent::refreshTexts()
 {
+    aiChatButton.setButtonText(strings.text("localAi.title"));
+    if(aiDock)aiDock->refreshStrings();
     timeline.setGainKnobHint(strings.text("clip.gainKnobHint"));
     timeline.setGainEnvelopeTexts(strings.text("track.envelopeHint"),
         {strings.text("track.envelopeDelete"),strings.text("track.envelopeResetPoint"),strings.text("track.envelopeReset")});
@@ -1919,6 +1986,72 @@ void MainComponent::refreshTrackPitchItems(const TrackData* track)
     if(pitchAlgorithm.indexOfItemId(previous)>=0)pitchAlgorithm.setSelectedId(previous,juce::dontSendNotification);
 }
 
+void MainComponent::syncSpliceToolbar()
+{
+    if(!spliceView||!spliceEditor)return;
+    const auto update=[&](juce::Component* c)
+    {
+        if(c==&trackEditingHeading)return;
+        tuningToolbarEnabled.try_emplace(c,c->isEnabled());
+        const bool separator=c==&separationButton||c==&separationTypeButton;
+        c->setEnabled(c==&noteEditButton||(separator&&spliceEditor->canSeparate())
+            ||(c==&connectButton&&spliceEditor->canConnectSelection()));
+    };
+    for(auto* c:placedEditBarComponents)update(c);
+    for(auto* c:overflowComponents)update(c);
+    update(&moreActionsButton);
+    setToolButton(spliceEditor->splitting()?separationButton:spliceEditor->changingSeparation()?separationTypeButton:noteEditButton);
+}
+
+void MainComponent::setSpliceView(bool enable)
+{
+    if(enable==spliceView)return;
+    if(enable&&(sourceEditActive||pianoRoll.registrationViewActive()))
+    {showStatusText(strings.text("splice.choose"));return;}
+    project.dispatchPendingMessages();
+    const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
+    if(enable)
+    {
+        const auto previousSelection=pianoRoll.selectedNoteIds();
+        pianoRoll.cancelPendingEditingForTrackChange();closeEnvelopeLanes();stopSourcePreview();
+        if(!spliceEditor)
+        {
+            spliceEditor=std::make_unique<SpliceEditor>(project,audio,strings);addChildComponent(*spliceEditor);
+            spliceEditor->canEdit=[this]{return !exportBlocksProjectEdits()&&!mcpExportInProgress()&&!communityDatasetImportBlocksProjectEdits();};
+            spliceEditor->onStatus=[this](const auto& msg){showStatusText(msg);};
+            spliceEditor->onModeChanged=[this]{syncSpliceToolbar();};
+        }
+        spliceEditor->showTrack(selectedTrackId,pianoRoll.secondsForPixel(pianoViewport.getViewPositionX()+58),selectedNoteId);
+        spliceEditor->selectFromTuning(previousSelection);
+    }
+    else if(spliceEditor)
+    {
+        if(projectedTrackEditable&&displayedTrackType==TrackType::hachi)pianoRoll.setSelectedNoteIds(spliceEditor->selectedNotes());
+        pianoViewport.setViewPosition(std::max(0,pianoRoll.pixelForSeconds(spliceEditor->leftTime())-58),pianoViewport.getViewPositionY());
+        lastPianoX=pianoViewport.getViewPositionX();lastTimelineX=timelineViewport.getViewPositionX();
+    }
+    spliceView=enable;
+    if(enable)
+    {
+        const auto t=pianoRoll.currentTool();
+        spliceEditor->selectTool(t==PianoRollComponent::Tool::noteSeparation,t==PianoRollComponent::Tool::noteSeparationType);
+        resized();
+    }
+    else
+    {
+        for(const auto& [c,v]:tuningToolbarEnabled)c->setEnabled(v);
+        tuningToolbarEnabled.clear();
+        refreshProjectControls();
+        if(pianoRoll.separationToolsAvailable()&&(spliceEditor->splitting()||spliceEditor->changingSeparation()))
+            pianoRoll.setTool(spliceEditor->splitting()?PianoRollComponent::Tool::noteSeparation:PianoRollComponent::Tool::noteSeparationType);
+        else if(pianoRoll.currentTool()==PianoRollComponent::Tool::noteSeparation||pianoRoll.currentTool()==PianoRollComponent::Tool::noteSeparationType)
+            pianoRoll.setTool(PianoRollComponent::Tool::note);
+        syncToolButtonsToRoll();
+    }
+    if(isShowing()){if(enable)spliceEditor->grabKeyboardFocus();else pianoRoll.grabKeyboardFocus();}
+    repaint();
+}
+
 void MainComponent::refreshTrackEditingInterface(const TrackData* track)
 {
     const auto id=track?track->id:juce::String{};const auto type=track?effectiveTrackType(*track):TrackType::hachi;
@@ -1957,6 +2090,7 @@ void MainComponent::refreshTrackEditingInterface(const TrackData* track)
         }
         else{selectedClipId.clear();selectedNoteId.clear();}
         pianoRoll.setSelectedNoteIds(keep);trackInterfaceOwner=id;displayedTrackType=type;
+        if(spliceView&&spliceEditor)spliceEditor->showTrack(id,0.,selectedNoteId);
         menuItemsChanged(); // Track semantics, not a possibly stale algorithm picker.
     }
     projectedTrackEditable=track&&track->compose&&!track->accompaniment&&!track->referenceOnly;
@@ -2030,7 +2164,7 @@ void MainComponent::refreshProjectControls(const ProjectData* reuseSnapshot)
     separationTypeButton.setEnabled(separationEnabled);
     syncToolButtonsToRoll();
 
-    if (!trimButton.isEnabled() && pianoRoll.currentTool() == PianoRollComponent::Tool::trim)
+    if (!spliceView&&!trimButton.isEnabled() && pianoRoll.currentTool() == PianoRollComponent::Tool::trim)
     {
         pianoRoll.setTool(PianoRollComponent::Tool::note); setToolButton(noteEditButton);
     }
@@ -2383,6 +2517,7 @@ void MainComponent::refreshSelectedNoteParameter()
     robustPitchCurveButton.setVisible(showRobust);
     robustPitchCurveButton.setEnabled(found && showRobust);
     if (visibilityChanged) resized();
+    if(spliceView)syncSpliceToolbar();
 
 }
 
@@ -2563,7 +2698,7 @@ void MainComponent::refreshSpliceButton()
 {
     // One note has no boundary to splice, so the action stays out of reach
     // until at least two are selected.
-    spliceButton.setEnabled(pianoRoll.selectedNoteIds().size() >= 2);
+    spliceButton.setEnabled(!spliceView&&pianoRoll.selectedNoteIds().size() >= 2);
 }
 
 void MainComponent::spliceSelectedNotes()
@@ -3100,8 +3235,14 @@ juce::String MainComponent::audioInputDigest(const ProjectData& data)
     return juce::SHA256(bytes.getData(), bytes.getDataSize()).toHexString();
 }
 
-std::uint64_t MainComponent::syncAudio(const ProjectData& data)
+std::uint64_t MainComponent::syncAudio(ProjectData data)
 {
+    return syncAudioSnapshot(std::make_shared<const ProjectData>(std::move(data)));
+}
+
+std::uint64_t MainComponent::syncAudioSnapshot(std::shared_ptr<const ProjectData> snapshot)
+{
+    const auto& data=*snapshot;
     const auto tracePath=juce::SystemStats::getEnvironmentVariable("HACHI_MATERIAL_TRACE",{});
     const auto trace=[&](const juce::String& phase){if(tracePath.isNotEmpty())juce::File(tracePath).appendText(juce::String(juce::Time::getMillisecondCounterHiRes(),3)+" [ui-sync] "+phase+"\n");};
     trace("begin");
@@ -3120,10 +3261,10 @@ std::uint64_t MainComponent::syncAudio(const ProjectData& data)
     {
         // Only prepare the chosen targets. Unrelated DS/accompaniment tracks
         // must neither disable a single-track export nor enter its stem mix.
-        const auto scoped = projectForExport(data, pendingExport, pendingExportRange);
-        generation=audio.syncProjectAsync(scoped, true, pendingExportOptions.component);
+        auto scoped = projectForExport(data, pendingExport, pendingExportRange);
+        generation=audio.syncProjectAsync(std::move(scoped), true, pendingExportOptions.component);
     }
-    else generation=audio.syncProjectAsync(data, exportBlocksProjectEdits() || mcpExportInProgress());
+    else generation=audio.queueSnapshot(std::move(snapshot), exportBlocksProjectEdits() || mcpExportInProgress());
     // Preparation owns its immutable snapshot and coalesces pending revisions.
     // The message thread never waits on source proofs/request construction.
     // renderProgress/playbackNeedsRender include this pending preparation, so
@@ -3307,6 +3448,7 @@ void MainComponent::applyViewOptions()
     pianoRoll.setShowNativeWaveforms(viewOptions.nativeWaveform);
     pianoRoll.setShowNativeRenderedWaveforms(viewOptions.nativeRenderedWaveform);
     timeline.setShowNativeRenderedWaveforms(viewOptions.nativeRenderedWaveform);
+    if(!viewOptions.nativeRenderedWaveform)pianoRoll.setNativeWaveformRefreshPending(false);
     pianoRoll.setShowPitchLine(viewOptions.pitchLine);
     pianoRoll.setShowOriginalPitchLine(viewOptions.originalPitchLine);
     pianoRoll.setConsonantPitchDashed(viewOptions.consonantPitchDashed);
@@ -4267,6 +4409,7 @@ bool MainComponent::diagnosticRenderOrderPicker()
 
 void MainComponent::syncToolButtonsToRoll()
 {
+    if(spliceView){syncSpliceToolbar();return;}
     // Registration temporarily owns the tool row independently of the roll's
     // ordinary editing tool. Refresh must not overwrite its active button.
     if (pianoRoll.registrationViewActive())
@@ -4359,7 +4502,7 @@ void MainComponent::armSelectionPlayback()
     // is not what asking to hear the selected part means.
     audio.setPlayUntil(0.0);
     playbackRun.reset();
-    if (sourceEditActive) return;
+    if (sourceEditActive||spliceView) return;
     const auto span = pianoRoll.selectedNotesTimeSpan();
     // Starting at or past the end -- a marquee drawn right to left leaves the
     // playhead there -- would stop before a sound was made.
@@ -4531,6 +4674,7 @@ void MainComponent::paint(juce::Graphics& g)
 
 void MainComponent::updateNoteDanceKeys()
 {
+    if(aiDock&&aiDock->hasKeyboardFocus(true))return;
     const auto f8Down = juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::F8Key);
     if (hasKeyboardFocus(true) && !isCurrentlyBlockedByAnotherModalComponent())
     {
@@ -4550,7 +4694,13 @@ bool MainComponent::keyStateChanged(bool)
 
 bool MainComponent::keyPressed(const juce::KeyPress& key)
 {
+    if(aiDock&&aiDock->hasKeyboardFocus(true))return true;
     if (communityDatasetImportBlocksProjectEdits()) return true;
+    if(spliceView&&spliceEditor&&!key.getModifiers().isCommandDown())
+    {
+        if(key.isKeyCode(juce::KeyPress::spaceKey))togglePlayback();else spliceEditor->keyPressed(key);
+        return true;
+    }
     if (key.isKeyCode(juce::KeyPress::escapeKey) && pianoRoll.diffSingerPitchOffsetMode())
     { if (!pianoRoll.cancelDiffSingerPitchOffsetGesture()) pianoRoll.setDiffSingerPitchOffsetMode(false); return true; }
     if (key.isKeyCode(juce::KeyPress::escapeKey) && pianoRoll.diffSingerPitchRestoreMode())
@@ -4579,6 +4729,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
         project.redo();
         return true;
     }
+    if(spliceView&&key.getModifiers().isCommandDown()&&(key.isKeyCode('G')||key.isKeyCode('X')||key.isKeyCode('C')||key.isKeyCode('V')||key.isKeyCode('D')||key.isKeyCode(juce::KeyPress::returnKey)))return true;
     if (key.getModifiers().isCommandDown() && key.getKeyCode() == juce::KeyPress::returnKey)
     {
         showMaterialPronunciationInput();
@@ -4591,7 +4742,7 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
     }
     if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'A')
     {
-        pianoRoll.selectAllNotes();
+        if(spliceView)spliceEditor->selectAllSamples();else pianoRoll.selectAllNotes();
         return true;
     }
     if (key.getKeyCode() == juce::KeyPress::deleteKey
@@ -4702,6 +4853,11 @@ std::pair<double, juce::String> MainComponent::audioDropTarget(int x, int y) con
         targetTrackId = timeline.trackIdForPixel(y - timelineViewport.getY()
                                                  + timelineViewport.getViewPositionY());
     }
+    else if(spliceView&&spliceEditor&&spliceEditor->getBounds().contains(x,y))
+    {
+        dropSeconds=spliceEditor->dropPosition(x-spliceEditor->getX());
+        targetTrackId=selectedTrackId;
+    }
     else if (pianoViewport.getBounds().contains(x, y))
     {
         dropSeconds = pianoRoll.secondsForPixel(x - pianoViewport.getX()
@@ -4735,7 +4891,7 @@ void MainComponent::itemDropped(const juce::DragAndDropTarget::SourceDetails& de
         if (const auto* selected = selectedIds.getArray())
             for (const auto& id : *selected) ids.add(id.toString());
         importMaterialPronunciations(juce::File(details.description["file"].toString()),
-            juce::File(details.description["manifest"].toString()), ids, seconds, track,{},details.description["audioVariantId"].toString());
+            juce::File(details.description["manifest"].toString()), ids, seconds, track,{},details.description["audioVariantId"].toString(),ids.isEmpty());
         return;
     }
     importAssetAudio(juce::File(details.description["file"].toString()),
@@ -4758,7 +4914,20 @@ bool MainComponent::shouldDropFilesWhenDraggedExternally(
 void MainComponent::filesDropped(const juce::StringArray& files, int x, int y)
 {
     if (communityDatasetImportBlocksProjectEdits()) return;
+    if(spliceView&&spliceEditor&&spliceEditor->getBounds().contains(x,y)&&spliceEditor->isInterestedInFileDrag(files))
+    {spliceEditor->filesDropped(files,x-spliceEditor->getX(),y-spliceEditor->getY());return;}
     const auto [dropSeconds, targetTrackId] = audioDropTarget(x, y);
+    const bool onRoll=pianoViewport.getBounds().contains(x,y);
+    if(onRoll&&pianoRoll.registrationViewActive())
+    {
+        const auto document=project.documentIdentity();const juce::Component::SafePointer<MainComponent> safe(this);
+        requestRegistrationExit(true,[safe,files,x,y,document,targetTrackId]{
+            if(safe&&!safe->closingUI&&safe->project.documentIdentity()==document&&safe->selectedTrackId==targetTrackId
+                &&!safe->pianoRoll.registrationViewActive())safe->filesDropped(files,x,y);
+        });return;
+    }
+    auto lane=targetTrackId;
+    if(onRoll)for(const auto& t:project.snapshot().tracks)if(t.id==lane&&(!trackShowsAllNativeRegions(t)||t.referenceOnly||t.scoreReferenceOnly))lane.clear();
     auto nextDropSeconds = dropSeconds;
     for (const auto& path : files)
     {
@@ -4767,8 +4936,14 @@ void MainComponent::filesDropped(const juce::StringArray& files, int x, int y)
         {
             if (const auto duration = audio.probeDuration(file))
             {
-                addAnalysedAudioFile(file, *duration, nextDropSeconds, targetTrackId);
-                if (targetTrackId.isNotEmpty()) nextDropSeconds += *duration;
+                const auto added=addAnalysedAudioFile(file,*duration,nextDropSeconds,lane);
+                if(added.isEmpty())continue;
+                if(onRoll)
+                {
+                    pianoRoll.clearNoteSelection();selectedNoteId.clear();
+                    focusClip(added);lane=selectedTrackId;
+                }
+                if (lane.isNotEmpty()) nextDropSeconds += *duration;
             }
         }
         else
@@ -4795,7 +4970,7 @@ void MainComponent::paintOverChildren(juce::Graphics& g)
     // waveform re-measurement has to be visible there too. It owns no widget of
     // its own for this (and must not be given one just for a caption), so the
     // notice is painted over the lane's top-right corner instead.
-    if (!timelineViewport.isVisible() || timelineViewport.getWidth() <= 0) return;
+    if (!viewOptions.nativeRenderedWaveform || !timelineViewport.isVisible() || timelineViewport.getWidth() <= 0) return;
     const auto text = waveformRefreshNoticeText(audio.nativeWaveformRefreshStatus());
     if (text.isEmpty()) return;
     const auto font = juce::Font(juce::FontOptions(12.0f));
@@ -4816,7 +4991,18 @@ void MainComponent::paintOverChildren(juce::Graphics& g)
 
 void MainComponent::resized()
 {
-    auto area = getLocalBounds(); menuBar.setBounds(area.removeFromTop(27));
+    auto area=getLocalBounds();auto menuRow=area.removeFromTop(27);
+    if(aiChatButton.isVisible())aiChatButton.setBounds(menuRow.removeFromRight(104).reduced(4,2));
+    spliceViewButton.setButtonText(strings.text("splice.title"));tuneViewButton.setButtonText(strings.text("splice.tune"));
+    spliceViewButton.setBounds(menuRow.removeFromRight(82).reduced(1,1));tuneViewButton.setBounds(menuRow.removeFromRight(82).reduced(1,1));
+    spliceViewButton.setToggleState(spliceView,juce::dontSendNotification);tuneViewButton.setToggleState(!spliceView,juce::dontSendNotification);
+    menuBar.setBounds(menuRow);
+    if(aiDock&&aiDock->isVisible())
+    {
+        const auto width=juce::jlimit(340,std::max(340,area.getWidth()-640),aiChatWidth);
+        auto panel=area.removeFromRight(width);aiDock->setBounds(panel);
+        aiChatResizer->setBounds(panel.getX()-3,panel.getY(),6,panel.getHeight());
+    }
     auto toolbar = area.removeFromTop(34).reduced(5, 3);
     // Captions are measured, never clipped to "Gri..."; fixed widths are minima.
     const auto measured = [](juce::Component& c, int width)
@@ -5162,12 +5348,15 @@ void MainComponent::resized()
         panelSplitter.setBounds(area.removeFromTop(8));
     }
     const auto header = area.removeFromTop(headerHeight);
+    pianoViewport.setVisible(!spliceView);
+    if(spliceEditor){spliceEditor->setVisible(spliceView);if(spliceView){spliceEditor->setBounds(area);spliceEditor->toFront(false);}}
     placedEditBarComponents.clear();
     for (const auto& item : placed) { item.component->setBounds(item.bounds.translated(header.getX(), header.getY())); placedEditBarComponents.push_back(item.component); }
     for (auto* c : overflowComponents) c->setBounds({});
     for (auto* c : hiddenEditBarComponents) c->setBounds({});
     editBarRows = rows;
     moreActionsButton.setVisible(!overflowComponents.empty());
+    syncSpliceToolbar();
     {
         auto right = juce::Rectangle<int>(header.getX(), header.getY() + 3, available + 4, 30);
         trackSettingsButton.setBounds(right.removeFromRight(rightWidth));
@@ -5183,7 +5372,7 @@ void MainComponent::resized()
         { button->setBounds(corner.removeFromLeft(30).reduced(1, 0)); }
         zoomFitButton.setBounds(corner.reduced(1, 0));
         for (auto* button : { &zoomOutHButton, &zoomInHButton, &zoomOutVButton, &zoomInVButton, &zoomFitButton })
-        { button->setVisible(area.getHeight() > 80); button->toFront(false); }
+        { button->setVisible(!spliceView&&area.getHeight() > 80);if(!spliceView)button->toFront(false); }
     }
     if(!pianoInitialScrollSet&&pianoViewport.getHeight()>0)
     {pianoViewport.setViewPosition(0,std::max(0,(pianoRoll.getHeight()-pianoViewport.getHeight())/2));pianoInitialScrollSet=true;}
@@ -5193,6 +5382,7 @@ void MainComponent::adjustHorizontalZoom(double factor, bool upperPane)
 {
     if (upperPane)
     {
+        const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
         const auto next = juce::jlimit(40.0, 8000.0, std::round(timelineHorizontalZoom * factor));
         if (next == timelineHorizontalZoom) return;
         const auto left = timelineViewport.getViewPositionX();
@@ -5441,7 +5631,10 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster* source)
         const auto changeStart=juce::Time::getMillisecondCounterHiRes();
         const auto traceChange=[&](const char* phase){if(changeTrace.isNotEmpty())juce::File(changeTrace).appendText(juce::String(phase)+" ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-changeStart,3)+"\n");};
         stopSourcePreview();
-        const auto data = project.snapshot();traceChange("Main snapshot");
+        // The inspector and preparation worker consume the same immutable
+        // revision. Do not copy every note and waveform twice on release.
+        const auto published=std::make_shared<const ProjectData>(project.snapshot());
+        const auto& data=*published;traceChange("Main snapshot");
         tempoView.bpm = data.bpm; tempoView.tempoChanges = data.tempoChanges;
         tempoView.numerator = data.numerator; tempoView.denominator = data.denominator;
         tempoView.beatOriginSeconds = data.beatOriginSeconds;
@@ -5470,7 +5663,7 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster* source)
                 selectedTrackId = track.id; break;
             }
         traceChange("Main views before audio");
-        syncAudio(data);traceChange("Main audio queued");
+        syncAudioSnapshot(published);traceChange("Main audio queued");
         scheduleNativeTrimSourceAnalysis(data);traceChange("Main analysis scheduled");
         trackList.setSelectedTrack(selectedTrackId);traceChange("Main track selected");
         // The roll handles project changes in its own model listener. Calling
@@ -5505,14 +5698,9 @@ void MainComponent::refreshSelectionSummary()
     if(ids==selectionSummaryIds && revision==selectionSummaryRevision)return;
     selectionSummaryIds=ids;selectionSummaryRevision=revision;
     if(ids.empty()){selectionSummaryLabel.setText({},juce::dontSendNotification);return;}
-    int notes=0,regions=0;
-    for(const auto& track:project.snapshot().tracks)for(const auto& clip:track.clips)
-    {
-        int count=0;for(const auto& note:clip.notes)
-            if(std::find(ids.begin(),ids.end(),note.id)!=ids.end())++count;
-        notes+=count;if(count)++regions;
-    }
-    selectionSummaryLabel.setText(notes ? utf8("选中 ")+juce::String(notes)+utf8(" 音符 · ")+juce::String(regions)+utf8(" 区域") : juce::String{},juce::dontSendNotification);
+    const auto [notes,regions]=project.selectionCounts(ids);
+    selectionSummaryLabel.setText(notes ? strings.text("status.selectionSummary").replace("{notes}",juce::String(notes))
+        .replace("{regions}",juce::String(regions)) : juce::String{},juce::dontSendNotification);
 }
 
 void MainComponent::timerCallback()
@@ -5588,6 +5776,7 @@ void MainComponent::timerCallback()
         pianoRoll.setUtauNoteWaveforms(audio.utauNoteWaveforms());
         utauWaveformMs = juce::Time::getMillisecondCounterHiRes() - utauStartMs;
     }
+    if(viewOptions.nativeRenderedWaveform)
     {
         // Where the editor is looking: a rebuild measures those clips first.
         // The ordering never changes what is measured, only when.
@@ -5599,12 +5788,13 @@ void MainComponent::timerCallback()
         audio.refreshNativeWaveforms();
         nativeWaveformMs = juce::Time::getMillisecondCounterHiRes() - nativeStartMs;
     }
-    const auto nativeWaveforms=audio.nativeClipWaveforms();
-    pianoRoll.setNativeClipWaveforms(nativeWaveforms);
-    timeline.setNativeClipWaveforms(nativeWaveforms);
+    if(viewOptions.nativeRenderedWaveform)
+    {
+        const auto nativeWaveforms=audio.nativeClipWaveforms();
+        pianoRoll.setNativeClipWaveforms(nativeWaveforms);
+        timeline.setNativeClipWaveforms(nativeWaveforms);
     // A waveform is being RE-MEASURED, which is not a render. The banner and the
     // arrangement-lane notice both say so with their own key and the real counts.
-    {
         const auto refresh = audio.nativeWaveformRefreshStatus();
         pianoRoll.setNativeWaveformRefreshState(refresh.pending, refresh.settled,
             refresh.total, refresh.elapsedMs, uiWaveBannerEnabled());
@@ -5991,7 +6181,7 @@ void MainComponent::setSourceEditMode(bool enabled)
     resized();
 }
 
-void MainComponent::focusClip(const juce::String& clipId)
+void MainComponent::focusClip(const juce::String& clipId,const ProjectData* current)
 {
     // Focusing may refresh interfaces that re-enter clip selection. A nested
     // request for the clip already being focused must not rebuild again, and the
@@ -6005,18 +6195,20 @@ void MainComponent::focusClip(const juce::String& clipId)
     if (clipId.isNotEmpty() && !timeline.isClipSelected(clipId))
         timeline.setSelectedClips({clipId}, false);
     selectedClipId = clipId;
-    pianoRoll.setFocusedClip(clipId);
-    const auto data = project.snapshot();
+    if(!pianoRoll.hasFocusedClip(clipId))pianoRoll.setFocusedClip(clipId);
+    const auto owned=current?ProjectData{}:project.snapshot();
+    const auto& data=current?*current:owned;
     const ClipData* selectedClip = nullptr;
     for (const auto& track : data.tracks)
         for (const auto& clip : track.clips)
             if (clip.id == clipId)
             {
                 selectedClip = &clip;
+                const bool laneChanged=selectedTrackId!=track.id;
                 selectedTrackId = track.id;
                 trackList.setSelectedTrack(track.id);
-                pianoRoll.setFocusedTrack(track.id);
-                refreshProjectControls();
+                if(!pianoRoll.hasFocusedTrack(track.id))pianoRoll.setFocusedTrack(track.id);
+                if(laneChanged||!current||sourceEditActive)refreshProjectControls(&data);
                 break;
             }
 
@@ -6059,7 +6251,7 @@ void MainComponent::focusNote(const juce::String& noteId)
                         && track.compose && !track.accompaniment && track.id == selectedTrackId
                         && std::any_of(track.clips.begin(), track.clips.end(),
                             [&](const auto& current) { return current.id == selectedClipId; });
-                    if (!keepRegion) focusClip(clip.id);
+                    if (!keepRegion) focusClip(clip.id,&data);
                     refreshSelectedNoteParameter();
                     releaseFocus();
                     return;
@@ -6326,11 +6518,11 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         menu.addItem(26, strings.text("edit.deselect"));
         menu.addItem(851, strings.text("autoMaterial.command"), automaticMaterialSelectionAvailable());
         menu.addSeparator();
-        const auto hasNotes = !pianoRoll.selectedNoteIds().empty();
+        const auto hasNotes = !spliceView&&!pianoRoll.selectedNoteIds().empty();
         menu.addItem(16, strings.text("edit.copyNotes"), hasNotes);
         menu.addItem(17, strings.text("edit.cutNotes"), hasNotes);
-        menu.addItem(51, strings.text("edit.pasteNotesAtOrigin"), !copiedNotes.empty());
-        menu.addItem(18, strings.text("edit.pasteNotes"), !copiedNotes.empty());
+        menu.addItem(51, strings.text("edit.pasteNotesAtOrigin"), !spliceView&&!copiedNotes.empty());
+        menu.addItem(18, strings.text("edit.pasteNotes"), !spliceView&&!copiedNotes.empty());
         menu.addSeparator();
         menu.addItem(58, utf8("HAMOOD 自动和声…"), !diffSingerBusy);
         menu.addItem(27, strings.text("edit.transposeCents"), hasNotes);
@@ -6349,9 +6541,10 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         menu.addItem(868, strings.text("melodyne.pairReference"),
                      selectedTrackId.isNotEmpty() && !pianoRoll.selectedNoteIds().empty()
                          ? true : selectedTrackId.isNotEmpty());
-        menu.addItem(869, strings.text("melodyne.alignToPlayhead"),
-                     !pianoRoll.selectedNoteIds().empty());
-        const bool separationAvailable = pianoRoll.separationToolsAvailable();
+        menu.addItem(869, strings.text("melodyne.alignToPlayhead"),hasNotes);
+        const bool separationAvailable = spliceView?spliceEditor->canSeparate():pianoRoll.separationToolsAvailable();
+        const auto activeTool=!spliceView?pianoRoll.currentTool():spliceEditor->splitting()?PianoRollComponent::Tool::noteSeparation:
+            spliceEditor->changingSeparation()?PianoRollComponent::Tool::noteSeparationType:PianoRollComponent::Tool::note;
         if (PianoRollComponent::shortcutTableEnabled())
         {
             // The menu rows, their captions and their key suffixes are the
@@ -6363,15 +6556,15 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
                              PianoRollComponent::shortcutLabel(shortcut, strings),
                              separationAvailable,
                              separationAvailable
-                                 && pianoRoll.currentTool() == shortcut.menuTool);
+                                  && activeTool == shortcut.menuTool);
             }
         }
         else
         {
             menu.addItem(875, strings.text("melodyne.noteSeparationTool") + " (F6)", separationAvailable,
-                         separationAvailable && pianoRoll.currentTool() == PianoRollComponent::Tool::noteSeparation);
+                         separationAvailable && activeTool == PianoRollComponent::Tool::noteSeparation);
             menu.addItem(876, strings.text("melodyne.separationTypeTool") + " (F6 × 2)", separationAvailable,
-                         separationAvailable && pianoRoll.currentTool() == PianoRollComponent::Tool::noteSeparationType);
+                         separationAvailable && activeTool == PianoRollComponent::Tool::noteSeparationType);
         }
         const auto dsData = project.snapshot();
         const auto dsTrack = std::find_if(dsData.tracks.begin(), dsData.tracks.end(),
@@ -6466,6 +6659,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         menu.addSeparator();
         menu.addItem(43, strings.text("view.showWaveforms"), true, showWaveforms);
         menu.addItem(46, strings.text("trackSettings.title"), true, trackSettingsVisible);
+        menu.addItem(895,strings.text("localAi.title"),true,aiDock&&aiDock->isVisible());
         menu.addSeparator();
         appendEditorViewItems(menu);
     }
@@ -6476,6 +6670,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
 
 void MainComponent::menuItemSelected(int id, int)
 {
+    if(id==895){toggleAiChat();return;}
     if (communityDatasetImportBlocksProjectEdits()) return;
     if (viewEntryForChoice(id - 600) || id == trackPitchScopeMenuItem || id == 613) { applyEditorViewChoice(id - 600); return; }
     if (id == 1) newProject();
@@ -6507,8 +6702,8 @@ void MainComponent::menuItemSelected(int id, int)
     }
     else if (id == 20) project.undo();
     else if (id == 21) project.redo();
-    else if (id == 22) pianoRoll.selectAllNotes();
-    else if (id == 26) pianoRoll.clearNoteSelection();
+    else if (id == 22){if(spliceView)spliceEditor->selectAllSamples();else pianoRoll.selectAllNotes();}
+    else if (id == 26){if(spliceView)spliceEditor->clearSelection();else pianoRoll.clearNoteSelection();}
     else if (id == 16) copySelectedNotes(false);
     else if (id == 17) copySelectedNotes(true);
     else if (id == 18) pasteCopiedNotes();
@@ -6524,6 +6719,7 @@ void MainComponent::menuItemSelected(int id, int)
     else if (id == 869) alignSelectedNotesToPlayhead();
     else if (id == 875 || id == 876)
     {
+        if(spliceView){spliceEditor->selectTool(id==875,id==876);menuItemsChanged();return;}
         if (!pianoRoll.separationToolsAvailable()) return;
         pianoRoll.setTool(id == 875 ? PianoRollComponent::Tool::noteSeparation
                                    : PianoRollComponent::Tool::noteSeparationType);
@@ -6601,8 +6797,13 @@ void MainComponent::menuItemSelected(int id, int)
     else if (id == 45) vZoomSlider.setValue(vZoomSlider.getValue() / 1.2);
     else if (id == 46) setTrackSettingsVisible(!(trackSettingsVisible && dockShowsTrack));
     else if (id == 50)
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
-            strings.text("app.title"), strings.text("help.aboutText"));
+    {
+        if(settingsWindows.showExisting("about"))return;
+        juce::DialogWindow::LaunchOptions options;
+        options.dialogTitle=strings.text("help.about");options.content.setOwned(new AboutPanel(strings));
+        options.componentToCentreAround=this;options.resizable=false;options.escapeKeyTriggersCloseButton=true;
+        if(auto* window=settingsWindows.show(options,"about"))window->setLookAndFeel(&lookAndFeel);
+    }
 }
 
 void MainComponent::showSettings(int page)
@@ -6775,7 +6976,7 @@ void MainComponent::ensureAssetManager()
         assetManager->onLoadMaterialSelection = [this](const AssetManagerComponent::MaterialSelection& selection)
         {
             if(selection.audioVariantId.isNotEmpty()||!selection.regionIds.isEmpty())
-                importMaterialPronunciations(selection.audio,selection.root.getChildFile("otto.ini"),selection.regionIds,audio.position(),selectedTrackId,{},selection.audioVariantId);
+                importMaterialPronunciations(selection.audio,selection.root.getChildFile("otto.ini"),selection.regionIds,audio.position(),selectedTrackId,{},selection.audioVariantId,selection.regionIds.isEmpty());
             else importAssetAudio(selection.audio,selection.root,assetManager->otoImportKind(selection.audio),audio.position(),selectedTrackId,juce::Desktop::getMousePosition());
         };
         assetManager->onLoadPronunciations = [this](const juce::File& file, const juce::StringArray& ids)
@@ -7631,8 +7832,7 @@ void MainComponent::saveProject(std::function<void(bool)> completion)
 {
     if (currentProjectFile != juce::File{})
     {
-        const auto saved = saveProjectTo(currentProjectFile);
-        if (completion) completion(saved);
+        saveProjectAsync(currentProjectFile,std::move(completion));
         return;
     }
     saveProjectAs(std::move(completion));
@@ -7656,13 +7856,35 @@ void MainComponent::saveProjectAs(std::function<void(bool)> completion)
                 return;
             }
             if (!file.hasFileExtension("hjpx")) file = file.withFileExtension("hjpx");
-            const auto saved = saveProjectTo(file);
-            if (completion) completion(saved);
+            saveProjectAsync(file,std::move(completion));
         });
+}
+
+void MainComponent::saveProjectAsync(juce::File file,std::function<void(bool)> completion)
+{
+    if(projectSavePending){if(completion)completion(false);return;}
+    rememberDiffSingerParameters();pianoRoll.setUtauNoteWaveforms(audio.utauNoteWaveforms());
+    const auto document=project.documentIdentity(),revision=project.revisionNumber();
+    auto captured=std::make_shared<const ProjectData>(project.snapshot());
+    projectSavePending=true;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    projectOpenPool.addJob([safe,file,captured,document,revision,completion=std::move(completion)]{
+        juce::String error;const bool ok=ProjectModel::saveSnapshot(*captured,file,error);
+        juce::MessageManager::callAsync([safe,file,document,revision,completion,ok,error]{
+            if(!safe)return;
+            safe->projectSavePending=false;
+            const bool same=safe->project.documentIdentity()==document;
+            if(!ok)safe->showError(error);
+            else if(same)safe->finishProjectSave(file,revision);
+            // An unsaved-close continuation may discard ONLY the saved revision.
+            if(completion)completion(ok&&same&&safe->project.revisionNumber()==revision);
+        });
+    });
 }
 
 bool MainComponent::saveProjectTo(const juce::File& file)
 {
+    if(projectSavePending)return false;
     rememberDiffSingerParameters();
     pianoRoll.setUtauNoteWaveforms(audio.utauNoteWaveforms());
     juce::String error;
@@ -7671,19 +7893,25 @@ bool MainComponent::saveProjectTo(const juce::File& file)
         showError(error);
         return false;
     }
+    finishProjectSave(file,project.revisionNumber());
+    return true;
+}
+
+void MainComponent::finishProjectSave(const juce::File& file,std::uint64_t revision)
+{
     const auto cacheSaved=backend::DiffSingerRenderer::saveProjectCache(file);
-    discardProjectRecovery();
+    if(project.revisionNumber()==revision)discardProjectRecovery();
     currentProjectFile = file;
-    savedProjectRevision = project.revisionNumber();
+    savedProjectRevision = revision;
     addRecentProject(file);
     statusLabel.setText(strings.text("status.projectSaved") + "  " + file.getFileName()
         + (cacheSaved ? juce::String{} : utf8("；DS 缓存未能迁移，工程已保存")),
                         juce::dontSendNotification);
-    return true;
 }
 
 void MainComponent::performWithUnsavedCheck(std::function<void()> action)
 {
+    if(projectSavePending)return;
     if (communityDatasetImportBlocksProjectEdits()) return;
     stopSourcePreview();
     rememberDiffSingerParameters();
@@ -8422,6 +8650,7 @@ void MainComponent::finishExportOutcome(bool ok, const juce::String& error, int 
     exportWaitStartedMs = 0.0;
     exportWaitShownTenths = -1;
     const auto targets = std::exchange(pendingExport, {});
+    auto onFinished=std::exchange(exportMcpCompletion,{});
     pendingExportRange = juce::Range<double>();
     if (cancelled)
     {
@@ -8433,7 +8662,7 @@ void MainComponent::finishExportOutcome(bool ok, const juce::String& error, int 
     }
     else
     {
-        if (!ok) showError(strings.text("error.export") + "\n" + error);
+        if (!ok&&!onFinished) showError(strings.text("error.export") + "\n" + error);
         statusLabel.setText(written > 0
                 ? strings.text("status.exportDone") + " " + juce::String(written) + " "
                       + strings.text("status.exportFiles")
@@ -8442,6 +8671,7 @@ void MainComponent::finishExportOutcome(bool ok, const juce::String& error, int 
     }
     const auto separated = pendingExportOptions.component != WavExportComponent::full;
     pendingExportOptions.component = WavExportComponent::full;
+    if(onFinished)onFinished(ok,error,cancelled);
     updateUtauRenderSelection();
     if (separated) syncAudio(project.snapshot());
     repaint();
@@ -8467,6 +8697,7 @@ void MainComponent::cancelQueuedExport()
     exportCancelRequested = false;
     exportWaitingForRender = false;
     pendingExport.clear();
+    if(auto done=std::exchange(exportMcpCompletion,{}))done(false,"Export cancelled",true);
     pendingExportRange = juce::Range<double>();
     pendingExportGeneration = 0;
     exportWaitStartedMs = 0.0;
@@ -8761,6 +8992,21 @@ void MainComponent::resolveSelectedMaterial(const juce::String& requestedNote,
             }
             if (!owner || !owner->sourceFile.existsAsFile())
             { showError(keyedText("error.annotationNoSource","请选择一个有明确源录音的音符。")); return; }
+            const auto bindingKey="registration.path."+juce::String::toHexString(owner->sourceFile.getFullPathName().hashCode64());
+            if(preferences&&trackShowsAllNativeRegions(track)&&(found==clip.notes.end()||found->materialAudioId.isEmpty())
+                &&preferences->containsKey(bindingKey))
+            {
+                const auto sha=juce::SHA256(owner->sourceFile).toHexString();
+                const auto binding=preferences->getValue(bindingKey);
+                const auto saved=binding.fromFirstOccurrenceOf(":",false,false);
+                if(binding.startsWith(sha+":")&&saved.isNotEmpty())
+                {
+                    const auto root=preferences->getFile().getSiblingFile("MaterialInbox");
+                    const auto copy=root.getChildFile("Audio").getChildFile(sha+owner->sourceFile.getFileExtension().toLowerCase());
+                    if(copy.existsAsFile()&&juce::SHA256(copy).toHexString()==sha)
+                    {then(copy,root.getChildFile("otto.ini"),{},saved);return;}
+                }
+            }
             then(owner->sourceFile, SampleSettings::annotationFor(owner->sourceFile),
                 found != clip.notes.end() ? found->materialRegionId : juce::String(),
                 found != clip.notes.end() ? found->materialAudioId : juce::String());
@@ -8946,7 +9192,7 @@ void MainComponent::importMaterialPronunciations(const juce::File& file, const j
         std::vector<juce::String> selected;
         if(wanted.isEmpty())for(const auto& row:rows)selected.push_back(row.materialRegionId);
         else for(const auto& id:wanted)selected.push_back(id);
-        if(read&&rows.empty()&&allowUnannotatedAudio&&variant.isEmpty())
+        if(read&&rows.empty()&&allowUnannotatedAudio&&wanted.isEmpty()&&error.isEmpty())
         {
             juce::AudioFormatManager formats;formats.registerBasicFormats();
             if(auto reader=std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(file)))
@@ -8966,13 +9212,15 @@ void MainComponent::importMaterialPronunciations(const juce::File& file, const j
             {
                 juce::String target;
                 for(const auto& t:safe->project.snapshot().tracks)if(t.id==targetTrack&&trackShowsAllNativeRegions(t))target=t.id;
-                safe->focusClip(safe->addAnalysedAudioFile(file,*duration,start,target));return;
+                const auto added=safe->addAnalysedAudioFile(file,*duration,start,target);
+                if(added.isNotEmpty()){safe->pianoRoll.clearNoteSelection();safe->selectedNoteId.clear();safe->focusClip(added);}return;
             }
             juce::String commitError;
             const auto clipId = safe->project.addMaterialPronunciations(file, rows, selected, start,
                                                                       targetTrack, commitError, alias);
             if (clipId.isEmpty()) { safe->showError(commitError); return; }
             safe->scheduleAnalysis(file, clipId);
+            safe->pianoRoll.clearNoteSelection();safe->selectedNoteId.clear();
             safe->focusClip(clipId);
         });
     });
@@ -9227,6 +9475,7 @@ void MainComponent::scheduleAnalysis(const juce::File& file,const juce::String& 
                     safe->lastNativeAnalysisBackend=cached&&result.notes.empty()?juce::String("source-pitch-cache"):backend::AnalysisService::backendText(result.status);
                 safe->nativeAnalysisProgress=1;
                 safe->statusLabel.setText(safe->strings.text("status.analysisComplete")+utf8(" · ")+safe->lastNativeAnalysisBackend,juce::dontSendNotification);
+                safe->refreshUntouchedRegistration(task->file);
             }
             else if(error.isNotEmpty()||attachError.isNotEmpty())safe->statusLabel.setText(safe->strings.text("status.analysisSkipped"),juce::dontSendNotification);
         });
@@ -9549,11 +9798,11 @@ void MainComponent::focusImportedLane(const juce::String& firstLane, const juce:
     // On by default: the working lane now always has notes and a selection, so
     // the material selector has something to act on. Preview/cancel still never
     // writes live notes -- it queues the selector, it does not submit.
-    if(promptLane.isNotEmpty()&&(!preferences||preferences->getBoolValue("import.autoMaterialPrompt",true)))
+    if(!spliceView&&promptLane.isNotEmpty()&&(!preferences||preferences->getBoolValue("import.autoMaterialPrompt",true)))
     {
         juce::Component::SafePointer<MainComponent> safe(this);const auto document=project.documentIdentity();
         juce::MessageManager::callAsync([safe,document,promptLane]{
-            if(!safe||safe->closingUI||safe->project.documentIdentity()!=document)return;
+            if(!safe||safe->closingUI||safe->spliceView||safe->project.documentIdentity()!=document)return;
             safe->selectedTrackId=promptLane;safe->pianoRoll.setFocusedTrack(promptLane);
             safe->pianoRoll.clearNoteSelection();safe->showAutomaticMaterialSelection({},true);
         });

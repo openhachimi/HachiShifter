@@ -9,7 +9,7 @@ namespace hachi
 {
 namespace
 {
-enum RegistrationAction { regSave = 1, regClassic, regBack, regRename, regSplit, regMerge, regDelete, regSetP };
+enum RegistrationAction { regSave = 1, regClassic, regBack, regRename, regSplit, regMerge, regDelete, regSetP, regAudition };
 constexpr float registrationEdgeGrip = 5.f;
 }
 
@@ -22,6 +22,7 @@ std::vector<juce::String> PianoRollComponent::registrationSelection() const
 void PianoRollComponent::enterRegistrationView(std::shared_ptr<MaterialAnnotationSession> session, const juce::String& focusRegionId)
 {
     if (!session) return;
+    finishRegistrationInput(false);
     const bool resume = registration != nullptr;
     juce::Point<int> saved; bool haveSaved = false;
     if (resume) { saved = registration->savedView; haveSaved = registration->haveSavedView; }
@@ -54,6 +55,7 @@ void PianoRollComponent::enterRegistrationView(std::shared_ptr<MaterialAnnotatio
 void PianoRollComponent::exitRegistrationView()
 {
     if (!registration) return;
+    finishRegistrationInput(false);
     const auto view = registration->savedView;
     const bool haveView = registration->haveSavedView;
     ++(*registration->pitchGeneration); // a late pitch load must not touch a closed view
@@ -255,14 +257,16 @@ void PianoRollComponent::paintRegistrationView(juce::Graphics& g, juce::Rectangl
     auto content = banner.reduced(8.f, 3.f);
     const std::pair<int, juce::String> buttons[] {
         {regBack, strings.text("registration.back")}, {regClassic, strings.text("registration.classic")},
-        {regSave, strings.text("registration.save")} };
+        {regSave, strings.text(state.session->provisional()&&!state.session->hasPublishedAudioVariant()?"registration.keepLibrary":"registration.save")},
+        {regAudition,strings.text("registration.listenDraft")} };
     g.setFont(12.f);
     for (const auto& [action, text] : buttons)
     {
+        if(action==regAudition&&!onRegistrationAudition)continue;
         const auto width = g.getCurrentFont().getStringWidthFloat(text) + 18.f;
         const auto box = content.removeFromRight(width).reduced(2.f, 3.f);
         content.removeFromRight(4.f);
-        const bool enabled = action != regSave || state.session->dirty();
+        const bool enabled = action != regSave || state.session->dirty() || state.session->provisional() || state.session->placementPending;
         g.setColour(enabled ? Palette::selection.withAlpha(.35f) : Palette::panel);
         g.fillRoundedRectangle(box, 4.f);
         g.setColour(enabled ? Palette::text : Palette::textMuted);
@@ -272,17 +276,19 @@ void PianoRollComponent::paintRegistrationView(juce::Graphics& g, juce::Rectangl
     g.setColour(Palette::text); g.setFont(12.f);
     g.drawText(title, content.removeFromTop(15.f), juce::Justification::centredLeft, true);
     g.setColour(Palette::textMuted); g.setFont(10.5f);
-    g.drawText(strings.text("registration.hint"), content, juce::Justification::centredLeft, true);
+    g.drawText(strings.text(state.session->provisional()?"registration.basicHint":"registration.hint"), content, juce::Justification::centredLeft, true);
 }
 
 bool PianoRollComponent::registrationMouseDown(const juce::MouseEvent& event)
 {
+    if(!finishRegistrationInput(true))return true;
     auto& state = *registration;
     state.drag = PianoRollRegistrationState::Drag::none; state.dragMoved = false;
     for (const auto& button : state.headerButtons)
         if (button.bounds.contains(event.position))
         {
             if (button.action == regSave && onRegistrationSaveRequested) onRegistrationSaveRequested();
+            if (button.action == regAudition && onRegistrationAudition)onRegistrationAudition();
             if (button.action == regClassic && onRegistrationOpenClassic) onRegistrationOpenClassic();
             if (button.action == regBack && onRegistrationExitRequested) onRegistrationExitRequested();
             return true;
@@ -456,6 +462,7 @@ bool PianoRollComponent::registrationKeyPressed(const juce::KeyPress& key)
     juce::String error;
     const auto mods = key.getModifiers();
     const bool command = mods.isCtrlDown() || mods.isCommandDown();
+    if(key.isKeyCode(juce::KeyPress::spaceKey)&&onRegistrationAudition){onRegistrationAudition();return true;}
     if (key.isKeyCode(juce::KeyPress::escapeKey))
     {
         if (state.drag != PianoRollRegistrationState::Drag::none) { state.drag = PianoRollRegistrationState::Drag::none; repaint(); return true; }
@@ -491,32 +498,67 @@ void PianoRollComponent::registrationEdited(bool ok, const juce::String& error)
     repaint();
 }
 
+bool PianoRollComponent::registrationInputActive()const
+{return !registrationInputIds.empty();}
+
+bool PianoRollComponent::finishRegistrationInput(bool accept,int direction)
+{
+    if(!registrationInputActive())return true;
+    const auto ids=registrationInputIds;
+    if(accept&&registration)
+    {
+        juce::String error;const auto value=registrationInput.getText().trim();
+        if(!value.isEmpty()&&!registration->session->nameSelection(ids,value,error))
+        {
+            registrationInputHint.setText(error,juce::dontSendNotification);
+            registrationInputHint.setColour(juce::Label::textColourId,Palette::accentLight);
+            registrationInput.grabKeyboardFocus();return false;
+        }
+    }
+    registrationInputIds.clear();registrationInput.setVisible(false);registrationInputHint.setVisible(false);
+    if(!registration||!accept)return true;
+    registrationEdited(true,{});
+    if(direction!=0)
+    {
+        auto rows=registration->session->rows();
+        std::stable_sort(rows.begin(),rows.end(),[](const auto& a,const auto& b){return a.regionStartSeconds<b.regionStartSeconds;});
+        int at=direction>0?-1:int(rows.size());
+        for(int i=0;i<int(rows.size());++i)if(registration->selected.count(rows[size_t(i)].materialRegionId))
+            at=direction>0?std::max(i,at):std::min(i,at);
+        at+=direction;
+        if(at>=0&&at<int(rows.size())){registration->selected={rows[size_t(at)].materialRegionId};registrationRename();return true;}
+    }
+    grabKeyboardFocus();return true;
+}
+
 void PianoRollComponent::registrationRename()
 {
-    if (!registration || registration->selected.size() != 1) return;
-    const auto id = *registration->selected.begin();
+    if (!registration || registration->selected.empty()) return;
+    const auto ids=registrationSelection();const auto id=ids.front();
     const auto& rows = registration->session->rows();
     const auto found = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.materialRegionId == id; });
     if (found == rows.end()) return;
-    auto* window = new juce::AlertWindow(strings.text("registration.rename"), strings.text("registration.renamePrompt"),
-        juce::MessageBoxIconType::NoIcon, this);
-    window->addTextEditor("alias", found->name);
-    window->addButton(strings.text("registration.rename"), 1, juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton(strings.text("dialog.cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    juce::Component::SafePointer<PianoRollComponent> safe(this);
-    const auto session = registration->session;
-    window->enterModalState(true, juce::ModalCallbackFunction::create([safe, window, id, session](int result)
+    if(registrationInputActive()){registrationInput.grabKeyboardFocus();return;}
+    registrationInputIds=ids;addAndMakeVisible(registrationInput);addAndMakeVisible(registrationInputHint);
+    registrationInput.setComponentID("registration.inline");registrationInput.setMultiLine(false);
+    registrationInput.setText(ids.size()>1||found->name=="-"?juce::String{}:found->name,false);
+    registrationInput.onReturnKey=[this]{finishRegistrationInput(true);};
+    registrationInput.onEscapeKey=[this]{finishRegistrationInput(false);grabKeyboardFocus();};
+    registrationInput.advance=[this](int direction){finishRegistrationInput(true,direction);};
+    registrationInputHint.setColour(juce::Label::backgroundColourId,Palette::panelRaised);
+    registrationInputHint.setColour(juce::Label::textColourId,Palette::text);
+    registrationInputHint.setText(ids.size()>1?strings.text("registration.batchPrompt").replace("{count}",juce::String(int(ids.size()))):strings.text("registration.inlineHint"),juce::dontSendNotification);
+    auto area=getLocalBounds();
+    if(auto* viewport=findParentComponentOfClass<juce::Viewport>())
     {
-        if (!safe || !safe->registration || safe->registration->session != session || result != 1) return;
-        const auto alias = window->getTextEditorContents("alias").trim();
-        const auto& current = session->rows();
-        const auto row = std::find_if(current.begin(), current.end(), [&](const auto& r) { return r.materialRegionId == id; });
-        juce::String error;
-        if (row == current.end()) error = "Pronunciation no longer exists";
-        else if (alias.isEmpty()) error = "A pronunciation alias cannot be empty";
-        else { auto edited = *row; edited.name = alias; safe->registrationEdited(session->setRow(id, edited, error), error); return; }
-        safe->registrationEdited(false, error);
-    }), true);
+        const int x=int(timeToX(found->regionStartSeconds));area=viewport->getViewArea();
+        if(x<area.getX()+58||x>area.getRight()-80)viewport->setViewPosition(std::max(0,x-100),area.getY());
+        area=viewport->getViewArea();
+    }
+    area=area.withTrimmedLeft(62).reduced(6,0);const int w=std::min(area.getWidth(),ids.size()>1?540:310);
+    const int x=std::clamp(int(timeToX(found->regionStartSeconds)),area.getX(),area.getRight()-w);
+    registrationInput.setBounds(x,area.getY()+46,w,28);registrationInputHint.setBounds(x,area.getY()+74,w,ids.size()>1?44:26);
+    registrationInput.toFront(true);registrationInput.grabKeyboardFocus();registrationInput.selectAll();repaint();
 }
 
 void PianoRollComponent::showRegistrationMenu(juce::Point<float> at, double seconds)
@@ -529,13 +571,13 @@ void PianoRollComponent::showRegistrationMenu(juce::Point<float> at, double seco
     if (under.isNotEmpty() && !state.selected.count(under)) state.selected = {under};
     repaint();
     juce::PopupMenu menu;
-    menu.addItem(regRename, strings.text("registration.rename") + " (F2)", state.selected.size() == 1);
+    menu.addItem(regRename, strings.text("registration.rename") + " (F2)", !state.selected.empty());
     menu.addItem(regSplit, strings.text("registration.split"), under.isNotEmpty());
     menu.addItem(regSetP, strings.text("registration.setP"), under.isNotEmpty());
     menu.addItem(regMerge, strings.text("registration.merge"), state.selected.size() >= 2);
     menu.addItem(regDelete, strings.text("registration.delete") + " (Del)", !state.selected.empty());
     menu.addSeparator();
-    menu.addItem(regSave, strings.text("registration.save") + " (Ctrl+S)", state.session->dirty());
+    menu.addItem(regSave, strings.text("registration.save") + " (Ctrl+S)", state.session->dirty()||state.session->provisional()||state.session->placementPending);
     menu.addItem(regClassic, strings.text("registration.classic"));
     menu.addItem(regBack, strings.text("registration.back") + " (Esc)");
     juce::Component::SafePointer<PianoRollComponent> safe(this);

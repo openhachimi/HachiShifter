@@ -97,6 +97,8 @@ public:
     // Zero means the engine is stopping and nothing was queued.
     std::uint64_t syncProjectAsync(ProjectData project, bool diffSingerExport = false,
                                    WavExportComponent component = WavExportComponent::full);
+    std::uint64_t queueSnapshot(std::shared_ptr<const ProjectData>,bool exportMode,
+                                WavExportComponent component=WavExportComponent::full);
     [[nodiscard]] bool preparationPending() const
     { return completedPreparation.load(std::memory_order_acquire) < requestedPreparation.load(std::memory_order_acquire); }
     [[nodiscard]] std::uint64_t completedPreparationGeneration() const
@@ -478,6 +480,9 @@ private:
     struct LoadedClip
     {
         ClipData clip;
+        struct SpliceFade {double from,to,in,out;};
+        std::vector<SpliceFade> spliceFades;
+        void prepareSpliceFades();
         std::vector<NativeVirtualBinding> virtualBindings;
         // Bounded diagnostic sidecar; absent during normal playback/export.
         struct PhaseTrialWindow
@@ -563,7 +568,7 @@ private:
     juce::String nativeSourceEdgeError;
     struct PreparationRequest
     {
-        ProjectData project;
+        std::shared_ptr<const ProjectData> project;
         bool diffSingerExport = false;
         WavExportComponent component = WavExportComponent::full;
         std::uint64_t generation = 0;

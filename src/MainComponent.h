@@ -24,7 +24,11 @@
 
 namespace hachi
 {
+class SpliceEditor;
 class OtoWaveformEditorComponent;
+class AiChatPanel;
+class AiChatSession;
+class LocalAiPanel;
 struct MaterialPronunciationCandidate;
 struct MelodyneImportOptimizationOptions;
 
@@ -33,6 +37,15 @@ class EditorViewport final : public juce::Viewport
 public:
     std::function<void(bool vertical, bool leading)> onZoomBegin;
     std::function<void(bool vertical, double scale)> onZoomDrag;
+    std::function<void(int)> onHorizontalPan;
+    void visibleAreaChanged(const juce::Rectangle<int>& area) override
+    {
+        const auto size=getViewedComponent()?getViewedComponent()->getLocalBounds():juce::Rectangle<int>{};
+        const bool pan=previousArea.getX()!=area.getX()&&previousArea.getWidth()==area.getWidth()
+            &&previousArea.getHeight()==area.getHeight()&&size==previousContent;
+        previousArea=area;previousContent=size;
+        if(pan&&onHorizontalPan)onHorizontalPan(area.getX());
+    }
     void enableZoomHandles() { zoomHandles = true; recreateScrollbars(); }
     std::function<bool(const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;
     void mouseWheelMove(const juce::MouseEvent& event,
@@ -43,6 +56,7 @@ public:
     }
 private:
     bool zoomHandles = false;
+    juce::Rectangle<int> previousArea,previousContent;
     juce::ScrollBar* createScrollBarComponent(bool vertical) override
     {
         if (!zoomHandles) return juce::Viewport::createScrollBarComponent(vertical);
@@ -97,6 +111,7 @@ class MainComponent final : public juce::Component,
 {
 public:
     bool diagnosticHamood(const juce::File& directory);
+    bool diagnosticLocalAi(const juce::File& directory);
     void applyRenderingPreference();
     void startLiveMcp();
     void stopLiveMcp();
@@ -306,7 +321,8 @@ public:
     // the other would leave the two disagreeing. Returns the preparation
     // generation this sync asked for, which is the exact token an export waits
     // for (a later generation completing satisfies it too).
-    std::uint64_t syncAudio(const ProjectData& data);
+    std::uint64_t syncAudio(ProjectData data);
+    std::uint64_t syncAudioSnapshot(std::shared_ptr<const ProjectData>);
     // A factor-only edit (modulation, velocity, gain, breath, tension, formant,
     // attack) changes how a note is rendered, but not which sources the engine
     // loads. Rebuilding every clip for it stalled large projects. This digest
@@ -652,6 +668,9 @@ private:
     void saveProject(std::function<void(bool)> completion = {});
     void saveProjectAs(std::function<void(bool)> completion = {});
     bool saveProjectTo(const juce::File& file);
+    bool projectSavePending=false;
+    void saveProjectAsync(juce::File,std::function<void(bool)>);
+    void finishProjectSave(const juce::File&,std::uint64_t revision);
     void performWithUnsavedCheck(std::function<void()> action);
     void addRecentProject(const juce::File& file);
     void restoreRecentProjects();
@@ -720,6 +739,7 @@ private:
     // stopped": no control, no engine entry point, no cancelled status.
     [[nodiscard]] static bool uiRenderCancelEnabled();
     std::unique_ptr<ExportWriteJob> exportWriteJob;
+    std::function<void(bool,const juce::String&,bool)> exportMcpCompletion;
     bool exportWriting = false;
     std::shared_ptr<std::atomic<int>> exportWriteDone = std::make_shared<std::atomic<int>>(0);
     double exportWriteStartedMs = 0.0;
@@ -813,7 +833,7 @@ private:
     juce::String materialPickerStatusText(const std::shared_ptr<MaterialInputSession>&) const;
     juce::String materialPickerModeText(const std::shared_ptr<MaterialInputSession>&) const;
     void pollMaterialPronunciationInput(const std::shared_ptr<MaterialInputSession>&);
-    void chooseMaterialPronunciation(const std::shared_ptr<MaterialInputSession>&, const MaterialPronunciationCandidate&);
+    void chooseMaterialPronunciation(const std::shared_ptr<MaterialInputSession>&, const MaterialPronunciationCandidate&,bool contextOnly=false);
     void finishMaterialPronunciationInput(bool accepted,const juce::String& error={},
         MaterialInputCompletion completion=MaterialInputCompletion::uiDismissal);
     void dismissMaterialPronunciationInput();
@@ -842,13 +862,19 @@ private:
     void toggleRegistrationView();
     void enterRegistrationView(const juce::File& source, const juce::File& manifest,
         const juce::String& pronunciationId, const juce::String& audioVariantId);
-    void requestRegistrationExit(bool allowCancel);
+    void requestRegistrationExit(bool allowCancel,std::function<void()> afterExit={});
+    void refreshUntouchedRegistration(const juce::File& source);
+    void stopRegistrationAudition();
+    void auditionRegistration();
+    std::shared_ptr<std::atomic_bool> registrationAuditionCancel;
     void finishRegistrationExit();
     bool saveRegistration(juce::String& error);
     void openRegistrationInClassicView();
     void reloadRegistrationAfterPublication(const juce::File& changed);
     std::shared_ptr<juce::String> registrationAudioScope;
     juce::File registrationManifest;
+    juce::String registrationPlacement,registrationSourceSHA;
+    std::uint64_t registrationDocument=0;
     bool registrationExitPrompt = false;    void openMaterialEditor(const juce::File& source, const juce::File& manifest, bool quick,
                             const juce::String& pronunciationId = {}, const juce::String& audioVariantId = {});
     bool preflightMaterialPublication(const juce::File&, const std::vector<SampleRegionSetting>&, juce::String&, const juce::String& audioVariantScope = {});
@@ -989,7 +1015,7 @@ private:
     void publishProjectMaterialRegistration(const std::shared_ptr<ProjectRegistrationOperation>&);
     bool registerRetainedMaterialRoot(const juce::File&, juce::String& error);
     void retryProjectMaterialRootRegistration();
-    void focusClip(const juce::String& clipId);
+    void focusClip(const juce::String& clipId,const ProjectData* current=nullptr);
     void focusNote(const juce::String& noteId);
     void updateUtauRenderSelection();
     void setSourceEditMode(bool enabled);
@@ -1162,6 +1188,12 @@ private:
     TrackListComponent trackList;
     TimelineComponent timeline;
     PianoRollComponent pianoRoll;
+    std::unique_ptr<SpliceEditor> spliceEditor;
+    juce::TextButton tuneViewButton,spliceViewButton;
+    bool spliceView=false;
+    void setSpliceView(bool);
+    void syncSpliceToolbar();
+    std::map<juce::Component*,bool> tuningToolbarEnabled;
     EditorViewport trackViewport;
     EditorViewport timelineViewport;
     EditorViewport pianoViewport;
@@ -1188,6 +1220,15 @@ private:
         }
     };
     AssetManagerConstrainer assetManagerConstrainer;
+    juce::TextButton aiChatButton;
+    AssetManagerConstrainer aiChatConstrainer;
+    std::unique_ptr<AiChatPanel> aiChat;
+    std::unique_ptr<LocalAiPanel> aiDock;
+    std::unique_ptr<juce::ResizableEdgeComponent> aiChatResizer;
+    std::shared_ptr<AiChatSession> aiSession;
+    int aiChatWidth=410;
+    void toggleAiChat();
+    void resetAiConversation();
     bool assetManagerVisible = false;
     int assetManagerWidth = 320;
     std::unique_ptr<juce::FileChooser> chooser;

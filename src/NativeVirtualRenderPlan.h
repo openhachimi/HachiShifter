@@ -35,7 +35,8 @@ struct NativeVirtualOverlayTiming
 // curves, then the continuity line), so the roll draws exactly one line.
 inline SharedPitchLines overlayNativeVirtualSingleLine(const TrackData& track,SharedPitchLines lines,
     const std::vector<NativeVirtualGroup>& groups,const juce::String& replacedNoteId={},
-    const std::vector<PitchCurveEditPoint>* replacedPoints=nullptr,NativeVirtualOverlayTiming* timing=nullptr)
+    const std::vector<PitchCurveEditPoint>* replacedPoints=nullptr,NativeVirtualOverlayTiming* timing=nullptr,
+    const juce::Range<double>* paintRange=nullptr)
 {
     auto previous=timing?juce::Time::getMillisecondCounterHiRes():0.;
     const auto mark=[&](int stage){if(timing){const auto now=juce::Time::getMillisecondCounterHiRes();timing->milliseconds[std::size_t(stage)]+=now-previous;previous=now;}};
@@ -57,7 +58,7 @@ inline SharedPitchLines overlayNativeVirtualSingleLine(const TrackData& track,Sh
     for (const auto& [group, geometry] : resolvedGroups)
     {
         if (group->sharedPitch && group->pitchCurve.empty() && group->hopPitchCurves.empty()) continue;
-        const auto pitch = planNativeVirtualPitch(track, *group, geometry);
+        const auto pitch = planNativeVirtualPitch(track,*group,geometry,-std::numeric_limits<double>::infinity(),std::numeric_limits<double>::infinity(),false,nullptr,1.,nullptr,&endpoints,true);
         if (!pitch.active) continue;
         // A shared base already incorporates the live replacement above.
         if ((pitch.segments.empty() || pitch.includeBaseCurve) && (!group->sharedPitch || !group->pitchCurve.empty()))
@@ -70,7 +71,7 @@ inline SharedPitchLines overlayNativeVirtualSingleLine(const TrackData& track,Sh
     std::vector<ResolvedConnectionPitchCurve> continuity;
     for (const auto& [group, geometry] : resolvedGroups)
     {
-        auto curves=nativeVirtualContinuityCurves(track,group->id,geometry,lines,replacedNoteId,replacedPoints,&endpoints);
+        auto curves=nativeVirtualContinuityCurves(track,group->id,geometry,lines,replacedNoteId,replacedPoints,&endpoints,paintRange);
         if(timing){timing->maximumGroupMembers=std::max(timing->maximumGroupMembers,geometry.members.size());for(const auto& c:curves)timing->continuityPoints+=c.points.size();}
         continuity.insert(continuity.end(),std::make_move_iterator(curves.begin()),std::make_move_iterator(curves.end()));
     }

@@ -147,7 +147,8 @@ inline bool warpNativeSourceContourExact(const NoteData& note,const std::vector<
             +(renderedPitchCents(note,*right)-renderedPitchCents(note,left))*u);
         result.push_back(point);
     }
-    std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.timeSeconds<b.timeSeconds;});
+    if(result.size()!=note.contour.size())
+        std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b){return a.timeSeconds<b.timeSeconds;});
     double previous=-std::numeric_limits<double>::infinity();
     for(auto& point:result){point.timeSeconds=newTimeAt(point.timeSeconds);if(!std::isfinite(point.timeSeconds)||point.timeSeconds<previous)return false;previous=point.timeSeconds;}
     output=std::move(result);return true;

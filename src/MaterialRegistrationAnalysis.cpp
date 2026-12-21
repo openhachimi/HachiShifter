@@ -58,7 +58,7 @@ bool MaterialRegistrationAnalysis::prepare(OttoMaterialIO::Document& candidate,c
     }
     else built.warnings.add("Models unavailable: stored source SHA/epoch/config provenance only; no equivalence to current model files is claimed");
     if(cancelled())return fail("Material registration analysis cancelled; no candidate was changed");
-    struct Source{juce::File logical,actual;String sha;std::set<String> declaredSHA;};
+    struct Source{juce::File logical,actual;String sha;std::set<String> declaredSHA;bool silenceOnly=true;};
     std::map<String,Source> sources;
     for(const auto& variant:candidate.audio)
     {
@@ -73,6 +73,10 @@ bool MaterialRegistrationAnalysis::prepare(OttoMaterialIO::Document& candidate,c
         }
         const auto declared=variant.sourceAnnotation.getProperty("audioSHA",{}).toString();
         if(declared.isNotEmpty())found->second.declaredSHA.insert(declared.toLowerCase());
+        const auto phones=variant.sourceAnnotation.getProperty("phones",{});
+        found->second.silenceOnly &= declared.isNotEmpty()&&phones.isArray()&&phones.size()>0
+            &&std::all_of(phones.getArray()->begin(),phones.getArray()->end(),[](const auto& ph){return ph["symbol"].toString()=="SP"&&ph["eventKind"].toString()=="silence";})
+            &&!variant.rows.empty()&&std::all_of(variant.rows.begin(),variant.rows.end(),[](const auto& r){return r.nativeUnpitched&&r.name=="SP";});
     }
     built.files=int(sources.size());
     // Full source observations are operation-local, not path/mtime trust. Each
@@ -102,6 +106,14 @@ bool MaterialRegistrationAnalysis::prepare(OttoMaterialIO::Document& candidate,c
     for(const auto& [key,source]:sources)
     {
         juce::ignoreUnused(key);if(cancelled())return fail("Material registration analysis cancelled; no candidate was changed");
+        // Only explicit silence in EVERY variant can omit F0. Never classify
+        // quiet singing, whispered CVs or a failed analysis as silence.
+        if(source.silenceOnly)
+        {
+            built.silenceOnlyPaths.add(source.logical.getFullPathName());
+            built.warnings.add("Declared silence only; retained without pitch: "+source.logical.getFileName());
+            ++position;continue;
+        }
         if(const auto known=sameSHA.find(source.sha);known!=sameSHA.end())
         {
             // Same result/payload, but retain EACH logical path in the batch so
@@ -141,7 +153,8 @@ bool MaterialRegistrationAnalysis::prepare(OttoMaterialIO::Document& candidate,c
             if(!modelsAvailable)return fail("Detection models are unavailable and this source/requested GAME variant has no complete registered cache: "+source.actual.getFullPathName());
             if(progress)progress("GAME+FCPE material registration "+String(position+1)+"/"+String(built.files)+": "+source.actual.getFileName());
             String encoded;
-            if(!ensure(source.actual,source.sha,config,built.configSig,analysis,encoded,built,error,cancel,progress,recover,checkpoint)){report=built;return false;}
+            if(!ensure(source.actual,source.sha,config,built.configSig,analysis,encoded,built,error,cancel,progress,recover,checkpoint))
+            {error=source.logical.getFileName()+": "+error;report=built;return false;}
             receipt.encoded=std::move(encoded);receipt.sourceSHA=source.sha;receipt.configSig=built.configSig;
         }
         if(receipt.encoded.isEmpty()||receipt.sourceSHA!=source.sha||receipt.configSig.isEmpty()

@@ -19,7 +19,7 @@ public:
     // v10 additionally qualifies source PCM audibility and ranks actual usable
     // body duration asymmetrically; v9 choices must be regenerated, not reused.
     // Registration/source analysis cache identity is unchanged.
-    static constexpr const char* producerSemanticsVersion = "native-auto-v16-preserve-selected-pitch-mode-drift";
+    static constexpr const char* producerSemanticsVersion = "native-auto-v17-explicit-ustx-extension";
     struct Input
     {
         juce::File score, datasetRoot, dictionary, outputDirectory;
@@ -27,6 +27,7 @@ public:
         // Explicit read-only reuse: the complete raw signature AND exact native
         // manifest SHA must match this producer's existing receipt, else reject.
         juce::File readOnlyPreparedLibraryReceipt;
+        juce::File pinnedTakes; // explicit score + bank scoped selection, single lane only
         // Existing producer-owned SHA/Model-codec receipts; never path-only facts.
         juce::File verifiedPitchCacheDirectory;
         bool firstTrackOnly = true;

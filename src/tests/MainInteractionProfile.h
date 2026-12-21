@@ -34,6 +34,8 @@ bool MainComponent::diagnosticInteractionProfile(const juce::File& projectFile,c
 #else
     stopTimer();audio.stop();audio.devices().closeAudioDevice();pianoRoll.setReadsVoicebankInBackground(false);setSize(1400,900);
     pianoRoll.setPaintDiagnosticEnabled(true);
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_PROFILE_ACTUAL_WAVE",{})=="1")
+    {viewOptions.nativeRenderedWaveform=true;applyViewOptions();}
     const auto now=[]{return juce::Time::getMillisecondCounterHiRes();};
     // Drain everything the GUI would process before the user could act again.
     struct DrainStats { double maxWindowMs=0., maxModelMs=0.; unsigned messages=0; bool idle=false; juce::String slow; };
@@ -115,6 +117,24 @@ bool MainComponent::diagnosticInteractionProfile(const juce::File& projectFile,c
     fields->setProperty("loaded",loaded);fields->setProperty("open_load_returned_ms",loadReturned);fields->setProperty("open_total_ms",openTotal);
     note("open_load_returned_ms="+juce::String(loadReturned,1)+" open_total_ms="+juce::String(openTotal,1));
     if(!loaded){output.getChildFile("interaction-profile.txt").replaceWithText(log);return false;}
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_PROFILE_ACTUAL_WAVE",{})=="1")
+    {
+        // Switch snapshots while the message pump is deliberately held. A
+        // completion already posted before invalidation must also be dropped.
+        WaveformIdentityQueue queue;
+        TrackData lane;lane.id="wave-epoch";
+        for(int i=0;i<12;++i){auto& c=lane.clips.emplace_back();c.id="clip-"+juce::String(i);c.startSeconds=i;c.durationSeconds=.8;
+            auto& n=c.notes.emplace_back();n.id="note-"+juce::String(i);n.durationSeconds=.8;n.midiNote=60;n.pitchControlPoints={{0,60},{.8,62}};}
+        auto old=AudioEngine::nativeClipWaveformHash(lane.clips.front(),lane,nullptr);
+        int stale=0,latest=0;bool exact=false;
+        for(int i=0;i<8;++i){queue.calculate(lane,{},false,[&](auto){++stale;});queue.invalidate();}
+        lane.clips.front().notes.front().pitchControlPoints.back().targetMidi=67;
+        const auto current=AudioEngine::nativeClipWaveformHash(lane.clips.front(),lane,nullptr);
+        queue.calculate(lane,{},false,[&](auto items){++latest;exact=items.size()==12&&items.front().hash==current&&current!=old;});
+        const auto deadline=now()+5000.;while(latest==0&&now()<deadline){drain();MsgWaitForMultipleObjectsEx(0,nullptr,3,QS_ALLINPUT,MWMO_INPUTAVAILABLE);}
+        drain();note("waveform_epoch stale="+juce::String(stale)+" latest="+juce::String(latest)+" exact="+juce::String(int(exact)));
+        if(stale!=0||latest!=1||!exact)return false;
+    }
     if(juce::SystemStats::getEnvironmentVariable("HACHI_PROFILE_MATERIAL_PICKER",{})=="1")
     {
         // Cold real-application regression: use the copied user preferences and
@@ -285,6 +305,23 @@ bool MainComponent::diagnosticInteractionProfile(const juce::File& projectFile,c
         note("timeline_sources pending_at_start="+juce::String(juce::int64(pending))
             +" remaining="+juce::String(juce::int64(remaining))+" initialized="+juce::String(juce::int64(started)));
         verified &= remaining==0 && started>0;
+    }
+    if(!ids.empty()&&juce::SystemStats::getEnvironmentVariable("HACHI_PROFILE_SAVE_COPY",{})=="1")
+    {
+        const auto copy=output.getChildFile("profile-"+juce::Uuid().toString()+".hjpx");
+        const auto before=project.contentFingerprint();const auto revision=project.revisionNumber();
+        auto completion=std::make_shared<int>(-1);
+        const auto start=now();saveProjectAsync(copy,[completion](bool ok){*completion=int(ok);});
+        const auto dispatch=now()-start;
+        project.setNoteGain(ids[ids.size()/2],.42f);drain();
+        DrainStats wait;
+        while(*completion<0&&now()-start<90000.){drain(&wait);MsgWaitForMultipleObjectsEx(0,nullptr,5,QS_ALLINPUT,MWMO_INPUTAVAILABLE);}
+        const auto elapsed=now()-start;
+        ProjectModel saved;juce::String issue;
+        const bool safe=*completion==0&&savedProjectRevision==revision&&project.revisionNumber()!=revision
+            &&currentProjectFile==copy&&saved.load(copy,issue)&&saved.contentFingerprint()==before;
+        note("async_save_dispatch_ms="+juce::String(dispatch,2)+" total_ms="+juce::String(elapsed,2)+" max_message_ms="+juce::String(wait.maxWindowMs,2)+" dirty_and_copy_verified="+juce::String(int(safe))+" "+issue);
+        verified&=safe;
     }
     fields->setProperty("interaction_verified",verified);
     const auto jsonSaved=output.getChildFile("interaction-profile.json").replaceWithText(juce::JSON::toString(report)+"\n");

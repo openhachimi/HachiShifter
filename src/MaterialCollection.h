@@ -88,6 +88,24 @@ inline bool fromRecording(const inbox::Excerpt& source,const juce::var& regions,
     if(draft.addMaterialPronunciations(source.source.file,rows,ids,0.,track,error,{}).isEmpty())return false;
     result=draft.snapshot();return true;
 }
+inline bool renderRange(const ProjectData& phrase,const juce::String& trackId,double start,double end,
+                        juce::File& wav,juce::String& error,const std::function<bool()>& cancelled)
+{
+    if(!std::isfinite(start)||!std::isfinite(end)||start<0||end<=start||end-start>180.)return inbox::reject(error,"Invalid preview range");
+    if(cancelled&&cancelled())return inbox::reject(error,"Cancelled");
+    AudioEngine engine(false);engine.prepareToPlay(512,48000);engine.syncProject(phrase,true);
+    const auto deadline=juce::Time::getMillisecondCounterHiRes()+120000.;
+    while(engine.renderProgress())
+    {
+        if((cancelled&&cancelled())||juce::Time::getMillisecondCounterHiRes()>deadline)return inbox::reject(error,"Preview cancelled or timed out");
+        juce::Thread::sleep(20);
+    }
+    if(engine.activeRenderWarnings().isNotEmpty())return inbox::reject(error,engine.activeRenderWarnings());
+    if(cancelled&&cancelled())return inbox::reject(error,"Cancelled");
+    wav=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("HachiCollection-"+juce::Uuid().toString()+".wav");
+    WavExportOptions options;options.sampleRate=48000;options.channels=2;options.bitDepth=24;
+    return engine.exportWav(wav,error,trackId,start,end,options);
+}
 inline bool audition(const juce::File& library,const juce::String& id,juce::File& wav,juce::String& error,
                      const std::function<bool()>& cancelled={})
 {
@@ -104,17 +122,6 @@ inline bool audition(const juce::File& library,const juce::String& id,juce::File
     }
     if(!haveSource||!std::isfinite(start)||!std::isfinite(end)||end<=start||end-start>180.)
         return inbox::reject(error,"Preview requires a recording and a phrase up to 180 seconds");
-    if(cancelled&&cancelled())return inbox::reject(error,"Cancelled");
-    AudioEngine engine(false);engine.prepareToPlay(512,48000);engine.syncProject(phrase,true);
-    const auto deadline=juce::Time::getMillisecondCounterHiRes()+120000.;
-    while(engine.renderProgress())
-    {
-        if((cancelled&&cancelled())||juce::Time::getMillisecondCounterHiRes()>deadline)return inbox::reject(error,"Preview cancelled or timed out");
-        juce::Thread::sleep(20);
-    }
-    if(engine.activeRenderWarnings().isNotEmpty())return inbox::reject(error,engine.activeRenderWarnings());
-    wav=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("HachiCollection-"+juce::Uuid().toString()+".wav");
-    WavExportOptions options;options.sampleRate=48000;options.channels=2;options.bitDepth=24;
-    return engine.exportWav(wav,error,track.id,start,end,options);
+    return renderRange(phrase,track.id,start,end,wav,error,cancelled);
 }
 }

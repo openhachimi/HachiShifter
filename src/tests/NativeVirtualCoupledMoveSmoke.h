@@ -23,6 +23,22 @@ inline bool runNativeVirtualCoupledMoveSmoke(const juce::File& folder)
     const auto original=model.snapshot();const auto fingerprint=model.contentFingerprint();
     const auto spans=[](const ProjectData& data){std::vector<std::pair<double,double>> out;for(const auto& clip:data.tracks[0].clips){const auto& n=clip.notes.front();out.emplace_back(clip.startSeconds+n.startSeconds,clip.startSeconds+n.startSeconds+n.durationSeconds);}return out;};
     const auto adjacent=[&](const ProjectData& data){const auto p=spans(data);return p.size()==3&&std::abs(p[0].second-p[1].first)<1.e-7&&std::abs(p[1].second-p[2].first)<1.e-7;};
+    {
+        ProjectModel live;live.resetDocument(original);
+        auto draft=live.snapshot();ProjectModel::PreparedTiming batch;
+        const ProjectModel::TimingGesture edit{ProjectModel::TimingGesture::move,{"B"},.12,3.f};
+        const auto rev=live.revisionNumber();
+        check("prepared_coupled_records_unselected_neighbours",ProjectModel::projectTimingGesture(draft,edit,batch,live.documentIdentity(),rev)
+            &&batch.affects("owner-A")&&batch.affects("owner-B")&&batch.affects("owner-C"));
+        auto wrong=edit;wrong.delta=.13;
+        check("wrong_pointer_target_cannot_publish",!live.commitPreparedTiming(batch,wrong)&&live.revisionNumber()==rev);
+        check("prepared_coupled_publishes_once",live.commitPreparedTiming(batch,edit)&&live.revisionNumber()==rev+1
+            &&adjacent(live.snapshot())&&std::abs(spans(live.snapshot())[1].first-1.12)<1.e-7&&!live.commitPreparedTiming(batch,edit));
+        check("prepared_coupled_undo_all_owners",live.undo()&&live.contentFingerprint()==fingerprint);
+        draft=live.snapshot();const auto staged=ProjectModel::projectTimingGesture(draft,edit,batch,live.documentIdentity(),live.revisionNumber());
+        live.resetDocument(original);
+        check("prepared_coupled_rejects_reopened_document",staged&&!live.commitPreparedTiming(batch,edit)&&!live.canUndo());
+    }
     check("moving_middle_note_reuses_shared_boundary_time_warp",model.moveNativeNotes({"B"},.12,3,&error));
     auto moved=model.snapshot();const auto movedSpans=spans(moved);
     log+="moved A="+juce::String(movedSpans[0].first,9)+".."+juce::String(movedSpans[0].second,9)+" B="+juce::String(movedSpans[1].first,9)+".."+juce::String(movedSpans[1].second,9)+" C="+juce::String(movedSpans[2].first,9)+".."+juce::String(movedSpans[2].second,9)+"\n";

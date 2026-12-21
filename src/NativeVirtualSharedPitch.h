@@ -58,6 +58,40 @@ inline SharedPitchLines nativeVirtualSharedPitchLines(const TrackData& track,con
             return;
         }
         const auto expandStart=profile.enabled?juce::Time::getMillisecondCounterHiRes():0.;
+        // Project only the requested physical owners when identity is exact.
+        // Keep sibling notes of those owners until expansion: their earliest
+        // and latest supports contribute to the very same clock adjustment.
+        if(parent.parts.size()>group.orderedNoteIds.size()*2&&parent.parts.size()>16)
+        {
+            std::unordered_set<juce::String> wanted;
+            for(const auto& id:group.orderedNoteIds)wanted.insert(id);
+            std::unordered_map<juce::String,std::size_t> indices;
+            bool exact=true;
+            for(std::size_t i=0;i<parent.parts.size();++i)exact&=indices.emplace(parent.parts[i].id,i).second;
+            std::set<std::size_t> keep;
+            for(const auto& n:parent.notes)
+            {
+                const auto found=indices.find(n.clipPartId);
+                if(found==indices.end()){exact=false;break;}
+                if(wanted.contains(n.id))keep.insert(found->second);
+            }
+            if(exact&&!keep.empty())
+            {
+                ClipData subset;subset.id=parent.id;subset.startSeconds=parent.startSeconds;subset.durationSeconds=parent.durationSeconds;
+                subset.showNoteHints=parent.showNoteHints;subset.showNormalDisplay=parent.showNormalDisplay;
+                subset.gain=parent.gain;subset.muted=parent.muted;subset.fadeInSeconds=parent.fadeInSeconds;subset.fadeOutSeconds=parent.fadeOutSeconds;
+                subset.gainEnvelope=parent.gainEnvelope;subset.inheritedGainEnvelopes=parent.inheritedGainEnvelopes;
+                for(auto i:keep)subset.parts.push_back(parent.parts[i]);
+                for(const auto& n:parent.notes)if(keep.contains(indices.at(n.clipPartId)))subset.notes.push_back(n);
+                for(auto& owner:expandOwnedParts(subset,false))
+                {
+                    std::erase_if(owner.notes,[&](const auto& n){return !wanted.contains(n.id);});
+                    if(!owner.notes.empty())chosen.push_back(std::move(owner));
+                }
+                if(profile.enabled)profile.sharedExpandMs+=juce::Time::getMillisecondCounterHiRes()-expandStart;
+                return;
+            }
+        }
         auto owners=expandedClipParts(parent);
         if(profile.enabled)profile.sharedExpandMs+=juce::Time::getMillisecondCounterHiRes()-expandStart;
         for (auto& owner : owners)
@@ -88,7 +122,7 @@ inline SharedPitchLines nativeVirtualSharedPitchLines(const TrackData& track,con
     const auto buildStart=profile.enabled?juce::Time::getMillisecondCounterHiRes():0.;
     TrackData projected;projected.id=track.id;projected.trackType=effectiveTrackType(track);
     projected.pitchAlgorithm=track.pitchAlgorithm;projected.compose=track.compose;projected.accompaniment=track.accompaniment;
-    projected.clips={assembledLinkedAudio(chosen)};
+    projected.clips.push_back(assembledLinkedAudio(chosen));
     auto lines=sharedPitchLines(projected,replacedNoteId,replacedPoints);
     if(profile.enabled)profile.sharedBuildMs+=juce::Time::getMillisecondCounterHiRes()-buildStart;
     std::shared_ptr<const SharedPitchLine> common;

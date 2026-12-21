@@ -266,6 +266,10 @@ target_sources(HachiShifterNext PRIVATE
     src/Hamood.cpp
     src/MainComponentHamood.cpp
     src/MainComponentMcp.cpp
+    src/MainComponentAi.cpp
+    src/backend/CodexChatTransport.cpp
+    src/backend/LocalAiHistory.cpp
+    src/backend/LocalAiTurn.cpp
     src/backend/LiveMcpBridge.cpp
     src/MainComponentDiffSinger.cpp
     src/MainComponent.h

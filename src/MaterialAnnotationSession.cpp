@@ -1,4 +1,5 @@
 #include "MaterialAnnotationSession.h"
+#include "I18n.h"
 #include "OttoMaterialMigration.h"
 #include "NativeSharedEnvelope.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -116,6 +117,14 @@ bool MaterialAnnotationSession::encodeDraft(const std::vector<SampleRegionSettin
     if (scope == EditScope::thisNote)
         for (auto& row : document.audio.front().rows) row.connectedNextRegionId.clear();
     return OttoMaterialIO::encode(document, text, error);
+}
+
+bool MaterialAnnotationSession::suggestBasicRegions(std::vector<SampleRegionSetting> rows,juce::String& error)
+{
+    if(scope!=EditScope::source||!draft.empty()||dirty()||rows.empty()||canUndo())return false;
+    for(auto& row:rows){row.materialAudioId=audioId;row.materialRegionId=newId('p');}
+    if(!commit(std::move(rows),error))return false;
+    cleanDraft=draft;undoStates.clear();redoStates.clear();dirtyCache=false;suggested=true;return true;
 }
 
 bool MaterialAnnotationSession::dirty() const
@@ -570,6 +579,27 @@ bool MaterialAnnotationSession::moveBoundary(const juce::String& leftId, double 
     return commit(std::move(next), error);
 }
 
+bool MaterialAnnotationSession::nameSelection(const std::vector<juce::String>& ids,const juce::String& text,juce::String& error)
+{
+    error.clear();const std::set<juce::String> selected(ids.begin(),ids.end());
+    if(selected.empty()||selected.size()!=ids.size())return rejected(error,"Invalid pronunciation selection");
+    juce::StringArray names;std::vector<size_t> indices;
+    for(size_t i=0;i<draft.size();++i){names.add(draft[i].name);if(selected.count(draft[i].materialRegionId))indices.push_back(i);}
+    if(indices.size()!=selected.size())return rejected(error,"Pronunciation selection changed");
+    std::stable_sort(indices.begin(),indices.end(),[&](auto i,auto j){return draft[i].regionStartSeconds<draft[j].regionStartSeconds;});
+    // A single alias can contain spaces (e.g. a k). Only a deliberate
+    // multi-selection interprets spaces as separators; / keeps compound aliases.
+    if(indices.size()==1)names.set(int(indices.front()),text.trim().isEmpty()?juce::String("-"):text.trim());
+    else
+    {
+        auto parts=juce::StringArray::fromTokens(text.replaceCharacter(0x3000,' '),text.containsChar('/')?"/":" \t\r\n","");parts.trim();
+        if(!text.containsChar('/'))parts.removeEmptyStrings();
+        if(parts.size()!=int(indices.size()))return rejected(error,I18n::uiText("registration.countMismatch"));
+        for(int i=0;i<parts.size();++i)if(parts[i]!="*"&&parts[i].isNotEmpty())names.set(int(indices[size_t(i)]),parts[i]);
+    }
+    return rename(names,error);
+}
+
 bool MaterialAnnotationSession::rename(const juce::StringArray& names, juce::String& error)
 {
     if (names.size() != static_cast<int>(draft.size())) return rejected(error, "Provide one primary alias per pronunciation");
@@ -713,6 +743,7 @@ bool MaterialAnnotationSession::save(juce::String& error)
     if (!OttoMaterialIO::loadAudio(manifest, audioFile, draft, error, &fingerprint, audioId)) return false;
     unpublishedEmptySource = false;
     publishedAudioVariant = true;
+    suggested=false;
     cleanDraft = draft;
     dirtyCache.reset();
     return true;

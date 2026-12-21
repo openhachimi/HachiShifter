@@ -147,6 +147,7 @@ juce::Rectangle<float> PianoRollComponent::diagnosticCvvcPhonemeTab(const juce::
 
 void PianoRollComponent::drawCvvcPhonemeTabs(juce::Graphics& g) const
 {
+    if(diffSingerPhonemes.empty())return;
     const auto focused=hasSelectedCvvcPhoneme();
     const auto clip=g.getClipBounds().toFloat();
     std::unordered_map<std::string,juce::Rectangle<float>> boundsByNote;
@@ -303,10 +304,10 @@ bool PianoRollComponent::cvvcTimingEnabled(const juce::String& id) const
 
 bool PianoRollComponent::usesCvvcEnvelope(const juce::String& id) const
 {
-    if (!cvvcTimingEnabled(id)) return false;
+    if(diffSingerPhonemes.empty())return false;
     const auto found=diffSingerPhonemes.find(id.toStdString());
     return found!=diffSingerPhonemes.end() && std::any_of(found->second.begin(),found->second.end(),
-        [](const auto& p){return p.envelopePart>0;});
+        [](const auto& p){return p.envelopePart>0;}) && cvvcTimingEnabled(id);
 }
 
 std::vector<PianoRollComponent::CvvcLanePiece> PianoRollComponent::cvvcLanePieces(bool amplitude) const

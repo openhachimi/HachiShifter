@@ -1,5 +1,6 @@
 #pragma once
 #include "../I18n.h"
+#include "../AboutPanel.h"
 #include <iostream>
 namespace hachi
 {
@@ -12,6 +13,24 @@ inline bool runTranslationFileSmoke(const juce::File& output)
     const auto check=[&](const char* name,bool pass){ok&=pass;log+=juce::String(name)+"="+(pass?"PASS":"FAIL")+" | "+error+"\n";std::cout<<name<<"="<<pass<<std::endl;error.clear();};
     const auto file=root.getChildFile("translations.tsv");
     const auto loaded=I18n::loadTranslations();check("external_shipped_catalog_loads",loaded.loaded&&loaded.rows>1000);
+    {
+        I18n language;const auto original=language.getLanguage();bool localized=true,expandable=true;
+        for(int i=0;i<5;++i)
+        {
+            language.setLanguage(I18n::Language(i));const auto copy=language.text("help.aboutText");
+            localized&=copy.contains("{version}")&&copy.contains("funnymdzz")&&copy.contains("AT-15A")
+                &&(i<2?copy.contains(i==0?juce::String::fromUTF8("飞八分钱"):juce::String::fromUTF8("飛八分錢")):copy.contains("f8fq"))
+                &&language.text("help.aboutDisclaimer").contains("Moresampler/KanruHua");
+            AboutPanel panel(language);auto* button=dynamic_cast<juce::TextButton*>(panel.findChildWithID("about.projects"));
+            auto* list=dynamic_cast<juce::TextEditor*>(panel.findChildWithID("about.credits"));
+            if(!button||!list){expandable=false;continue;}
+            const auto height=panel.getHeight();expandable&=!list->isVisible();
+            button->setToggleState(true,juce::sendNotificationSync);
+            expandable&=list->isVisible()&&panel.getHeight()>height&&list->getText().contains("OpenUtau");
+            button->setToggleState(false,juce::sendNotificationSync);expandable&=!list->isVisible()&&panel.getHeight()==height;
+        }
+        language.setLanguage(original);check("about_five_languages",localized);check("about_expand_and_collapse",expandable);
+    }
     const auto header=juce::String("key\tzh-CN\tzh-TW\tja-JP\tko-KR\ten-US\tnote\taliases\n");
     const auto content=header+"editbar.more\tFILE-ZH\tFILE-TW\tFILE-JA\tFILE-KO\tFILE-EN\t\t[\"More...\",\"更多…\"]\n"
         "material.uses\tZH {count}\tTW {count}\tJA {count}\tKO {count}\tEN {count}\t\t[\"FILE_COUNT {count}\"]\n"

@@ -8,6 +8,7 @@
 #include "NativeNoteTiming.h"
 #include "DiffSingerParameterCurves.h"
 #include "PianoRollComponent.h"
+#include "EditorTimeGrid.h"
 #include "PianoRollRegistrationState.h"
 #include "NativeExpressionBudget.h"
 #include "backend/CvvcPhonemeCache.h"
@@ -408,11 +409,15 @@ PianoRollComponent::PianoRollComponent(ProjectModel& modelToUse,
         const auto id=inlineAliasNoteId,text=inlineAliasEditor.getText();const auto callback=onRequestMaterialSourceInput;
         callback(id,text); // Host captures/suspends before stealing editor focus.
     };
+    thumbnailDelivery.deliver=[this]{deliverThumbnails();};
     rebuildLayout();
 }
 
 PianoRollComponent::~PianoRollComponent()
 {
+    cancelTimePreview();timingWorker.removeAllJobs(true,-1);
+    thumbnailDelivery.stopTimer();stopThumbnails.store(true);
+    thumbnailWorker.removeAllJobs(true,-1);
     juce::Desktop::getInstance().removeGlobalMouseListener(&pointSelectionMouseListener);
     cvvcLayoutPool.removeAllJobs(true,5000);
     consonantVoicing->removeChangeListener(this);
@@ -449,8 +454,14 @@ void PianoRollComponent::setPixelsPerSecond(float value)
 {
     // The toolbar slider runs to 8000 for millisecond-level work; clamping
     // here to 600 quietly threw away everything above it.
-    pixelsPerSecond = juce::jlimit(40.0f, 8000.0f, value);
-    rebuildLayout();
+    const auto next=juce::jlimit(40.0f,8000.0f,value);
+    // A pure zoom changes pixels, not source ownership or musical time.
+    // Keep pending document changes and special editors on the full path.
+    if(layoutRevision!=model.revisionNumber()||registration||sourceEditMode||!pendingSplitRestate.empty())
+    {pixelsPerSecond=next;rebuildLayout();return;}
+    if(next==pixelsPerSecond)return;
+    pixelsPerSecond=next;
+    updateCanvasSize();repaint();
 }
 
 void PianoRollComponent::setRowHeight(float value)
@@ -486,6 +497,7 @@ void PianoRollComponent::setSourceEditMode(bool enabled)
 
 void PianoRollComponent::cancelPendingEditingForTrackChange()
 {
+    cancelTimePreview();
     // Track/interface activation is view state: discard, never accept, any
     // editor that would otherwise commit when its old clip loses focus.
     finishInlineAliasEdit(false);
@@ -3482,6 +3494,7 @@ void PianoRollComponent::clearPointSelection()
 
 void PianoRollComponent::focusLost(FocusChangeType)
 {
+    if(timingSession){cancelTimePreview();dragMode=DragMode::none;draggedNote.clear();repaint();}
     expressionDrag.reset();
     cancelMaterialReclick();
     clearPointSelection();
@@ -5363,14 +5376,16 @@ const NoteData& PianoRollComponent::pitchPreviewNote(const NoteData& note) const
 }
 void PianoRollComponent::clearPitchPlanPreview()
 {
+    sparePitchFrame={};
     virtualCurvePreviewBases.clear();
     pitchPlanPreview.reset();pitchPendingEdits.clear();pitchPreviewSharedCache.clear();connectionPreviewCache.clear();pitchPreviewAnchorCache.clear();protocolPreviewCache.clear();
 }
 bool PianoRollComponent::updatePitchPlanPreview(const std::vector<ProjectModel::PointCurveEdit>& edits,std::uint64_t revision)
 {
     ProjectModel::PointCurvePlanPreview proposed;juce::String error;
-    if(!model.previewPointCurves(edits,revision,proposed,error))
-    {if(onEditRejected&&!error.isEmpty())onEditRejected(error);return false;}
+    if(!model.previewPointCurves(edits,revision,proposed,error,true,&sparePitchFrame))
+    {sparePitchFrame={};if(onEditRejected&&!error.isEmpty())onEditRejected(error);return false;}
+    if(pitchPlanPreview)sparePitchFrame=std::move(*pitchPlanPreview);
     pitchPlanPreview=std::move(proposed);pitchPendingEdits=edits;
     pitchPreviewSharedCache.clear();connectionPreviewCache.clear();pitchPreviewAnchorCache.clear();protocolPreviewCache.clear();return true;
 }
@@ -5383,6 +5398,14 @@ const std::vector<ResolvedConnectionPitchCurve>& PianoRollComponent::connectionC
     const auto& source=preview?pitchPreviewTrack(track):track;
     auto curves=resolvedConnectionPitchCurves(source,preview&&pitchPlanPreview?pitchPlanPreview->connections:snapshot.nativeConnections);
     const auto& virtualGroups=preview&&pitchPlanPreview?pitchPlanPreview->virtualGroups:snapshot.nativeVirtualGroups;
+    std::unordered_map<juce::String,std::vector<const ResolvedConnectionPitchCurve*>> byGroup;
+    if(baseline)for(const auto& curve:*baseline)
+    {
+        byGroup[curve.connectionId].push_back(&curve);
+        for(int pos=0;(pos=curve.connectionId.indexOf(pos,"/hop/"))>=0;pos+=5)
+            byGroup[curve.connectionId.substring(0,pos)].push_back(&curve);
+    }
+    const NativeVirtualEndpointIndex endpoints(source);
     for(const auto& group:virtualGroups)if(group.enabled&&group.trackId==track.id)
     {
         // Raw shared-note handles retain their established editor; long-chain
@@ -5398,11 +5421,13 @@ const std::vector<ResolvedConnectionPitchCurve>& PianoRollComponent::connectionC
             :nativeVirtualCurveTarget(group,edit.connectionId);});
         if(baseline&&!touched)
         {
-            for(const auto& curve:*baseline)if(nativeVirtualCurveTarget(group,curve.connectionId))curves.push_back(curve);
+            if(const auto found=byGroup.find(group.id);found!=byGroup.end())for(const auto* curve:found->second)curves.push_back(*curve);
             continue;
         }
-        NativeVirtualConnectionPlan geometry;juce::String issue;if(!resolveNativeVirtualGroup(source,group,geometry,issue))continue;
-        const auto pitch=planNativeVirtualPitch(source,group,geometry);
+        NativeVirtualConnectionPlan geometry;juce::String issue;if(!resolveNativeVirtualGroup(source,group,geometry,issue,NativeVirtualResolveMode::retainedConnection,nullptr,&endpoints))continue;
+        auto pitch=planNativeVirtualPitch(source,group,geometry,-std::numeric_limits<double>::infinity(),std::numeric_limits<double>::infinity(),false,nullptr,1.,nullptr,&endpoints,true);
+        if(group.sharedPitch&&group.pitchCurve.empty()&&pitch.segments.empty())
+            pitch=planNativeVirtualPitch(source,group,geometry);
         if(pitch.active)
         {
             if(pitch.segments.empty())curves.push_back(resolvedNativeVirtualPitch(pitch));
@@ -5417,12 +5442,11 @@ std::vector<ResolvedConnectionPitchCurve> PianoRollComponent::visibleConnectionC
     for(const auto& track:snapshot.tracks)
     {
         if(focusedTrack.isNotEmpty()&&track.id!=focusedTrack)continue;
+        std::unordered_set<juce::String> visibleIds;
+        for(const auto& clip:track.clips)if(clipIsVisible(track,clip))for(const auto& note:clip.notes)visibleIds.insert(note.id);
         for(const auto& graph:connectionCurvesFor(track,preview))
         {
-            if(!graph.active)continue;bool incidentVisible=false;
-            for(const auto& clip:track.clips)if(clipIsVisible(track,clip))for(const auto& note:clip.notes)
-                incidentVisible|=note.id==graph.leftNoteId||note.id==graph.rightNoteId;
-            if(incidentVisible)visible.push_back(graph);
+            if(graph.active&&(visibleIds.contains(graph.leftNoteId)||visibleIds.contains(graph.rightNoteId)))visible.push_back(graph);
         }
     }
     return visible;
@@ -5672,7 +5696,12 @@ void PianoRollComponent::moveConnectionPitchPoint(const juce::MouseEvent& event)
     }
     ProjectModel::PointCurveEdit edit;edit.kind=ProjectModel::PointCurveEdit::connectionPitch;edit.connectionId=graphDragId;
     edit.pitchPoints=std::move(points);edit.reanchorConnectionEndpoints=true;
-    graphDragValid=updatePitchPlanPreview({edit},graphDragRevision);repaint();
+    const bool accepted=updatePitchPlanPreview({edit},graphDragRevision);
+    // A rejected intermediate point leaves the last valid preview visible.
+    // Release must match that preview, never a stale document or another drag.
+    graphDragValid=accepted||(graphDragValid&&graphDragRevision==model.revisionNumber()
+        &&pitchPendingEdits.size()==1&&pitchPendingEdits.front().connectionId==graphDragId);
+    repaint();
 }
 bool PianoRollComponent::connectionPitchDoubleClick(const juce::MouseEvent& event)
 {
@@ -5711,11 +5740,11 @@ const SharedPitchLines& PianoRollComponent::resolveSharedLinesFor(const TrackDat
     DiagnosticDuration duration(paintDiagnosticEnabled?&paintDiagnostic.sharedResolveMs:nullptr);
     const auto baseFor=[&](const TrackData& source,const std::vector<NativeConnection>& connections,const juce::String& id=juce::String{},const std::vector<PitchCurveEditPoint>* points=nullptr)
     {DiagnosticDuration timer(paintDiagnosticEnabled?&paintDiagnostic.baseSharedMs:nullptr);return sharedPitchLines(source,connections,id,points);};
-    const auto overlayFor=[&](const TrackData& source,SharedPitchLines lines,const std::vector<NativeVirtualGroup>& groups,const juce::String& id=juce::String{},const std::vector<PitchCurveEditPoint>* points=nullptr)
+    const auto overlayFor=[&](const TrackData& source,SharedPitchLines lines,const std::vector<NativeVirtualGroup>& groups,const juce::String& id=juce::String{},const std::vector<PitchCurveEditPoint>* points=nullptr,const juce::Range<double>* strip=nullptr)
     {
         DiagnosticDuration timer(paintDiagnosticEnabled?&paintDiagnostic.virtualOverlayMs:nullptr);
         NativeVirtualOverlayTiming stages;
-        auto out=overlayNativeVirtualSingleLine(source,std::move(lines),groups,id,points,paintDiagnosticEnabled?&stages:nullptr);
+        auto out=overlayNativeVirtualSingleLine(source,std::move(lines),groups,id,points,paintDiagnosticEnabled?&stages:nullptr,strip);
         if(paintDiagnosticEnabled){for(std::size_t i=0;i<stages.milliseconds.size();++i)paintDiagnostic.virtualStages[i]+=stages.milliseconds[i];paintDiagnostic.maximumGroupMembers=std::max(paintDiagnostic.maximumGroupMembers,stages.maximumGroupMembers);paintDiagnostic.continuityPoints+=stages.continuityPoints;}
         return out;
     };
@@ -5795,8 +5824,42 @@ const SharedPitchLines& PianoRollComponent::resolveSharedLinesFor(const TrackDat
                 return untouched;
             });
         }
-        auto lines = overlayFor(source, previewBase ? previewBase->base
-            : baseFor(source, connections, replacement, points), visible, replacement, points);
+        // Retain entire physical chains, including offscreen neighbours whose
+        // points affect interpolators. Explicit physical graphs use full planning.
+        const auto localBase=[&]() -> std::optional<SharedPitchLines>
+        {
+            if(previewBase||visible.empty()||std::any_of(connections.begin(),connections.end(),[](const auto& c){return !c.pitchCurve.empty();}))return {};
+            std::unordered_set<juce::String> covered;
+            auto required=paintPitchTimeRange;
+            for(const auto& g:visible)
+            {
+                const auto view=std::find_if(virtualConnectionViews.begin(),virtualConnectionViews.end(),[&](const auto& v){return v.id==g.id;});
+                if(view==virtualConnectionViews.end())return {};
+                double low=std::numeric_limits<double>::infinity(),high=-low;
+                for(const auto& m:view->geometry.members){low=std::min(low,m.from);high=std::max(high,m.to);}
+                // The continuity planner samples every source through the full
+                // group extent, not just its own nominal body.
+                if(!(high>low))return {};
+                required=required.getUnionWith({low,high});
+                for(const auto& id:g.orderedNoteIds)if(!covered.insert(id).second)return {};
+            }
+            for(const auto& clip:source.clips)for(const auto& n:clip.notes)
+            {
+                if(n.nativeUnpitched||covered.contains(n.id))continue;
+                const auto* m=baseline.memberFor(n.id);
+                const auto start=clip.startSeconds+n.startSeconds;
+                if(n.id==replacement||std::any_of(pitchPendingEdits.begin(),pitchPendingEdits.end(),[&](const auto& e){return e.noteId==n.id;})
+                    ||(m?m->drawTo>=paintPitchTimeRange.getStart()&&m->drawFrom<=paintPitchTimeRange.getEnd():
+                    start+n.durationSeconds>=paintPitchTimeRange.getStart()&&start<=paintPitchTimeRange.getEnd()))covered.insert(n.id);
+            }
+            DiagnosticDuration timer(paintDiagnosticEnabled?&paintDiagnostic.baseSharedMs:nullptr);
+            auto base=previewPhysicalChains(source,covered,replacement,points,required);
+            for(const auto& [id,m]:baseline.byNote)if(!m.virtualSinglePitch&&!covered.contains(id))base.byNote.try_emplace(id,m);
+            return base;
+        };
+        auto local=localBase();
+        auto lines=local?overlayFor(source,std::move(*local),visible,replacement,points,&paintPitchTimeRange)
+            :overlayFor(source,previewBase?previewBase->base:baseFor(source,connections,replacement,points),visible,replacement,points,&paintPitchTimeRange);
         for(const auto& group:groups)if(group.enabled&&group.trackId==track.id&&!included.count(group.id))
             for(const auto& id:group.orderedNoteIds)if(const auto* member=baseline.memberFor(id))lines.byNote[id]=*member;
         if(compareVisiblePitchReference)
@@ -5856,6 +5919,31 @@ const SharedPitchLines& PianoRollComponent::resolveSharedLinesFor(const TrackDat
                 draggedSharedKey = key;
             }
             return draggedSharedLines;
+        }
+    }
+    // A time edit paints a temporary score under the original track ID. Do
+    // not serve a line from the pre-drag clock or publish a preview into it.
+    if(paintSharedReadPass&&!previewReplacedClipIds.empty()&&timingSession&&timingSession->frame)
+    {
+        const auto& prepared=timingSession->frame->pitchByTrack;
+        if(const auto at=prepared.find(track.id);at!=prepared.end())
+        {
+          const auto& rendered=at->second;
+          if(compareVisiblePitchReference)
+          {
+            const auto physical=forcedNativePitchLines.find(track.id);
+            const auto intersects=[&](double a,double b){return b>=paintPitchTimeRange.getStart()&&a<=paintPitchTimeRange.getEnd();};
+            const auto reference=overlayNativeVirtualSingleLine(track,physical!=forcedNativePitchLines.end()?physical->second:sharedPitchLines(track,snapshot.nativeConnections),snapshot.nativeVirtualGroups);
+            for(const auto& [id,m]:reference.byNote)if(m.line&&intersects(m.drawFrom,m.drawTo))
+            {
+                const auto* preview=rendered.memberFor(id);
+                if(!preview||!preview->line||preview->drawFrom!=m.drawFrom||preview->drawTo!=m.drawTo){paintDiagnostic.visibleReferenceMatches=false;continue;}
+                const auto a=std::max(m.drawFrom,paintPitchTimeRange.getStart()),b=std::min(m.drawTo,paintPitchTimeRange.getEnd());
+                auto times=m.line->cornersBetween(a,b);times.push_back(b);for(double t=a;t<b;t+=.001)times.push_back(t);
+                for(auto t:times)paintDiagnostic.visibleReferenceMatches&=std::abs(m.line->midiAt(t)-preview->line->midiAt(t))<=1.e-5;
+            }
+          }
+          return rendered;
         }
     }
     const auto found = sharedLineCache.find(track.id);
@@ -6228,6 +6316,7 @@ std::vector<PitchCurveEditPoint>& PianoRollComponent::pitchAnchorsFor(const Note
         if (track != nullptr && trackIsDiffSinger(*track))
             anchors = compactDiffSingerPitchHandles(std::move(anchors),
                 note.diffSingerPitchReference, note.durationSeconds);
+        return pitchAnchorCache.emplace(key,std::move(anchors)).first->second;
     }
     else
     {
@@ -6455,16 +6544,7 @@ void PianoRollComponent::showSelectedNativeVibratoDialog()
 
 double PianoRollComponent::gridQuarterNotes() const
 {
-    auto text = snapshot.gridDivision.trim().toLowerCase();
-    auto dotted = text.endsWithChar('.');
-    auto triplet = text.endsWithChar('t');
-    if (dotted || triplet) text = text.dropLastCharacters(1);
-    const auto slash = text.indexOfChar('/');
-    const auto denominator = slash >= 0 ? text.substring(slash + 1).getIntValue() : 16;
-    auto quarters = 4.0 / static_cast<double>(std::max(1, denominator));
-    if (dotted) quarters *= 1.5;
-    if (triplet) quarters *= 2.0 / 3.0;
-    return std::max(1.0 / 256.0, quarters);
+    return editorGrid::quarters(snapshot);
 }
 
 double PianoRollComponent::gridSecondsAt(double seconds) const
@@ -6659,10 +6739,7 @@ double PianoRollComponent::snapDownToGrid(double seconds) const
 
 double PianoRollComponent::snapToGrid(double seconds) const
 {
-    const auto step = gridQuarterNotes();
-    const auto quarter = snapshot.quarterPositionForSeconds(seconds);
-    return std::max(0.0, snapshot.secondsForQuarterPosition(
-        std::round(quarter / step) * step));
+    return editorGrid::snap(snapshot,seconds,gridQuarterNotes());
 }
 
 int PianoRollComponent::pixelForSeconds(double seconds) const
@@ -6700,7 +6777,20 @@ void PianoRollComponent::rebuildLayout()
     // a stale correction made the line differ from the render after an edit.
     budgetDeltaCache.clear();
     snapshot = model.snapshot();trace("snapshot copy");
-    rebuildForcedNativeSeams(snapshot);trace("forced seams");
+    // Only derived timing data may be promoted. Always read the current
+    // model for unrelated state such as visibility, gain and track controls.
+    auto prepared=std::exchange(committedTimingView,std::nullopt);
+    if(prepared&&!sourceEditMode&&!registration&&pendingSplitRestate.empty()
+        &&prepared->document==model.documentIdentity()&&prepared->revision==model.revisionNumber())
+    {
+        swapSeamProjection(prepared->seams);
+        virtualMarkerHits.clear();virtualHandoverGrips.clear();seamDirtyNoteIds.clear();
+        // The old structural signature described the pre-drag geometry.
+        seamShapeKey=0;seamRevision=0;
+        for(auto& [id,lines]:prepared->pitch)sharedLineCache.insert_or_assign(id,std::move(lines));
+    }
+    else rebuildForcedNativeSeams(snapshot);
+    trace("forced seams");
     expandProjectClipParts(snapshot, true);trace("clip parts");
     dsPitchOffsetNoteIds.clear();
     for (const auto& track : snapshot.tracks) if (trackIsDiffSinger(track))
@@ -6725,23 +6815,45 @@ void PianoRollComponent::rebuildLayout()
     }
     pruneHiddenNoteSelection();trace("layout source projection");
     std::unordered_map<std::string, std::unique_ptr<juce::AudioThumbnail>> next;
+    thumbnailWanted.clear();std::vector<juce::File> pending;
     for (const auto& track : snapshot.tracks)
         for (const auto& clip : track.clips)
         {
             const auto key = clip.sourceFile.getFullPathName().toStdString();
-            if (next.contains(key)) continue;
+            if(key.empty()||!thumbnailWanted.insert(key).second)continue;
             if (const auto found = thumbnails.find(key); found != thumbnails.end())
             {
                 next.emplace(key, std::move(found->second));
                 continue;
             }
-            auto thumbnail = std::make_unique<juce::AudioThumbnail>(nativeWaveformSamplesPerPeak, formats, thumbnailCache);
-            thumbnail->addChangeListener(this);
-            if (clip.sourceFile.existsAsFile())
-                thumbnail->setSource(new juce::FileInputSource(clip.sourceFile));
-            next.emplace(key, std::move(thumbnail));
+            if(thumbnailInFlight.insert(key).second)pending.push_back(clip.sourceFile);
         }
+    for(auto& [_,thumb]:thumbnails)if(thumb)thumb->removeChangeListener(this);
     thumbnails = std::move(next);trace("thumbnails ready");
+    // Keep single-source editors immediately usable (including hosts without
+    // a message pump). Never drain a large import synchronously.
+    if(pending.size()==1&&thumbnailWanted.size()==1)
+    {
+        const auto& file=pending.front();auto key=file.getFullPathName().toStdString();
+        auto thumb=std::make_unique<juce::AudioThumbnail>(nativeWaveformSamplesPerPeak,formats,thumbnailCache);
+        thumb->addChangeListener(this);
+        if(file.existsAsFile())thumb->setSource(new juce::FileInputSource(file));
+        thumbnails.emplace(key,std::move(thumb));thumbnailInFlight.erase(key);
+    }
+    else if(!pending.empty())
+    {
+        thumbnailWorker.addJob([this,files=std::move(pending)]{
+            for(const auto& file:files)
+            {
+                if(stopThumbnails.load())return;
+                auto thumb=std::make_unique<juce::AudioThumbnail>(nativeWaveformSamplesPerPeak,formats,thumbnailCache);
+                if(file.existsAsFile())thumb->setSource(new juce::FileInputSource(file));
+                const juce::ScopedLock guard(thumbnailMutex);
+                thumbnailReady.emplace(file.getFullPathName().toStdString(),std::move(thumb));
+            }
+        });
+        if(!thumbnailDelivery.isTimerRunning())thumbnailDelivery.startTimerHz(15);
+    }
     requestConsonantVoicing();trace("voicing ready");
     rebuildNativeWaveformHashes();trace("waveform hashes ready");
     updateCanvasSize();trace("canvas ready");
@@ -6749,6 +6861,21 @@ void PianoRollComponent::rebuildLayout()
     // prove the view is already current instead of copying the project again.
     layoutRevision = model.revisionNumber();
     repaint();
+}
+
+void PianoRollComponent::deliverThumbnails()
+{
+    decltype(thumbnailReady) ready;
+    {const juce::ScopedLock guard(thumbnailMutex);ready.swap(thumbnailReady);}
+    bool changed=false;
+    for(auto& [key,thumb]:ready)
+    {
+        thumbnailInFlight.erase(key);
+        if(!thumbnailWanted.contains(key))continue;
+        thumb->addChangeListener(this);thumbnails.emplace(key,std::move(thumb));changed=true;
+    }
+    if(thumbnailInFlight.empty())thumbnailDelivery.stopTimer();
+    if(changed){if(sourceEditMode)updateCanvasSize();repaint();}
 }
 
 void PianoRollComponent::rebuildUtauSoundSpans()
@@ -7039,14 +7166,16 @@ void PianoRollComponent::setShowNativeRenderedWaveforms(bool show)
 }
 void PianoRollComponent::rebuildNativeWaveformHashes()
 {
-    nativeClipHashes.clear();nativeClipOwners.clear();if(!showNativeRenderedWaveforms)return;
+    waveformIdentities.invalidate();nativeClipHashes.clear();if(!showNativeRenderedWaveforms)return;
     for(const auto& track:snapshot.tracks)
         if(track.compose&&!track.accompaniment&&!trackUsesVoicebankSynthesis(track))
-            for(const auto& clip:track.clips)
-            {
-                nativeClipHashes.emplace(&clip,AudioEngine::nativeClipWaveformHash(clip,track,&snapshot.nativeVirtualGroups));
-                nativeClipOwners[clip.id]=&track;
-            }
+            waveformIdentities.calculate(track,snapshot.nativeVirtualGroups,false,[this,id=track.id](auto items){
+                const auto lane=std::find_if(snapshot.tracks.begin(),snapshot.tracks.end(),[&](const auto& t){return t.id==id;});
+                if(lane==snapshot.tracks.end()||lane->clips.size()!=items.size())return;
+                for(size_t i=0;i<items.size();++i)if(items[i].id!=lane->clips[i].id)return;
+                for(size_t i=0;i<items.size();++i)nativeClipHashes.emplace(&lane->clips[i],items[i].hash);
+                repaint();
+            });
 }
 
 void PianoRollComponent::setNativeClipWaveforms(std::shared_ptr<const std::vector<NativeRenderedWaveform>> waveforms)
@@ -7066,15 +7195,13 @@ void PianoRollComponent::setNativeWaveformRefreshPending(bool pending)
 void PianoRollComponent::setNativeWaveformRefreshState(bool pending,int settled,int total,
                                                       double elapsedMs,bool fullBanner)
 {
-    if(nativeWaveformRefreshPending==pending&&nativeWaveformSettled==settled
-        &&nativeWaveformTotal==total&&nativeWaveformElapsedMs==elapsedMs
-        &&nativeWaveformBannerFull==fullBanner)return;
+    const auto previousCaption=nativeWaveformBannerText();
     nativeWaveformRefreshPending=pending;
     nativeWaveformSettled=settled;
     nativeWaveformTotal=total;
     nativeWaveformElapsedMs=elapsedMs;
     nativeWaveformBannerFull=fullBanner;
-    repaint();
+    if(previousCaption!=nativeWaveformBannerText())repaint();
 }
 juce::String PianoRollComponent::nativeWaveformBannerText() const
 {
@@ -7119,57 +7246,27 @@ bool PianoRollComponent::nativeNoteTimingEnabled(const juce::String& id) const
 const NativeRenderedPeaks* PianoRollComponent::nativeRenderedPeaksFor(const ClipData& clip) const
 {
     if(!showNativeRenderedWaveforms)return nullptr;
-    // HACHI_UI_PAINT_HASH_MEMO=0 restores the old shape: no per-paint answer
-    // and no reuse of the baseline identity, so every visible clip of every
-    // drag frame could walk its whole track up to three times.
-    static const bool memoEnabled = []
+    if(timingSession&&timingSession->busy&&timingSession->pendingOwners.contains(clip.id))return nullptr;
+    // There is no rendered audio for an uncommitted time map. Draw the
+    // recording through the preview clock, never stale peaks from a sibling
+    // with the same parent ID. On release the normal generation takes over.
+    if(!previewReplacedClipIds.empty()&&previewReplacedClipIds.contains(clip.id))return nullptr;
+    // Expanded siblings share a parent ID. During the scoped paint swap the
+    // frame holds the baseline, so use the exact child slot, never the first
+    // sibling. No hash computation or track scan is allowed on a paint miss.
+    const auto* original=&clip;
+    if(!previewReplacedClipIds.empty()&&timingSession&&timingSession->frame)
     {
-        const auto value=juce::SystemStats::getEnvironmentVariable("HACHI_UI_PAINT_HASH_MEMO",{});
-        return !(value=="0"||value.equalsIgnoreCase("false")||value=="off");
-    }();
-    // One answer per clip per paint: this is reached from the waveform, the
-    // label and the span passes, and each miss used to walk the whole track.
-    if(memoEnabled)
-        if(const auto memo=paintNativePeakAnswers.find(&clip);memo!=paintNativePeakAnswers.end())
-            return memo->second;
-    const auto remember=[&](const NativeRenderedPeaks* peaks)
-    {if(memoEnabled)paintNativePeakAnswers.emplace(&clip,peaks);return peaks;};
-    const auto isDragPreview=dragMode==DragMode::moveNativeNote
-        ||dragMode==DragMode::resizeNativeLeft||dragMode==DragMode::resizeNativeRight;
-    std::uint64_t hash=0;
-    if(const auto cached=nativeClipHashes.find(&clip);cached!=nativeClipHashes.end()) hash=cached->second;
-    else if(isDragPreview)
-    {
-        // Preview copies have different addresses. Their clock identity still
-        // comes from nativeClipWaveformHash -- never from a point count or an
-        // endpoint summary, which once swallowed same-count Y edits -- but a
-        // clip this preview did not replace keeps the identity already computed
-        // for its baseline object, so only the dragged clip is hashed again.
-        if(const auto owner=nativeClipOwners.find(clip.id); owner!=nativeClipOwners.end()&&owner->second!=nullptr)
-        {
-            const auto& lane=*owner->second;
-            const ClipData* baseline=nullptr;
-            for(const auto& candidate:lane.clips)if(candidate.id==clip.id){baseline=&candidate;break;}
-            const auto replaced=previewReplacedClipIds.count(clip.id)!=0;
-            if(baseline==&clip||(baseline!=nullptr&&(replaced||!memoEnabled)))
-            {
-                ++paintNativeHashCalls;
-                hash=AudioEngine::nativeClipWaveformHash(clip,lane,&snapshot.nativeVirtualGroups);
-                // The identity this drag frame resolved: the profile compares it
-                // with the committed clip's, so the waveform drawn mid-drag is
-                // shown to be the one the committed clock asks for.
-                if(paintDiagnosticEnabled)paintDiagnostic.dragClipHashes.emplace_back(clip.id,hash);
-            }
-            else if(baseline!=nullptr&&memoEnabled)
-            {
-                if(const auto known=nativeClipHashes.find(baseline);known!=nativeClipHashes.end())
-                    hash=known->second;
-            }
-        }
+        const auto& frame=*timingSession->frame;
+        const auto at=frame.unchanged.find(&clip);if(at==frame.unchanged.end())return nullptr;
+        const auto [lane,index]=at->second;
+        if(lane>=frame.expanded.tracks.size()||index>=frame.expanded.tracks[lane].clips.size())return nullptr;
+        original=&frame.expanded.tracks[lane].clips[index];
+        if(original->id!=clip.id||original->sourceFile!=clip.sourceFile||original->audioStartSeconds!=clip.audioStartSeconds)return nullptr;
     }
-    else return nullptr;
-    const auto found=nativePeaksByHash.find(hash);
-    return remember(found==nativePeaksByHash.end()?nullptr:found->second);
+    const auto hash=nativeClipHashes.find(original);if(hash==nativeClipHashes.end())return nullptr;
+    const auto found=nativePeaksByHash.find(hash->second);
+    return found==nativePeaksByHash.end()?nullptr:found->second;
 }
 
 void PianoRollComponent::setUtauNoteWaveforms(
@@ -7963,7 +8060,22 @@ void PianoRollComponent::rebuildForcedNativeSeams(const ProjectData& physicalSna
         seamRevision = revision;
         seamLog("full");
     }
-    forcedNativeSeamViews.clear();forcedNativePitchLines.clear();
+    virtualMarkerHits.clear();virtualHandoverGrips.clear();
+    SeamProjection projected;buildSeamProjection(physicalSnapshot,projected);swapSeamProjection(projected);
+}
+
+void PianoRollComponent::swapSeamProjection(SeamProjection& state)
+{
+    virtualConnectionViews.swap(state.views);forcedNativeSeamViews.swap(state.forced);
+    materialSeamViews.swap(state.material);materialOwnedStarts.swap(state.starts);materialOwnedEnds.swap(state.ends);
+    logicalTransitionMembers.swap(state.transitions);forcedNativePitchLines.swap(state.lines);deferredPitchPlans.swap(state.deferred);
+}
+
+void PianoRollComponent::buildSeamProjection(const ProjectData& physicalSnapshot,SeamProjection& state)
+{
+    auto& virtualConnectionViews=state.views;auto& forcedNativeSeamViews=state.forced;
+    auto& materialSeamViews=state.material;auto& materialOwnedStarts=state.starts;auto& materialOwnedEnds=state.ends;
+    auto& logicalTransitionMembers=state.transitions;auto& forcedNativePitchLines=state.lines;
     const auto seamPath = juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TRACE", {});
     const auto traceFull = seamPath.isNotEmpty();
     const auto now = [&] { return traceFull ? juce::Time::getMillisecondCounterHiRes() : 0.; };
@@ -7971,8 +8083,8 @@ void PianoRollComponent::rebuildForcedNativeSeams(const ProjectData& physicalSna
     resetNativeVirtualPitchProfile();
     double geometryMs=0., pitchMs=0., materialMs=0., forcedMs=0.;
     materialSeamViews.clear();materialOwnedStarts.clear();materialOwnedEnds.clear();
-    virtualConnectionViews.clear();virtualMarkerHits.clear();virtualHandoverGrips.clear();logicalTransitionMembers.clear();
-    deferredPitchPlans.clear();
+    virtualConnectionViews.clear();logicalTransitionMembers.clear();
+    state.deferred.clear();
     for(const auto& annotation:physicalSnapshot.logicalTransitions)
     {logicalTransitionMembers.insert(annotation.evidence.frontNoteId.toStdString());logicalTransitionMembers.insert(annotation.evidence.backNoteId.toStdString());}
     for(const auto& track:physicalSnapshot.tracks)
@@ -8189,6 +8301,7 @@ std::size_t PianoRollComponent::diagnosticPendingNativeWaveforms(juce::Rectangle
 void PianoRollComponent::drawNativeNoteWaveforms(juce::Graphics& g)
 {
     if (sourceEditMode) return; // source editing retains the full recording overview
+    const auto dirty=g.getClipBounds().expanded(3);
 
     for (const auto& track : snapshot.tracks)
     {
@@ -8198,8 +8311,12 @@ void PianoRollComponent::drawNativeNoteWaveforms(juce::Graphics& g)
         {
             const auto& clip=*source;
             if (!clipIsVisible(track, clip)) continue;
+            const auto left=clip.startSeconds+clip.audioStartSeconds;
+            const bool moving=timingSession&&timingSession->busy&&timingSession->pendingOwners.contains(clip.id)
+                &&std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return timingSession->pendingNotes.contains(n.id);});
+            if(!moving&&(timeToX(left)>dirty.getRight()||timeToX(left+clip.audioLength())<dirty.getX()))continue;
             const auto* rendered = nativeRenderedPeaksFor(clip);
-            if(!rendered && !showNativeWaveforms&&!showWaveforms)continue;
+            if(!rendered && !showNativeWaveforms&&!showWaveforms&&!(showNativeRenderedWaveforms&&(moving||previewReplacedClipIds.contains(clip.id))))continue;
             const NativeAudioFocusLayer focus(g,1.f); // selection brightens its own ink; other notes retain their imported base
             const auto found = thumbnails.find(clip.sourceFile.getFullPathName().toStdString());
             if (!rendered && found == thumbnails.end()) continue;
@@ -8210,6 +8327,9 @@ void PianoRollComponent::drawNativeNoteWaveforms(juce::Graphics& g)
             for (const auto& note : clip.notes)
             {
                 if (note.durationSeconds <= 1.0e-9) continue;
+                const auto intent=timeIntentTransform(clip,note);
+                std::optional<juce::Graphics::ScopedSaveState> movingInk;
+                if(!intent.isIdentity()){movingInk.emplace(g);g.addTransform(intent);}
                 auto visual=nativeNoteVisualSpan(note,clip,&noteClock);
                 if(logicalTransitionMembers.contains(note.id.toStdString())){visual.transition=true;visual.p=visual.from;}
                 double from=visual.from,to=visual.to;
@@ -8223,7 +8343,7 @@ void PianoRollComponent::drawNativeNoteWaveforms(juce::Graphics& g)
                 const auto selected=selectedNotes.contains(note.id.toStdString());
                 const auto drawPhase=[&](double first,double last,bool pre)
                 {
-                    if(last<=first)return;const juce::Graphics::ScopedSaveState save(g);
+                    if(last<=first||(intent.isIdentity()&&(timeToX(last)<dirty.getX()||timeToX(first)>dirty.getRight())))return;const juce::Graphics::ScopedSaveState save(g);
                     g.reduceClipRegion(juce::Rectangle<float>(timeToX(first),centre-height*.5f,timeToX(last)-timeToX(first),height).getSmallestIntegerContainer());
                     const auto phase=nativeNotePhaseColour(pre,visual.transition,false);
                     if(rendered)drawNativeRenderedWaveform(g,*rendered,audio.durationSeconds,bounds,opacity,selected,phase);
@@ -8311,6 +8431,15 @@ void PianoRollComponent::changeListenerCallback(juce::ChangeBroadcaster* source)
     if (source == consonantVoicing.get()) { repaint(); return; }
     if (source == &model)
     {
+        if(timingSession&&(timingSession->revision!=model.revisionNumber()||timingSession->document!=model.documentIdentity()))
+        {cancelTimePreview();dragMode=DragMode::none;draggedNote.clear();}
+        if(!sourceEditMode&&!registration&&dragMode==DragMode::none&&!graphPointDragging&&!pointGroupGesture
+            &&!trackPitchStrokeActive&&!pitchPlanPreview&&pendingSplitRestate.empty()&&model.refreshNativeGain(snapshot,layoutRevision))
+        {
+            layoutRevision=model.revisionNumber();
+            if(seamRevision+1==layoutRevision)seamRevision=layoutRevision;
+            nativeEnvelopeCache.clear();rebuildNativeWaveformHashes();repaint();return;
+        }
         // Rebuild point handles from the authoritative contour after undo,
         // freehand/line edits, note resizing, and project loading.  The
         // simplifier prevents these rebuilds from exposing dense 5 ms frames.
@@ -8455,6 +8584,7 @@ void PianoRollComponent::diagnosticBeginMoveDrag(const juce::String& noteId,
         dragStartMidi = note->midiNote;
         previewMidi = note->midiNote;
     }
+    if(!isUtau)requestTimePreview();
 }
 
 juce::Rectangle<int> PianoRollComponent::diagnosticDragRepaintArea(float mouseX) const
@@ -8482,7 +8612,7 @@ juce::Range<float> PianoRollComponent::dragRepaintBand(float mouseX) const
         auto found = false;
         for (const auto& hit : noteHits)
         {
-            if (hit.id != draggedNote) continue;
+            if (hit.id != draggedNote && !(dragMode==DragMode::moveNativeNote&&selectedNotes.contains(hit.id.toStdString()))) continue;
             const juce::Range<float> bounds(hit.bounds.getX(), hit.bounds.getRight());
             native = found ? native.getUnionWith(bounds) : bounds;
             found = true;
@@ -8490,12 +8620,10 @@ juce::Range<float> PianoRollComponent::dragRepaintBand(float mouseX) const
         if (!found) return {};
         const auto travel = static_cast<float>(previewMoveDeltaSeconds * pixelsPerSecond);
         const auto shift = dragMode == DragMode::moveNativeNote ? travel : 0.0f;
-        const auto rightGrowth = dragMode == DragMode::resizeNativeRight ? travel : 0.0f;
-        const auto leftGrowth = dragMode == DragMode::resizeNativeLeft ? travel : 0.0f;
-        const juce::Range<float> moved(native.getStart() + shift - leftGrowth,
-                                       native.getEnd() + shift + rightGrowth);
-        const auto reach = moved.getLength() + 96.0f;
-        return moved.getUnionWith({ mouseX - reach, mouseX + reach });
+        const auto rightGrowth = dragMode == DragMode::resizeNativeRight ? float((previewDurationSeconds-dragDurationSeconds)*pixelsPerSecond) : 0.f;
+        const auto leftGrowth = dragMode == DragMode::resizeNativeLeft ? float((previewStartSeconds-dragStartSeconds)*pixelsPerSecond) : 0.f;
+        const auto moved=native.getUnionWith(native+shift).getUnionWith(native.getStart()+leftGrowth).getUnionWith(native.getEnd()+rightGrowth);
+        return moved.getUnionWith(mouseX).expanded(96.f);
     }
     if (dragMode == DragMode::marquee)
         return { std::min(marqueeStart.x, marqueeCurrent.x),
@@ -9214,13 +9342,7 @@ double PianoRollComponent::noteEditQuantumSeconds() const
 double PianoRollComponent::nativeEdgeDragDelta(double originalSeconds, double travelSeconds, bool free) const
 {
     if (free || std::abs(travelSeconds) < 1.0e-9) return travelSeconds;
-    const auto barQuarters = static_cast<double>(std::max(1, snapshot.numerator))
-        * 4.0 / static_cast<double>(std::max(1, snapshot.denominator));
-    const auto quantum = barQuarters / (4.0 * static_cast<double>(noteEditDivision()));
-    const auto originalQuarter = snapshot.quarterPositionForSeconds(originalSeconds);
-    const auto travelQuarter = snapshot.quarterPositionForSeconds(originalSeconds + travelSeconds) - originalQuarter;
-    return snapshot.secondsForQuarterPosition(originalQuarter + std::round(travelQuarter / quantum) * quantum)
-        - originalSeconds;
+    return editorGrid::edgeDelta(snapshot,originalSeconds,travelSeconds);
 }
 
 void PianoRollComponent::beginInlineAliasEdit(const NoteHit& hit)
@@ -9528,6 +9650,155 @@ void appendUiPaintTrace(const juce::String& line)
 }
 }
 
+void PianoRollComponent::cancelTimePreview()
+{
+    if(!timingSession)return;
+    timingSession->cancelled.store(true);
+    auto retired=std::move(timingSession);
+    timingWorker.addJob([retired=std::move(retired)]{});
+}
+
+void PianoRollComponent::requestTimePreview()
+{
+    if(sourceEditMode||draggedNote.isEmpty()||(dragMode!=DragMode::moveNativeNote
+        &&dragMode!=DragMode::resizeNativeLeft&&dragMode!=DragMode::resizeNativeRight))return;
+    TimingGesture edit;
+    if(dragMode==DragMode::moveNativeNote)
+    {
+        for(const auto& id:selectedNotes)edit.ids.push_back(juce::String::fromUTF8(id.c_str()));
+        edit.pitch=previewMidi-dragStartMidi;edit.delta=previewMoveDeltaSeconds;
+    }
+    else
+    {
+        const bool left=dragMode==DragMode::resizeNativeLeft;
+        edit.kind=nativeTrimDrag?(left?TimingGesture::trimLeft:TimingGesture::trimRight):(left?TimingGesture::left:TimingGesture::right);
+        edit.delta=left?previewStartSeconds-dragStartSeconds:previewDurationSeconds-dragDurationSeconds;
+    }
+    if(edit.ids.empty())edit.ids.push_back(draggedNote);
+    if(std::abs(edit.delta)<1.e-9&&std::abs(edit.pitch)<1.e-6f){cancelTimePreview();repaint();return;}
+    if(!timingSession)
+    {
+        timingSession=std::make_shared<TimingSession>();timingSession->revision=layoutRevision;
+        timingSession->document=model.documentIdentity();
+        const std::unordered_set<juce::String> ids(edit.ids.begin(),edit.ids.end());
+        timingSession->pendingNotes=ids;
+        for(const auto& lane:snapshot.tracks)for(const auto& clip:lane.clips)
+            if(std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return ids.contains(n.id);}))
+                timingSession->pendingOwners.insert(clip.id);
+    }
+    if(timingSession->wanted==edit)return;
+    timingSession->wanted=std::move(edit);
+    ++timingSession->sequence;
+    startTimePreview();
+}
+
+void PianoRollComponent::startTimePreview()
+{
+    const auto session=timingSession;
+    if(!session||session->busy||!session->wanted||session->cancelled.load())return;
+    if(session->revision!=model.revisionNumber()||session->document!=model.documentIdentity()){cancelTimePreview();return;}
+    session->busy=true;
+    auto edit=*session->wanted;
+    const auto safe=juce::Component::SafePointer<PianoRollComponent>(this);
+    const bool diagnose=paintDiagnosticEnabled;
+    // Only one solve may run. Intermediate mouse samples replace `wanted` on
+    // the UI thread rather than forming a FIFO of obsolete physical clocks.
+    timingWorker.addJob([session,safe,edit=std::move(edit),source=&model,diagnose,seq=session->sequence.load(),retired=std::move(session->frame)]()mutable{
+        retired.reset();
+        const auto superseded=[&]{
+            if(session->cancelled.load())return true;
+            if(seq==session->sequence.load())return false;
+            juce::MessageManager::callAsync([safe,session]{
+                if(session->cancelled.load()||!safe||safe->timingSession!=session)return;
+                session->busy=false;safe->startTimePreview();
+            });
+            return true;
+        };
+        if(session->cancelled.load())return;
+        if(!session->baseline)session->baseline=std::make_shared<const ProjectData>(source->snapshot());
+        if(superseded())return;
+        auto result=std::make_shared<TimePreviewFrame>();result->edit=edit;
+        auto& data=result->expanded;data=*session->baseline;
+        if(superseded())return;
+        auto prepared=std::make_shared<ProjectModel::PreparedTiming>();
+        result->accepted=ProjectModel::projectTimingGesture(data,edit,*prepared,session->document,session->revision,&session->workspace);
+        if(superseded())return;
+        if(result->accepted)
+        {
+            // Release may arrive before the visual overlay is ready. The
+            // validated physical edit is independent of all later drawing.
+            std::unordered_set<juce::String> selected(edit.ids.begin(),edit.ids.end());
+            for(const auto& lane:data.tracks)for(const auto& clip:lane.clips)
+                if(prepared->affects(clip.id))result->replaced.insert(clip.id);
+            session->commitReady.store(std::move(prepared),std::memory_order_release);
+            for(const auto& lane:data.tracks)for(const auto& clip:lane.clips)
+                if(result->replaced.contains(clip.id)||std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return selected.contains(n.id);}))
+                {
+                    result->replaced.insert(clip.id);
+                    if(diagnose)
+                    {
+                        for(const auto& n:clip.notes)result->clocks.push_back({n.id,{clip.startSeconds+n.startSeconds,n.durationSeconds}});
+                        result->hashes.emplace_back(clip.id,AudioEngine::nativeClipWaveformHash(clip,lane,&data.nativeVirtualGroups));
+                    }
+                }
+            if(superseded())return;
+            buildSeamProjection(data,result->seams);
+            if(superseded())return;
+            struct Slot {size_t lane,projected,original;};
+            std::vector<Slot> reusable;
+            for(size_t i=0;i<data.tracks.size();++i)
+            {
+                const auto& lane=data.tracks[i];const auto& baseline=session->baseline->tracks[i];
+                if(lane.clips.size()!=baseline.clips.size())continue;
+                size_t before=0,after=0;
+                for(size_t c=0;c<lane.clips.size();++c)
+                {
+                    const auto& parent=lane.clips[c];const auto& old=baseline.clips[c];
+                    const auto count=std::max<size_t>(1,parent.parts.size());
+                    if(parent.id==old.id&&parent.parts.size()==old.parts.size()&&!result->replaced.contains(parent.id))
+                        for(size_t j=0;j<count;++j)reusable.push_back({i,after+j,before+j});
+                    before+=std::max<size_t>(1,old.parts.size());after+=count;
+                }
+            }
+            expandProjectClipParts(data,true);
+            for(const auto& slot:reusable)result->unchanged.emplace(&data.tracks[slot.lane].clips[slot.projected],std::pair{slot.lane,slot.original});
+            // Build one consistent line per affected lane, independent of the
+            // current viewport. Scrolling or repainting must never re-solve it.
+            for(const auto& lane:data.tracks)
+            {
+                if(!trackShowsAllNativeRegions(lane)||std::none_of(lane.clips.begin(),lane.clips.end(),
+                    [&](const auto& clip){return result->replaced.contains(clip.id);}))continue;
+                const auto at=result->seams.lines.find(lane.id);
+                auto physical=at==result->seams.lines.end()?sharedPitchLines(lane,data.nativeConnections):at->second;
+                if(superseded())return;
+                result->pitchByTrack.emplace(lane.id,overlayNativeVirtualSingleLine(lane,std::move(physical),data.nativeVirtualGroups));
+                if(superseded())return;
+            }
+        }
+        juce::MessageManager::callAsync([session,safe,result=std::move(result)]()mutable{
+            if(session->cancelled.load()||!safe||safe->timingSession!=session)return;
+            session->busy=false;
+            if(session->revision!=safe->model.revisionNumber()||session->document!=safe->model.documentIdentity())
+            {safe->cancelTimePreview();safe->repaint();return;}
+            session->frame=std::move(result);
+            if(session->wanted!=session->frame->edit){safe->startTimePreview();return;}
+            safe->repaint();
+        });
+    });
+}
+
+juce::AffineTransform PianoRollComponent::timeIntentTransform(const ClipData& clip,const NoteData& note) const
+{
+    if(!timingSession||!timingSession->wanted||!timingSession->busy||!timingSession->pendingNotes.contains(note.id))return {};
+    const auto& edit=*timingSession->wanted;
+    if(edit.kind==TimingGesture::move)return juce::AffineTransform::translation(float(edit.delta*pixelsPerSecond),-edit.pitch*rowHeight);
+    if(note.durationSeconds<=1.e-9)return {};
+    const bool left=edit.kind==TimingGesture::left||edit.kind==TimingGesture::trimLeft;
+    const auto fixed=timeToX(clip.startSeconds+note.startSeconds+(left?note.durationSeconds:0.));
+    const auto scale=float(std::max(.01,note.durationSeconds+(left?-edit.delta:edit.delta))/note.durationSeconds);
+    return juce::AffineTransform::scale(scale,1.f,fixed,0.f);
+}
+
 void PianoRollComponent::paint(juce::Graphics& g)
 {
     bool dragPreviewPaint = false;
@@ -9543,290 +9814,44 @@ void PianoRollComponent::paint(juce::Graphics& g)
         }
     } diagnostic{paintDiagnosticEnabled?&paintDiagnostic:nullptr,paintDiagnosticEnabled?juce::Time::getMillisecondCounterHiRes():0.,&dragPreviewPaint};
     if(paintDiagnosticEnabled){const auto count=paintDiagnostic.count;paintDiagnostic={};paintDiagnostic.count=count;paintDiagnostic.clip=g.getClipBounds();}
+    auto stageStart=diagnostic.start;
+    const auto markPaint=[&](size_t i){if(paintDiagnosticEnabled){auto now=juce::Time::getMillisecondCounterHiRes();paintDiagnostic.paintStages[i]+=now-stageStart;stageStart=now;}};
     // All authoring data is immutable for this paint. Discard these pointer
     // lookups at both boundaries, so same-count/same-X Y edits cannot be stale.
     struct SharedReadPass
     {
         bool& active;bool previous;
         decltype(paintSharedReads)& reads;decltype(paintVisibleSharedStorage)& storage;
-        decltype(paintNativePeakAnswers)& peaks;
-        SharedReadPass(bool& a,decltype(paintSharedReads)& r,decltype(paintVisibleSharedStorage)& s,
-                       decltype(paintNativePeakAnswers)& p)
-            :active(a),previous(a),reads(r),storage(s),peaks(p)
-        {reads.clear();storage.clear();peaks.clear();active=true;}
-        ~SharedReadPass(){reads.clear();storage.clear();peaks.clear();active=previous;}
-    } sharedReadPass(paintSharedReadPass,paintSharedReads,paintVisibleSharedStorage,paintNativePeakAnswers);
+        SharedReadPass(bool& a,decltype(paintSharedReads)& r,decltype(paintVisibleSharedStorage)& s)
+            :active(a),previous(a),reads(r),storage(s)
+        {reads.clear();storage.clear();active=true;}
+        ~SharedReadPass(){reads.clear();storage.clear();active=previous;}
+    } sharedReadPass(paintSharedReadPass,paintSharedReads,paintVisibleSharedStorage);
     const auto pitchClip=g.getClipBounds().expanded(16);
     paintPitchTimeRange={static_cast<double>(pitchClip.getX()-58)/pixelsPerSecond,static_cast<double>(pitchClip.getRight()-58)/pixelsPerSecond};
     const auto pitchSelectionCurrent = selectedPoint && selectedPoint->kind == PointSelection::pitch
         && selectedPoint->revision == model.revisionNumber();
-    // Preview the exact same source-clock warp that mouse-up commits. All
-    // layers, including waveform and measured F0, see these temporary notes.
-    //
-    // The baseline is the project as it stands, moved out rather than copied:
-    // its clip addresses stay alive for this frame (the address-keyed
-    // nativeClipHashes/nativeClipOwners tables keep pointing at real objects)
-    // and the next drag frame costs one whole-project copy instead of two.
-    // HACHI_UI_DRAG_BASELINE_MOVE=0 restores the old copy-then-swap baseline.
-    struct RestoreSnapshot
+    // Paint only borrows a published, complete frame. No project snapshot,
+    // timing solver, constraints, or source-clock expansion runs here.
+    const auto session=timingSession;
+    const auto frame=session&&session->wanted&&session->frame&&session->frame->accepted
+        &&session->frame->edit==*session->wanted&&session->revision==layoutRevision
+        &&session->revision==model.revisionNumber()&&session->document==model.documentIdentity()
+        ?session->frame:nullptr;
+    struct BorrowFrame
     {
-        ProjectData& target;
-        std::shared_ptr<ProjectData> storage;
-        std::shared_ptr<const ProjectData> original;
-        ~RestoreSnapshot() { if (storage) target = std::move(*storage); }
-    } restore {snapshot, {}, {}};
-    const auto moveBaselineInsteadOfCopying=[]()
+        PianoRollComponent& roll;TimePreviewFrame* frame;
+        void exchange(){if(frame){std::swap(roll.snapshot,frame->expanded);roll.swapSeamProjection(frame->seams);}}
+        ~BorrowFrame(){exchange();}
+    } borrowed{*this,frame.get()};
+    if(frame)
     {
-        static const bool enabled=[]
-        {
-            const auto value=juce::SystemStats::getEnvironmentVariable("HACHI_UI_DRAG_BASELINE_MOVE",{});
-            return !(value=="0"||value.equalsIgnoreCase("false")||value=="off");
-        }();
-        return enabled;
-    };
-    if (!sourceEditMode && (dragMode == DragMode::moveNativeNote
-        || dragMode == DragMode::resizeNativeLeft || dragMode == DragMode::resizeNativeRight))
-    {
-        const auto previewStartMs=juce::Time::getMillisecondCounterHiRes();
-        const auto nowMs=[]{return juce::Time::getMillisecondCounterHiRes();};
-        double baselineMs=0, copyMs=0, planMs=0, seamMs=0, expandMs=0;
-        previewReplacedClipIds.clear();
-        auto phaseStart=nowMs();
-        if(moveBaselineInsteadOfCopying())
-        {
-            restore.storage=std::make_shared<ProjectData>(std::move(snapshot));
-            restore.original=restore.storage;
-        }
-        else
-        {
-            restore.storage=std::make_shared<ProjectData>(snapshot);
-            std::swap(snapshot,*restore.storage); // retain the original cached clip addresses
-            restore.original=restore.storage;
-        }
-        baselineMs=nowMs()-phaseStart;phaseStart=nowMs();
-        budgetDeltaCache.clear();snapshot=model.snapshot(); // edit linked parents before expanding source children
-        copyMs=nowMs()-phaseStart;phaseStart=nowMs();
-        // A drag plans one immutable baseline many times (twice per frame, and
-        // again whenever a clamp asks a different delta). The frozen shared
-        // natural spline a plan needs is a function of that baseline alone, so
-        // the same answer is reused until the revision, the planned clip or its
-        // content identity changes. HACHI_PLAN_MOVE_MEMO=0 restores the old
-        // path exactly: no memo is offered to the planner at all.
-        const auto naturalMemoFor=[&](const TrackData& track,const ClipData& clip)->NativeSharedNaturalMemo*
-        {
-            if(!nativeSharedNaturalMemoEnabled())return nullptr;
-            static NativeSharedNaturalMemo memo;
-            const auto digest=nativeSharedNaturalDigest(clip);
-            if(memo.revision!=model.revisionNumber()||memo.trackId!=track.id
-                ||memo.clipId!=clip.id||memo.digest!=digest)
-                memo.resetKey(model.revisionNumber(),track.id,clip.id,digest);
-            return &memo;
-        };
-        std::vector<juce::String> ids;
-        const auto edit=dragMode==DragMode::resizeNativeLeft?NativeNoteTimeEdit::leftEdge
-            :dragMode==DragMode::resizeNativeRight?NativeNoteTimeEdit::rightEdge:NativeNoteTimeEdit::move;
-        if(edit==NativeNoteTimeEdit::move)
-            for (const auto& id:selectedNotes) ids.push_back(juce::String::fromUTF8(id.c_str()));
-        else ids.push_back(draggedNote);
-        auto delta=edit==NativeNoteTimeEdit::leftEdge?previewStartSeconds-dragStartSeconds
-            :edit==NativeNoteTimeEdit::rightEdge?previewDurationSeconds-dragDurationSeconds:previewMoveDeltaSeconds;
-        const auto pitch=edit==NativeNoteTimeEdit::move?previewMidi-dragStartMidi:0.f;
-        if (nativeTrimDrag)
-        {
-            for (auto& track : snapshot.tracks) if (trackShowsAllNativeRegions(track))
-                for (auto& clip : track.clips)
-                    if (auto plan = planNativeOuterNoteTrim(track,snapshot.nativeVirtualGroups,
-                        snapshot.nativeConnections,clip,draggedNote,delta,edit == NativeNoteTimeEdit::leftEdge))
-                        { previewReplacedClipIds.insert(clip.id); clip = std::move(plan->clip); }
-        }
-        else
-        {
-        // Where the plan phase goes: the coupled-selection probe, the authoring
-        // pitch lines a move is planned against, the per-clip note plans, the
-        // per-track delta constraint and the final apply. Diagnostic only.
-        double coupledMs=0,linesMs=0,notePlanMs=0,constrainMs=0,applyMs=0;
-        auto subStart=nowMs();
-        bool coupledPreview=false;
-        for(auto& track:snapshot.tracks)if(trackShowsAllNativeRegions(track))
-        {
-            juce::String issue;auto coupled=planNativeCoupledSelectionMove(track,snapshot.nativeVirtualGroups,ids,delta,pitch,issue,edit);
-            if(!issue.isEmpty()){coupledPreview=true;break;} // refused preview never paints a fake free move
-            if(coupled.applicable)
-            {for(auto& [index,clip]:coupled.replacements){previewReplacedClipIds.insert(static_cast<std::size_t>(index)<track.clips.size()?track.clips[static_cast<std::size_t>(index)].id:clip.id);track.clips[static_cast<std::size_t>(index)]=std::move(clip);}coupledPreview=true;break;}
-        }
-        coupledMs=nowMs()-subStart;
-        if(!coupledPreview)
-        {
-        const auto touches=[&](const auto& clip){return std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& note){return std::find(ids.begin(),ids.end(),note.id)!=ids.end();});};
-        // This paint transaction reads one immutable baseline until ALL plans
-        // are ready. Build its authoring line once per affected track, not twice
-        // for every track of the song. No cross-revision/partial-key cache.
-        std::map<const TrackData*,SharedPitchLines> authoringLinePlans;
-        const auto linesForMove=[&](const TrackData& track)->const SharedPitchLines&
-        {const auto [at,fresh]=authoringLinePlans.try_emplace(&track);if(fresh){const auto began=nowMs();at->second=sharedPitchLines(track);linesMs+=nowMs()-began;}return at->second;};
-        bool validPreview=true;
-        // HACHI_UI_DRAG_PREVIEW_FAST=0 restores the exact old shape: every
-        // preview frame plans the touched clips twice and runs the per-track
-        // audio-window constraint even when the track has nothing to collide
-        // with. Both are pure redundancy -- the second plan asks the identical
-        // question whenever the clamped delta did not move -- and on a
-        // single-owner track the constraint cannot scale the delta at all.
-        static const bool fastPreview=[]
-        {
-            const auto value=juce::SystemStats::getEnvironmentVariable("HACHI_UI_DRAG_PREVIEW_FAST",{});
-            return !(value=="0"||value.equalsIgnoreCase("false")||value=="off");
-        }();
-        std::vector<std::pair<ClipData*,NativeNoteMovePlan>> plans;
-        bool plansReusable=fastPreview && std::abs(pitch)<1.e-6f;
-        subStart=nowMs();
-        for (auto& track:snapshot.tracks) if(trackShowsAllNativeRegions(track)&&std::any_of(track.clips.begin(),track.clips.end(),touches))
-        {
-            const auto& authoringLines=linesForMove(track);
-            for(auto& clip:track.clips)if(touches(clip))
-            {
-                auto plan=planNativeNoteMove(clip,ids,delta,0,edit,nativeSelectionHasConnectedSeams(track,snapshot.nativeVirtualGroups,ids),&authoringLines,
-                    naturalMemoFor(track,clip));
-                if(!plan){validPreview=false;break;}
-                const auto clamped=delta<0?std::max(delta,plan->delta):std::min(delta,plan->delta);
-                // A clamp means the apply pass is asked something different, so
-                // its plan has to be recomputed.
-                if(clamped!=delta)plansReusable=false;
-                delta=clamped;
-                if(fastPreview)plans.emplace_back(&clip,std::move(*plan));
-            }
-        }
-        if(!validPreview)plans.clear();
-        notePlanMs+=nowMs()-subStart;
-        auto deltaBeforeConstrain=delta;
-        if(validPreview)
-        {
-            subStart=nowMs();
-            if(fastPreview&&plansReusable)
-            {
-                // The constraint only asks whether the planned move makes two
-                // audio windows overlap. The plans for every touched clip are
-                // already here, so the answer is read from them instead of
-                // planning every clip of the track a second time. A windows
-                // pair that the unfiltered scale finds clean is clean for the
-                // edge-stretch rule too: its pairs are a subset of these.
-                const auto windowsOf=[&](const ClipData& owner,std::vector<NativeAudioWindow>& out)
-                {
-                    const auto add=[&](const ClipData& source,double offset)
-                    {if(source.audioLength()>1.e-9&&source.sourceFile!=juce::File{})
-                        out.push_back({owner.id,offset+source.audioStartSeconds,
-                            offset+source.audioStartSeconds+source.audioLength()});};
-                    if(owner.parts.empty())add(owner,owner.startSeconds);
-                    else for(const auto& part:owner.parts)add(part,owner.startSeconds+part.startSeconds);
-                };
-                for(const auto& track:snapshot.tracks)
-                {
-                    if(!trackShowsAllNativeRegions(track)||track.allowNativeAudioOverlap)continue;
-                    const auto before=nativeAudioWindows(track);
-                    if(before.size()<2)continue;
-                    std::vector<NativeAudioWindow> after;after.reserve(before.size());
-                    for(const auto& clip:track.clips)
-                    {
-                        const auto planned=std::find_if(plans.begin(),plans.end(),
-                            [&](const auto& entry){return entry.first==&clip;});
-                        windowsOf(planned!=plans.end()?planned->second.clip:clip,after);
-                    }
-                    if(after.size()!=before.size()){plansReusable=false;break;}
-                    const auto exempt=nativeVirtualOverlapExemptions(track,&snapshot.nativeVirtualGroups);
-                    if(nativeCollisionScale(before,after,&exempt)<1.0){plansReusable=false;break;}
-                }
-            }
-            else for(const auto& track:snapshot.tracks)
-            {
-                // The constraint re-plans every clip of the track; only the clip
-                // this memo was keyed to can reuse the answer, and
-                // constrainedNativeNoteDelta checks that itself.
-                const ClipData* memoClip=nullptr;
-                for(const auto& clip:track.clips)if(touches(clip)){memoClip=&clip;break;}
-                const auto safe=constrainedNativeNoteDelta(track,ids,delta,edit,&snapshot.nativeVirtualGroups,
-                    memoClip!=nullptr?naturalMemoFor(track,*memoClip):nullptr);delta=delta<0?std::max(delta,safe):std::min(delta,safe);
-            }
-            constrainMs+=nowMs()-subStart;
-            if(delta!=deltaBeforeConstrain)plansReusable=false;
-            subStart=nowMs();
-            if(plansReusable)
-            {
-                // Same immutable baseline, same connected-seam answer, same
-                // authoring lines, same delta and no pitch change: the plans
-                // already computed above are the answer this pass would get.
-                const auto began=nowMs();
-                for(auto& entry:plans)
-                {previewReplacedClipIds.insert(entry.first->id);*entry.first=std::move(entry.second.clip);}
-                applyMs+=nowMs()-began;
-            }
-            else
-            {
-                plans.clear();
-                for(auto& track:snapshot.tracks) if(trackShowsAllNativeRegions(track)&&std::any_of(track.clips.begin(),track.clips.end(),touches))
-                {
-                    const auto& authoringLines=linesForMove(track);
-                    for(auto& clip:track.clips)if(touches(clip))
-                    {
-                        auto plan=planNativeNoteMove(clip,ids,delta,pitch,edit,nativeSelectionHasConnectedSeams(track,snapshot.nativeVirtualGroups,ids),&authoringLines,
-                            naturalMemoFor(track,clip));
-                        if(!plan){validPreview=false;break;}
-                        plans.emplace_back(&clip,std::move(*plan));
-                    }
-                }
-                if(validPreview)for(auto& entry:plans)
-                {previewReplacedClipIds.insert(entry.first->id);*entry.first=std::move(entry.second.clip);}
-                applyMs+=nowMs()-subStart;
-            }
-            notePlanMs+=nowMs()-subStart;
-        }
-        }
-        paintDiagnostic.dragCoupledMs=coupledMs;
-        paintDiagnostic.dragLinesMs=linesMs;
-        paintDiagnostic.dragNotePlanMs=notePlanMs;
-        paintDiagnostic.dragConstrainMs=constrainMs;
-        paintDiagnostic.dragApplyMs=applyMs;
-        }
-        planMs=nowMs()-phaseStart;phaseStart=nowMs();
-        if(paintDiagnosticEnabled)
-        {
-            // What this preview frame will draw, in absolute project seconds.
-            // Only the clips the preview replaced can differ from the baseline.
-            paintDiagnostic.dragNoteClocks.clear();
-            for(const auto& track:snapshot.tracks)for(const auto& clip:track.clips)
-                if(previewReplacedClipIds.count(clip.id)!=0)
-                    for(const auto& note:clip.notes)
-                        paintDiagnostic.dragNoteClocks.push_back({note.id,
-                            {clip.startSeconds+note.startSeconds,note.durationSeconds}});
-        }
-        rebuildForcedNativeSeams(snapshot);
-        seamMs=nowMs()-phaseStart;phaseStart=nowMs();
-        expandProjectClipParts(snapshot,true);
-        expandMs=nowMs()-phaseStart;
-        // The preview has a temporary source clock; never reuse its mask for
-        // the restored snapshot or a later drag position.
-        nativePitchVisibilityCache.clear(); nativePitchAuthoredCache.clear();
+        borrowed.exchange();previewReplacedClipIds=frame->replaced;
+        budgetDeltaCache.clear();nativePitchVisibilityCache.clear();nativePitchAuthoredCache.clear();
         dragPreviewPaint=true;
-        const auto previewMs=nowMs()-previewStartMs;
-        // Same numbers as the trace line, kept in the paint diagnostic so a
-        // profile can report a drag frame's phases without file I/O per frame.
-        paintDiagnostic.dragPreview=true;
-        paintDiagnostic.dragPreviewMs=previewMs;
-        paintDiagnostic.dragBaselineMs=baselineMs;
-        paintDiagnostic.dragCopyMs=copyMs;
-        paintDiagnostic.dragPlanMs=planMs;
-        paintDiagnostic.dragSeamMs=seamMs;
-        paintDiagnostic.dragExpandMs=expandMs;
-        paintDiagnostic.dragReplacedClips=previewReplacedClipIds.size();
-        appendUiPaintTrace("drag_preview ms="+juce::String(previewMs,3)
-            +" baseline="+juce::String(baselineMs,3)+" copy="+juce::String(copyMs,3)
-            +" plan="+juce::String(planMs,3)+" seams="+juce::String(seamMs,3)
-            +" expand="+juce::String(expandMs,3)
-            +" hash_calls="+juce::String(paintNativeHashCalls)
-            +" tracks="+juce::String(int(paintDiagnostic.dragCopiedTracks))
-            +" replaced="+juce::String(int(previewReplacedClipIds.size()))
-            +" mode="+juce::String(static_cast<int>(dragMode)));
-        paintNativeHashCalls=0;
+        if(paintDiagnosticEnabled){paintDiagnostic.dragPreview=true;paintDiagnostic.dragNoteClocks=frame->clocks;
+            paintDiagnostic.dragClipHashes=frame->hashes;paintDiagnostic.dragReplacedClips=frame->replaced.size();}
     }
-
     struct ClearPreviewPitchMask
     {
         std::map<juce::String, NativeNoiseRanges>& cache;
@@ -9835,7 +9860,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
         bool preview;
         ~ClearPreviewPitchMask() { if (preview) { cache.clear(); authored.clear(); replaced.clear(); } }
     } clearPreviewPitchMask {nativePitchVisibilityCache, nativePitchAuthoredCache,
-                             previewReplacedClipIds, restore.original != nullptr};
+                             previewReplacedClipIds, dragPreviewPaint};
 
     // Only the exposed strip is worth drawing.  At ordinary zoom the canvas
     // runs twenty times the width of the window, so anything that walked the
@@ -9868,6 +9893,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
         keyboardX = viewport->getViewPositionX();
     const auto drawKeyboard = [&]
     {
+        if(visibleArea.getX()>keyboardX+60||visibleArea.getRight()<keyboardX-2)return;
         g.setColour(Palette::panelRaised);
         g.fillRect(keyboardX, 0, 58, getHeight());
         // A scale or chord grid marks the keys it contains, so the quantise
@@ -9883,6 +9909,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
         for (int midi = lowestMidi; midi <= highestMidi; ++midi)
         {
             const auto y = midiToY(static_cast<float>(midi));
+            if(y+rowHeight<visibleArea.getY()-2||y>visibleArea.getBottom()+2)continue;
             if (juce::MidiMessage::isMidiNoteBlack(midi))
             {
                 g.setColour(juce::Colours::black.withAlpha(0.55f));
@@ -9954,6 +9981,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     // double drawn and no curve is re-evaluated.
     struct DeferredPitchLine
     {
+        juce::AffineTransform intent;
         juce::Path path;
         juce::Colour colour{};
         bool noiseStroke = false;
@@ -9966,6 +9994,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     };
     std::vector<DeferredPitchLine> deferredPitchLines;
 
+    markPaint(0);
     if (showScoreReferenceGhosts) drawScoreReferenceGhosts(g);
     drawAudioReferenceBlobs(g);
     drawIntendedNoteFrames(g);
@@ -9973,6 +10002,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     if (showWaveforms) drawClipWaveforms(g);
     if (showWaveforms || showNativeWaveforms || showNativeRenderedWaveforms) drawNativeNoteWaveforms(g);
     if (showUtauWaveforms) drawUtauNoteWaveforms(g);
+    markPaint(1);
 
     // In wrench mode all timing edits are made against the untouched source.
     // The four handles mirror the main-branch HJM editor and intentionally sit
@@ -10038,40 +10068,6 @@ void PianoRollComponent::paint(juce::Graphics& g)
         Palette::accentLight, Palette::accent, Palette::noteFill,
         rollRole(juce::Colour(0xff45b8aa), Palette::noteEdge), rollRole(juce::Colour(0xffad7ad6), Palette::accent)
     };
-    struct PositionedNote
-    {
-        juce::String id;
-        int midiRow = 0;
-        double start = 0.0;
-        double end = 0.0;
-    };
-    std::vector<PositionedNote> visibleNotes;
-    for (const auto& track : snapshot.tracks)
-    {
-        if (!track.compose && !sourceEditMode) continue;
-        if (!sourceEditMode && focusedTrack.isNotEmpty() && track.id != focusedTrack) continue;
-        for (const auto& clip : track.clips)
-        {
-            if (!clipIsVisible(track, clip)) continue;
-            const auto sourceScale = sourceEditMode && clip.audioLength() > 1.0e-9
-                ? (clip.sourceDurationSeconds > 1.0e-9 ? clip.sourceDurationSeconds : clip.audioLength())
-                    / clip.audioLength() : 1.0;
-            for (const auto& note : clip.notes)
-            {
-                const auto start = sourceEditMode
-                    ? clip.sourceOffsetSeconds + (note.startSeconds - clip.audioStartSeconds) * sourceScale
-                    : clip.startSeconds + note.startSeconds;
-                visibleNotes.push_back({ note.id, static_cast<int>(std::lround(note.midiNote)),
-                                         start, start + note.durationSeconds * sourceScale });
-            }
-        }
-    }
-    std::stable_sort(visibleNotes.begin(), visibleNotes.end(), [](const auto& left, const auto& right)
-    {
-        if (left.midiRow != right.midiRow) return left.midiRow < right.midiRow;
-        if (std::abs(left.start - right.start) > 1.0e-9) return left.start < right.start;
-        return left.end < right.end;
-    });
     // Note blocks are drawn at a uniform full-row height (z-order handles
     // overlap), so the previous compact-sub-channel lane bookkeeping is no
     // longer needed.
@@ -10102,13 +10098,16 @@ void PianoRollComponent::paint(juce::Graphics& g)
             return nativePitchAuthoredFor(sourceClip, sourceNote);
         };
         const auto maskNativePitch = trackShowsAllNativeRegions(track);
+        std::unordered_set<const SharedPitchLine*> inViewLines;
         if (maskNativePitch && !sourceEditMode && showPitchLine && tool != Tool::amplitude)
         {
             const auto& shared = sharedLinesFor(track);
+            for(const auto& [id,m]:shared.byNote)if(m.drawTo>=paintPitchTimeRange.getStart()&&m.drawFrom<=paintPitchTimeRange.getEnd())inViewLines.insert(m.line.get());
             for (const auto& sourceClip : track.clips)
                 for (const auto& sourceNote : sourceClip.notes)
                     if (const auto* member = shared.memberFor(sourceNote.id))
                     {
+                        if(!inViewLines.contains(member->line.get()))continue;
                         const auto& ranges = nativePitchVisibilityFor(sourceClip, sourceNote);
                         auto& grouped = voicedByLine[member->line.get()];
                         grouped.insert(grouped.end(), ranges.begin(), ranges.end());
@@ -10138,6 +10137,12 @@ void PianoRollComponent::paint(juce::Graphics& g)
             const auto& shared = sharedLinesFor(track);
             for (const auto& sourceClip : track.clips)
             {
+                if(std::none_of(sourceClip.notes.begin(),sourceClip.notes.end(),[&](const auto& n){
+                    const auto* m=shared.memberFor(n.id);
+                    if(m)return inViewLines.contains(m->line.get());
+                    const auto t=sourceClip.startSeconds+n.startSeconds;
+                    return t+n.durationSeconds>=paintPitchTimeRange.getStart()&&t<=paintPitchTimeRange.getEnd();
+                }))continue;
                 const auto sourceMask = consonantVoicing->rangesFor(sourceClip.sourceFile);
                 NativeNoiseRanges mapped;
                 if (sourceMask)
@@ -10166,6 +10171,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
             }
             for (auto& [_, ranges] : noiseByLine) mergeNativeNoiseRanges(ranges);
         }
+        markPaint(2);
         for (const auto* source : nativeAudioFocusOrder(track,sourceEditMode?juce::String{}:selectedNote,sourceEditMode?juce::String{}:focusedClip))
         {
             const auto& clip=*source;
@@ -10306,10 +10312,14 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 if (noteDance.isEnabled() && !(dataIsUtau && backend::isRestLyric(note.label)))
                     dancers.push_back({ displayBounds, absoluteStart, note.id });
                 const auto drawnExtent = displayBounds.getUnion(bounds);
+                const auto intent=timeIntentTransform(clip,note);
+                const auto onScreen=drawnExtent.transformedBy(intent);
                 if (cullOffscreenNotes
-                    && (drawnExtent.getRight() < visibleArea.getX() - 2.0f
-                        || drawnExtent.getX() > visibleArea.getRight() + 2.0f))
+                    && (onScreen.getRight() < visibleArea.getX() - 2.0f
+                        || onScreen.getX() > visibleArea.getRight() + 2.0f))
                     continue;
+                std::optional<juce::Graphics::ScopedSaveState> movingInk;
+                if(!intent.isIdentity()){movingInk.emplace(g);g.addTransform(intent);}
                 bool nativeSegmentLabelsDrawn = false;
                 if (utauMode)
                 {
@@ -10565,7 +10575,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                                 const auto aliasBounds = nativeWaveformLabelBounds(track, clip, note, originalBounds);
                                 nativeSegmentLabelsDrawn |= !dataIsUtau;
                                 if (aliasBounds.getY() != originalBounds.getY())
-                                    waveformLabels.push_back({alias, aliasBounds, alpha});
+                                    waveformLabels.push_back({alias, aliasBounds.transformedBy(intent), alpha});
                                 else
                                 {
                                     g.setColour(rollText(Palette::text.withAlpha(alpha),
@@ -10852,7 +10862,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     if (note.nativeUnpitched) displayLabel = strings.text("note.unpitched");
                     const auto aboveBounds = nativeWaveformLabelBounds(track, clip, note, labelBounds);
                     if (aboveBounds.getY() != labelBounds.getY())
-                        waveformLabels.push_back({displayLabel, aboveBounds, 0.96f});
+                        waveformLabels.push_back({displayLabel, aboveBounds.transformedBy(intent), 0.96f});
                     else
                     {
                         g.setColour(rollText(Palette::text.withAlpha(0.86f),
@@ -10986,6 +10996,9 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 const auto foldRealVibratoIntoContour = note.vibratoEnabled
                     && note.vibratoRealLine && tool != Tool::points
                     && note.durationSeconds > 1.0e-9;
+                const auto* nativeSharedMember = !dataIsUtau ? sharedLinesFor(track).memberFor(note.id) : nullptr;
+                if(!nativeSharedMember||!nativeSharedMember->virtualSinglePitch)
+                {
                 const auto foldedVibrato = foldRealVibratoIntoContour
                     ? effectiveVibrato(note) : note;
                 const auto nativeJoin = dataIsUtau ? std::nullopt : incomingJoinGlideFor(note);
@@ -11038,6 +11051,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     else contour.lineTo(px, py);
                     open = true;
                 }
+                }
                 // A note set to the real vibrato line folds the swing into the
                 // anchor line above; the separate trace below is then skipped so
                 // the swing is not drawn twice.
@@ -11048,7 +11062,6 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 // the native renderer follows is the contour, which
                 // setNotePitchCurve writes the placed curve into -- so outside
                 // the tool the contour is the honest line to show.
-                const auto* nativeSharedMember = !dataIsUtau ? sharedLinesFor(track).memberFor(note.id) : nullptr;
                 auto authoredPitch = maskNativePitch ? authoredFor(clip, note) : NativeNoiseRanges{};
                 if (maskNativePitch && sourceEditMode)
                     for (auto& span : authoredPitch)
@@ -11219,16 +11232,13 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     && tool != Tool::amplitude)
                 {
                     const juce::Graphics::ScopedSaveState graphOwnershipClip(g);
-                    const auto& anchors = draggedNote == note.id
-                            && dragMode == DragMode::pointPitch && !pitchStroke.empty()
-                        ? pitchStroke : pitchAnchorsFor(note);
                     // Outside the point tool a note set to the real vibrato line
                     // shows the swing folded into this same line, so both views
                     // still come from one place.
                     const auto foldVibrato = note.vibratoEnabled && note.vibratoRealLine
                         && !(nativeSharedMember&&nativeSharedMember->virtualSinglePitch)
                         && tool != Tool::points && note.durationSeconds > 1.0e-9;
-                    const auto shownVibrato = effectiveVibrato(note);
+                    const auto shownVibrato = foldVibrato ? effectiveVibrato(note) : NoteData{};
                     // A connected note glides its head out of the previous
                     // note's tail pitch; drawing that here keeps the pitch line
                     // continuous across the seam, matching the render.  UTAU
@@ -11261,10 +11271,17 @@ void PianoRollComponent::paint(juce::Graphics& g)
                         breaks.clear();
                         for (const auto& point : densePoints) breaks.push_back(point.timeSeconds);
                     }
-                    juce::ignoreUnused(anchors);
+                    juce::Point<float> previousPixel;
+                    // Thin only the paint path; still evaluate every authoritative
+                    // corner. Preserve vertical jumps, reversals and extrema.
+                    const bool denseInk=nativeSharedMember&&nativeSharedMember->virtualSinglePitch&&breaks.size()>64;
+                    NativePitchCursor inkCursor;
+                    juce::Point<float> lastInk;
+                    bool buffered=false;
                     // Same limiter as the renderer: the line shows what is heard.
                     const auto budgetDeltas = nativeBudgetDeltas(track, note, absoluteStart,
                         denseAuthored ? &densePoints : nullptr);
+                    double cursorMs=0.;
                     for (std::size_t index = 1; index < breaks.size(); ++index)
                     {
                         const auto startTime = breaks[index - 1];
@@ -11284,7 +11301,11 @@ void PianoRollComponent::paint(juce::Graphics& g)
                             const auto amount = static_cast<double>(step) / steps;
                             const auto time = startTime + (endTime - startTime) * amount;
                             const auto curveX = x + static_cast<float>(time) * pixelsPerSecond;
-                            auto midi = pitchLineMidiAt(track, note, absoluteStart, time,
+                            const auto sampleCursor=[&]{
+                                DiagnosticDuration timer(paintDiagnosticEnabled?&cursorMs:nullptr);
+                                return inkCursor.value(nativeSharedMember->line.get(),densePoints,absoluteStart+time)+displayedPitchOffset(note,time);
+                            };
+                            auto midi = denseInk ? sampleCursor() : pitchLineMidiAt(track, note, absoluteStart, time,
                                 denseAuthored ? &densePoints : nullptr,
                                 dataIsUtau ? std::nullopt : std::optional{nativeSharedMember});
                             midi += nativeBudgetDeltaAt(budgetDeltas, time);
@@ -11292,6 +11313,20 @@ void PianoRollComponent::paint(juce::Graphics& g)
                                 midi += static_cast<float>(vibratoCentsAt(shownVibrato,
                                     juce::jlimit(0.0, note.durationSeconds, time)) / 100.0);
                             const auto curveY = midiToY(midi) + rowHeight * 0.5f;
+                            if(controlLineOpen&&curveX==previousPixel.x&&curveY==previousPixel.y)continue;
+                            const juce::Point<float> nextPixel{curveX,curveY};
+                            if(denseInk&&controlLineOpen)
+                            {
+                                if(buffered)
+                                {
+                                    const auto a=previousPixel-lastInk,b=nextPixel-previousPixel;
+                                    const auto dx=nextPixel.x-lastInk.x;
+                                    if(dx<=0.f||dx>.5f||a.y*b.y<0.f||std::abs(a.x*b.y-a.y*b.x)>.025f*dx)
+                                    {controlLine.lineTo(previousPixel);lastInk=previousPixel;}
+                                }
+                                buffered=true;previousPixel=nextPixel;continue;
+                            }
+                            previousPixel=lastInk=nextPixel;
                             if (!controlLineOpen)
                             {
                                 controlLine.startNewSubPath(curveX, curveY);
@@ -11300,10 +11335,13 @@ void PianoRollComponent::paint(juce::Graphics& g)
                             else controlLine.lineTo(curveX, curveY);
                         }
                     }
+                    if(paintDiagnosticEnabled)paintDiagnostic.midiSamplingMs+=cursorMs;
+                    if(buffered)controlLine.lineTo(previousPixel);
                     const auto noteSelected = selectedNotes.contains(note.id.toStdString())
                         || note.id == selectedNote;
                     {
                         DeferredPitchLine item;
+                        item.intent=intent;
                         item.path = controlLine;
                         if (maskNativePitch)
                         {
@@ -11327,7 +11365,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     if (maskNativePitch)
                     {
                         DeferredPitchLine item;
-                        item.path = controlLine;
+                        item.intent=intent;
+                        item.path = std::move(controlLine);
                         item.dots = true;
                         item.visibleRanges = !sourceEditMode && nativeSharedMember != nullptr
                             ? voicedByLine[nativeSharedMember->line.get()] : notePitchVisibility;
@@ -11595,6 +11634,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
         }
     }
 
+    markPaint(3);
     drawConnectionPitchCurves(g);
     drawNativeAudioOverlaps(g);
     if(!sourceEditMode)for(const auto& seam:forcedNativeSeamViews)
@@ -11623,6 +11663,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     }
 
     paintVirtualConnections(g);
+    markPaint(4);
 
     // Foreground pitch lines: stroked after every note body and every connection
     // curve, from the exact paths collected above. Same geometry, same colours,
@@ -11630,14 +11671,18 @@ void PianoRollComponent::paint(juce::Graphics& g)
     // Z order changed, so an overlapping note can no longer hide a line.
     for (const auto& item : deferredPitchLines)
     {
+        if(item.path.isEmpty())continue;
+        const auto ink=item.path.getBounds().expanded(3.f);
+        if(!ink.transformedBy(item.intent).intersects(visibleArea))continue;
         const juce::Graphics::ScopedSaveState pitchClip(g);
+        if(!item.intent.isIdentity())g.addTransform(item.intent);
+        if(!g.reduceClipRegion(ink.getSmallestIntegerContainer()))continue;
         for (const auto& window : item.connectionExclusions)
         {
             const auto left = timeToX(window.getStart()), right = timeToX(window.getEnd());
             g.excludeClipRegion({static_cast<int>(std::floor(left)),0,std::max(1,static_cast<int>(std::ceil(right-left))),getHeight()});
         }
-        if (item.reduceToVoiced)
-            reduceNativePitchClip(g, item.visibleRanges, pixelsPerSecond, timeToX(0));
+        if (item.reduceToVoiced&&!reduceNativePitchClip(g, item.visibleRanges, pixelsPerSecond, timeToX(0)))continue;
         g.setColour(item.colour);
         if (item.dots)
             strokeNativeAuthoredPitchDots(g, item.path, item.visibleRanges, item.authoredRanges,
@@ -11648,6 +11693,13 @@ void PianoRollComponent::paint(juce::Graphics& g)
             g.strokePath(item.path, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved));
     }
 
+    markPaint(5);
+    if(paintDiagnosticEnabled&&dragPreviewPaint&&diagnosticDragProbe)
+    {
+        const auto& [id,time]=*diagnosticDragProbe;
+        paintDiagnostic.dragPitch=diagnosticPitchLineAt(id,time);
+        paintDiagnostic.dragYellow=diagnosticNativeYellowBounds(id);
+    }
     if (draggedNote.isNotEmpty() && dragMode == DragMode::pitch)
     {
         g.setColour(Palette::noteLight.withAlpha(0.8f));
@@ -12077,6 +12129,7 @@ void PianoRollComponent::commitExpression(float amount, bool relative)
 
 void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
 {
+    cancelTimePreview();
     if(tool==Tool::noteSeparation || tool==Tool::noteSeparationType)
     {
         cancelMaterialReclick();dragMode=DragMode::none;draggedNote.clear();pitchStroke.clear();separationDrag.reset();
@@ -12516,11 +12569,23 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
         // renderer reads the points too, so they mean the same thing there.
         // Tested before note rectangles so endpoints outside the hollow UTAU
         // block remain directly draggable.
+        std::unordered_map<juce::String,const NoteData*> byId;
+        for(const auto& lane:snapshot.tracks)for(const auto& region:lane.clips)for(const auto& n:region.notes)byId.try_emplace(n.id,&n);
         for (const auto& hit : noteHits)
         {
-            if (const auto* note = findNote(hit.id); note != nullptr)
+            const auto found=byId.find(hit.id);
+            if (const auto* note = found==byId.end()?nullptr:found->second; note != nullptr)
             {
+                const auto origin=hit.startSeconds+hit.clipStartSeconds;
+                if(!note->nativeIndependentPitch&&!pointGroupGesture&&!pitchPlanPreview)
+                {
+                    auto first=0.,last=note->durationSeconds;
+                    for(const auto& point:note->pitchControlPoints){first=std::min(first,point.timeSeconds);last=std::max(last,point.timeSeconds);}
+                    if(timeToX(origin+first)>event.position.x+closestDistance||timeToX(origin+last)<event.position.x-closestDistance)continue;
+                }
                 auto& anchors = pitchAnchorsFor(*note);
+                if(anchors.empty()||timeToX(origin+anchors.front().timeSeconds)>event.position.x+closestDistance
+                    ||timeToX(origin+anchors.back().timeSeconds)<event.position.x-closestDistance)continue;
                 const auto shownHandles = shownPitchHandles(*note, anchors);
                 for (std::size_t index = 0; index < anchors.size(); ++index)
                 {
@@ -12664,12 +12729,12 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
                     pointDragMaximumTime = note->durationSeconds + 30.0;
                     const auto* ownTrack = trackOf(note->id);
                     const auto* ownMember = ownTrack ? sharedLinesFor(*ownTrack).memberFor(note->id) : nullptr;
-                    if (ownMember)
+                    if (ownMember&&(closestAnchor==0||closestAnchor+1==int(pitchStroke.size())))
                         for (const auto& otherHit : noteHits)
                         {
-                            if (otherHit.id == note->id || trackOf(otherHit.id) != ownTrack) continue;
+                            if (otherHit.id == note->id) continue;
                             const auto* otherMember = sharedLinesFor(*ownTrack).memberFor(otherHit.id);
-                            if (!otherMember || otherMember->line != ownMember->line) continue;
+                            if (!otherMember || otherMember->line != ownMember->line || trackOf(otherHit.id)!=ownTrack) continue;
                             const auto* other = findNote(otherHit.id);
                             if (!other) continue;
                             for (const auto& p : pitchAnchorsFor(*other))
@@ -14032,10 +14097,7 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& event)
             {
                 const auto originalAbsolute = dragClipStartSeconds + dragStartSeconds;
                 const auto targetAbsolute = originalAbsolute + delta;
-                const auto barQuarters = static_cast<double>(std::max(1, snapshot.numerator))
-                    * 4.0 / static_cast<double>(std::max(1, snapshot.denominator));
-                const auto quantum = std::max(1.0 / 1024.0,
-                    barQuarters / (4.0 * static_cast<double>(noteEditDivision())));
+                const auto quantum = std::max(1.0 / 1024.0,editorGrid::quantum(snapshot));
                 const auto targetQuarter = snapshot.quarterPositionForSeconds(targetAbsolute);
                 const auto snapped = snapshot.secondsForQuarterPosition(
                     std::round(targetQuarter / quantum) * quantum);
@@ -14074,6 +14136,7 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& event)
         previewDurationSeconds = native?std::max(.01,snappedDuration):juce::jlimit(quantum,
             std::max(quantum, resizeMaximumDurationSeconds), snappedDuration);
     }
+    requestTimePreview();
     repaintDrag(event.position.x);
 }
 
@@ -14130,6 +14193,8 @@ void PianoRollComponent::timerCallback()
 
 void PianoRollComponent::mouseUp(const juce::MouseEvent& event)
 {
+    if(timingSession&&(timingSession->revision!=model.revisionNumber()||timingSession->document!=model.documentIdentity()))
+    {cancelTimePreview();dragMode=DragMode::none;draggedNote.clear();repaint();return;}
     if(tool==Tool::noteSeparation)
     {
         if (separationDrag)
@@ -14230,6 +14295,17 @@ void PianoRollComponent::mouseUp(const juce::MouseEvent& event)
 
 void PianoRollComponent::finishDrag()
 {
+    const auto prepared=timingSession?timingSession->commitReady.load(std::memory_order_acquire):nullptr;
+    const auto completed=timingSession&&!timingSession->busy?timingSession->frame:nullptr;
+    const auto document=timingSession?timingSession->document:0;
+    const auto expected=timingSession?timingSession->revision:0;
+    const auto usePrepared=[&](const TimingGesture& edit){
+        if(!prepared||!model.commitPreparedTiming(*prepared,edit))return false;
+        if(completed&&completed->accepted&&completed->edit==edit)
+            committedTimingView.emplace(CommittedTimingView{document,expected+1,std::move(completed->seams),std::move(completed->pitchByTrack)});
+        return true;
+    };
+    cancelTimePreview();
     if (cvvcBoundaryDrag) { finishCvvcBoundaryDrag(); return; }
     if (cvvcLaneDrag) { finishCvvcEnvelopeDrag(); return; }
     lastDragBand = {};
@@ -14423,7 +14499,8 @@ void PianoRollComponent::finishDrag()
                     if(std::abs(previewMidi-dragStartMidi)>1.e-6f)
                         model.transposeNotes(ids,previewMidi-dragStartMidi);
                 }
-                else model.moveNativeNotes(ids,previewMoveDeltaSeconds,previewMidi-dragStartMidi,&error);
+                else if(!usePrepared({TimingGesture::move,ids,previewMoveDeltaSeconds,previewMidi-dragStartMidi}))
+                    model.moveNativeNotes(ids,previewMoveDeltaSeconds,previewMidi-dragStartMidi,&error);
             }
             else model.moveUtauNotes(ids, previewMoveDeltaSeconds, previewMidi-dragStartMidi, &error);
             if (error.isNotEmpty() && onEditRejected) onEditRejected(error);
@@ -14432,13 +14509,19 @@ void PianoRollComponent::finishDrag()
             model.transposeNotes(ids, previewMidi - dragStartMidi);
     }
     else if (nativeTrimDrag)
-        model.trimNativeNoteEdge(draggedNote,
-            dragMode==DragMode::resizeNativeLeft?previewStartSeconds-dragStartSeconds
-                :previewDurationSeconds-dragDurationSeconds,dragMode==DragMode::resizeNativeLeft);
+    {
+        const bool left=dragMode==DragMode::resizeNativeLeft;
+        const auto delta=left?previewStartSeconds-dragStartSeconds:previewDurationSeconds-dragDurationSeconds;
+        if(!usePrepared({left?TimingGesture::trimLeft:TimingGesture::trimRight,{draggedNote},delta,0.f}))
+            model.trimNativeNoteEdge(draggedNote,delta,left);
+    }
     else if(dragMode==DragMode::resizeNativeLeft || dragMode==DragMode::resizeNativeRight)
-        model.resizeNativeNoteEdge(draggedNote,
-            dragMode==DragMode::resizeNativeLeft?previewStartSeconds-dragStartSeconds
-                :previewDurationSeconds-dragDurationSeconds,dragMode==DragMode::resizeNativeLeft);
+    {
+        const bool left=dragMode==DragMode::resizeNativeLeft;
+        const auto delta=left?previewStartSeconds-dragStartSeconds:previewDurationSeconds-dragDurationSeconds;
+        if(!usePrepared({left?TimingGesture::left:TimingGesture::right,{draggedNote},delta,0.f}))
+            model.resizeNativeNoteEdge(draggedNote,delta,left);
+    }
     else
         model.resizeNote(draggedNote, previewStartSeconds, previewDurationSeconds);
     draggedNote.clear();

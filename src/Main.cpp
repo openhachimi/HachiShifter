@@ -215,6 +215,7 @@
 #include "tests/NativeNoteMoveSmoke.h"
 #include "tests/NativeNoteCopyPasteSmoke.h"
 #include "tests/NativeAudioDisconnectSmoke.h"
+#include "tests/SpliceSmoke.h"
 #include "tests/NativeAudioTrimSmoke.h"
 #include "tests/NativeTrimExpandSmoke.h"
 #include "tests/NativeNoteJoinSmoke.h"
@@ -901,6 +902,12 @@ public:
         {
             setApplicationReturnValue(runNativeNoteClickInteractionSmoke(juce::File(arguments[1].unquoted()))?0:4);
             juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-local-ai")
+        {
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticLocalAi(juce::File(arguments[1].unquoted()))?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
         }
         if(arguments.size()>=3&&arguments[0]=="--smoke-main-deliverable-window")
         {
@@ -1729,6 +1736,11 @@ public:
             const auto ok=runNativeAudioTrimSmoke(juce::File(arguments[1].unquoted()));
             setApplicationReturnValue(ok ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); }); return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-splice-editor")
+        {
+            setApplicationReturnValue(runSpliceSmoke(juce::File(arguments[1].unquoted()))?0:4);
+            juce::MessageManager::callAsync([this]{quit();});return;
         }
         if (arguments.size() >= 2 && arguments[0] == "--smoke-native-audio-disconnect")
         {

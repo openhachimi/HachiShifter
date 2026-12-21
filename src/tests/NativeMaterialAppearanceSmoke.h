@@ -45,6 +45,22 @@ inline bool runNativeMaterialAppearanceSmoke(const juce::File& output)
     };
     const auto wav=root.getChildFile("registered.wav");
     {juce::AudioBuffer<float> pcm(1,96000);for(int i=0;i<96000;++i){const auto time=i/48000.0;const auto gain=.5+.28*std::sin(time*13);pcm.setSample(0,i,float(gain*std::sin(time*juce::MathConstants<double>::twoPi*220)));}auto stream=wav.createOutputStream();juce::WavAudioFormat format;std::unique_ptr<juce::AudioFormatWriter> writer(format.createWriterFor(stream.release(),48000,1,24,{},0));check("physical_control_wave",writer&&writer->writeFromAudioSampleBuffer(pcm,0,pcm.getNumSamples()));}
+    {
+        ProjectModel raw;const auto lane=raw.addTypedTrack(TrackType::hachi,"Raw");
+        const auto id=raw.addAudioFile(wav,2.,3.,lane,nullptr,UtauMode::classic,false);
+        NoteData vowel;vowel.id="vowel";vowel.durationSeconds=.6;vowel.consonantSeconds=0.;
+        auto cv=vowel;cv.id="cv";cv.startSeconds=.7;cv.consonantSeconds=.09;
+        check("raw_drop_populated",raw.setClipNotesIfEmpty(id,{vowel,cv}));
+        const auto data=raw.snapshot();const auto& clip=data.tracks.front().clips.front();
+        if(clip.notes.size()!=2)return false;
+        const auto view=[](const NoteData& n,const ClipData& c){const auto v=nativeNoteVisualSpan(n,c);return v.p-v.from;};
+        check("raw_vowel_purple_from_start",near(view(clip.notes[0],clip),0)&&near(clip.notes[0].nativeSegments.front().alignmentSeconds,0));
+        check("raw_cv_yellow_prefix_only",near(view(clip.notes[1],clip),.09)&&near(clip.notes[1].nativeSegments.front().alignmentSeconds,.09));
+        auto old=clip.notes[1];old.nativeSegments.front().alignmentSeconds=old.durationSeconds;
+        check("legacy_raw_display_without_mutation",near(view(old,clip),.09)&&near(old.nativeSegments.front().alignmentSeconds,.6));
+        old.utauPreutteranceOverrideEnabled=true;old.utauPreutteranceSeconds=.6;
+        check("manual_full_lead_preserved",near(view(old,clip),.6));
+    }
     SampleRegionSetting a;a.materialAudioId="voice";a.materialRegionId="da";a.name="da";a.regionEndSeconds=.6;a.alignmentSeconds=.1;a.fixedDurationSeconds=.16;a.role=NativeSegmentRole::vowel;a.nativeUnpitched=false;a.connectedNextRegionId="re";
     SampleRegionSetting b=a;b.materialRegionId="re";b.name="re";b.regionStartSeconds=.6;b.regionEndSeconds=1.2;b.alignmentSeconds=.75;b.connectedNextRegionId.clear();
     // Regression: one pronunciation carried by C + two V zones must not

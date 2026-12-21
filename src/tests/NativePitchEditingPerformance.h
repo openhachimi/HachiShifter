@@ -40,6 +40,26 @@ inline bool runNativePitchEditingPerformance(const juce::File& input,const juce:
         if(noteId.isEmpty()&&n.label=="ba"&&n.durationSeconds>.4&&n.pronunciationKind==PronunciationKind::normal)
         {trackId=t.id;parentId=p.id;noteId=n.id;origin=p.startSeconds+n.startSeconds;duration=n.durationSeconds;nominal=n.midiNote;}
     check("real_editable_long_ba_found",noteId.isNotEmpty());if(!ok)return false;
+    // Opt-in companion fixture, never a fallback for the original candidate
+    // check. Retain the real project workload; add an isolated editable lane
+    // only in memory, using the same recording and measured note contour.
+    std::optional<ProjectData> augmented;
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_PROFILE_STANDALONE",{})=="1")
+    {
+        augmented=base;
+        TrackData extra;extra.id="profile-isolated-lane";extra.compose=true;extra.pitchAlgorithm=PitchAlgorithm::mld5;
+        for(const auto& t:base.tracks)if(t.id==trackId)for(const auto& c:t.clips)if(c.id==parentId)
+            for(const auto& part:expandedClipParts(c))for(const auto& n:part.notes)if(n.id==noteId)
+            {
+                ClipData sample;sample.id="profile-isolated-clip";sample.startSeconds=3.;sample.sourceFile=part.sourceFile;
+                sample.sourceOffsetSeconds=part.sourceOffsetSeconds;sample.sourceDurationSeconds=part.sourceDurationSeconds;
+                sample.durationSeconds=part.durationSeconds;sample.sourceTimeMap=part.sourceTimeMap;
+                sample.notes={n};sample.notes.front().id="profile-isolated-note";sample.notes.front().clipPartId.clear();
+                extra.clips.push_back(std::move(sample));
+            }
+        check("isolated_fixture_real_source",extra.clips.size()==1&&extra.clips.front().sourceFile.existsAsFile());
+        augmented->tracks.insert(augmented->tracks.begin(),std::move(extra));
+    }
     struct ProfileWindow final : juce::DocumentWindow
     {
         ProfileWindow():DocumentWindow("HachiShifter pitch-edit performance",juce::Colour(0xff252525),DocumentWindow::closeButton){}
@@ -150,6 +170,20 @@ inline bool runNativePitchEditingPerformance(const juce::File& input,const juce:
             check(juce::String(kind)+"_preview_revision_and_paint_"+juce::String(i),painted&&model.revisionNumber()==revision);
             if(verifyVisible)check(juce::String(kind)+"_visible_equals_full_canonical_"+juce::String(i),roll.diagnosticPaint().visibleReferenceMatches);
         }
+        if(verifyVisible&&!nativePeer)
+        {
+            // A partial repaint can cut through an active note or land far
+            // from the edited group after a pan. Compare both to full planning.
+            const auto area=viewport.getViewArea();
+            for(const int delta:{-310,-5,0,69,400,1300,4100})
+            {
+                const auto strip=area.withX(std::max(0,roll.pixelForSeconds(probe)+delta)).withWidth(48);
+                const auto previous=roll.diagnosticPaint().count;
+                const auto image=roll.createComponentSnapshot(strip,false,1.f);
+                check(juce::String(kind)+"_strip_full_reference_"+juce::String(delta),image.isValid()
+                    &&roll.diagnosticPaint().count>previous&&roll.diagnosticPaint().visibleReferenceMatches&&model.revisionNumber()==revision);
+            }
+        }
         const auto previewPitch=roll.diagnosticPitchLineAt(probeNote,probe);
         if (juce::String(kind) == "graph-anchor")
             log += "graph-anchor before mouseUp: " + roll.diagnosticPitchGestureState() + "\n";
@@ -185,8 +219,9 @@ inline bool runNativePitchEditingPerformance(const juce::File& input,const juce:
     juce::StringArray insideVirtualGroups, insideTransitions;
     for(const auto& group:base.nativeVirtualGroups)for(const auto& id:group.orderedNoteIds)insideVirtualGroups.add(id);
     for(const auto& annotation:base.logicalTransitions){insideTransitions.add(annotation.evidence.frontNoteId);insideTransitions.add(annotation.evidence.backNoteId);}
-    juce::String dragTrackId,dragParentId,dragNoteId;double dragOrigin=0,dragDuration=0;float dragNominal=60, dragProbe=0;
-    for(const auto& lane:base.tracks)
+    juce::String dragTrackId,dragParentId,dragNoteId;double dragOrigin=0,dragDuration=0,dragProbe=0;float dragNominal=60;
+    const auto& dragBase=augmented?*augmented:base;
+    for(const auto& lane:dragBase.tracks)
     {
         if(!trackShowsAllNativeRegions(lane)||lane.accompaniment)continue;
         for(const auto& clip:lane.clips)for(const auto& note:clip.notes)
@@ -204,7 +239,7 @@ inline bool runNativePitchEditingPerformance(const juce::File& input,const juce:
     {
         const juce::String gesture(kind);
         const bool edge=gesture!="note-move";const bool leftEdge=gesture=="note-edge-left";
-        model.resetDocument(base);refresh();
+        model.resetDocument(dragBase);refresh();
         roll.setFocusedTrack(dragTrackId);roll.setFocusedClip(dragParentId);
         roll.setPitchScope(PianoRollComponent::PitchScope::currentTrack);
         roll.setTool(PianoRollComponent::Tool::note);roll.setSelectedNoteIds({dragNoteId});
@@ -216,6 +251,7 @@ inline bool runNativePitchEditingPerformance(const juce::File& input,const juce:
         const auto revision=model.revisionNumber();
         const auto beforeSHA=ProjectModel::canonicalStateFingerprint(model.snapshot());
         roll.mouseDown(mouse(down,down));
+        roll.diagnosticDragProbe=std::pair{dragNoteId,dragProbe};
         juce::Array<juce::var> dragSamples;std::vector<double> dragFrames;std::vector<double> previewPhase;
         juce::Point<float> last=down;
         for(int i=1;i<=12;++i)
@@ -246,8 +282,17 @@ inline bool runNativePitchEditingPerformance(const juce::File& input,const juce:
             dragFrames.push_back(dragMs+paintMs);
             check(gesture+"_preview_revision_and_paint_"+juce::String(i),painted&&model.revisionNumber()==revision);
         }
-        const auto drawnDuringDrag=roll.diagnosticNativeYellowBounds(dragNoteId);
-        const auto pitchDuringDrag=roll.diagnosticPitchLineAt(dragNoteId,dragProbe);
+        // The roll restores its baseline when paint returns. Read the actual
+        // temporary projection recorded inside paint, not the restored note.
+       #if JUCE_WINDOWS
+        const auto deadline=now()+10000.;
+        while(roll.diagnosticTimingPending()&&now()<deadline){MSG msg{};if(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}else MsgWaitForMultipleObjectsEx(0,nullptr,5,QS_ALLINPUT,MWMO_INPUTAVAILABLE);}
+       #endif
+        check(gesture+"_latest_request_resolved",!roll.diagnosticTimingPending()&&paint()&&roll.diagnosticPaint().dragPreview);
+        const auto drawnDuringDrag=roll.diagnosticPaint().dragYellow;
+        const auto pitchDuringDrag=roll.diagnosticPaint().dragPitch;
+        const auto clocks=roll.diagnosticPaint().dragNoteClocks;
+        roll.diagnosticDragProbe.reset();
         const auto commitStart=now();roll.mouseUp(mouse(last,down));const auto commitMs=now()-commitStart;
         refresh();
         const auto drawnAfterCommit=roll.diagnosticNativeYellowBounds(dragNoteId);
@@ -257,7 +302,12 @@ inline bool runNativePitchEditingPerformance(const juce::File& input,const juce:
         log+=gesture+"_preview_vs_commit: drawn=["+juce::String(drawnDuringDrag.getX(),2)+".."+juce::String(drawnDuringDrag.getRight(),2)
             +"] committed=["+juce::String(drawnAfterCommit.getX(),2)+".."+juce::String(drawnAfterCommit.getRight(),2)+"] pitch="
             +juce::String(pitchDuringDrag?*pitchDuringDrag:-1.f,4)+"/"+juce::String(pitchAfterCommit?*pitchAfterCommit:-1.f,4)+"\n";
-        check(gesture+"_preview_clock_equals_committed_clock",drawnDuringDrag.getWidth()>0.f&&nearP(drawnDuringDrag,drawnAfterCommit));
+        bool sameClock=false;
+        const auto committed=model.snapshot();
+        for(const auto& [id,clock]:clocks)if(id==dragNoteId)
+            for(const auto& lane:committed.tracks)for(const auto& c:lane.clips)for(const auto& n:c.notes)if(n.id==dragNoteId)
+                sameClock=std::abs(c.startSeconds+n.startSeconds-clock[0])<1.e-9&&std::abs(n.durationSeconds-clock[1])<1.e-9;
+        check(gesture+"_preview_clock_equals_committed_clock",sameClock&&nearP(drawnDuringDrag,drawnAfterCommit));
         check(gesture+"_preview_pitch_equals_committed_pitch",pitchDuringDrag&&pitchAfterCommit
             &&std::abs(*pitchDuringDrag-*pitchAfterCommit)<.001f);
         check(gesture+"_one_gesture_one_transaction",model.revisionNumber()==revision+1);

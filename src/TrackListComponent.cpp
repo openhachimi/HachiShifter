@@ -72,7 +72,7 @@ bool trackSettingsTogglesEnabled()
 }
 
 TrackListComponent::TrackListComponent(ProjectModel& modelToUse, I18n& stringsToUse)
-    : model(modelToUse), strings(stringsToUse), snapshot(model.snapshot())
+    : model(modelToUse), strings(stringsToUse), snapshot(model.trackListSnapshot())
 {
     model.addChangeListener(this);
     consonantVelocityLabel.setText(I18n::uiText("辅音速度"),
@@ -144,7 +144,7 @@ void TrackListComponent::setRowHeight(float value)
 
 void TrackListComponent::changeListenerCallback(juce::ChangeBroadcaster*)
 {
-    snapshot = model.snapshot();
+    snapshot = model.trackListSnapshot();
     const auto selectedStillExists = std::any_of(snapshot.tracks.begin(), snapshot.tracks.end(),
         [this](const auto& track) { return track.id == selectedTrack; });
     if (!selectedStillExists) selectedTrack.clear();

@@ -1,4 +1,5 @@
 #include "NativeAutoMaterialDiagnostics.h"
+#include "JapaneseAutoAnnotation.h"
 #include "NativeVcEdgeRepair.h"
 #include "NativeArticulationAudit.h"
 #include "tests/NativeAutomaticMaterialEdgeAudit.h"
@@ -72,6 +73,55 @@ namespace hachi
 std::optional<int> runNativeAutoMaterialDiagnostic(const juce::StringArray& arguments)
 {
     if(arguments.isEmpty())return {};
+    if(arguments[0]=="--preview-japanese-batch")
+    {
+        // A review file, not publication authority. Same inference and skipped-phone
+        // checks as the editor. Keep per-recording errors alongside successful takes.
+        if(arguments.size()<4){std::cerr<<"Required: INPUT.tsv JAPANESE_MODELS NEW_REPORT.json\n";return 4;}
+        const juce::File input(arguments[1].unquoted()),models(arguments[2].unquoted()),report(arguments[3].unquoted());
+        if(!input.existsAsFile()||input.getSize()>4*1024*1024||!models.isDirectory()||report.exists()||!report.hasFileExtension("json"))return 4;
+        const auto checkpoints=report.getSiblingFile(report.getFileName()+".partial");
+        if(checkpoints.createDirectory().failed())return 4;
+        juce::String signature="ja-batch-preview-v1";
+        auto resources=models.findChildFiles(juce::File::findFiles,true,"*.onnx;*.json;*.txt;*.data");
+        std::sort(resources.begin(),resources.end());
+        for(const auto& file:resources)signature+="\n"+file.getRelativePathFrom(models)+":"+juce::SHA256(file).toHexString();
+        juce::Array<juce::var> results;int failed=0;
+        for(const auto& raw:juce::StringArray::fromLines(input.loadFileAsString()))
+        {
+            if(raw.trim().isEmpty())continue;
+            const auto path=raw.upToFirstOccurrenceOf("\t",false,false).trim();
+            if(!juce::File::isAbsolutePath(path)||results.size()>=1024){std::cerr<<"Invalid recording path or too many entries\n";return 4;}
+            auto tokens=juce::StringArray::fromTokens(raw.fromFirstOccurrenceOf("\t",false,false)," \t","");tokens.removeEmptyStrings();
+            using JA=JapaneseAutoAnnotation;JA::Result data;juce::String error;
+            const auto mode=tokens.isEmpty()?JA::InferenceMode::recognizeAndAlign:JA::InferenceMode::alignOnly;
+            const juce::File audio(path);const auto sha=juce::SHA256(audio).toHexString();
+            const auto identity=signature+"\n"+raw+"\n"+sha;
+            const auto key=juce::SHA256(identity.toRawUTF8(),identity.getNumBytesAsUTF8()).toHexString();
+            const auto checkpoint=checkpoints.getChildFile(key+".json");
+            if(audio.existsAsFile()&&checkpoint.existsAsFile()&&checkpoint.getSize()<2*1024*1024)
+            {
+                const auto prior=juce::JSON::parse(checkpoint);
+                if(prior.isObject()&&prior["inputKey"].toString()==key&&prior["file"].toString()==path&&prior["sha"].toString()==sha&&bool(prior["ready"]))
+                {results.add(prior);std::cout<<results.size()<<" resumed "<<audio.getFileName()<<std::endl;continue;}
+            }
+            backend::OrtExecutionConfig execution;execution.requested=backend::InferenceBackend::cpu;execution.intraOpThreads=4;
+            const bool ok=JA::infer(audio,models,execution,mode,tokens,data,error,{},{},[&](const auto& partial){data=partial;});
+            juce::var entry(new juce::DynamicObject());auto& o=*entry.getDynamicObject();
+            o.setProperty("inputKey",key);
+            o.setProperty("file",path);o.setProperty("sha",data.sourceFingerprint);o.setProperty("model",data.alignment.modelFingerprint);
+            o.setProperty("syllables",data.normalizedSyllables.joinIntoString(" "));o.setProperty("recognized",data.recognizedTokens.joinIntoString(" "));
+            o.setProperty("ready",ok&&data.ready);o.setProperty("error",error);juce::Array<juce::var> spans;
+            for(const auto& ph:data.alignment.phones)spans.add(juce::Array<juce::var>{ph.phone,ph.startSeconds,ph.endSeconds,ph.cosineAgreement});
+            o.setProperty("spans",spans);juce::Array<juce::var> sizes;
+            for(const auto& s:data.sequence.syllables)sizes.add(s.phoneCount);
+            o.setProperty("sizes",sizes);results.add(entry);if(!ok||!data.ready)++failed;
+            if(!checkpoint.replaceWithText(juce::JSON::toString(entry)))return 4;
+            std::cout<<results.size()<<" "<<juce::File(path).getFileName()<<" "<<error<<std::endl;
+        }
+        if(results.isEmpty()||report.exists()||!report.replaceWithText(juce::JSON::toString(results)))return 4;
+        return failed?4:0;
+    }
     if(arguments[0]=="--smoke-native-body-pitch-calibration")
     {if(arguments.size()<2)return 4;return runNativeBodyPitchCalibrationSmoke(juce::File(arguments[1].unquoted()))?0:4;}
     if(arguments[0]=="--smoke-native-articulation-budget")
@@ -544,8 +594,8 @@ std::optional<int> runNativeAutoMaterialDiagnostic(const juce::StringArray& argu
             else if(option=="--glide-seconds")
             {
                 if(++i>=arguments.size()){std::cerr<<"--glide-seconds requires 0.002..30 seconds\n";return 4;}
-                const auto text=arguments[i].trim();
-                if(text.isEmpty()||!text.containsOnly("0123456789.")){std::cerr<<"Invalid glide seconds\n";return 4;}
+                const auto text=arguments[i].unquoted().trim();
+                if(text.isEmpty()||!text.containsOnly("0123456789.")||text.indexOfChar('.')!=text.lastIndexOfChar('.')){std::cerr<<"Invalid glide seconds\n";return 4;}
                 input.glideSeconds=text.getDoubleValue();
                 if(!std::isfinite(input.glideSeconds)||input.glideSeconds<.002||input.glideSeconds>30){std::cerr<<"Glide seconds outside 0.002..30\n";return 4;}
             }
@@ -559,6 +609,11 @@ std::optional<int> runNativeAutoMaterialDiagnostic(const juce::StringArray& argu
                     ||input.modulationSlopeLimitSemitonesPerSecond>200){std::cerr<<"Modulation slope limit outside 0..200 semitones/second\n";return 4;}
             }
             else if(option=="--prefer-smooth-material")input.preferSmoothMaterial=true;
+            else if(option=="--pin-takes")
+            {
+                if(++i>=arguments.size()||input.pinnedTakes!=juce::File{}||!juce::File::isAbsolutePath(arguments[i].unquoted()))return 4;
+                input.pinnedTakes=juce::File(arguments[i].unquoted());
+            }
             else if(option=="--nonlinear-segment-stretch")input.nonlinearSegmentStretch=true;
             else if(option=="--analyse-and-cache"||option=="--register-analysis")input.analyseAndCache=true;
             else if(option=="--source-track-index")

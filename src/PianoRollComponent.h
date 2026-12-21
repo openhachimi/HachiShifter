@@ -4,12 +4,14 @@
 #include "AudioEngine.h"
 #include "ProjectModel.h"
 #include "NativeSharedEnvelope.h"
+#include "NativeNoteTiming.h"
 #include "NativeMaterialContinuity.h"
 #include "NativeVirtualPitchPlan.h"
 #include "NativeVirtualGroupPlan.h"
 #include "NativeVirtualRenderPlan.h"
 #include "NativeCoupledSelectionMove.h"
 #include "NativePitchVoicingDisplay.h"
+#include "WaveformIdentityQueue.h"
 #include "backend/UtauRenderer.h"
 #include "SampleSettings.h"
 #include "NoteDanceAnimation.h"
@@ -182,8 +184,11 @@ public:
     [[nodiscard]] bool registrationViewActive() const;
     [[nodiscard]] std::shared_ptr<MaterialAnnotationSession> registrationSession() const;
     [[nodiscard]] std::vector<juce::String> registrationSelection() const;
+    bool finishRegistrationInput(bool accept,int direction=0);
+    bool registrationInputActive()const;
     std::function<void()> onRegistrationExitRequested;
     std::function<void()> onRegistrationSaveRequested;
+    std::function<void()> onRegistrationAudition;
     std::function<void()> onRegistrationOpenClassic;
     std::function<void()> onRegistrationChanged;
     [[nodiscard]] int diagnosticRegistrationBlobCount() const;
@@ -440,6 +445,7 @@ public:
         std::uint64_t sharedLineRequests=0,sharedLineResolutions=0;
         double sharedResolveMs=0,baseSharedMs=0,virtualOverlayMs=0,midiSamplingMs=0,handleQueryMs=0,connectionResolveMs=0;
         std::array<double,6> virtualStages{};
+        std::array<double,6> paintStages{};
         std::size_t maximumGroupMembers=0,continuityPoints=0;
         double visibleReferenceMaxError=0;
         bool visibleReferenceMatches=true;
@@ -461,7 +467,10 @@ public:
         // contract the preview exists for.
         std::vector<std::pair<juce::String,std::array<double,2>>> dragNoteClocks;
         std::vector<std::pair<juce::String,std::uint64_t>> dragClipHashes;
+        std::optional<float> dragPitch;
+        juce::Rectangle<float> dragYellow;
     };
+    std::optional<std::pair<juce::String,double>> diagnosticDragProbe;
     double diagnosticThumbnailCallbackMs = 0.;
     void setPaintDiagnosticEnabled(bool enabled) { paintDiagnosticEnabled=enabled;paintDiagnostic={};diagnosticThumbnailCallbackMs=0.; }
     [[nodiscard]] const PaintDiagnostic& diagnosticPaint() const { return paintDiagnostic; }
@@ -1547,6 +1556,19 @@ private:
     juce::AudioFormatManager formats;
     juce::AudioThumbnailCache thumbnailCache { 96 };
     std::unordered_map<std::string, std::unique_ptr<juce::AudioThumbnail>> thumbnails;
+    // Separate from the marquee timer. The worker is joined before its cache
+    // and formats are destroyed; no callback owns a thumbnail past that point.
+    struct ThumbnailDelivery final : juce::Timer
+    {
+        std::function<void()> deliver;
+        void timerCallback() override { if(deliver)deliver(); }
+    } thumbnailDelivery;
+    std::unordered_set<std::string> thumbnailWanted,thumbnailInFlight;
+    juce::CriticalSection thumbnailMutex;
+    std::unordered_map<std::string,std::unique_ptr<juce::AudioThumbnail>> thumbnailReady;
+    std::atomic_bool stopThumbnails{false};
+    juce::ThreadPool thumbnailWorker{1};
+    void deliverThumbnails();
     std::unique_ptr<NativePitchVoicingCache> consonantVoicing;
     void requestConsonantVoicing();
     // Dragging used to repaint the whole window at mouse-move rate.  Only a
@@ -1634,6 +1656,17 @@ private:
     bool registrationKeyPressed(const juce::KeyPress&);
     void registrationEdited(bool ok, const juce::String& error);
     void registrationRename();
+    struct RegistrationInput final : juce::TextEditor
+    {
+        std::function<void(int)> advance;
+        bool keyPressed(const juce::KeyPress& key)override
+        {
+            if(key.isKeyCode(juce::KeyPress::tabKey)&&advance){advance(key.getModifiers().isShiftDown()?-1:1);return true;}
+            return juce::TextEditor::keyPressed(key);
+        }
+    } registrationInput;
+    std::vector<juce::String> registrationInputIds;
+    juce::Label registrationInputHint;
     void showRegistrationMenu(juce::Point<float> at, double seconds);
     void requestRegistrationPitch();    std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeWaveforms;
     std::unordered_map<std::uint64_t, const NativeRenderedPeaks*> nativePeaksByHash;
@@ -1643,26 +1676,69 @@ private:
     double nativeWaveformElapsedMs = 0.0;
     bool nativeWaveformBannerFull = true;
     std::unordered_map<const ClipData*, std::uint64_t> nativeClipHashes;
-    // clip id -> its track, built once with nativeClipHashes. During a note drag
-    // the snapshot is rebuilt every repaint, so no address matches and the
-    // preview branch used to scan every track and clip for EACH visible clip,
-    // once per frame. Same lookup result, without the scan.
-    std::unordered_map<juce::String, const TrackData*> nativeClipOwners;
+    WaveformIdentityQueue waveformIdentities;
     [[nodiscard]] bool nativeNoteTimingEnabled(const juce::String& id) const;
     void rebuildNativeWaveformHashes();
     [[nodiscard]] const NativeRenderedPeaks* nativeRenderedPeaksFor(const ClipData&) const;
-    // Diagnostic only (HACHI_UI_PAINT_TRACE): how many real
-    // AudioEngine::nativeClipWaveformHash calls one drag-preview frame made.
-    mutable int paintNativeHashCalls = 0;
-    // One paint's answer per clip. The drag preview resolves the same clip's
-    // waveform identity from three drawing paths (waveform, labels, spans) and
-    // each miss used to walk the whole track again. Cleared at both paint
-    // boundaries by SharedReadPass, so no answer outlives its snapshot.
-    mutable std::unordered_map<const ClipData*, const NativeRenderedPeaks*> paintNativePeakAnswers;
     // Clips whose contents this preview replaced. Their waveform identity must
     // be recomputed from the preview clock: reusing the baseline's hash would
     // draw already-rendered audio over an edited source (the stale-peaks bug).
     std::set<juce::String> previewReplacedClipIds;
+    using TimingGesture=ProjectModel::TimingGesture;
+    struct SeamProjection
+    {
+        decltype(virtualConnectionViews) views;
+        decltype(forcedNativeSeamViews) forced;
+        decltype(materialSeamViews) material;
+        decltype(materialOwnedStarts) starts,ends;
+        decltype(logicalTransitionMembers) transitions;
+        decltype(forcedNativePitchLines) lines;
+        decltype(deferredPitchPlans) deferred;
+    };
+    static void buildSeamProjection(const ProjectData&,SeamProjection&);
+    void swapSeamProjection(SeamProjection&);
+    struct TimePreviewFrame
+    {
+        ProjectData expanded;
+        SeamProjection seams;
+        std::unordered_map<juce::String,SharedPitchLines> pitchByTrack;
+        std::unordered_map<const ClipData*,std::pair<size_t,size_t>> unchanged;
+        TimingGesture edit;
+        bool accepted=false;
+        std::set<juce::String> replaced;
+        std::vector<std::pair<juce::String,std::array<double,2>>> clocks;
+        std::vector<std::pair<juce::String,std::uint64_t>> hashes;
+    };
+    struct TimingSession
+    {
+        std::uint64_t revision=0,document=0;
+        std::atomic<bool> cancelled{false};
+        std::atomic<std::uint64_t> sequence{0};
+        std::optional<TimingGesture> wanted;
+        std::unordered_set<juce::String> pendingOwners;
+        std::unordered_set<juce::String> pendingNotes;
+        std::shared_ptr<TimePreviewFrame> frame;
+        std::atomic<std::shared_ptr<ProjectModel::PreparedTiming>> commitReady;
+        std::shared_ptr<const ProjectData> baseline;
+        std::shared_ptr<ProjectModel::TimingWorkspace> workspace;
+        bool busy=false;
+    };
+    std::shared_ptr<TimingSession> timingSession;
+    struct CommittedTimingView
+    {
+        std::uint64_t document=0,revision=0;
+        SeamProjection seams;
+        std::unordered_map<juce::String,SharedPitchLines> pitch;
+    };
+    std::optional<CommittedTimingView> committedTimingView;
+    juce::ThreadPool timingWorker{1};
+    void requestTimePreview();
+    void startTimePreview();
+    void cancelTimePreview();
+    juce::AffineTransform timeIntentTransform(const ClipData&,const NoteData&) const;
+public:
+    bool diagnosticTimingPending() const {return timingSession&&timingSession->busy;}
+private:
     std::shared_ptr<const std::vector<UtauNoteWaveform>> utauWaveforms;
     std::unordered_map<std::string, std::vector<backend::UtauPhonemeSpan>> diffSingerPhonemes;
     std::unordered_set<std::string> diffSingerNoteIds;
@@ -1905,6 +1981,7 @@ private:
     const AudioEngine::ProjectedNotePitch* protocolPitchFor(const TrackData&, const juce::String&) const;
     mutable std::map<juce::String, std::vector<ResolvedConnectionPitchCurve>> connectionPitchCache, connectionPreviewCache;
     std::optional<ProjectModel::PointCurvePlanPreview> pitchPlanPreview;
+    ProjectModel::PointCurvePlanPreview sparePitchFrame;
     std::vector<ProjectModel::PointCurveEdit> pitchPendingEdits;
     std::unordered_map<std::string, std::vector<PitchCurveEditPoint>> pitchPreviewAnchorCache;
     const TrackData& pitchPreviewTrack(const TrackData&) const;

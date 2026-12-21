@@ -132,6 +132,120 @@ inline bool MainComponent::diagnosticMaterialVariantHandoffUi(const juce::File& 
         std::vector<TuningFragment> saved;
         check("collect_audio_and_specific_variant",wait([&]{return collected->load();},15000)&&TuningFragmentStore(tuningFragmentLibraryFile()).load(saved,error)&&saved.size()==2
             &&saved[0].storage=="managed"&&saved[0].kind=="raw"&&saved[1].storage=="reference"&&saved[1].sourceAudios.contains(a.materialAudioId));
+        const auto bareDir=output.getChildFile("raw-"+juce::Uuid().toString());bareDir.createDirectory();
+        const auto bare=bareDir.getChildFile("sing.wav");check("roll_fixture",source.copyFileTo(bare));
+        setSize(1380,860);diagnosticSelectTrack(track.id);resized();pump();
+        const auto point=pianoViewport.getBounds().getCentre();const auto oldClip=selectedClipId;
+        filesDropped({bare.getFullPathName()},point.x,point.y);
+        const auto dropped=selectedClipId;
+        check("roll_drop_focus_immediate",dropped.isNotEmpty()&&oldClip!=dropped&&selectedNoteId.isEmpty()&&wrenchButton.isEnabled());
+        wrenchButton.onClick();auto session=pianoRoll.registrationSession();
+        check("roll_drop_wrench_before_analysis",session&&session->sourceAudio()==bare&&session->provisional()&&!session->rows().empty()&&!session->dirty());
+        if(session)wrenchButton.onClick();
+        check("roll_discard_no_sidecar",!bareDir.getChildFile("otto.ini").exists()&&!pianoRoll.registrationViewActive());
+        check("roll_analysis_completed",wait([&]{return pendingNativeAnalyses==0;},90000));
+        wrenchButton.onClick();session=pianoRoll.registrationSession();
+        check("roll_drop_after_analysis",session&&session->sourceAudio()==bare&&!session->rows().empty()&&selectedClipId==dropped);
+        if(session&&!session->rows().empty())
+        {
+            const auto placement=[&](const ProjectData& data){for(const auto& t:data.tracks)for(const auto& c:t.clips)if(c.id==dropped)return c;return ClipData{};};
+            const auto initial=placement(project.snapshot());
+            auto edit=session->rows().front();edit.name="ka";const auto music=project.contentFingerprint();
+            check("roll_basic_name_and_save",session->setRow(edit.materialRegionId,edit,error)&&saveRegistration(error));
+            if(error.isNotEmpty())log+=error+"\n";
+            finishRegistrationExit();wrenchButton.onClick();auto reopened=pianoRoll.registrationSession();
+            check("reopen_session",bool(reopened));
+            check("reopen_managed_source",reopened&&reopened->sourceAudio().isAChildOf(inboxRoot));
+            check("reopen_alias",reopened&&!reopened->rows().empty()&&reopened->rows().front().name=="ka");
+            const auto registered=placement(project.snapshot());const auto savedMusic=project.contentFingerprint();
+            check("first_save_updates_live_note",registered.followsWrenchRegions&&!registered.notes.empty()&&registered.notes.front().label=="ka"
+                &&registered.notes.front().materialRegionId==edit.materialRegionId&&registered.sourceFile.isAChildOf(inboxRoot));
+            check("first_save_keeps_pitch_timing",!initial.notes.empty()&&!registered.notes.empty()&&initial.notes.front().id==registered.notes.front().id
+                &&initial.notes.front().midiNote==registered.notes.front().midiNote&&initial.startSeconds==registered.startSeconds
+                &&initial.notes.front().contour.size()==registered.notes.front().contour.size());
+            std::cout<<"reopen="<<(reopened?reopened->sourceAudio().getFullPathName():juce::String("none"))<<" original="<<bare.getFullPathName()<<" manifest="<<SampleSettings::annotationFor(bare).getFullPathName()<<" selected="<<selectedClipId<<" target="<<dropped<<std::endl;
+            check("roll_reopen_managed",reopened&&reopened->sourceAudio().isAChildOf(inboxRoot)&&!reopened->rows().empty()
+                &&reopened->rows().front().name=="ka"&&!bareDir.getChildFile("otto.ini").exists()&&savedMusic!=music);
+            if(reopened&&!reopened->rows().empty())
+            {
+                auto row=reopened->rows().front();row.name="ki";row.alignmentSeconds=row.regionStartSeconds+.04;
+                const auto cut=(row.regionStartSeconds+row.regionEndSeconds)*.5;
+                check("second_save_split_and_P",reopened->setRow(row.materialRegionId,row,error)&&reopened->split({cut},error)&&saveRegistration(error));
+                if(error.isNotEmpty())log+=error+"\n";
+                const auto split=placement(project.snapshot());
+                check("split_visible_without_reimport",split.notes.size()==registered.notes.size()+1&&split.notes[0].label=="ki"
+                    &&std::abs(split.notes[0].utauPreutteranceSeconds-.04)<1.e-6&&std::abs(split.notes[1].startSeconds-cut)<1.e-6);
+                ProjectModel cold;const auto savedProject=output.getChildFile("wrench.hjpx");
+                check("wrench_project_cold_reload",project.save(savedProject,error)&&cold.load(savedProject,error)&&placement(cold.snapshot()).followsWrenchRegions
+                    &&placement(cold.snapshot()).notes.size()==split.notes.size());
+                check("single_undo_each_save",project.undo()&&project.contentFingerprint()==savedMusic&&project.undo()&&project.contentFingerprint()==music);
+            }
+            if(reopened)finishRegistrationExit();
+            const auto unchangedManifest=juce::SHA256(inboxRoot.getChildFile("otto.ini"));
+            wrenchButton.onClick();const auto resync=pianoRoll.registrationSession();
+            check("old_unbound_save_sync_without_rewriting_library",resync&&resync->placementPending&&!resync->dirty()&&saveRegistration(error)
+                &&placement(project.snapshot()).followsWrenchRegions&&placement(project.snapshot()).notes.size()==registered.notes.size()+1
+                &&juce::SHA256(inboxRoot.getChildFile("otto.ini"))==unchangedManifest);
+            if(resync&&resync->rows().size()>=2)
+            {
+                const auto first=resync->rows()[0].materialRegionId,second=resync->rows()[1].materialRegionId;
+                check("batch_count_mismatch_no_change",!resync->nameSelection({second,first},"a",error)&&!resync->dirty());
+                const auto previousName=resync->rows()[1].name;
+                check("batch_source_order_skip",resync->nameSelection({second,first},juce::String::fromUTF8("な　*"),error)&&resync->rows()[0].name==juce::String::fromUTF8("な")&&resync->rows()[1].name==previousName);
+                check("batch_one_undo",resync->undo()&&!resync->dirty());
+                check("batch_compound_alias",resync->nameSelection({first,second},"a k / ka",error)&&resync->rows()[0].name=="a k"&&resync->rows()[1].name=="ka"&&resync->undo());
+                pianoRoll.enterRegistrationView(resync,first);
+                pianoRoll.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+                auto* editor=dynamic_cast<juce::TextEditor*>(pianoRoll.findChildWithID("registration.inline"));
+                check("inline_enter",editor&&editor->isVisible());
+                if(editor){editor->setText("shi",false);editor->keyPressed(juce::KeyPress(juce::KeyPress::tabKey));
+                    check("tab_advances",resync->rows()[0].name=="shi"&&pianoRoll.registrationSelection()==std::vector<juce::String>{second});
+                    pianoRoll.finishRegistrationInput(false);check("inline_undo",resync->undo()&&!resync->dirty());}
+            }
+            const auto immediate=bareDir.getChildFile("immediate.wav");
+            check("second_raw_fixture",bare.copyFileTo(immediate));
+            const auto previousPlacement=placement(project.snapshot());
+            filesDropped({immediate.getFullPathName()},point.x,point.y);const auto earlyId=selectedClipId;
+            check("drop_continues_after_clean_wrench_exit",!pianoRoll.registrationViewActive()&&earlyId!=dropped);
+            wrenchButton.onClick();auto early=pianoRoll.registrationSession();
+            if(early&&!early->rows().empty())
+            {
+                auto r=early->rows().front();r.name="early";
+                check("save_while_analysis_pending",earlyId!=dropped&&early->setRow(r.materialRegionId,r,error)&&saveRegistration(error));
+                finishRegistrationExit();
+                const auto ready=[&]{for(const auto& t:project.snapshot().tracks)for(const auto& c:t.clips)if(c.id==earlyId)
+                    for(const auto& n:c.notes)if(n.label=="early"&&n.sourcePitchMeasured)return true;return false;};
+                check("late_analysis_keeps_registered_region",wait([&]{return pendingNativeAnalyses==0&&ready();},60000));
+                const auto earlier=placement(project.snapshot());
+                check("same_audio_other_placement_unchanged",earlier.notes.size()==previousPlacement.notes.size()&&!earlier.notes.empty()
+                    &&earlier.notes.front().materialAudioId==previousPlacement.notes.front().materialAudioId&&earlier.notes.front().label=="ki");
+            }
+            else check("early_registration_opened",false);
+            const auto localFile=bareDir.getChildFile("only-project.wav");check("project_only_fixture",bare.copyFileTo(localFile));
+            filesDropped({localFile.getFullPathName()},point.x,point.y);const auto localClip=selectedClipId;
+            wrenchButton.onClick();const auto placeholder=pianoRoll.registrationSession();
+            check("analysis_refreshes_clean_open_wrench",wait([&]{return pendingNativeAnalyses==0&&pianoRoll.registrationSession()!=placeholder;},60000));
+            auto local=pianoRoll.registrationSession();const auto beforeLibrary=juce::SHA256(inboxRoot.getChildFile("otto.ini"));
+            if(local&&!local->rows().empty())
+            {
+                check("local_name",local->nameSelection({local->rows().front().materialRegionId},"su",error));
+                const auto beforePreview=project.contentFingerprint();sourcePreviewOfflineForTest=true;
+                auditionRegistration();auditionRegistration();check("preview_cancelled",!registrationAuditionCancel&&!sourcePreviewActive);
+                auditionRegistration();check("draft_audition_from_private_model",wait([&]{return !registrationAuditionCancel;},30000)&&sourcePreviewActive
+                    &&project.contentFingerprint()==beforePreview&&local->dirty()&&juce::SHA256(inboxRoot.getChildFile("otto.ini"))==beforeLibrary);
+                stopRegistrationAudition();sourcePreviewOfflineForTest=false;
+                const auto dropNext=[&](int answer){filesDropped({immediate.getFullPathName()},point.x,point.y);
+                    auto* dialog=juce::Component::getCurrentlyModalComponent();if(!dialog)return false;dialog->exitModalState(answer);
+                    return wait([&]{return !registrationExitPrompt;},3000);};
+                check("cancel_drop_keeps_draft",dropNext(0)&&selectedClipId==localClip&&local->dirty()&&pianoRoll.registrationSession()==local);
+                check("apply_then_resume_drop",dropNext(1)&&selectedClipId!=localClip&&!pianoRoll.registrationViewActive());
+                bool retained=false;for(const auto& t:project.snapshot().tracks)for(const auto& c:t.clips)if(c.id==localClip)
+                    for(const auto& n:c.notes)if(n.label=="su"&&n.materialAudioId.isEmpty()&&n.materialRegionId.isEmpty()&&c.sourceFile==localFile)retained=true;
+                check("project_only_no_side_effects",retained&&juce::SHA256(inboxRoot.getChildFile("otto.ini"))==beforeLibrary&&!bareDir.getChildFile("otto.ini").exists());
+                check("resumed_import_finished",wait([&]{return pendingNativeAnalyses==0;},60000));
+            }
+            else check("project_only_open",false);
+        }
     }
     juce::MemoryBlock sourceAfter,manifestAfter;source.loadFileAsData(sourceAfter);manifest.loadFileAsData(manifestAfter);
     check("handoff_does_not_rewrite_source_or_annotation_variants",sourceBefore==sourceAfter&&manifestBefore==manifestAfter);

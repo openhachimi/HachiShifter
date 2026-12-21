@@ -13,9 +13,11 @@
 #include "NativeAutomaticMaterialQuality.h"
 #include <cstdint>
 #include <map>
+#include <set>
 #include <memory>
 #include <limits>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -499,6 +501,10 @@ struct NoteData
     // Flattening a native note makes its pitch independent, while its source
     // timing/link and shared loudness envelope remain intact.
     bool nativeIndependentPitch = false;
+    // An explicit audio disconnect freezes the heard gain on each owner.
+    // This is separate from pitch independence and implicit score grouping.
+    bool nativeLocalEnvelope = false;
+    double spliceFadeIn=0.,spliceFadeOut=0.; // seconds on audible support, not the score rectangle
     // Source audio with no detected/authored pitched note. midiNote only
     // positions the editing object; the renderer must not manufacture F0.
     bool nativeUnpitched = false;
@@ -684,6 +690,7 @@ struct ClipData
     // Actual imported source-use component; registration provenance only.
     // Never inferred from neighbouring times, filenames or pitch-join graphs.
     juce::String materialSourceUsageGroupId;
+    bool followsWrenchRegions=false; // raw recording registered from this placement
     bool materialSourceAnalysisPending = false;
     bool materialSourceResumeMuted = false;
     std::vector<SourceTimePoint> nativeTrimClock;
@@ -696,6 +703,9 @@ struct ClipData
     // Transient source-expansion metadata; reconstructed from the parent on
     // every expansion, never saved as a second link relationship.
     juce::String nativePitchGroupId;
+    int spliceLane = 0;
+    bool spliceImported = false;
+    bool spliceLaneAssigned = false;
 };
 
 enum class UtauOutputEngine { inherit = 0, resampler = 1, pcNsfHifigan = 2 };
@@ -710,6 +720,8 @@ inline UtauOutputEngine parseUtauOutputEngine(const juce::String& key)
         : key == "resampler" ? UtauOutputEngine::resampler : UtauOutputEngine::inherit;
 }
 
+enum class SpliceKind { normal, transition, raw };
+inline const std::vector<SpliceKind> defaultSpliceLanes{SpliceKind::normal,SpliceKind::transition,SpliceKind::raw};
 enum class TrackType { hachi, utau, diffSinger };
 [[nodiscard]] juce::String trackTypeName(TrackType);
 [[nodiscard]] std::optional<TrackType> parseTrackType(const juce::String&);
@@ -799,7 +811,15 @@ struct TrackData
     // Null exists only for unadopted legacy/in-memory input. Creation, load and
     // replace resolve it once; persisted model tracks always carry one of 3 types.
     std::optional<TrackType> trackType;
+    std::vector<SpliceKind> spliceLanes = defaultSpliceLanes;
+    bool spliceLayoutExplicit=false;
 };
+
+[[nodiscard]] inline bool isRawSpliceClip(const TrackData& track, const ClipData& clip)
+{
+    return clip.spliceLane >= 0 && static_cast<std::size_t>(clip.spliceLane) < track.spliceLanes.size()
+        && track.spliceLanes[static_cast<std::size_t>(clip.spliceLane)] == SpliceKind::raw;
+}
 [[nodiscard]] TrackType effectiveTrackType(const TrackData&);
 void initialiseMld5RenderPolicy(TrackData&);
 
@@ -835,10 +855,40 @@ struct SharedPitchLine
     // A stretch of the line: a note's whole curve, over the stretch it owns,
     // or the join from its last point to the next note's first.  Before the
     // first stretch and after the last, the ends are held.
+    // A graph overlay cuts a piece by changing `from`, not its MIDI samples.
+    // Share the immutable buffer across all cuts, including the restore piece.
+    // No mutable access to a shared buffer: a writer detaches first.
+    class PointBuffer
+    {
+        using Points=std::vector<PitchCurveEditPoint>;
+        std::shared_ptr<Points> storage;
+        Points& writable()
+        {
+            if(!storage)storage=std::make_shared<Points>();
+            else if(storage.use_count()!=1)storage=std::make_shared<Points>(*storage);
+            return *storage;
+        }
+        const Points& read()const { static const Points empty;return storage?*storage:empty; }
+    public:
+        PointBuffer()=default;
+        PointBuffer(Points values):storage(std::make_shared<Points>(std::move(values))){}
+        PointBuffer(std::initializer_list<PitchCurveEditPoint> values):PointBuffer(Points(values)){}
+        operator const Points&() const {return read();}
+        auto begin()const{return read().begin();}
+        auto end()const{return read().end();}
+        bool empty()const{return read().empty();}
+        auto size()const{return read().size();}
+        const auto& front()const{return read().front();}
+        const auto& back()const{return read().back();}
+        const auto& operator[](std::size_t i)const{return read()[i];}
+        auto& operator[](std::size_t i){return writable()[i];}
+        void reserve(std::size_t size){writable().reserve(size);}
+        void push_back(const PitchCurveEditPoint& p){writable().push_back(p);}
+    };
     struct Piece
     {
         double from = 0.0;   // absolute seconds
-        std::vector<PitchCurveEditPoint> points;   // absolute seconds, absolute MIDI
+        PointBuffer points;   // absolute seconds, absolute MIDI
     };
     std::vector<Piece> pieces;   // in time order, each running to the next's start
     [[nodiscard]] float midiAt(double absoluteSeconds) const;
@@ -907,6 +957,9 @@ struct SharedPitchLines
     const TrackData& track, const juce::String& replacedNoteId = {},
     const std::vector<PitchCurveEditPoint>* replacedPoints = nullptr,
     bool nativeEnvelopeGrouping = false);
+// Paint-only: resolve complete physical chains incident to the given notes.
+[[nodiscard]] SharedPitchLines previewPhysicalChains(const TrackData&,const std::unordered_set<juce::String>&,
+    const juce::String&,const std::vector<PitchCurveEditPoint>*,juce::Range<double>);
 // A note's own pitch points, relative to its start: the ones placed on it, or
 // the contour it is sung along when it has none.
 [[nodiscard]] std::vector<PitchCurveEditPoint> ownPitchPoints(const NoteData& note);
@@ -1145,8 +1198,45 @@ class ProjectModel final : public juce::ChangeBroadcaster
 {
 public:
     ProjectModel();
+    struct TimingGesture
+    {
+        enum Kind { move,left,right,trimLeft,trimRight } kind=move;
+        std::vector<juce::String> ids;
+        double delta=0;
+        float pitch=0;
+        bool operator==(const TimingGesture&) const = default;
+    };
+    class PreparedTiming
+    {
+        friend class ProjectModel;
+        struct Owner {size_t lane,index;juce::String laneId;ClipData clip;bool overlap;};
+        std::vector<Owner> owners;
+        TimingGesture edit;
+        std::uint64_t document=0,revision=0;
+    public:
+        bool affects(const juce::String& clipId) const
+        {return std::any_of(owners.begin(),owners.end(),[&](const auto& o){return o.clip.id==clipId;});}
+    };
+    struct TimingWorkspace;
+    static bool projectTimingGesture(ProjectData&,const TimingGesture&,PreparedTiming&,std::uint64_t document,std::uint64_t revision,
+                                     std::shared_ptr<TimingWorkspace>* workspace=nullptr);
+    bool commitPreparedTiming(PreparedTiming&,const TimingGesture&);
 
     [[nodiscard]] ProjectData snapshot() const;
+    [[nodiscard]] ProjectData trackListSnapshot() const;
+    [[nodiscard]] std::pair<int,int> selectionCounts(const std::vector<juce::String>& ids) const;
+    struct NativeSelection
+    {
+        juce::String track,clip;
+        std::vector<juce::String> found;
+        std::optional<double> first;
+        bool keepRegion=false;
+    };
+    [[nodiscard]] std::optional<NativeSelection> nativeSelection(const std::vector<juce::String>& ids,
+        const juce::String& focus,const juce::String& activeTrack,const juce::String& activeClip) const;
+    // Apply a verified, single-revision native gain delta to a display copy.
+    bool refreshNativeGain(ProjectData& view,std::uint64_t previous) const;
+    static bool saveSnapshot(const ProjectData&,const juce::File&,juce::String& error);
     // Notes of the current selection plus the one owning track fact the
     // inspector shows. Reading them here avoids deep-copying the whole project
     // for a control refresh that needs a handful of notes.
@@ -1412,13 +1502,19 @@ public:
         std::vector<TrackData> tracks; // affected real tracks only, original order
         std::vector<NativeConnection> connections;
         std::vector<NativeVirtualGroup> virtualGroups;
+    private:
+        friend class ProjectModel;
+        std::uint64_t paintRevision=0,paintDocument=0;
+        std::unordered_set<juce::String> touchedNotes;
+        bool reusable=false;
     };
     // Notes are proposed first, graph commands resolve against that same new
     // score. Any invalid late command rejects ALL edits. One live undo/change.
     bool setPointCurves(std::vector<PointCurveEdit> edits, std::uint64_t expectedRevision,
                         juce::String* error = nullptr);
     bool previewPointCurves(const std::vector<PointCurveEdit>& edits, std::uint64_t expectedRevision,
-                           PointCurvePlanPreview&, juce::String& error) const;
+                           PointCurvePlanPreview&, juce::String& error,bool paintOnly=false,
+                           PointCurvePlanPreview* spare=nullptr) const;
     struct CvvcEnvelopeEdit { juce::String noteId; int part; juce::String flag; backend::CvvcEnvelopeCurve points; };
     bool resetCvvcBoundaries(const std::vector<juce::String>& noteIds, std::uint64_t expectedRevision);
     bool setCvvcBoundary(const juce::String& noteId, int rightPart, double position, std::uint64_t expectedRevision);
@@ -1764,6 +1860,16 @@ public:
     [[nodiscard]] juce::String addClip(const juce::String& trackId,
                                        double startSeconds, double durationSeconds);
     [[nodiscard]] bool canAddEmptyTuningClip(const juce::String& trackId, double startSeconds) const;
+    bool setSpliceLanes(const juce::String& trackId, const std::vector<SpliceKind>& lanes, juce::String& error);
+    bool insertSpliceClips(const juce::String& trackId, std::vector<ClipData> clips, juce::String& error);
+    bool editSpliceNote(const juce::String& trackId,const juce::String& noteId,double start,double duration,
+                        double gain,double fadeIn,double fadeOut,std::uint64_t expectedRevision,juce::String& error);
+    bool editSpliceClip(const juce::String& trackId, const juce::String& clipId, int lane,
+                        double start, double duration, double gain, double fadeIn, double fadeOut,
+                        std::uint64_t expectedRevision, juce::String& error);
+    bool removeSpliceClip(const juce::String& trackId, const juce::String& clipId, juce::String& error);
+    bool splitSpliceClip(const juce::String& trackId, const juce::String& clipId, double absoluteSeconds,
+                         juce::String& error);
     // Explicitly enables note editing on a non-accompaniment track, in one undo step.
     [[nodiscard]] juce::String addEmptyTuningClip(const juce::String& trackId,
                                                   double startSeconds, double durationSeconds = 10.0);
@@ -1853,6 +1959,9 @@ public:
         bool apply = true, const juce::String& audioVariantScope = {});
     void applySourceSettings(const juce::File& source,
                              const std::vector<SampleRegionSetting>& rows);
+    bool applyWrenchRegions(const juce::String& clipId,std::uint64_t document,std::uint64_t expectedRevision,
+        const juce::File& recording,const juce::String& sha,const std::vector<SampleRegionSetting>& rows,
+        bool preview,juce::String& error,bool projectOnly=false);
     void setNoteMaterialLocalOverride(const juce::String& noteId, bool enabled);
     struct NoteMaterialLocalBinding
     {
@@ -2015,7 +2124,7 @@ private:
         bool restoringSource, std::uint64_t& resultingRevision, juce::String& error,
         SampleRegionSetting* committedRow = nullptr);
     bool planPointCurvesLocked(const std::vector<PointCurveEdit>&, PointCurvePlanPreview&,
-                               juce::String& error) const;
+                               juce::String& error,bool paintOnly=false,PointCurvePlanPreview* spare=nullptr) const;
     bool replaceInternal(ProjectData replacement, bool newDocument,
                          std::optional<std::pair<std::uint64_t, std::uint64_t>> expected = {});
     // Whether a clip's source is a recording -- audio the engine plays
@@ -2079,7 +2188,14 @@ private:
     std::vector<ProjectData> undoHistory;
     std::vector<ProjectData> redoHistory;
     std::uint64_t revision = 0, documentSerial = 1;
+    std::uint64_t gainRevision=0;
+    bool gainUndoAvailable=false;
+    juce::String gainNote;
     bool suppressNestedUndo = false;
+    // Only a private timing draft records replacements, never the live model.
+    std::set<const ClipData*>* timingWrites=nullptr;
+    TimingWorkspace* timingWorkspace=nullptr;
+    void installTimingClip(ClipData& destination,ClipData replacement);
     // Keep large Melodyne projects bounded: snapshots are full native project
     // states, so a short history is preferable to unbounded contour copies.
     static constexpr std::size_t maxHistory = 24;

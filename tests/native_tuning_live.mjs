@@ -42,7 +42,28 @@ try {
  const query=()=>call('editor_query',{scope:'project',limit:256});const all=(await query()).notes;
  const targets=all.filter(n=>n.native_tuning_note).slice(0,2);assert.equal(targets.length,2,'need two editable notes');
  const [a,b]=targets;const select=note_ids=>edit('editor_select',{note_ids});await select([a.id,b.id]);
- const state=await status();const guard={document_id:state.document_id,expected_revision:state.revision};
+  const state=await status();const guard={document_id:state.document_id,expected_revision:state.revision};
+ if(process.env.HACHI_TEST_EXPRESSION==='1'){
+  const sung=all.filter(n=>n.native_tuning_note).sort((x,y)=>x.project_start_seconds-y.project_start_seconds);
+  assert.equal(sung.length,6);const chosen=sung.slice(0,4).map(n=>n.id);await select(sung.map(n=>n.id));
+  const request='前四个音从轻柔逐渐唱实，最后两个音不动，不改音高、素材和节奏';
+  const cmd={...guard,request,targets:chosen,start:{gain_db:-2,tension:-.12,breath:.04},end:{gain_db:.6,tension:.06,breath:0}};
+  const tool='native_expression_preview';
+  for(const invalid of [{targets:['absent']},{start:{drift:.1}},{start:{gain_db:60}},{targets:[a.id,a.id]}])await call(tool,{...cmd,...invalid},true);
+  const plan=await call(tool,cmd);assert.equal(plan.committed,false);assert.equal(plan.changes.length,4);
+  assert.deepEqual(plan.changes.map(x=>x.note_id),chosen);assert.equal((await status()).revision,state.revision);
+  const action={document_id:state.document_id,preview_id:plan.preview_id};
+  await call('native_tuning_commit',{...guard,...action,confirmed:true},true);
+  const audition=JSON.parse((await job('native_tuning_audition',{...action,context_seconds:1})).content[0].text);
+  assert.equal(audition.committed,false);assert.notDeepEqual(fs.readFileSync(audition.before),fs.readFileSync(audition.proposed));
+  console.log('A/B',audition.before,audition.proposed);await call('native_tuning_commit',{...guard,...action},true);await edit('native_tuning_commit',{...action,confirmed:true});
+  const changed=(await query()).notes;for(const n of sung){const c=changed.find(x=>x.id===n.id);
+   for(const k of ['midi','label','project_start_seconds','duration_seconds','material_audio_id','material_region_id'])assert.equal(c[k],n[k]);
+   if(chosen.includes(n.id))assert.notEqual(c.gain,n.gain);else assert.deepEqual(c,n);
+  }
+  await edit('undo');assert.deepEqual((await query()).notes,all);console.log('PASS relative phrase, excluded ending, identity, undo');
+  process.exitCode=0;
+ }else{
  if(process.env.HACHI_TEST_INBOX==='1'){
   await select([a.id]);const scoped={document_id:state.document_id,note_id:a.id};
   const hearing=JSON.parse((await job('material_listen',{...scoped,from_seconds:0,to_seconds:5})).content[0].text);
@@ -176,6 +197,11 @@ try {
   const listing=async()=>{for(let k=0;k<250;k++){const q=await call('native_material_candidates',ctx);if(!['loading','applying'].includes(q.state))return q;await wait(100);}throw Error('picker timeout');};
   const list=await listing();assert.equal(list.state,'ready',JSON.stringify(list));assert.ok(list.total>=2,JSON.stringify(list));
   const picked=list.candidates[0];const action={...ctx,candidate_id:picked.candidate_id};
+  const preview=await edit('native_material_action',{...action,action:'context'});assert.equal(preview.committed,false);
+  let heard;for(let i=0;i<600;i++){heard=await listing();if(heard.context_state!=='rendering')break;await wait(100);}
+  assert.equal(heard.context_state,'ready',JSON.stringify(heard).slice(0,800));assert.equal(heard.context_candidate_id,picked.candidate_id);
+  assert.ok(fs.statSync(heard.context_wav).size>1000);assert.equal((await status()).revision,list.revision);assert.deepEqual(await readTuning(),target);
+  console.log('PASS context audition leaves live note and revision intact',heard.context_wav);
   assert.match(await call('native_material_action',{...action,action:'choose',candidate_id:'invalid',expected_revision:list.revision},true),/STALE_CANDIDATE/);
   await call('native_material_action',{...action,action:'audition',expected_revision:list.revision});await wait(300);assert.equal((await status()).revision,list.revision);
   await edit('native_material_action',{...action,action:'choose'});const applied=await listing();assert.equal(applied.state,'committed',JSON.stringify(applied));
@@ -192,5 +218,6 @@ try {
   const glide=await call('native_glide_preview',{...g,replace_controls:true});assert.equal(glide.committed,false);
   const applied=await call('native_tuning_commit',{document_id:s.document_id,expected_revision:s.revision,preview_id:glide.preview_id});assert.equal(applied.revision,s.revision+1);await edit('undo');
   console.log('PASS full group glide and undo');
+ }
  }
 } finally {client?.kill();editor.kill();}

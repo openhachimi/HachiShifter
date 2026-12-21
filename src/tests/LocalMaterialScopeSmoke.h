@@ -123,7 +123,8 @@ inline bool runLocalMaterialScopeSmoke(const juce::File& output)
     binding.projectRevision = liveRevision; binding.localRow = sourceRow;
     check("same_component_enables_note_destination", editor->enableNoteScope(binding, Scope::thisNote, error)
         && !editor->diagnosticMaterialOverview() && editor->editScope() == Scope::thisNote
-        && editor->diagnosticSaveCaption() == "Apply to this note");
+        && editor->diagnosticSaveCaption() == strings.text("Apply to this note")
+        && !editor->diagnosticSaveCaption().startsWith("["));
     check("local_has_no_source_overview_backdoor", !editor->diagnosticMaterialBack());
     editor->diagnosticPronunciationKind(3);
     editor->diagnosticSave();

@@ -1,6 +1,7 @@
 #pragma once
 #include "NativeConsonantMergeDetection.h"
 #include "NativeVirtualAutoConnect.h"
+#include "ImportedScoreReference.h"
 namespace hachi
 {
 struct MelodyneImportOptimizationOptions
@@ -29,6 +30,7 @@ inline bool readMelodyneImportOptimizationOptions(const juce::var& args,Melodyne
 inline NativeConsonantAutoMergeReport prepareMelodyneImportOptimization(ProjectData& project,
     const std::vector<NativeSplitTransitionEvidence>& joins,const MelodyneImportOptimizationOptions& options)
 {
+    attachImportedScoreReferences(project);
     if(options.registerTransitions)annotateMelodyneSplitTransitions(project,detectMelodyneSplitTransitions(project,joins));
     return autoMergeMelodyneConsonants(project,joins,options.mergeConsonants);
 }

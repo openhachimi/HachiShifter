@@ -100,6 +100,7 @@ inline bool runNativeAudioDisconnectSmoke(const juce::File& folder)
     juce::String error;const auto saved=folder.getChildFile("disconnected.hjpx");ProjectModel reopened;
     check("saved_project_reopens_independent_regions",model.save(saved,error)&&reopened.load(saved,error)
         &&reopened.snapshot().tracks[0].clips.size()==3&&reopened.snapshot().nativeConnections.size()==1);
+    check("local_envelope_ownership_survives_reload",locate(reopened.snapshot(),"n0").second.nativeLocalEnvelope&&locate(reopened.snapshot(),"n1").second.nativeLocalEnvelope);
     check("reopened_segment_moves_independently",reopened.moveNativeNotes({"n0"},.2,0)&&stable(partial,reopened.snapshot(),"n1")&&stable(partial,reopened.snapshot(),"n2"));
     // Independent regions with explicit joins also disconnect, without re-slicing.
     model.replace(detached);model.setNotesConnection({"n0","n1","n2"},true);
@@ -111,7 +112,7 @@ inline bool runNativeAudioDisconnectSmoke(const juce::File& folder)
     check("merged_source_child_disconnects",model.disconnectNativeAudio({"n0","n1","n2","n3"})&&model.snapshot().tracks[0].clips.size()==4);
     const auto mergedResult=model.snapshot();check("merged_source_gain_layers_preserved",near(mergedResult.tracks[0].clips[0].gain,parent.gain*child.gain)
         &&!mergedResult.tracks[0].clips[0].inheritedGainEnvelopes.empty());
-    auto utau=before;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;model.replace(utau);model.dispatchPendingMessages();roll.diagnosticRefresh();roll.setSelectedNoteIds({"n0","n1"});
+    auto utau=before;utau.tracks[0].trackType=TrackType::utau;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;model.replace(utau);model.dispatchPendingMessages();roll.diagnosticRefresh();roll.setSelectedNoteIds({"n0","n1"});
     check("utau_has_no_disconnect_audio_item",!has(roll.diagnosticNoteMenuIds("n0"),29)&&!model.disconnectNativeAudio({"n0","n1"}));
     model.replace(detached);const auto rendered=model.snapshot();AudioEngine engine;engine.prepareToPlay(256,48000);engine.syncProject(rendered);
     for(int i=0;i<1000&&engine.renderProgress();++i)juce::Thread::sleep(10);

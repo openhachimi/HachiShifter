@@ -49,7 +49,14 @@ inline bool runNativeVirtualPeerWaveformSmoke(const juce::File& folder)
     NativeVirtualConnectionPlan plan;resolveNativeVirtualGroup(playback.tracks[0],playback.nativeVirtualGroups[0],plan,error);
     AudioEngine engine(false);engine.prepareToPlay(257,48000);engine.syncProject(playback);const auto until=juce::Time::getMillisecondCounterHiRes()+10000.;
     while(juce::Time::getMillisecondCounterHiRes()<until){const auto progress=engine.renderProgress();if(!progress||*progress>=.999)break;juce::Thread::sleep(2);}
-    engine.refreshNativeWaveforms();const auto waves=engine.nativeClipWaveforms();
+    // Rendering and contribution measurement are separate asynchronous stages.
+    // Require convergence, not an implicit assumption that 96k samples fit one tick.
+    const auto settle=[&]{
+        const auto deadline=juce::Time::getMillisecondCounterHiRes()+10000.;
+        do{engine.refreshNativeWaveforms();}while(engine.nativeWaveformRefreshPending()&&juce::Time::getMillisecondCounterHiRes()<deadline);
+        check("weighted_peak_slices_finish",!engine.nativeWaveformRefreshPending());
+    };
+    settle();const auto waves=engine.nativeClipWaveforms();
     const auto find=[&](std::uint64_t key)->const NativeRenderedPeaks*{if(waves)for(const auto& wave:*waves)if(wave.audioHash==key)return wave.peaks.get();return nullptr;};
     const auto* a=find(hash(playback,0));const auto* b=find(hash(playback,1));const auto* unrelated=find(hash(playback,2));
     check("actual_engine_waveform_hashes_match_authoring_despite_suppressed_flags",a&&b&&unrelated);
@@ -68,7 +75,7 @@ inline bool runNativeVirtualPeerWaveformSmoke(const juce::File& folder)
     const auto published=engine.nativeClipWaveforms();engine.refreshNativeWaveforms();check("unchanged_refresh_reuses_the_existing_peak_snapshot",engine.nativeClipWaveforms()==published);
     auto isolated=playback;isolated.tracks[0].clips[2].notes[0].midiNote+=2;engine.syncProject(isolated);
     const auto isolatedUntil=juce::Time::getMillisecondCounterHiRes()+10000.;while(juce::Time::getMillisecondCounterHiRes()<isolatedUntil){const auto p=engine.renderProgress();if(!p||*p>=.999)break;juce::Thread::sleep(2);}
-    engine.refreshNativeWaveforms();bool reused=false;if(const auto updated=engine.nativeClipWaveforms())for(const auto& wave:*updated)if(wave.audioHash==hash(playback,0))reused=wave.peaks.get()==a;
+    settle();bool reused=false;if(const auto updated=engine.nativeClipWaveforms())for(const auto& wave:*updated)if(wave.audioHash==hash(playback,0))reused=wave.peaks.get()==a;
     check("unrelated_edit_reuses_existing_weighted_peaks_across_loaded_clip_rebuild",reused);
     off=playback;off.nativeVirtualGroups[0].enabled=false;engine.syncProject(off);
     const auto offUntil=juce::Time::getMillisecondCounterHiRes()+10000.;while(juce::Time::getMillisecondCounterHiRes()<offUntil){const auto p=engine.renderProgress();if(!p||*p>=.999)break;juce::Thread::sleep(2);}
