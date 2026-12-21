@@ -3763,7 +3763,8 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
         && (onRequestMaterialSourceInput!=nullptr||onRequestMaterialSourceSequence!=nullptr));
     if (const auto* track = trackOf(noteId); track && !track->referenceOnly && nativeNoteTimingEnabled(noteId))
     {
-        menu.addItem(alignNativePreutteranceMenuItem, strings.text("native.alignPreutteranceToGrid"));
+        if(const auto* n=findNote(noteId);n&&!transitionInView(*n))
+            menu.addItem(alignNativePreutteranceMenuItem, strings.text("native.alignPreutteranceToGrid"));
         if (tool == Tool::noteSeparation) menu.addItem(separateNotesAsTrillsMenuItem,
             strings.text("melodyne.separateTrills"), !selectedNoteIds().empty());
     }
@@ -4093,6 +4094,8 @@ void PianoRollComponent::applyNoteMenuChoice(
     {
         const auto* track = trackOf(noteId);
         if (!track || track->referenceOnly || !nativeNoteTimingEnabled(noteId)) return;
+        const auto* n=findNote(noteId);
+        if(!n||transitionInView(*n))return;
         juce::String error;
         if (model.alignNotePreutteranceToGrid(noteId, gridQuarterNotes(), error)) refreshFromModel();
         if (error.isNotEmpty() && onEditRejected) onEditRejected(error);
@@ -7860,7 +7863,8 @@ void PianoRollComponent::paintVirtualConnections(juce::Graphics& g)
         const auto& plan=view.geometry;const auto colour=Palette::accentLight.withAlpha(view.enabled?.8f:.32f);
         bool selected=false;for(const auto& member:plan.members)selected|=selectedNotes.contains(member.noteId.toStdString());
         g.setColour(colour);
-        for(std::size_t i=0;i<plan.members.size();++i)
+        const bool compact=cleanNotes&&tool!=Tool::connect;
+        if(!compact)for(std::size_t i=0;i<plan.members.size();++i)
         {
             const auto& member=plan.members[i];const auto left=timeToX(member.from),right=timeToX(member.to);
             if (!inView(left, right)) continue;
@@ -7879,20 +7883,39 @@ void PianoRollComponent::paintVirtualConnections(juce::Graphics& g)
             const auto middleX=timeToX((h.from+h.to)*.5),middleY=(y1+y2)*.5f;
             if (!inView(std::min({x1, x2, timeToX(h.from), middleX}),
                         std::max({x1, x2, timeToX(h.to), middleX}))) continue;
-            if(h.to>h.from)
+            const bool localSelection=selectedNotes.contains(h.leftNoteId.toStdString())||selectedNotes.contains(h.rightNoteId.toStdString());
+            if(compact)
+            {
+                // A small pair of linked rings sits just below the receiving
+                // note. Keep the hit area off the pitch line and edge handles.
+                const auto y=y2+rowHeight*.5f+3.f;
+                const auto x=std::clamp(middleX,timeToX(right->from),timeToX(right->to));
+                const auto ink=Palette::isLight()?Palette::accent:Palette::accentLight;
+                g.setColour(ink.withAlpha(view.enabled?(localSelection?.98f:.76f):.35f));
+                g.drawRoundedRectangle(x-5.5f,y-2.f,6.5f,4.f,2.f,1.2f);
+                g.drawRoundedRectangle(x-1.f,y-2.f,6.5f,4.f,2.f,1.2f);
+                if(!view.enabled)g.drawLine(x-3.f,y+3.f,x+3.f,y-3.f,1.f);
+                virtualMarkerHits.push_back({view.id,{x-7.f,y-3.5f,14.f,7.f}});
+            }
+            if(h.to>h.from&&(!compact||localSelection))
             {
                 const auto left=timeToX(h.from),right=timeToX(h.to),top=std::min(y1,y2)-rowHeight*.4f,bottom=std::max(y1,y2)+rowHeight*.4f;
-                g.setColour(Palette::accentLight.withAlpha(view.enabled?.09f:.03f));g.fillRoundedRectangle(left,top,std::max(1.f,right-left),bottom-top,3.f);
-                g.setColour(colour.withMultipliedAlpha(.5f));g.drawLine(left,top,right,bottom,1.f);g.drawLine(left,bottom,right,top,1.f);
+                if(!compact)
+                {
+                    g.setColour(Palette::accentLight.withAlpha(view.enabled?.09f:.03f));g.fillRoundedRectangle(left,top,std::max(1.f,right-left),bottom-top,3.f);
+                    g.setColour(colour.withMultipliedAlpha(.5f));g.drawLine(left,top,right,bottom,1.f);g.drawLine(left,bottom,right,top,1.f);
+                }
                 if(tool==Tool::note&&(selected||expandedVirtualGroup==view.id))
                     for(bool start:{true,false})
                     {
                         const juce::Rectangle<float> cap((start?left:right)-4.f,top-9.f,8.f,9.f);
                         g.setColour(Palette::panel);g.fillRect(cap);g.setColour(colour);g.drawRect(cap,1.2f);
-                        g.drawLine(cap.getCentreX(),cap.getBottom(),cap.getCentreX(),bottom,1.f);
+                        if(compact)g.drawLine(left,top-4.f,right,top-4.f,1.f);
+                        else g.drawLine(cap.getCentreX(),cap.getBottom(),cap.getCentreX(),bottom,1.f);
                         virtualHandoverGrips.push_back({view.id,h.leftNoteId,h.rightNoteId,start,cap.expanded(3.f)});
                     }
             }
+            if(compact)continue;
             g.setColour(colour);juce::Path link;link.startNewSubPath(x1,y1);link.cubicTo(middleX,y1,middleX,y2,x2,y2);dashed(link,selected?1.6f:1.1f);
             const juce::Rectangle<float> marker(middleX-6.f,middleY-6.f,12.f,12.f);
             g.setColour(Palette::panel);g.fillRoundedRectangle(marker,3.f);g.setColour(colour);g.drawRoundedRectangle(marker,3.f,1.4f);g.drawLine(middleX-3.f,middleY,middleX+3.f,middleY,1.3f);
@@ -7901,7 +7924,7 @@ void PianoRollComponent::paintVirtualConnections(juce::Graphics& g)
         // A shared group's derived line is planned here, on the frame that shows
         // it, instead of for every group of the track on every refresh. The plan
         // is the same planner with the same arguments; only its moment changed.
-        if(tool==Tool::points&&view.editablePitch)continue;
+        if(compact||(tool==Tool::points&&view.editablePitch))continue;
         const NativeVirtualPitchPlan* pitchView=&view.pitch;
         if(view.pitchDeferred)
         {
@@ -8184,6 +8207,7 @@ void PianoRollComponent::drawNativeAudioOverlaps(juce::Graphics& g)
     nativeOverlapHints.clear();nativeOverlapSourceHits.clear();nativeOverlapLines.clear();nativeOverlapCardCount=0;nativeOverlapSelectorClose={};nativeOverlapMarkers.clear();
     if(nativeOverlapSelector&&nativeOverlapSelector->revision!=model.revisionNumber())closeNativeOverlapSelector();
     if(sourceEditMode)return;
+    if(cleanNotes&&!showOverlap&&!nativeOverlapSelector&&tool!=Tool::connect&&selectedNotes.empty())return;
     auto visible=g.getClipBounds().toFloat();
     if(const auto* viewport=findParentComponentOfClass<juce::Viewport>())visible=viewport->getViewArea().toFloat();
     for(const auto& track:snapshot.tracks)
@@ -8220,6 +8244,11 @@ void PianoRollComponent::drawNativeAudioOverlaps(juce::Graphics& g)
                     nativeOverlapLines.emplace_back(note.id,line);
                 };
                 mark(a,an);mark(b,bn);
+            }
+            if(cleanNotes&&!matching&&!showOverlap&&tool!=Tool::connect)
+            {
+                const auto selectedHere=[&](const auto& n){return selectedNotes.contains(n.id.toStdString());};
+                if(selectedNotes.size()!=1||(!std::any_of(a.notes.begin(),a.notes.end(),selectedHere)&&!std::any_of(b.notes.begin(),b.notes.end(),selectedHere)))continue;
             }
             const auto title=strings.text("native.overlap")+" "+juce::String((end-begin)*1000,1)+" ms · "+strings.text("native.overlapMix");
             const auto tip=title+"\n"+strings.text("native.overlapEarlier")+": "+a.sourceFile.getFileName()+"\n"+strings.text("native.overlapLater")+": "+b.sourceFile.getFileName()
@@ -8331,7 +8360,7 @@ void PianoRollComponent::drawNativeNoteWaveforms(juce::Graphics& g)
                 std::optional<juce::Graphics::ScopedSaveState> movingInk;
                 if(!intent.isIdentity()){movingInk.emplace(g);g.addTransform(intent);}
                 auto visual=nativeNoteVisualSpan(note,clip,&noteClock);
-                if(logicalTransitionMembers.contains(note.id.toStdString())){visual.transition=true;visual.p=visual.from;}
+                if(transitionInView(note)){visual.transition=true;visual.p=visual.from;}
                 double from=visual.from,to=visual.to;
                 if(const auto at=materialOwnedStarts.find(note.id.toStdString());at!=materialOwnedStarts.end())from=std::max(from,at->second);
                 if(const auto at=materialOwnedEnds.find(note.id.toStdString());at!=materialOwnedEnds.end())to=std::min(to,at->second);
@@ -8667,6 +8696,27 @@ void PianoRollComponent::repaintDrag(float mouseX)
     repaint(left, 0, std::max(1, right - left), getHeight());
 }
 
+bool PianoRollComponent::transitionInView(const NoteData& n)const
+{
+    return n.pronunciationKind==PronunciationKind::transition||n.nativeTransition.has_value()
+        ||n.nativeRole==NativeSegmentRole::transition||logicalTransitionMembers.contains(n.id.toStdString());
+}
+
+std::vector<const ClipData*> PianoRollComponent::nativeDisplayOrder(const TrackData& track)const
+{
+    auto sources=nativeAudioFocusOrder(track,sourceEditMode?juce::String{}:selectedNote,sourceEditMode?juce::String{}:focusedClip);
+    // A short bridge should not disappear beneath its donor. Preserve the
+    // selected voice's priority, and use the same z order for painting and hits.
+    if(cleanNotes&&!sourceEditMode&&trackShowsAllNativeRegions(track))
+    {
+        auto end=sources.end();
+        if(selectedNote.isNotEmpty())end=std::stable_partition(sources.begin(),end,[&](const auto* c){
+            return std::none_of(c->notes.begin(),c->notes.end(),[&](const auto& n){return n.id==selectedNote;});});
+        std::stable_partition(sources.begin(),end,[&](const auto* c){return c->notes.size()!=1||!transitionInView(c->notes.front());});
+    }
+    return sources;
+}
+
 void PianoRollComponent::rebuildNoteHits()
 {
     noteHits.clear();audioReferenceBlobs.clear();
@@ -8688,7 +8738,7 @@ void PianoRollComponent::rebuildNoteHits()
         if (track.scoreReferenceOnly) continue;
         if (!track.compose && !sourceEditMode) continue;
         if (!sourceEditMode && focusedTrack.isNotEmpty() && track.id != focusedTrack) continue;
-        for (const auto* source : nativeAudioFocusOrder(track,sourceEditMode?juce::String{}:selectedNote,sourceEditMode?juce::String{}:focusedClip))
+        for (const auto* source : nativeDisplayOrder(track))
         {
             const auto& clip=*source;
             if (!clipIsVisible(track, clip)) continue;
@@ -8944,7 +8994,7 @@ juce::Rectangle<float> PianoRollComponent::diagnosticNativeYellowBounds(const ju
         for(const auto& clip:track.clips)for(const auto& note:clip.notes)if(note.id==id)
         {
             const auto visual=nativeNoteVisualSpan(note,clip);
-            if(visual.transition)return {};
+            if(transitionInView(note))return {};
             const auto last=std::min(visual.p,std::max(visual.to,visual.scoreTo));
             if(last<=visual.from)return {};
             return {timeToX(visual.from),midiToY(note.midiNote)+2.f,
@@ -9536,8 +9586,9 @@ void PianoRollComponent::drawScoreReferenceGhosts(juce::Graphics& g) const
     for(const auto& track:snapshot.tracks)
     {
         if(!track.scoreReferenceOnly||track.clips.empty())continue;
-        if(focusedTrack.isNotEmpty()&&focusedTrack!=track.id)
-        {const auto* active=currentPitchTrack();if(!active||active->referenceTrackId!=track.id)continue;}
+        const auto* active=currentPitchTrack();
+        if(focusedTrack.isNotEmpty()&&focusedTrack!=track.id&&(!active||active->referenceTrackId!=track.id))continue;
+        const bool quiet=cleanNotes&&focusedTrack!=track.id&&active&&!active->clips.empty();
         for(const auto& clip:track.clips)for(const auto& note:clip.notes)
         {
             const auto start=clip.startSeconds+note.startSeconds;
@@ -9548,8 +9599,9 @@ void PianoRollComponent::drawScoreReferenceGhosts(juce::Graphics& g) const
             if(!bounds.intersects(visible))continue;
             // Deliberately unlike a tuning note: no solid body, no phase colour,
             // so it cannot be mistaken for material that can be dragged.
-            g.setColour(Palette::textMuted.withAlpha(.30f));
+            g.setColour(Palette::textMuted.withAlpha(quiet?.11f:.30f));
             g.fillRoundedRectangle(bounds,2.0f);
+            if(quiet)continue;
             g.setColour(Palette::textMuted.withAlpha(.62f));
             g.drawRoundedRectangle(bounds.reduced(.5f),2.0f,1.0f);
             if(showLyrics&&bounds.getWidth()>=18.f)
@@ -9997,7 +10049,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     markPaint(0);
     if (showScoreReferenceGhosts) drawScoreReferenceGhosts(g);
     drawAudioReferenceBlobs(g);
-    drawIntendedNoteFrames(g);
+    if(!cleanNotes)drawIntendedNoteFrames(g);
     drawNoteHints(g);
     if (showWaveforms) drawClipWaveforms(g);
     if (showWaveforms || showNativeWaveforms || showNativeRenderedWaveforms) drawNativeNoteWaveforms(g);
@@ -10043,8 +10095,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
             if (region.fixedDurationSeconds > 0.0)
                 drawHandle(fixedX, RegionHandle::fixedEnd, Palette::noteLight,
                            selected ? 2.0f : 1.0f, true);
-            drawHandle(alignmentX, RegionHandle::alignment, Palette::noteFill,
-                       selected ? 2.4f : 1.2f, false);
+            if(region.pronunciationKind!=PronunciationKind::transition)
+                drawHandle(alignmentX, RegionHandle::alignment, Palette::noteFill,selected ? 2.4f : 1.2f, false);
             drawHandle(endX, RegionHandle::end, Palette::accentLight,
                        selected ? 2.2f : 1.0f, false);
 
@@ -10098,6 +10150,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
             return nativePitchAuthoredFor(sourceClip, sourceNote);
         };
         const auto maskNativePitch = trackShowsAllNativeRegions(track);
+        const bool simple=cleanNotes&&maskNativePitch&&!sourceEditMode;
         std::unordered_set<const SharedPitchLine*> inViewLines;
         if (maskNativePitch && !sourceEditMode && showPitchLine && tool != Tool::amplitude)
         {
@@ -10172,7 +10225,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
             for (auto& [_, ranges] : noiseByLine) mergeNativeNoiseRanges(ranges);
         }
         markPaint(2);
-        for (const auto* source : nativeAudioFocusOrder(track,sourceEditMode?juce::String{}:selectedNote,sourceEditMode?juce::String{}:focusedClip))
+        for (const auto* source : nativeDisplayOrder(track))
         {
             const auto& clip=*source;
             if (!clipIsVisible(track, clip))
@@ -10239,7 +10292,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     }
                 const auto noteHasSelection = selectedNotes.contains(note.id.toStdString());
                 auto nativeVisual=nativeNoteVisualSpan(note,clip,&visualClock);
-                if(!sourceEditMode&&logicalTransitionMembers.contains(note.id.toStdString())){nativeVisual.transition=true;nativeVisual.p=nativeVisual.from;}
+                if(transitionInView(note)){nativeVisual.transition=true;nativeVisual.p=nativeVisual.from;}
                 const auto nativeRangeColour=nativeNotePhaseColour(false,nativeVisual.transition,noteHasSelection);
                 const auto nativeEnvelopeColour=nativeRangeColour.interpolatedWith(juce::Colours::white,.22f);
                 const auto previewingConsonant = note.id == draggedNote
@@ -10328,7 +10381,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                         const auto p=timeToX(dataIsUtau?absoluteStart:nativeVisual.p);
                         const auto first=displayBounds.getX(),last=displayBounds.getRight();
                         const bool transition=nativeVisual.transition;
-                        const auto alpha=noteStyle==NoteStyle::rep?.72f:.30f; // selection changes RGB brightness, never dims a different note
+                        const auto alpha=simple?(transition?.9f:Palette::isLight()?.54f:.66f):noteStyle==NoteStyle::rep?.72f:.30f;
                         juce::Graphics::ScopedSaveState fill(g);
                         juce::Path silhouette;silhouette.addRoundedRectangle(displayBounds,noteStyle==NoteStyle::rep?1.f:3.f);
                         g.reduceClipRegion(silhouette);
@@ -10347,7 +10400,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                         g.setColour(Palette::textMuted.withAlpha(0.75f));
                         g.drawRoundedRectangle(bounds.reduced(0.5f), 4.0f, 1.0f);
                     }
-                    if (showNoteRange)
+                    if (showNoteRange&&(!simple||noteHasSelection||tool==Tool::trim))
                     {
                         if (!dataIsUtau)
                         {
@@ -10480,7 +10533,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                             && segments[1].role == NativeSegmentRole::vowel
                             && std::abs(segments[0].sourceEndSeconds
                                         - segments[1].sourceStartSeconds) < 1.0e-6;
-                    if (!segments.empty() && (dataIsUtau || sourceEditMode || !plainSyllable))
+                    if (!segments.empty() && (dataIsUtau || sourceEditMode || (!plainSyllable&&!simple)))
                     {
                         const auto segmentXAt = [&](double sourceLocal)
                         {
@@ -10590,7 +10643,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                             }
                         }
                         const auto alignment = note.nativeSegments.front().alignmentSeconds;
-                        if (alignment > 1.0e-9)
+                        if (!nativeVisual.transition&&alignment > 1.0e-9)
                         {
                             const auto alignmentX = segmentXAt(alignment);
                             const float dash[] { 3.0f, 2.0f };
@@ -10606,7 +10659,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
 
                     // Draw the range baseline first so it cannot cover the
                     // closed envelope's bottom edge in native mode.
-                    if (!dataIsUtau&&noteStyle==NoteStyle::mld)
+                    if (!dataIsUtau&&!simple&&noteStyle==NoteStyle::mld)
                     {
                         const auto cut=juce::jlimit(bounds.getX(),bounds.getRight(),timeToX(nativeVisual.p));
                         if(!nativeVisual.transition&&cut>bounds.getX())
@@ -10759,7 +10812,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                         g.setColour(rollRole(juce::Colour(0xffe7a34b), Palette::heading));
                         g.fillRoundedRectangle(nominalBar, 1.75f);
                     }
-                    if (selectedNotes.contains(note.id.toStdString())
+                    if (!nativeVisual.transition&&selectedNotes.contains(note.id.toStdString())
                         && displayBounds.getX() < bounds.getX() - 0.5f)
                     {
                         g.setColour(rollRole(juce::Colour(0xffffd19a), Palette::heading));
@@ -10841,7 +10894,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     g.setColour(rollRole(juce::Colour(0xff525965), Palette::selection).withAlpha(.60f));
                     g.fillRect(displayBounds);
                     g.setColour(nativeRangeColour.withAlpha(.38f));
-                    for (auto stripe = displayBounds.getX() - displayBounds.getHeight(); stripe < displayBounds.getRight(); stripe += 10.0f)
+                    if(!simple)for (auto stripe = displayBounds.getX() - displayBounds.getHeight(); stripe < displayBounds.getRight(); stripe += 10.0f)
                         g.drawLine(stripe, displayBounds.getBottom(), stripe + displayBounds.getHeight(), displayBounds.getY(), 1.0f);
                     g.setColour(noteHasSelection ? rollRole(juce::Colour(0xffe7edf7), Palette::heading) : nativeRangeColour);
                     g.drawRoundedRectangle(displayBounds.reduced(.7f), 3.0f, noteHasSelection ? 2.8f : 1.8f);
@@ -10855,13 +10908,20 @@ void PianoRollComponent::paint(juce::Graphics& g)
                             labelBounds.setRight(timeToX(absoluteStart+phone.endSeconds));
                             break;
                         }
+                if(simple&&(displayLabel=="-"||displayLabel=="_"))displayLabel.clear();
                 if (((showLyrics && !nativeSegmentLabelsDrawn && displayLabel.isNotEmpty()
                     && !(showPhonemeInfo&&dataIsUtau&&diffSingerPhonemes.contains(note.id.toStdString()))) || note.nativeUnpitched)
                     && labelBounds.getWidth() >= 18.0f)
                 {
-                    if (note.nativeUnpitched) displayLabel = strings.text("note.unpitched");
-                    const auto aboveBounds = nativeWaveformLabelBounds(track, clip, note, labelBounds);
-                    if (aboveBounds.getY() != labelBounds.getY())
+                    if (note.nativeUnpitched&&(!simple||displayLabel.isEmpty())) displayLabel = strings.text("note.unpitched");
+                    const auto aboveBounds = simple?labelBounds:nativeWaveformLabelBounds(track, clip, note, labelBounds);
+                    if(simple)
+                    {
+                        const auto h=juce::jlimit(10.f,13.f,rowHeight*.52f);
+                        g.setFont(h);g.setColour(Palette::contrastingText(Palette::graphBackground).withAlpha(.92f));
+                        g.drawFittedText(displayLabel,labelBounds.withY(labelBounds.getY()-h-2.f).withHeight(h+1.f).reduced(2.f,0.f).toNearestInt(),juce::Justification::centredLeft,1,.82f);
+                    }
+                    else if (aboveBounds.getY() != labelBounds.getY())
                         waveformLabels.push_back({displayLabel, aboveBounds.transformedBy(intent), 0.96f});
                     else
                     {
@@ -10911,16 +10971,14 @@ void PianoRollComponent::paint(juce::Graphics& g)
                         ? (noteSelected ? 2.2f : 1.5f) : (noteSelected ? 2.6f : 2.0f)));
                 }
 
-                g.setColour(Palette::textMuted.withAlpha(0.55f));
                 const float dash[] { 4.0f, 3.0f };
-                juce::Path boundary;
-                boundary.startNewSubPath(bounds.getX(), bounds.getY() - rowHeight * 2.0f);
-                boundary.lineTo(bounds.getX(), bounds.getBottom() + rowHeight * 2.0f);
-                juce::Path dashedBoundary;
-                juce::PathStrokeType(1.0f).createDashedStroke(dashedBoundary, boundary, dash, 2);
-                g.fillPath(dashedBoundary);
+                if((!simple||tool==Tool::noteSeparation||tool==Tool::noteSeparationType)&&!nativeVisual.transition)
+                {
+                    g.setColour(Palette::textMuted.withAlpha(0.55f));
+                    g.drawDashedLine({bounds.getX(),bounds.getY()-rowHeight*2.f,bounds.getX(),bounds.getBottom()+rowHeight*2.f},dash,2,1.f);
+                }
 
-                for (const auto marker : note.sibilantMarkers)
+                if(!simple||tool==Tool::trim)for (const auto marker : note.sibilantMarkers)
                 {
                     g.setColour(Palette::noteLight);
                     const auto markerX = x + static_cast<float>(marker * sourceScale) * pixelsPerSecond;
@@ -11032,9 +11090,9 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     }
                     const auto py = midiToY(pitch) + rowHeight * 0.5f;
                     const auto originalY = midiToY(originalPitch) + rowHeight * 0.5f;
-                    if (!originalOpen) originalContour.startNewSubPath(px, originalY);
-                    else originalContour.lineTo(px, originalY);
-                    originalOpen = true;
+                    if(showOriginalPitchLine){if (!originalOpen) originalContour.startNewSubPath(px, originalY);
+                        else originalContour.lineTo(px, originalY);
+                        originalOpen = true;}
                     if (point.timeSeconds < leadInLocal - 1.0e-9) continue;
                     if (point.timeSeconds > tailLocal + 1.0e-9)
                     {
@@ -11114,7 +11172,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 // against the flat nominal pitch its depth and rate can be read
                 // at a glance.  What is rendered adds the two together.
                 if (tool != Tool::amplitude && showPitchLine
-                    && note.vibratoEnabled && note.durationSeconds > 1.0e-9)
+                    && (!simple||noteHasSelection) && note.vibratoEnabled && note.durationSeconds > 1.0e-9)
                 {
                     const auto noteHasFocus = selectedNotes.contains(note.id.toStdString())
                         || note.id == selectedNote;
@@ -11428,7 +11486,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     g.setColour(Palette::accentLight.withAlpha(active ? 1.f : .8f));
                     g.drawHorizontalLine(int(y), bounds.getX(), bounds.getRight());
                 }
-                if (note.connectedToPrevious)
+                if (note.connectedToPrevious&&(!simple||tool==Tool::noteSeparation||tool==Tool::noteSeparationType))
                 {
                     g.setColour(Palette::noteLight);
                     g.fillEllipse(bounds.getX() - 3.0f, bounds.getCentreY() - 3.0f, 6.0f, 6.0f);
@@ -11637,7 +11695,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
     markPaint(3);
     drawConnectionPitchCurves(g);
     drawNativeAudioOverlaps(g);
-    if(!sourceEditMode)for(const auto& seam:forcedNativeSeamViews)
+    const bool showSeams=!cleanNotes||tool==Tool::connect||tool==Tool::noteSeparation||tool==Tool::noteSeparationType;
+    if(!sourceEditMode&&showSeams)for(const auto& seam:forcedNativeSeamViews)
     {
         if(focusedTrack.isNotEmpty()&&seam.trackId!=focusedTrack)continue;
         const auto x=timeToX(seam.targetSeconds);
@@ -11650,7 +11709,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
         g.drawLine(x,top,x,middle-3.f,1.8f);g.drawLine(x,middle+3.f,x,bottom,1.8f);
     }
 
-    if(!sourceEditMode)for(const auto& seam:materialSeamViews)
+    if(!sourceEditMode&&showSeams)for(const auto& seam:materialSeamViews)
     {
         if(focusedTrack.isNotEmpty()&&seam.trackId!=focusedTrack)continue;
         const auto x=timeToX(seam.targetSeconds);
@@ -11999,6 +12058,7 @@ void PianoRollComponent::mouseMove(const juce::MouseEvent& event)
         else if (flagLaneOffsetEnableBounds().contains(event.position)) phonemeTip = I18n::uiText("为所选音符开启或关闭偏移；实参与已画曲线保留");
     }
     for(const auto& hint:nativeOverlapHints)if(hint.first.contains(event.position)){phonemeTip=hint.second;break;}
+    if(cleanNotes&&tool==Tool::note)for(const auto& hit:virtualMarkerHits)if(hit.bounds.contains(event.position)){phonemeTip=strings.text("virtual.title")+" · "+strings.text("virtual.selectGroup");break;}
     for(const auto& tab:cvvcPhonemeTabs())if(tab.bounds.contains(event.position))
     {phonemeTip=tab.token+I18n::uiText(" · 点击单独编辑此音素的响度／FLAG 包络；点击音符主体返回整音符");break;}
     if (!event.mods.isAnyMouseButtonDown() && cvvcBoundaryAt(event.position))
@@ -12167,7 +12227,7 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
         for(int handle=1;handle<=2;++handle)if(const auto grip=diagnosticConnectionPitchBezierHandle(selectedPoint->noteId,selectedPoint->index,handle);grip&&grip->getDistanceSquaredFrom(event.position)<64.f)
             if(connectionPitchMouseDown(event))return;
     clearPointSelection();
-    if(!sourceEditMode&&tool!=Tool::points&&event.mods.isLeftButtonDown()&&!event.mods.isPopupMenu())
+    if(!sourceEditMode&&tool!=Tool::points&&(!cleanNotes||tool==Tool::note||tool==Tool::connect)&&event.mods.isLeftButtonDown()&&!event.mods.isPopupMenu())
         for(const auto& hit:virtualMarkerHits)if(hit.bounds.contains(event.position))
         {
             const auto current=model.snapshot();const auto group=std::find_if(current.nativeVirtualGroups.begin(),current.nativeVirtualGroups.end(),[&](const auto& g){return g.id==hit.groupId;});

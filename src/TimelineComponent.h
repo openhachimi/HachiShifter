@@ -20,6 +20,7 @@ public:
     ~TimelineComponent() override;
 
     void setShowNativeRenderedWaveforms(bool show);
+    void setCompactOverlaps(bool compact){if(compactOverlaps!=compact){compactOverlaps=compact;repaint();}}
     void setAudioOverlapLabel(juce::String label) { nativeOverlapLabel=std::move(label); }
     void setNativeFocusedNote(juce::String id) { if(nativeFocusedNote!=id){nativeFocusedNote=std::move(id);repaint();} }
     [[nodiscard]] juce::String diagnosticNativeFocusedNote() const { return nativeFocusedNote; }
@@ -120,6 +121,7 @@ private:
     void rebuildNativeWaveformHashes();
     void resizeFromSnapshot();
     bool showNativeRenderedWaveforms=false;
+    bool compactOverlaps=false;
     std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeWaveforms;
     std::unordered_map<std::uint64_t,const NativeRenderedPeaks*> nativePeaksByHash;
     std::unordered_map<std::string,std::uint64_t> nativeClipHashes;

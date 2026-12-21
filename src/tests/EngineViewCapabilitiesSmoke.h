@@ -58,6 +58,9 @@ bool MainComponent::diagnosticEngineViewCapabilities(const juce::File& output)
     };
     juce::PropertySet clean;
     check("intended_frames_default_on", viewOptionsFrom(clean).intendedNotes);
+    check("clean_notes_default_on",viewOptionsFrom(clean).cleanNotes&&pianoRoll.usesCleanNotes()&&enabled(616).value_or(false)&&intendedTick()==std::optional<bool>(false));
+    menuItemSelected(616,3);
+    check("detail_mode_restores_previous_layers",!pianoRoll.usesCleanNotes()&&intendedTick()==std::optional<bool>(viewOptions.intendedNotes)&&preferences&&!viewOptionsFrom(*preferences).cleanNotes);
     const bool wasShown = viewOptions.intendedNotes;
     menuItemSelected(614, 3);
     check("intended_command_updates_checkmark_roll_and_preference", intendedTick() == std::optional<bool>(!wasShown)

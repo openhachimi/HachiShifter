@@ -22,11 +22,12 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         juce::File file;
         int lane=0,storedLane=0,level=0;
         double start=0,length=0,in=0,out=0,gain=1,source=0,span=0;
-        bool independent=false,stacked=false,marked=false,raw=false,shared=false,continuous=false;
+        bool independent=false,stacked=false,marked=false,raw=false,shared=false,continuous=false,transition=false;
+        bool hasP()const{return marked&&!transition;}
         double support()const{return prefix+length+suffix;}
         bool softLeft=false,softRight=false,groupOn=false,pitchable=false;
         float midi=60;
-        double anchor()const{return start+(marked?p:0.);}
+        double anchor()const{return start+(hasP()?p:0.);}
         juce::String group;
         double prefix=0,suffix=0,p=0;
         juce::Range<double> vowel;
@@ -192,8 +193,8 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         if(command==8)ok=model.removeNativeVirtualConnection(b.group,error);
         if(command==9){const auto data=model.snapshot();for(const auto& group:data.nativeVirtualGroups)if(group.id==b.group){selection={group.orderedNoteIds.begin(),group.orderedNoteIds.end()};updateAlignment();repaint();return;}}
         if(command==10)ok=model.disconnectNativeAudio(targets);
-        if(command==16){auto next=b;next.start=audio.position()-b.p;if(next.start<b.prefix){report(tr("blocked"));return;}apply(next);return;}
-        if(command==17){audio.setPosition(b.start+b.p);repaint();return;}
+        if(command==16&&b.hasP()){auto next=b;next.start=audio.position()-b.p;if(next.start<b.prefix){report(tr("blocked"));return;}apply(next);return;}
+        if(command==17&&b.hasP()){audio.setPosition(b.anchor());repaint();return;}
         if(command==18){offset=std::max(0.,b.start-b.prefix-.1);pps=std::clamp((getWidth()-head)/(b.support()+.2),40.,8000.);updateScroll();return;}
         if(command==11&&b.independent)ok=model.splitSpliceClip(track,b.clip,at,error);
         if(command>=12&&command<=15){auto next=b;next.in=next.out=std::min(b.support()*.5,command==12?0.:command==13?.005:command==14?.015:.03);apply(next);return;}
@@ -204,7 +205,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         const auto* b=current();if(!b)return;
         juce::PopupMenu menu;const auto list=ids();
         menu.addItem(18,tr("zoomSample"));
-        if(b->marked){menu.addItem(17,tr("seekP"));menu.addItem(16,tr("alignP"));}
+        if(b->hasP()){menu.addItem(17,tr("seekP"));menu.addItem(16,tr("alignP"));}
         menu.addSeparator();
         juce::PopupMenu fade;fade.addItem(12,tr("resetFade"));fade.addItem(13,"5 ms");fade.addItem(14,"15 ms");fade.addItem(15,"30 ms");menu.addSubMenu(tr("fade"),fade);menu.addSeparator();
         const bool pitched=std::none_of(blocks.begin(),blocks.end(),[&](const auto& n){return selection.contains(n.note)&&(n.raw||n.note.startsWith("view-only:"));});
@@ -320,7 +321,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
                 at->second->drawChannel(g,clipped.toNearestInt(),a.sourceSeconds+(clipped.getX()-x1)*rate,a.sourceSeconds+(clipped.getRight()-x1)*rate,0,float(b.gain));
             }
         }
-        if(b.marked)
+        if(b.hasP())
         {
             const auto p=juce::jlimit(r.getX(),r.getRight(),px(b.start+b.p));
             const auto colour=nativeNotePhaseColour(true,false,picked);
@@ -417,6 +418,28 @@ public:
     }
     void visibilityChanged()override{if(isVisible()){startTimerHz(30);if(document!=model.documentIdentity()||revision!=model.revisionNumber())refresh();}else{stopTimer();stopLoop();action=none;}}
     double leftTime()const{return offset;}
+    std::optional<juce::Range<double>> loopRange()const
+    {
+        if(looping&&loopEnd>loopStart)return juce::Range<double>(loopStart,loopEnd);
+        return {};
+    }
+    bool followingBlocked()const{return action!=none||horizontal.isMouseButtonDown()||isMouseButtonDown(true);}
+    void followPlayback(double t)
+    {
+        const auto width=body.getWidth();if(width<=0||followingBlocked())return;
+        const auto span=width/pps,margin=std::min(56.,width*.12)/pps;
+        if(looping&&loopEnd>loopStart&&loopEnd-loopStart<=span-2*margin)
+        {
+            if(loopStart>=offset&&loopEnd<=offset+span-margin)return;
+            offset=std::max(0.,loopStart-margin);
+        }
+        else
+        {
+            if(t>=offset&&t<=offset+span-margin)return;
+            offset=std::max(0.,t-span*.25);
+        }
+        endTime=std::max(endTime,offset+span);updateScroll();
+    }
     juce::String selectedId()const{return current()&&editable&&!selected.startsWith("view-only:")?selected:juce::String{};}
     std::vector<juce::String> selectedNotes()const
     {
@@ -455,11 +478,17 @@ public:
         const bool hadScore=!reference.guides.empty();
         const auto data=model.snapshot();const bool reopened=document!=model.documentIdentity();
         if(reopened){waves.clear();selected.clear();selection.clear();message.clear();stopLoop();}
-        revision=model.revisionNumber();document=model.documentIdentity();action=none;lanes.clear();blocks.clear();endTime=8;editable=false;
+        revision=model.revisionNumber();document=model.documentIdentity();action=none;lanes.clear();blocks.clear();endTime=std::max(8.,data.durationSeconds()+3.);editable=false;
         reference.guides.clear();reference.ends.clear();
         std::unordered_set<juce::String> transitions,connected;
         std::unordered_map<juce::String,const NativeVirtualGroup*> groups;
-        for(const auto& group:data.nativeVirtualGroups)for(const auto& id:group.orderedNoteIds)groups.emplace(id,&group);
+        for(const auto& group:data.nativeVirtualGroups)
+        {
+            for(const auto& id:group.orderedNoteIds)groups.emplace(id,&group);
+            const auto mark=[&](const auto& pair){transitions.insert(pair.frontNoteId);transitions.insert(pair.backNoteId);};
+            if(group.splitTransition)mark(*group.splitTransition);
+            for(const auto& pair:group.extraSplitTransitions)mark(pair);
+        }
         for(const auto& a:data.logicalTransitions){transitions.insert(a.evidence.frontNoteId);transitions.insert(a.evidence.backNoteId);}
         for(const auto& group:data.nativeVirtualGroups)connected.insert(group.orderedNoteIds.begin(),group.orderedNoteIds.end());
         for(const auto& edge:data.nativeConnections){connected.insert(edge.leftNoteId);connected.insert(edge.rightNoteId);}
@@ -477,11 +506,11 @@ public:
                 Block b;b.note=n.id;b.clip=c.id;b.lane=std::clamp(c.spliceLane,0,int(lanes.size())-1);b.label=n.label.isNotEmpty()?n.label:src.sourceFile.getFileNameWithoutExtension();b.file=src.sourceFile;
                 b.start=src.startSeconds+n.startSeconds;b.length=n.durationSeconds;if(!(b.length>0))return;
                 b.raw=isRawSpliceClip(t,c);b.storedLane=b.lane;
+                b.transition=transitions.contains(n.id)||n.pronunciationKind==PronunciationKind::transition||n.nativeRole==NativeSegmentRole::transition||n.nativeTransition.has_value();
                 if(!c.spliceLaneAssigned&&!c.spliceImported&&c.spliceLane==0&&!b.raw)
                 {
-                    const bool bridge=transitions.contains(n.id)||n.pronunciationKind==PronunciationKind::transition||n.nativeRole==NativeSegmentRole::transition||n.nativeTransition.has_value();
                     const bool breath=t.accompaniment||n.pronunciationKind==PronunciationKind::breath||n.nativeRole==NativeSegmentRole::breath||n.label.trim().equalsIgnoreCase("br");
-                    const auto target=bridge?SpliceKind::transition:breath?SpliceKind::raw:SpliceKind::normal;
+                    const auto target=b.transition?SpliceKind::transition:breath?SpliceKind::raw:SpliceKind::normal;
                     const auto at=std::find(lanes.begin(),lanes.end(),target);if(at!=lanes.end())b.lane=int(at-lanes.begin());
                 }
                 b.shared=c.notes.size()>1||c.nativeAudioLinked||connected.contains(n.id)||n.connectedToPrevious||n.connectedToNext;
@@ -499,7 +528,7 @@ public:
                 const auto visual=nativeNoteVisualSpan(n,src,&clock);
                 b.marked=!synthetic&&(n.nativeScoreMaterialAligned||n.materialRegionId.isNotEmpty()||n.utauPreutteranceOverrideEnabled||std::abs(n.utauPreutteranceSeconds)>1.e-9||n.nativePronunciationEdges||(!n.nativeSegments.empty()&&b.file!=juce::File{}));
                 b.prefix=std::max(0.,b.start-visual.from);b.suffix=std::max(0.,visual.to-b.start-b.length);b.p=visual.p-b.start;
-                if(b.marked&&visual.transition&&!n.nativeScoreMaterialAligned&&clock.size()>=2){const auto row=nativeNoteSourceTiming(n,src,clock);b.p=nativeTargetTimeAt(clock,pronunciationTimingFor(row).alignmentSeconds-src.sourceOffsetSeconds)-n.startSeconds;}
+                if(b.transition)b.p=0.; // the V/C middle is not an alignment point
                 const auto lo=n.startSeconds-b.prefix,hi=n.startSeconds+b.length+b.suffix;
                 const auto vowel=splice::vowelBody(src,n,n.startSeconds,clock);
                 if(!vowel.isEmpty())b.vowel={vowel.getStart()-n.startSeconds,vowel.getEnd()-n.startSeconds};

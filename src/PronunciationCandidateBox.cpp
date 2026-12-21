@@ -224,7 +224,7 @@ void PronunciationCandidateBox::diagnosticPaintRow(int row, juce::Graphics& g, i
     const auto phase=nativeNotePhaseColour(false,transition,selected);
     g.setColour(phase.withAlpha(.12f));g.fillRoundedRectangle(block.toFloat(),3.f);
     const auto duration=std::max(1.e-9,candidate.endSeconds-candidate.startSeconds);
-    const auto preP=juce::jlimit(0.,1.,(candidate.alignmentSeconds-candidate.startSeconds)/duration);
+    const auto preP=transition?0.:juce::jlimit(0.,1.,(candidate.alignmentSeconds-candidate.startSeconds)/duration);
     if(preP>0){g.setColour(nativeNotePhaseColour(true,transition,selected).withAlpha(.60f));g.fillRect(block.toFloat().withWidth(float(preP)*block.getWidth()));}
     const auto waveBounds=block.toFloat().reduced(3.0f,4.0f);
     waveforms.draw(g,candidate.audio,candidate.startSeconds,candidate.endSeconds,waveBounds,phase);

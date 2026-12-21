@@ -242,6 +242,13 @@ public:
     // and this share one implementation, so what a check reads is what is drawn.
     [[nodiscard]] juce::String nativeWaveformBannerText() const;
     void setShowNativeWaveforms(bool show) { showNativeWaveforms = show; repaint(); }
+    void setCleanNotes(bool clean)
+    {
+        if(cleanNotes==clean)return;
+        cleanNotes=clean;virtualMarkerHits.clear();virtualHandoverGrips.clear();nativeOverlapMarkers.clear();nativeOverlapHints.clear();rebuildNoteHits();repaint();
+    }
+    bool usesCleanNotes()const{return cleanNotes;}
+    bool blocksPlaybackFollow()const{return registrationViewActive()||dragMode!=DragMode::none||virtualHandoverDrag.has_value()||isMouseButtonDown(true);}
     void setShowLyrics(bool show) { showLyrics = show; repaint(); }
     // Melodyne's "Show Intended Notes": thin frames at every note's imported
     // score position. Paint only, derived from NoteData::scoreBaseline, and it
@@ -1550,6 +1557,8 @@ private:
     std::vector<NativeMaterialSeam> materialSeamViews;
     std::unordered_set<std::string> materialUseHighlight;
     std::unordered_set<std::string> logicalTransitionMembers; // view classification only, never note C/P
+    bool transitionInView(const NoteData&)const;
+    std::vector<const ClipData*> nativeDisplayOrder(const TrackData&)const;
     std::unordered_map<std::string,double> materialOwnedStarts,materialOwnedEnds;
     std::map<juce::String,SharedPitchLines> forcedNativePitchLines;
     void rebuildForcedNativeSeams(const ProjectData& physicalSnapshot);
@@ -1809,6 +1818,7 @@ private:
     [[nodiscard]] std::vector<juce::String> batchLyricTargets(
         const juce::String& noteId) const;
     bool showNoteRange = true;
+    bool cleanNotes=false; // Main owns the persisted default; isolated detail editors opt in explicitly.
     bool showEnvelope = false;
     bool showPitchLine = true;
     bool showOriginalPitchLine = true;

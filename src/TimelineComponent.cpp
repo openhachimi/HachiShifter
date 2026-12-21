@@ -672,6 +672,11 @@ void TimelineComponent::paint(juce::Graphics& g)
             {
                 const auto first=std::max(windows[i].start,windows[j].start),last=std::min(windows[i].end,windows[j].end);if(last-first<=1.e-7)continue;
                 const juce::Rectangle<float> band(timeToX(first),static_cast<float>(row.getY()+19),timeToX(last)-timeToX(first),static_cast<float>(rowHeight-22));
+                if(compactOverlaps)
+                {
+                    g.setColour((light?Palette::accent:Palette::accentLight).withAlpha(.75f));
+                    g.fillRect(band.withHeight(2.f));continue;
+                }
                 const juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(band.toNearestInt());g.setColour(juce::Colour(0xffffbf69).withAlpha(.16f));g.fillRect(band);
                 g.setColour(juce::Colour(0xffffbf69).withAlpha(.7f));for(auto x=band.getX()-band.getHeight();x<band.getRight();x+=14)g.drawLine(x,band.getBottom(),x+band.getHeight(),band.getY(),1.f);
                 g.drawRect(band,1.3f);g.setFont(10.f);g.drawText(nativeOverlapLabel+" "+juce::String((last-first)*1000,0)+" ms",band.withHeight(18),juce::Justification::centred);

@@ -261,6 +261,8 @@ public:
         bool phonemeInfo = false;
         bool scoreReference = true;
         bool intendedNotes = true; // paint the imported score baseline behind editable notes
+        bool cleanNotes = true;
+        bool followPlayback = false;
     };
     // The settings keys are the ones the two buttons already used, so a
     // project opened after this change still shows what it showed before.
@@ -582,6 +584,8 @@ public:
     [[nodiscard]] bool diagnosticChineseCvvc(const juce::File& folder, const juce::File& modelFolder);
 
 private:
+    friend bool runSpliceSmoke(const juce::File&);
+    void updatePlaybackFollow(double seconds,bool playing);
     [[nodiscard]] juce::PopupMenu clipContextMenu(const juce::String& clipId, double seconds);
     void clipContextMenuItemChosen(int result, const juce::String& clipId, double seconds);
     void showAccompanimentTempo(const juce::String& clipId);
@@ -1041,6 +1045,7 @@ private:
     juce::ComboBox scaleSelector;
     juce::TextButton collapseTracksButton;
     juce::TextButton playButton;
+    juce::TextButton followButton;
     juce::TextButton stopButton;
     juce::TextButton noteEditButton;
     juce::TextButton wrenchButton;

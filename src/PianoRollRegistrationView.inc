@@ -175,7 +175,7 @@ void PianoRollComponent::paintRegistrationView(juce::Graphics& g, juce::Rectangl
         const bool transition = row.pronunciationKind == PronunciationKind::transition;
         auto box = blob.bounds;
         // Same phase colours as native notes: pre-P (preutterance) and body.
-        const auto pre = juce::jlimit(row.regionStartSeconds, row.regionEndSeconds, row.alignmentSeconds);
+        const auto pre = transition?row.regionStartSeconds:juce::jlimit(row.regionStartSeconds, row.regionEndSeconds, row.alignmentSeconds);
         const auto preX = timeToX(pre);
         const auto alpha = blob.measured ? .9f : .45f;
         if (preX > box.getX() + .5f)
@@ -214,7 +214,7 @@ void PianoRollComponent::paintRegistrationView(juce::Graphics& g, juce::Rectangl
             juce::PathStrokeType(1.f).createDashedStroke(dashed, outline, dash, 2); g.fillPath(dashed);
         }
         // P marker (registered alignment).
-        if (row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds)
+        if (!transition && row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds)
         {
             g.setColour(Palette::noteLight);
             g.drawVerticalLine(int(preX), box.getY() - 3.f, box.getBottom() + 3.f);
@@ -315,7 +315,7 @@ bool PianoRollComponent::registrationMouseDown(const juce::MouseEvent& event)
             if (previous != rows.end()) { state.drag = Drag::boundary; state.dragRegion = previous->materialRegionId; }
             else kind = Drag::start;
         }
-        else if (row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds
+        else if (row.pronunciationKind!=PronunciationKind::transition && row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds
             && std::abs(event.position.x - preX) <= 4.f && box.contains(event.position.x, box.getCentreY()))
             kind = Drag::alignment;
         if (kind != Drag::none) { state.drag = kind; state.dragRegion = row.materialRegionId; }
@@ -449,7 +449,7 @@ void PianoRollComponent::registrationMouseMove(const juce::MouseEvent& event)
         if (event.position.y < box.getY() - 4.f || event.position.y > box.getBottom() + 4.f) continue;
         const auto& row = rows[it->row];
         if (std::abs(event.position.x - box.getRight()) <= registrationEdgeGrip || std::abs(event.position.x - box.getX()) <= registrationEdgeGrip
-            || (row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds
+            || (row.pronunciationKind!=PronunciationKind::transition && row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds
                 && std::abs(event.position.x - timeToX(row.alignmentSeconds)) <= 4.f))
         { setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
     }
@@ -573,7 +573,8 @@ void PianoRollComponent::showRegistrationMenu(juce::Point<float> at, double seco
     juce::PopupMenu menu;
     menu.addItem(regRename, strings.text("registration.rename") + " (F2)", !state.selected.empty());
     menu.addItem(regSplit, strings.text("registration.split"), under.isNotEmpty());
-    menu.addItem(regSetP, strings.text("registration.setP"), under.isNotEmpty());
+    if(std::none_of(rows.begin(),rows.end(),[&](const auto& row){return row.materialRegionId==under&&row.pronunciationKind==PronunciationKind::transition;}))
+        menu.addItem(regSetP, strings.text("registration.setP"), under.isNotEmpty());
     menu.addItem(regMerge, strings.text("registration.merge"), state.selected.size() >= 2);
     menu.addItem(regDelete, strings.text("registration.delete") + " (Del)", !state.selected.empty());
     menu.addSeparator();
@@ -610,7 +611,7 @@ void PianoRollComponent::showRegistrationMenu(juce::Point<float> at, double seco
                 {
                     const auto& current = session->rows();
                     const auto row = std::find_if(current.begin(), current.end(), [&](const auto& r) { return r.materialRegionId == under; });
-                    if (row == current.end()) break;
+                    if (row == current.end()||row->pronunciationKind==PronunciationKind::transition) break;
                     auto edited = *row; edited.alignmentSeconds = std::clamp(seconds, edited.regionStartSeconds, edited.regionEndSeconds);
                     safe->registrationEdited(session->setRow(under, edited, error), error); break;
                 }
@@ -633,7 +634,7 @@ std::optional<float> PianoRollComponent::diagnosticRegistrationPMarkerX(const ju
 {
     if (!registration) return std::nullopt;
     for (const auto& row : registration->session->rows())
-        if (row.materialRegionId == regionId && row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds)
+        if (row.materialRegionId == regionId && row.pronunciationKind!=PronunciationKind::transition && row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds)
             return timeToX(row.alignmentSeconds);
     return std::nullopt;
 }

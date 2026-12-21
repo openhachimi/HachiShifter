@@ -151,6 +151,7 @@ public:
                 const char* labels[]{"F", "P", "O"};
                 for (int i = 0; i < 3; ++i)
                 {
+                    if (i==1&&row.pronunciationKind==PronunciationKind::transition)continue;
                     if (times[i] < 0 || times[i] > duration) continue;
                     g.setColour(colours[i]);
                     g.drawVerticalLine(juce::roundToInt(x(times[i])), static_cast<float>(area.getY()), static_cast<float>(area.getBottom()));
@@ -357,7 +358,7 @@ public:
                 juce::PathStrokeType(1.f).createDashedStroke(dashed, outline, dash, 2); g.fillPath(dashed);
             }
             // Optional marker: the registered preutterance/alignment point.
-            if (row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds)
+            if (row.pronunciationKind!=PronunciationKind::transition && row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds)
             {
                 const auto px = l.plot.getX() + float(row.alignmentSeconds / duration) * l.plot.getWidth();
                 g.setColour(Palette::noteLight.withAlpha(.85f));

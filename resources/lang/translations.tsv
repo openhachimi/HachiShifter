@@ -1,4 +1,7 @@
 key	zh-CN	zh-TW	ja-JP	ko-KR	en-US	note	aliases
+transport.follow	跟随播放	跟隨播放	再生追従	재생 추적	Follow		[]
+view.followPlayback	播放时跟随时间轴（调音和拼接）	播放時跟隨時間軸（調音和拼接）	再生位置を追従（調声・接続）	재생 위치 따라가기 (튜닝 및 연결)	Follow playback in tuning and splice views		[]
+view.cleanNotes	简洁音符显示	簡潔音符顯示	ノートをシンプルに表示	간결한 노트 표시	Clean note display		[]
 splice.score	参考谱	參考譜	参照譜	참조 악보	Score reference		[]
 splice.autoSnap	参考谱 + 调音	參考譜 + 調音	参照譜＋調声	참조 + 튜닝	Score + tuning		[]
 splice.grid	网格	網格	グリッド	그리드	Grid		[]

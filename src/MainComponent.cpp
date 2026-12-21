@@ -653,6 +653,9 @@ MainComponent::MainComponent()
 
     refreshCollapseIcon();
     playButton.setComponentID("icon.play");
+    addAndMakeVisible(followButton);followButton.setComponentID("transport.follow");
+    followButton.setWantsKeyboardFocus(false);
+    followButton.onClick=[this]{applyEditorViewChoice(17);};
     stopButton.setComponentID("icon.stop");
     noteEditButton.setComponentID("icon.pointer");
     drawButton.setComponentID("icon.draw");
@@ -771,13 +774,13 @@ MainComponent::MainComponent()
     // full-window invalidation up to one timer tick later. The timer remains
     // the fallback for layout changes, and playback owns both views itself.
     pianoViewport.onHorizontalPan=[this](int x){
-        if(syncingScroll||closingUI||sourceEditActive||audio.isPlaying()||!isShowing()||!timelineViewport.isVisible())return;
+        if(syncingScroll||closingUI||sourceEditActive||spliceView||(audio.isPlaying()&&viewOptions.followPlayback)||!isShowing()||!timelineViewport.isVisible())return;
         const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
         timelineViewport.setViewPosition(std::max(0,timeline.pixelForSeconds(pianoRoll.secondsForPixel(x))),timelineViewport.getViewPositionY());
         lastPianoX=x;lastTimelineX=timelineViewport.getViewPositionX();
     };
     timelineViewport.onHorizontalPan=[this](int x){
-        if(syncingScroll||closingUI||sourceEditActive||audio.isPlaying()||!isShowing()||!timelineViewport.isVisible())return;
+        if(syncingScroll||closingUI||sourceEditActive||spliceView||(audio.isPlaying()&&viewOptions.followPlayback)||!isShowing()||!timelineViewport.isVisible())return;
         const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
         pianoViewport.setViewPosition(std::max(0,pianoRoll.pixelForSeconds(timeline.secondsForPixel(x))),pianoViewport.getViewPositionY());
         lastTimelineX=x;lastPianoX=pianoViewport.getViewPositionX();
@@ -1729,6 +1732,8 @@ void MainComponent::refreshTexts()
     registrationInfoNever.setButtonText(strings.text("registration.never"));
     playButton.setButtonText({});
     playButton.setTooltip(strings.text("transport.play"));
+    followButton.setButtonText(strings.text("transport.follow"));
+    followButton.setTooltip(strings.text("view.followPlayback"));
     stopButton.setButtonText({});
     stopButton.setTooltip(strings.text("transport.stop"));
     noteEditButton.setButtonText({});
@@ -2090,6 +2095,7 @@ void MainComponent::refreshTrackEditingInterface(const TrackData* track)
         }
         else{selectedClipId.clear();selectedNoteId.clear();}
         pianoRoll.setSelectedNoteIds(keep);trackInterfaceOwner=id;displayedTrackType=type;
+        applyViewOptions();
         if(spliceView&&spliceEditor)spliceEditor->showTrack(id,0.,selectedNoteId);
         menuItemsChanged(); // Track semantics, not a possibly stale algorithm picker.
     }
@@ -3340,7 +3346,9 @@ struct ViewMenuEntry
     bool voicebankOnly;
     int choice; // command id minus 600; 610–613 are already assigned outside this table
 };
-const std::array<ViewMenuEntry, 11> viewMenuEntries {{
+const std::array<ViewMenuEntry, 13> viewMenuEntries {{
+    { "view.followPlayback", &MainComponent::ViewOptions::followPlayback, false, 17 },
+    { "view.cleanNotes", &MainComponent::ViewOptions::cleanNotes, false, 16 },
     { "native.range", &MainComponent::ViewOptions::noteRange, false, 1 },
     { "native.envelope", &MainComponent::ViewOptions::envelope, false, 2 },
     // Named for what it draws rather than kept as the button's 波形显示: the
@@ -3366,6 +3374,8 @@ const ViewMenuEntry* viewEntryForChoice(int choice)
 MainComponent::ViewOptions MainComponent::viewOptionsFrom(const juce::PropertySet& properties)
 {
     ViewOptions options;
+    options.cleanNotes=properties.getBoolValue("ui.cleanNotes",true);
+    options.followPlayback=properties.getBoolValue("ui.followPlayback",false);
     options.noteRange = properties.getBoolValue("ui.showNoteRange", true);
     options.envelope = properties.getBoolValue("ui.nativeEnvelope", true);
     options.utauWaveform = properties.getBoolValue("ui.showUtauWaveforms", false);
@@ -3385,6 +3395,8 @@ void MainComponent::storeViewOptions(juce::PropertySet& properties,
                                      const ViewOptions& options)
 {
     properties.setValue("ui.showNoteRange", options.noteRange);
+    properties.setValue("ui.cleanNotes",options.cleanNotes);
+    properties.setValue("ui.followPlayback",options.followPlayback);
     properties.setValue("ui.showEnvelope", options.envelope);
     properties.setValue("ui.nativeEnvelope", options.envelope);
     properties.setValue("ui.showUtauWaveforms", options.utauWaveform);
@@ -3403,7 +3415,7 @@ bool MainComponent::viewMenuItemEnabled(int chosen, TrackType type)
 {
     const auto* entry = viewEntryForChoice(chosen);
     if (!entry) return false;
-    if (chosen == 5 || chosen == 8 || chosen == 14 || chosen == 15) return type == TrackType::hachi;
+    if (chosen == 5 || chosen == 8 || chosen == 14 || chosen == 15 || chosen==16) return type == TrackType::hachi;
     // DiffSinger has its own real phoneme overlay; Hachi source labels are
     // independent material annotations, not the voicebank spelling overlay.
     return type != TrackType::hachi || !entry->voicebankOnly;
@@ -3442,17 +3454,22 @@ TrackType MainComponent::selectedEditorTrackType() const
 
 void MainComponent::applyViewOptions()
 {
+    const bool clean=viewOptions.cleanNotes&&displayedTrackType==TrackType::hachi&&!sourceEditActive;
+    followButton.setToggleState(viewOptions.followPlayback,juce::dontSendNotification);
+    pianoRoll.setCleanNotes(clean);
+    timeline.setCompactOverlaps(clean&&!pianoRoll.showsOverlap());
+    pianoRoll.setShowWaveforms(showWaveforms&&!clean);
     pianoRoll.setShowNoteRange(viewOptions.noteRange);
-    pianoRoll.setShowEnvelope(viewOptions.envelope);
+    pianoRoll.setShowEnvelope(viewOptions.envelope&&!clean);
     pianoRoll.setShowUtauWaveforms(viewOptions.utauWaveform);
-    pianoRoll.setShowNativeWaveforms(viewOptions.nativeWaveform);
-    pianoRoll.setShowNativeRenderedWaveforms(viewOptions.nativeRenderedWaveform);
+    pianoRoll.setShowNativeWaveforms(viewOptions.nativeWaveform&&!clean);
+    pianoRoll.setShowNativeRenderedWaveforms(viewOptions.nativeRenderedWaveform&&!clean);
     timeline.setShowNativeRenderedWaveforms(viewOptions.nativeRenderedWaveform);
     if(!viewOptions.nativeRenderedWaveform)pianoRoll.setNativeWaveformRefreshPending(false);
     pianoRoll.setShowPitchLine(viewOptions.pitchLine);
-    pianoRoll.setShowOriginalPitchLine(viewOptions.originalPitchLine);
+    pianoRoll.setShowOriginalPitchLine(viewOptions.originalPitchLine&&!clean);
     pianoRoll.setConsonantPitchDashed(viewOptions.consonantPitchDashed);
-    pianoRoll.setShowIntendedNotes(viewOptions.intendedNotes);
+    pianoRoll.setShowIntendedNotes(viewOptions.intendedNotes&&!clean);
     pianoRoll.setShowScoreReferenceGhosts(viewOptions.scoreReference);
     pianoRoll.setShowLyrics(viewOptions.lyrics);
     pianoRoll.setShowPhonemeInfo(viewOptions.phonemeInfo);
@@ -3475,10 +3492,12 @@ void MainComponent::appendEditorViewItems(juce::PopupMenu& menu)
     for (const auto& entry : viewMenuEntries)
     {
         const auto chosen = entry.choice;
+        const bool hidden=!voicebank&&viewOptions.cleanNotes&&(chosen==1||chosen==2||chosen==3||chosen==5||chosen==7||chosen==14);
         menu.addItem(600 + chosen,
             strings.text(chosen == 3 && !voicebank ? "native.sourceWave" : entry.text),
             viewMenuItemEnabled(chosen, type),
-            chosen == 3 && !voicebank ? viewOptions.nativeWaveform : viewOptions.*(entry.flag));
+            !hidden&&(chosen == 3 && !voicebank ? viewOptions.nativeWaveform : viewOptions.*(entry.flag)));
+        if(chosen==16)menu.addSeparator();
     }
     menu.addSeparator();
     menu.addItem(trackPitchScopeMenuItem, strings.text("Whole current track pitch edit"), !sourceEditActive,
@@ -3488,9 +3507,17 @@ void MainComponent::appendEditorViewItems(juce::PopupMenu& menu)
 
 void MainComponent::applyEditorViewChoice(int chosen)
 {
+    if(chosen==17)
+    {
+        viewOptions.followPlayback=!viewOptions.followPlayback;
+        followButton.setToggleState(viewOptions.followPlayback,juce::dontSendNotification);
+        if(preferences)preferences->setValue("ui.followPlayback",viewOptions.followPlayback);
+        updatePlaybackFollow(audio.position(),audio.isPlaying());menuItemsChanged();return;
+    }
     if(chosen==13) // Existing View menu item 613; display state only.
     {
         pianoRoll.setShowOverlap(!pianoRoll.showsOverlap());
+        timeline.setCompactOverlaps(pianoRoll.usesCleanNotes()&&!pianoRoll.showsOverlap());
         if(preferences)preferences->setValue("ui.showOverlap",pianoRoll.showsOverlap());
         menuItemsChanged();repaint();return;
     }
@@ -3507,7 +3534,14 @@ void MainComponent::applyEditorViewChoice(int chosen)
     }
     const auto type = selectedEditorTrackType();
     if (!viewMenuItemEnabled(chosen, type)) return;
-    viewOptions = afterViewMenuChoice(viewOptions, chosen, type);
+    if(type==TrackType::hachi&&viewOptions.cleanNotes&&(chosen==1||chosen==2||chosen==3||chosen==5||chosen==7||chosen==14))
+    {
+        // Explicitly requesting a hidden detail should reveal it on the first click.
+        viewOptions.cleanNotes=false;
+        const auto flag=chosen==3?&ViewOptions::nativeWaveform:viewEntryForChoice(chosen)->flag;
+        viewOptions.*flag=true;
+    }
+    else viewOptions = afterViewMenuChoice(viewOptions, chosen, type);
     applyViewOptions();
     if (preferences != nullptr) storeViewOptions(*preferences, viewOptions);
     menuItemsChanged();
@@ -4257,7 +4291,7 @@ bool MainComponent::diagnosticGui198Layout(const juce::File& directory, juce::St
                     check(tag + "_status_bar_visible_inside", statusLabel.isVisible() && statusLabel.getBottom() <= getHeight() && statusLabel.getHeight() >= 18);
                     check(tag + "_position_visible", positionLabel.isVisible() && positionLabel.getWidth() >= 80 && positionLabel.getRight() <= getWidth());
                     bool transportInside = true;
-                    for (auto* c : std::initializer_list<juce::Component*>{ &bpmEditor,&beatsEditor,&gridSelector,&stretchSelector,&scaleSelector,&stopButton,&playButton,&collapseTracksButton })
+                    for (auto* c : std::initializer_list<juce::Component*>{ &bpmEditor,&beatsEditor,&gridSelector,&stretchSelector,&scaleSelector,&stopButton,&playButton,&followButton,&collapseTracksButton })
                         transportInside &= c->getWidth() > 0 && c->getRight() <= getWidth();
                     check(tag + "_transport_controls_on_screen", transportInside);
                     check(tag + "_piano_has_room", pianoViewport.getHeight() >= 120);
@@ -5016,11 +5050,12 @@ void MainComponent::resized()
     std::vector<std::pair<juce::Component*,int>> transport{
         {&bpmCaption,30},{&bpmEditor,50},{&beatsCaption,30},{&beatsEditor,32},{&denominatorLabel,27},{&gridCaption,28},{&gridSelector,67},
         {&stretchCaption,40},{&stretchSelector,70},{&scaleCaption,40},{&scaleSelector,58},{nullptr,5},{&stopButton,28},{&playButton,28},
-        {nullptr,6},{&positionLabel,164},{nullptr,6},{&collapseTracksButton,28}};
+        {&followButton,72},{nullptr,6},{&positionLabel,164},{nullptr,6},{&collapseTracksButton,28}};
     const std::set<juce::Component*> captions{&bpmCaption,&beatsCaption,&gridCaption,&stretchCaption,&scaleCaption};
     const auto progressWidth = 100;
     int needed = progressWidth; for (auto& [c, w] : transport) needed += c ? measured(*c, w) + 3 : w;
     const bool compactTransport = needed > toolbar.getWidth();
+    if(compactTransport)for(auto& [c,w]:transport)if(c==&positionLabel)w=std::clamp(toolbar.getWidth()-534,60,164);
     for (auto& [c, w] : transport)
     {
         if (c == nullptr) { toolbar.removeFromLeft(w); continue; }
@@ -5269,7 +5304,8 @@ void MainComponent::resized()
     // Plan positions first (row count drives the split), then apply.
     // The summary button truncates (full text in its tooltip) before any tool
     // is pushed to a second row on narrow windows / with the dock open.
-    const auto rightWidth = std::min({ 260, std::max(96, available / 5), juce::roundToInt(trackSettingsButton.getLookAndFeel().getTextButtonFont(trackSettingsButton, 30)
+    const bool narrowNative=hachi&&available<740;
+    const auto rightWidth = std::min({ narrowNative?62:260, std::max(96, available / 5), juce::roundToInt(trackSettingsButton.getLookAndFeel().getTextButtonFont(trackSettingsButton, 30)
         .getStringWidthFloat(trackSettingsButton.getButtonText())) + 24 });
     const auto moreWidth = std::max(64, juce::roundToInt(moreActionsButton.getLookAndFeel().getTextButtonFont(moreActionsButton, 30)
         .getStringWidthFloat(moreActionsButton.getButtonText())) + 24);
@@ -5295,6 +5331,19 @@ void MainComponent::resized()
                         if(dynamic_cast<juce::Slider*>(it->component))it->width=std::min(it->width,72);
                         ++it;
                     }
+            if(narrowNative)
+            {
+                // Keep all nine tools, even with the track dock open. Only
+                // collapse the readout already duplicated by the C slider.
+                for(auto& g:groups)if(g.required)for(auto it=g.items.begin();it!=g.items.end();)
+                {
+                    if(it->component==&noteConsonantVelocityEditor&&available<660)
+                    {hiddenEditBarComponents.push_back(it->component);it=g.items.erase(it);continue;}
+                    if(auto* slider=dynamic_cast<juce::Slider*>(it->component))it->width=slider==&noteConsonantVelocitySlider?40:72;
+                    else if(dynamic_cast<juce::Button*>(it->component))it->width=std::clamp((right-left-232-(available>=660?49:0))/9,20,27);
+                    ++it;
+                }
+            }
         }
         std::vector<std::size_t> order(groups.size());for(std::size_t i=0;i<order.size();++i)order[i]=i;
         std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){
@@ -5756,8 +5805,11 @@ void MainComponent::timerCallback()
         playButton.setTooltip(strings.text(audio.isPlaying() ? "transport.pause" : "transport.play"));
         playButton.repaint();
     }
-    pianoRoll.setPlayheadSeconds(audio.position());
-    timeline.setPlayheadSeconds(audio.position());
+    // Read one transport instant before the rest of the tick can change it.
+    const auto playbackPosition=audio.position();
+    pianoRoll.setPlayheadSeconds(playbackPosition);
+    timeline.setPlayheadSeconds(playbackPosition);
+    updatePlaybackFollow(playbackPosition,audio.isPlaying());
     updatePositionLabel();
     refreshWindowTitle();
     {
@@ -6055,37 +6107,8 @@ void MainComponent::timerCallback()
 
     if (!syncingScroll)
     {
-        // While playing, one decision, made for the roll, with the ruler put
-        // on the same instant afterwards.
-        //
-        // Asking each panel separately looked tidier and was not: they are
-        // different widths, so a run that fits one need not fit the other,
-        // and then one held still while the other paged.  The sync below --
-        // which cannot tell a scroll the user made from one the follow just
-        // made -- carried the paging panel's position across and undid the
-        // one that had held.  Next tick it held again.  That was the flicker,
-        // and a long note brought it on because that is when the two panels
-        // disagree about fitting.
-        const auto playing = audio.isPlaying();
-        if (playing)
-        {
-            const auto run = playbackRun
-                ? std::optional<juce::Range<int>>(juce::Range<int>(
-                      pianoRoll.pixelForSeconds(playbackRun->getStart()),
-                      pianoRoll.pixelForSeconds(playbackRun->getEnd())))
-                : std::nullopt;
-            if (const auto next = followViewPosition(
-                    pianoViewport.getViewPositionX(), pianoViewport.getViewWidth(),
-                    pianoRoll.pixelForSeconds(audio.position()), 58, run))
-            {
-                pianoViewport.setViewPosition(*next, pianoViewport.getViewPositionY());
-                if (!sourceEditActive)
-                    timelineViewport.setViewPosition(
-                        std::max(0, timeline.pixelForSeconds(
-                            pianoRoll.secondsForPixel(*next))),
-                        timelineViewport.getViewPositionY());
-            }
-        }
+        const bool playing=audio.isPlaying();
+        const bool manual=!spliceView&&!(playing&&viewOptions.followPlayback)&&!sourceEditActive;
         const auto timelineX = timelineViewport.getViewPositionX();
         const auto pianoX = pianoViewport.getViewPositionX();
         syncingScroll = true;
@@ -6094,12 +6117,12 @@ void MainComponent::timerCallback()
         // scales, so a raw pixel is not a place they both understand.  Only
         // for a scroll the user made: while playing the follow owns both, and
         // this cannot tell the two apart.
-        if (!playing && !sourceEditActive && timelineX != lastTimelineX)
+        if (manual && timelineX != lastTimelineX)
             pianoViewport.setViewPosition(
                 std::max(0, pianoRoll.pixelForSeconds(
                     timeline.secondsForPixel(timelineX))),
                 pianoViewport.getViewPositionY());
-        else if (!playing && !sourceEditActive && pianoX != lastPianoX)
+        else if (manual && pianoX != lastPianoX)
             timelineViewport.setViewPosition(
                 std::max(0, timeline.pixelForSeconds(
                     pianoRoll.secondsForPixel(pianoX))),
@@ -6118,6 +6141,37 @@ void MainComponent::timerCallback()
     }
 }
 
+void MainComponent::updatePlaybackFollow(double seconds,bool playing)
+{
+    if(!playing||!viewOptions.followPlayback||sourceEditActive||sourcePreviewActive||syncingScroll
+        ||pianoRoll.registrationViewActive()||timelineViewport.isMouseButtonDown(true)||!std::isfinite(seconds))return;
+    const juce::ScopedValueSetter<bool> guard(syncingScroll,true);
+    if(spliceView&&spliceEditor)
+    {
+        if(spliceEditor->followingBlocked())return;
+        spliceEditor->followPlayback(seconds);
+    }
+    else
+    {
+        if(pianoRoll.blocksPlaybackFollow()||pianoViewport.isMouseButtonDown(true))return;
+        const auto run=playbackRun&&playbackRun->contains(seconds)?std::optional<juce::Range<int>>(
+            juce::Range<int>(pianoRoll.pixelForSeconds(playbackRun->getStart()),pianoRoll.pixelForSeconds(playbackRun->getEnd()))):std::nullopt;
+        if(const auto x=followViewPosition(pianoViewport.getViewPositionX(),pianoViewport.getViewWidth(),pianoRoll.pixelForSeconds(seconds),58,run))
+            pianoViewport.setViewPosition(*x,pianoViewport.getViewPositionY());
+    }
+    // The arrangement and active editor have independent zoom. Never make a
+    // hidden editor, or a narrower ruler, page the visible editor backwards.
+    if(timelineViewport.isVisible())
+    {
+        const auto phrase=spliceView&&spliceEditor?spliceEditor->loopRange():playbackRun;
+        const auto span=phrase&&phrase->contains(seconds)?std::optional<juce::Range<int>>(
+            juce::Range<int>(timeline.pixelForSeconds(phrase->getStart()),timeline.pixelForSeconds(phrase->getEnd()))):std::nullopt;
+        if(const auto x=followViewPosition(timelineViewport.getViewPositionX(),timelineViewport.getViewWidth(),timeline.pixelForSeconds(seconds),0,span))
+            timelineViewport.setViewPosition(*x,timelineViewport.getViewPositionY());
+    }
+    lastPianoX=pianoViewport.getViewPositionX();lastTimelineX=timelineViewport.getViewPositionX();
+}
+
 std::optional<double> MainComponent::viewSecondsLeavingSourceEdit(
     bool wasEnabled, bool nowEnabled, double timelineSeconds)
 {
@@ -6133,6 +6187,7 @@ void MainComponent::setSourceEditMode(bool enabled)
     playWhenRenderReady = false;
     const auto wasEnabled = sourceEditActive;
     sourceEditActive = enabled;
+    if(wasEnabled!=enabled)applyViewOptions();
     if (enabled && selectedClipId.isEmpty())
     {
         const auto data = project.snapshot();
@@ -6350,7 +6405,8 @@ void MainComponent::refreshSampleEditors()
     sampleAliasEditor.setText(row.name, false);
     sampleStartEditor.setText(juce::String(row.regionStartSeconds, 4), false);
     sampleEndEditor.setText(juce::String(row.regionEndSeconds, 4), false);
-    sampleAlignmentEditor.setText(juce::String(row.alignmentSeconds, 4), false);
+    const auto hasP=row.pronunciationKind!=PronunciationKind::transition;
+    sampleAlignmentEditor.setEnabled(hasP);sampleAlignmentEditor.setText(hasP?juce::String(row.alignmentSeconds,4):juce::String{},false);
     sampleFixedEditor.setText(juce::String(row.fixedDurationSeconds, 4), false);
     pianoRoll.setSampleRegions(sampleSettingsRows, activeSampleSetting);
 }
@@ -6364,7 +6420,7 @@ void MainComponent::commitSampleEditors()
     row.regionStartSeconds = std::max(0.0, sampleStartEditor.getText().getDoubleValue());
     row.regionEndSeconds = std::max(row.regionStartSeconds + 0.001,
                                     sampleEndEditor.getText().getDoubleValue());
-    row.alignmentSeconds = juce::jlimit(row.regionStartSeconds, row.regionEndSeconds,
+    if(row.pronunciationKind!=PronunciationKind::transition)row.alignmentSeconds = juce::jlimit(row.regionStartSeconds, row.regionEndSeconds,
                                         sampleAlignmentEditor.getText().getDoubleValue());
     row.fixedDurationSeconds = juce::jlimit(0.0, row.regionEndSeconds - row.regionStartSeconds,
                                             sampleFixedEditor.getText().getDoubleValue());
@@ -6657,7 +6713,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         menu.addItem(44, strings.text("view.vZoomIn"));
         menu.addItem(45, strings.text("view.vZoomOut"));
         menu.addSeparator();
-        menu.addItem(43, strings.text("view.showWaveforms"), true, showWaveforms);
+        menu.addItem(43, strings.text("view.showWaveforms"), true, showWaveforms&&!pianoRoll.usesCleanNotes());
         menu.addItem(46, strings.text("trackSettings.title"), true, trackSettingsVisible);
         menu.addItem(895,strings.text("localAi.title"),true,aiDock&&aiDock->isVisible());
         menu.addSeparator();
@@ -6787,8 +6843,9 @@ void MainComponent::menuItemSelected(int id, int)
     }
     else if (id == 43)
     {
-        showWaveforms = !showWaveforms;
-        pianoRoll.setShowWaveforms(showWaveforms);
+        showWaveforms = pianoRoll.usesCleanNotes()||!showWaveforms;
+        if(pianoRoll.usesCleanNotes()){viewOptions.cleanNotes=false;if(preferences)preferences->setValue("ui.cleanNotes",false);}
+        applyViewOptions();
         if (preferences != nullptr)
             preferences->setValue("ui.showWaveforms", showWaveforms);
         menuItemsChanged();
