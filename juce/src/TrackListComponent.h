@@ -121,7 +121,7 @@ private:
 
     ProjectModel& model;
     I18n& strings;
-    ProjectData snapshot;
+    std::shared_ptr<const ProjectData> snapshot;
     static constexpr int rulerHeight = 24;
     int rowHeight = 96;
     juce::String selectedTrack;

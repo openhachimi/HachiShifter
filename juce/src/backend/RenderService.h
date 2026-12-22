@@ -20,7 +20,9 @@ enum class PitchRenderBackend
     world = 3,
     vslib = 4,
     llsm2 = 5,
-    wcsK1 = 6, wcsK2 = 7, wcsHF = 8, wcsK0 = 9
+    wcsK1 = 6, wcsK2 = 7, wcsHF = 8, wcsK0 = 9,
+    mld3Smooth = 10,
+    psola = 11
 };
 
 struct WcsKernelSpan {
@@ -31,6 +33,9 @@ struct WcsKernelSpan {
 struct Mld5FileRenderRequest
 {
     juce::File sourceFile;
+    // Keeps recovered PCM alive for this work item. sourceFile remains the
+    // original project identity, including when assembling multiple sources.
+    std::shared_ptr<juce::TemporaryFile> recoveredWcsSource;
     // Optional immutable in-memory source on its ORIGINAL sample clock. This is
     // not target-time stretched PCM. When present it is authoritative: invalid
     // memory input must fail, never reopen sourceFile or bake a temporary WAV.
@@ -79,9 +84,12 @@ struct Mld5FileRenderRequest
     float neighborEdgeF0End = 0.0f;
     bool isGlideMerged = false;
     // Separate musical intent from an incomplete acoustic voicing sample.
-    // Only MLD5 may recover a missing frame after strong source-PCM evidence.
+    // MLD3, MLD5 and PSOLA may recover a missing frame after strong source-PCM evidence.
     std::vector<float> mld5SourceMidiHint, mld5TargetMidiIntent;
     bool mld5SpliceBeforePitch = false; // order2 graph-first scheduling; time stretch stays inside native S/dS
+    bool mld5UseNativeGrid = false;
+    bool observeMld5PeriodicFrames = false;
+    std::shared_ptr<const Mld5PiecewisePitch> diagnosticPiecewisePitch;
     WavExportComponent exportComponent = WavExportComponent::full;
     // Transient per-render diagnostic switch, never a project preference.
     // True preserves current native incremental decoding; false uses legacy
@@ -95,6 +103,8 @@ struct RenderedAudio
     double sampleRate = 0.0;
     juce::String backend;
     juce::String warning;
+    std::vector<unsigned char> mld5PeriodicFrames;
+    double mld5PeriodicFrameSeconds = 0.;
 };
 
 // Shared with the mixer so preserving source PCM also preserves its edges.
@@ -123,6 +133,7 @@ public:
                        OrtExecutionConfig execution, FileCompletion completion,
                        RenderSchedule schedule = {});
     void cancelAll();
+    [[nodiscard]] bool hasUnhandledFailure() const noexcept { return queue.hasUnhandledFailure(); }
     [[nodiscard]] bool hasActiveJobs() { return queue.hasActiveJobs(); }
     void setPlaybackPosition(double seconds) noexcept { queue.setPosition(seconds); }
     void beginUpdate() { queue.beginUpdate(); }

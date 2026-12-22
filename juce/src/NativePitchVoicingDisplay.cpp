@@ -1,4 +1,5 @@
 #include "NativePitchVoicingDisplay.h"
+#include "backend/AudioFileReader.h"
 #include "backend/SourceBreathiness.h"
 #include "NativePitchIdentity.h"
 #include <atomic>
@@ -31,7 +32,7 @@ struct NativePitchVoicingCache::Job final : juce::ThreadPoolJob
         try
         {
             juce::AudioFormatManager formats; formats.registerBasicFormats();
-            std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+            auto reader = backend::createAudioReader(formats, file);
             if (reader && reader->sampleRate > 0 && reader->numChannels > 0)
             {
                 // Stream into a 16 kHz mono buffer rather than keeping a full
@@ -99,7 +100,7 @@ void NativePitchVoicingCache::request(const std::vector<juce::File>& files)
     {
         const auto key = file.getFullPathName();
         if (!file.existsAsFile() || !wanted.insert(key).second) continue;
-        const auto stamp = juce::String(file.getSize()) + ":" + juce::String(file.getLastModificationTime().toMilliseconds());
+        const auto stamp = juce::String(backend::audioSourceStamp(file));
         const auto found = state->files.find(key);
         if (found != state->files.end() && found->second->stamp == stamp) continue;
         if (found != state->files.end()) found->second->active = false;

@@ -1,4 +1,5 @@
 #pragma once
+#include "FlagCurveSampling.h"
 
 // Adapted from OpenUtau's ChineseCVVCPhonemizer (MIT).
 // See third_party/openutau/NOTICE.md and LICENSE.txt.
@@ -390,7 +391,7 @@ inline ChineseCvvcPlan planChineseCvvc(const UtauRenderRequest& source)
                     piece.cvvcStandardEnvelope=isStandardCvvcEnvelope(points,piece.durationSeconds+lead);
                     piece.amplitudeEnvelope.clear();
                     for (const auto& p : points) piece.amplitudeEnvelope.push_back(
-                        { -lead + p.position * (piece.durationSeconds + lead), p.value, p.linear, p.bezier });
+                        { -lead + p.position * (piece.durationSeconds + lead), p.value, p.linear, p.bezier, p.autoFade });
                     // An explicit per-piece envelope is the complete loudness shape.
                     piece.tailFadeMode = 0; piece.tailFadeSettings.head.mode = 0;
                 }
@@ -403,6 +404,8 @@ inline ChineseCvvcPlan planChineseCvvc(const UtauRenderRequest& source)
                     curve->second.clear();
                     for (const auto& p : points) curve->second.emplace_back(
                         -lead + p.position * (piece.durationSeconds + lead), p.value);
+                    if (!key.startsWith("HIFI:") && !key.startsWith("DS:") && !key.startsWith("RE:"))
+                        fitResamplerCurve(curve->second);
                 }
             }
         piece.cvvcEnvelopes.clear();

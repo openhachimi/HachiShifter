@@ -20,7 +20,8 @@ inline std::optional<ClipData> planNativeNoteJoin(const TrackData& track,const C
         &&n.startSeconds<second->startSeconds+second->durationSeconds-1.e-7
         &&n.startSeconds+n.durationSeconds>first->startSeconds+1.e-7)return {};
     const auto lines=sharedPitchLines(track);const auto* a=lines.memberFor(first->id);const auto* b=lines.memberFor(second->id);
-    if(!a||!b||!a->nativeSharedCurve||a->line!=b->line)return {};
+    const bool knownSeam=first->originallySoftNextNoteId==second->id && second->originallySoftPreviousNoteId==first->id;
+    if(!a||!b||!a->nativeSharedCurve||!b->nativeSharedCurve||(a->line!=b->line&&!knownSeam))return {};
     auto sources=expandedClipParts(original);
     const auto owner=[&](const auto& id){return std::find_if(sources.begin(),sources.end(),[&](const auto& c){
         return std::any_of(c.notes.begin(),c.notes.end(),[&](const auto& n){return n.id==id;});});};
@@ -38,6 +39,7 @@ inline std::optional<ClipData> planNativeNoteJoin(const TrackData& track,const C
     auto merged=*first;merged.durationSeconds=second->startSeconds+second->durationSeconds-first->startSeconds;
     if(first->label!=second->label)merged.label=first->label+second->label;
     merged.connectedToNext=second->connectedToNext;merged.utauAutoPitchTransition=false;
+    merged.originallySoftNextNoteId=second->originallySoftNextNoteId;
     merged.sourceMidiCenter=first->sourceMidiCenter>=0?first->sourceMidiCenter:first->midiNote;
     merged.sourcePitchMeasured=first->sourcePitchMeasured&&second->sourcePitchMeasured;
     merged.modulation=merged.drift=1;merged.contour.clear();merged.pitchControlPoints.clear();
@@ -46,7 +48,8 @@ inline std::optional<ClipData> planNativeNoteJoin(const TrackData& track,const C
     for(const auto* n:{&*first,&*second})for(auto p:n->contour)
     {
         const auto local=p.timeSeconds;const auto sourceCentre=n->sourceMidiCenter>=0?n->sourceMidiCenter:n->midiNote;
-        const auto target=a->renderSharedCurve?a->line->midiAt(original.startSeconds+n->startSeconds+local)
+        const auto* member=n==&*first?a:b;
+        const auto target=member->renderSharedCurve?member->line->midiAt(original.startSeconds+n->startSeconds+local)
             :n->midiNote+renderedPitchCents(*n,p)/100;
         p.manualTargetCents=(target-merged.midiNote)*100+static_cast<float>(vibratoCentsAt(*n,local));p.hasManualTarget=true;
         p.relativeCents+=(sourceCentre-merged.sourceMidiCenter)*100;p.withoutVibratoCents+=(sourceCentre-merged.sourceMidiCenter)*100;
@@ -55,7 +58,17 @@ inline std::optional<ClipData> planNativeNoteJoin(const TrackData& track,const C
         merged.contour.push_back(p);
     }
     if(!vibrato)
-        for(const auto& piece:a->line->pieces)for(auto p:piece.points){p.timeSeconds-=origin;merged.pitchControlPoints.push_back(p);}
+    {
+        const auto collect=[&](const SharedPitchLineMember* member, bool after){
+            for(const auto& piece:member->line->pieces)for(auto p:piece.points)
+            {
+                if(a->line!=b->line && (after ? p.timeSeconds < absolute : p.timeSeconds >= absolute))continue;
+                p.timeSeconds-=origin;merged.pitchControlPoints.push_back(p);
+            }
+        };
+        collect(a,false);
+        if(a->line!=b->line)collect(b,true);
+    }
     merged.vibratoEnabled=false;merged.vibratoReferenceDurationSeconds=merged.vibratoTimeOffsetSeconds=0;
     merged.nativeSegments=first->nativeSegments;
     const auto sourceShift=sourceRight-(first->nativeSourceStartSeconds>=0?first->nativeSourceStartSeconds:

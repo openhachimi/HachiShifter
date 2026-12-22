@@ -98,7 +98,7 @@ void LiveMcpBridge::timerCallback()
         if (juce::Time::currentTimeMillis() - file.getLastModificationTime().toMilliseconds() > 60000)
             file.deleteFile();
 }
-int LiveMcpBridge::runProxy(const juce::String& requested, bool listOnly)
+int LiveMcpBridge::runProxy(const juce::String& requested, bool listOnly, bool background)
 {
     if (listOnly) { std::cout << juce::JSON::toString(sessions(), true) << std::endl; return 0; }
     juce::String bound;
@@ -112,6 +112,9 @@ int LiveMcpBridge::runProxy(const juce::String& requested, bool listOnly)
             if (responds) std::cout << juce::JSON::toString(response, true).toStdString() << std::endl;
         };
         if (request.getDynamicObject()==nullptr) { reply(failure(request, -32700, "Invalid JSON")); continue; }
+        // Set by the launcher, outside tool arguments. A client cannot opt
+        // this proxy back into showing modal UI on an individual request.
+        if (background) request.getDynamicObject()->setProperty("background", true);
         if (bound.isEmpty())
         {
             auto available = sessions();

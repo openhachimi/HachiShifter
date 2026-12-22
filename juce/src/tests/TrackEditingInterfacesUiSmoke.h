@@ -154,7 +154,10 @@ inline bool MainComponent::diagnosticTrackEditingInterfacesUi(const juce::File& 
     for(auto mode:{UtauMode::classic,UtauMode::jie,UtauMode::mou})
     {
         project.setTrackUtauMode(utauId,mode);project.setTrackVoicebankDirectory(utauId,bank);project.dispatchPendingMessages();choose(utauId);
-        check("unified_picker_has_all_algorithms_and_DS",pitchAlgorithm.getNumItems()==8
+        check("unified_picker_has_all_algorithms_and_DS",pitchAlgorithm.getNumItems()==10
+        &&pitchAlgorithm.getItemText(pitchAlgorithm.indexOfItemId(MldVariantPicker::modeItem))=="MLD"
+        &&!mldVariant.isVisible()
+            &&pitchAlgorithm.indexOfItemId(psolaItem)>=0
             &&pitchAlgorithm.getItemText(pitchAlgorithm.indexOfItemId(11))=="WCSNDM"&&!wcsKernel.isVisible()
             &&pitchAlgorithm.indexOfItemId(10)>=0&&pitchAlgorithm.getSelectedId()==utauModePickerItem(mode));
         check("picker_replaces_heading_mode_menu_and_old_label",!pitchLabel.isVisible()
@@ -242,7 +245,7 @@ inline bool MainComponent::diagnosticTrackEditingInterfacesUi(const juce::File& 
     check("DS_model_not_reused_as_OTO_bank",project.snapshot().tracks[1].voicebankDirectory==juce::File{}&&musicPreserved());
     pitchAlgorithm.setSelectedId(3,juce::sendNotificationSync);
     check("picker_can_select_native_WORLD_mode",effectiveTrackType(project.snapshot().tracks[1])==TrackType::hachi&&trimButton.isVisible()&&musicPreserved());
-    for(int algorithmId:{6,8,10,9,3})
+    for(int algorithmId:{6,psolaItem,8,10,9,3})
     {
         const auto before=project.contentFingerprint();const auto revision=project.revisionNumber();
         pitchAlgorithm.setSelectedId(algorithmId,juce::sendNotificationSync);

@@ -22,10 +22,14 @@ inline void MainComponent::diagnosticTtsMaterialImport(const juce::File& output,
     project.replace(ProjectData{});
     const auto track=project.addTrack("TTS native"); project.setTrackPitchAlgorithm(track,PitchAlgorithm::world);
     selectedTrackId=track;audio.setPosition(1.25);setAssetManagerVisible(true);
-    const auto folder=output.getChildFile("materials");
+    const auto projectFile=output.getChildFile("tts.hjpx");
     juce::String error;
-    const auto file=assetManager->importGeneratedAudio(source,folder,project.snapshot().materialBrowserSessionId,error);
-    state->check("actual_tts_audio_registered",file.existsAsFile()&&error.isEmpty());
+    const auto session=project.snapshot().materialBrowserSessionId;
+    const auto file=assetManager->importGeneratedAudio(source,session,error);
+    const auto folder=AssetManagerComponent::pendingTtsFolder(preferences->getFile(),project.ttsStagingId());
+    state->check("unsaved_audio_registered_in_session_folder",file.existsAsFile()&&error.isEmpty()
+        &&file.getParentDirectory()==folder&&assetManager->materialRoots().contains(folder.getFullPathName()));
+    if (!file.existsAsFile()) { completed(false); return; }
     const auto hash=juce::SHA256(file).toHexString();
     const auto duration=audio.probeDuration(file).value_or(0.0);
     const auto manifest=folder.getChildFile("otto.ini");
@@ -59,7 +63,7 @@ inline void MainComponent::diagnosticTtsMaterialImport(const juce::File& output,
     const auto manifestHash=juce::SHA256(manifest).toHexString();
     const auto start=juce::Time::getMillisecondCounterHiRes();
     auto poll=std::make_shared<std::function<void()>>();const auto weak=std::weak_ptr<std::function<void()>>(poll);
-    *poll=[this,state,output,file,hash,manifest,manifestHash,start,completed,weak] {
+    *poll=[this,state,output,projectFile,file,hash,manifest,manifestHash,start,completed,weak] {
         if(pendingNativeAnalyses>0&&juce::Time::getMillisecondCounterHiRes()-start<120000)
         { if(auto next=weak.lock())juce::Timer::callAfterDelay(50,[next]{(*next)();});return; }
         state->check("analysis_completed",pendingNativeAnalyses==0);
@@ -69,9 +73,60 @@ inline void MainComponent::diagnosticTtsMaterialImport(const juce::File& output,
         }
         state->check("native_pitch_editing_available",clips==3&&pitched);
         state->check("wav_and_annotation_unchanged",juce::SHA256(file).toHexString()==hash&&juce::SHA256(manifest).toHexString()==manifestHash);
-        juce::String error;ProjectModel reopened;
-        state->check("save_reopen_imported_audio",project.save(output.getChildFile("tts.hjpx"),error)
-            &&reopened.load(output.getChildFile("tts.hjpx"),error)&&reopened.snapshot().tracks[0].clips.size()==3);
+        juce::String error;
+        const auto name=juce::String::fromUTF8("无中生有");
+        // HJPX cannot replace a nonempty directory. Exercise rollback after staging.
+        const auto invalid=output.getChildFile("failed-save").getChildFile("not-a-file.hjpx");
+        state->check("first_save_failure_keeps_pending_audio",invalid.createDirectory()
+            &&invalid.getChildFile("keep.txt").replaceWithText("keep")
+            &&!project.saveWithPendingTts(invalid,file.getParentDirectory(),error)
+            &&file.existsAsFile()&&project.snapshot().tracks.front().clips.front().sourceFile==file
+            &&invalid.getSiblingFile(name).findChildFiles(juce::File::findFiles,true,"*.wav").isEmpty());
+        const auto target=projectFile.getSiblingFile(name);
+        const auto collision=target.getChildFile(file.getFileName());
+        // This is a different recording already present beside the project.
+        state->check("seed_collision",target.createDirectory()&&file.copyFileTo(collision)
+            &&collision.appendData("JUNK\0\0\0\0",8));
+        const auto existingHash=juce::SHA256(collision).toHexString();
+        OttoMaterialIO::Document existing;
+        existing.audio.push_back({"existing-recording",collision.getFileName(),{}});
+        const auto finalManifest=target.getChildFile("otto.ini");
+        state->check("seed_existing_annotations",OttoMaterialIO::saveDocument(finalManifest,existing,error));
+        state->check("first_save",saveProjectTo(projectFile));
+        project.dispatchPendingMessages();
+        const auto saved=project.snapshot();
+        const auto landed=saved.tracks.front().clips.front().sourceFile;
+        state->check("migrate_WAV_preserving_collision",landed.getParentDirectory()==target
+            &&landed!=collision&&landed.existsAsFile()&&!file.existsAsFile()
+            &&juce::SHA256(landed).toHexString()==hash&&juce::SHA256(collision).toHexString()==existingHash);
+        const auto allReferTo=[&](const ProjectData& snapshot) {
+            return snapshot.tracks.size()==1&&snapshot.tracks.front().clips.size()==3
+                &&std::all_of(snapshot.tracks.front().clips.begin(),snapshot.tracks.front().clips.end(),
+                               [&](const auto& clip){ return clip.sourceFile==landed; });
+        };
+        ProjectModel reopened;
+        state->check("first_save_reopens_materials_and_clips",allReferTo(saved)&&reopened.load(projectFile,error)
+            &&allReferTo(reopened.snapshot())&&assetManager->materialRoots().contains(target.getFullPathName())
+            &&!assetManager->materialRoots().contains(file.getParentDirectory().getFullPathName()));
+        const bool undone=project.undo();
+        const auto previous=project.snapshot();
+        bool historyUsesLandedFiles=true;
+        for (const auto& t:previous.tracks)
+            for (const auto& clip:t.clips)
+                historyUsesLandedFiles &= clip.sourceFile==landed;
+        state->check("undo_redo_keep_migrated_references",undone&&historyUsesLandedFiles
+            &&project.redo()&&allReferTo(project.snapshot()));
+        OttoMaterialIO::Document merged;
+        const auto hasVariant=[&](const juce::String& id,const juce::File& wav) {
+            return std::any_of(merged.audio.begin(),merged.audio.end(),[&](const auto& entry) {
+                return entry.id==id&&entry.relativePath==wav.getFileName(); });
+        };
+        state->check("annotations_kept_on_correct_recordings",OttoMaterialIO::loadDocument(finalManifest,merged,error)
+            &&hasVariant("existing-recording",collision)&&hasVariant("tts-empty",landed)&&hasVariant("tts-authored",landed));
+        const auto copy=output.getChildFile("saved-as").getChildFile("copy.hjpx");
+        state->check("save_as_reuses_original_recordings",copy.getParentDirectory().createDirectory()
+            &&saveProjectTo(copy)&&!copy.getSiblingFile(name).exists()&&reopened.load(copy,error)
+            &&allReferTo(reopened.snapshot())&&landed.existsAsFile());
         const auto report=state->lines.joinIntoString("\n");std::cout<<report<<std::endl;output.getChildFile("report.txt").replaceWithText(report);completed(state->ok);
     };
     juce::Timer::callAfterDelay(50,[poll]{(*poll)();});

@@ -1,4 +1,7 @@
 #include "MainComponent.h"
+#include "McpNativeTuningSupport.h"
+#include "McpMaterialPickerSupport.h"
+#include "McpMaterialSupport.h"
 #include "DiffSingerRequest.h"
 #include "Hamood.h"
 #include "HamoodProject.h"
@@ -29,6 +32,7 @@ bool in(const juce::String& name, const char* list)
 { return juce::StringArray::fromTokens(list, " ", "").contains(name); }
 bool readOnly(const juce::String& name)
 {
+    if(in(name,"native_workflow_status native_material_candidates native_tuning_inspect material_collection_list"))return true;
     return in(name, "hamood_get_context hamood_alignment_preview hamood_analyse_audio hamood_audio_context hamood_preview editor_selection editor_status editor_query editor_job_status project_snapshot render_status transport_status analysis_status analyse_audio read_file list_directory sample_settings_read ds_capabilities ds_query_phonemes");
 }
 juce::int64 renderEditFingerprint(const ProjectData& data)
@@ -42,7 +46,7 @@ juce::var property(const char* type, const char* description)
 {
     auto p = obj(); put(p, "type", type); put(p, "description", description); return p;
 }
-juce::var toolsForWindow()
+juce::var toolsForWindow(bool backgroundOnly = false)
 {
     juce::var tools = juce::Array<juce::var>();
     auto add = [&](const char* name, const char* desc, std::initializer_list<std::pair<const char*,juce::var>> fields) {
@@ -58,12 +62,14 @@ juce::var toolsForWindow()
         {"include_curves",property("boolean","Include selected notes' pitch/reference/FLAG curves; default false")},
         {"offset",property("integer","Pagination start, default 0")},{"limit",property("integer","Notes per page, 1..256, default 64")}});
     add("editor_status","Read the connected window, current file, revision, selection, playback and DS state",{});
-    add("editor_query","Read selected notes by default; range uses absolute project seconds; curves are opt-in",{
+#include "McpLiveToolSchemas.inc"
+    add("editor_query","Read selected notes by default. To compare exact notes across tracks use scope=project and note_ids. Ranges use absolute project seconds.",{
+        {"note_ids",notes},
         {"scope",property("string","selection (default) or project")}, {"track_id",property("string","Optional track filter")},
         {"from_seconds",property("number","Range start on project timeline")},{"to_seconds",property("number","Range end on project timeline")},
         {"include_curves",property("boolean","Include dense pitch, references and FLAG curves, default false")},
         {"offset",property("integer","Pagination start, default 0")},{"limit",property("integer","Notes per page, 1..256, default 64")}});
-    add("editor_select","Change real GUI selection and focus; [] clears it",{{"note_ids",notes},{"track_id",property("string","Focus this track")}});
+    add("editor_select","Change the real GUI selection on one visible track; [] clears it. Use editor_query for cross-track reads.",{{"note_ids",notes},{"track_id",property("string","Focus this track")}});
     add("editor_batch","Apply up to 128 project edit commands atomically with one Undo; imports, file and transport commands are excluded",{
         {"commands",property("array","[{name: tool_name, arguments: {...}}, ...]")}});
     add("editor_job_status","Read a background job's state/result; completed does not imply success, check result.isError",{{"job_id",property("string","ID returned by an asynchronous command")}});
@@ -129,14 +135,36 @@ juce::var toolsForWindow()
     for (auto& t : *tools.getArray())
     {
         const auto name = str(t,"name");
+        if (backgroundOnly && name == "editor_review_material")
+            put(t, "description", "Unavailable in background mode. Use native_material_picker for an invisible search.");
+        if (backgroundOnly && name == "native_material_picker")
+            put(t, "description", "Search recordings for one selected native note without showing a popup. Poll native_material_candidates. Use native_material_action to audition, choose or close.");
         auto schema = t["inputSchema"], props = schema["properties"];
         put(props,"expected_revision",property("integer","Required for live edits: revision read from editor_status/editor_query"));
         put(props,"session_id",property("string","Optional assertion of the connected window session ID"));
+        if (!props.hasProperty("document_id"))
+            put(props,"document_id",property("string","Optional guard from editor_status; rejects a switched document"));
+        if(name=="native_material_candidates")put(schema,"required",juce::Array<juce::var>{"document_id","picker_id"});
         if (!readOnly(name) && !in(name,"editor_cancel_job transport_stop"))
         {
             auto required = schema["required"];
             if (!required.isArray()) required = juce::Array<juce::var>();
             required.getArray()->add("expected_revision"); put(schema,"required",required);
+            if(name=="material_listen")required.getArray()->add("document_id");
+            if(name=="material_collection_save")for(const auto* key:{"document_id","kind","confirmed"})required.getArray()->add(key);
+            if(name=="material_collection_place")for(const auto* key:{"document_id","collection_id","track_id","at_seconds"})required.getArray()->add(key);
+            if(name=="material_collection_audition")for(const auto* key:{"document_id","collection_id"})required.getArray()->add(key);
+            if(name=="material_annotation_preview")for(const auto* key:{"document_id","listen_id","regions"})required.getArray()->add(key);
+            if(name=="material_annotation_commit")for(const auto* key:{"document_id","draft_id","confirmed"})required.getArray()->add(key);
+            if(name=="native_materialize_reference")for(const auto* key:{"document_id","track_id","note_ids"})required.getArray()->add(key);
+            if(name=="native_material_picker")for(const auto* key:{"document_id","note_id"})required.getArray()->add(key);
+            if(name=="native_material_action")for(const auto* key:{"document_id","picker_id","action"})required.getArray()->add(key);
+            if(name=="native_engine_preview")for(const auto* key:{"document_id","track_id","pitch_algorithm"})required.getArray()->add(key);
+            if(name=="native_glide_preview")for(const auto* key:{"document_id","group_id"})required.getArray()->add(key);
+            if(in(name,"native_tuning_preview native_curve_preview native_tuning_commit native_tuning_audition"))
+            {required.getArray()->add("document_id");required.getArray()->add(in(name,"native_tuning_commit native_tuning_audition")?"preview_id":"edits");}
+            if(name=="editor_review_material")
+                for(const auto* key:{"document_id","note_id","material_audio_id","material_region_id"})required.getArray()->add(key);
         }
         if (in(name,"project_new project_open import_melodyne")) put(props,"discard_unsaved",property("boolean","Explicitly allow replacing an unsaved document"));
         if (name.startsWith("ds_set_"))
@@ -168,6 +196,13 @@ juce::String validateValue(const juce::var& value,const juce::var& schema,const 
     };
     const bool match=type.isArray()?std::any_of(type.getArray()->begin(),type.getArray()->end(),[&](const auto& t){return matches(t.toString());}):matches(type.toString());
     if(!match)return "Invalid type or non-finite value: "+path;
+    if(value.isArray() && (value.size() < int(schema.getProperty("minItems",0))
+        || value.size() > int(schema.getProperty("maxItems",std::numeric_limits<int>::max()))))
+        return "Invalid number of items: " + path;
+    if((value.isDouble()||value.isInt()||value.isInt64())
+        && ((schema.hasProperty("minimum") && double(value)<double(schema["minimum"]))
+            ||(schema.hasProperty("maximum") && double(value)>double(schema["maximum"]))))
+        return "Value outside allowed range: " + path;
     if(const auto choices=schema["enum"];choices.isArray()&&!choices.getArray()->contains(value))return "Invalid value: "+path;
     if(value.getDynamicObject()!=nullptr)
     {
@@ -192,6 +227,9 @@ juce::String validate(const juce::String& name,const juce::var& args)
 }
 juce::String targetsValid(const ProjectData& data, const juce::var& args)
 {
+    // A status or job poll should not build an index of every note.
+    if (!args.hasProperty("track_id") && !args.hasProperty("clip_id")
+        && !args.hasProperty("note_id") && !args.hasProperty("note_ids")) return {};
     std::set<juce::String> tracks,clips,notes;
     for (const auto& t:data.tracks) { tracks.insert(t.id); for(const auto& c:t.clips) { clips.insert(c.id); for(const auto& n:c.notes) notes.insert(n.id); } }
     for (const auto* key:{"track_id","clip_id","note_id"})
@@ -217,6 +255,8 @@ struct MainComponent::McpState
         juce::String track;
         double began=juce::Time::getMillisecondCounterHiRes(), timeout=300;
         juce::var args;
+        std::unique_ptr<AudioEngine> exportSession;
+        WavExportOptions exportOptions;
         std::shared_ptr<std::atomic<bool>> cancel=std::make_shared<std::atomic<bool>>(false);
     };
     std::unique_ptr<Server> server;
@@ -225,6 +265,8 @@ struct MainComponent::McpState
     std::shared_ptr<Job> dsJob;
     juce::StringArray roots;
     bool alive=true;
+#include "McpMaterialState.inc"
+#include "McpNativeTuningState.inc"
     juce::String document=juce::Uuid().toString();
     std::shared_ptr<Job> add(const juce::String& kind, std::uint64_t revision, juce::var args={})
     {
@@ -249,15 +291,24 @@ void MainComponent::stopLiveMcp()
 {
     if(!mcp)return;
     mcp->alive=false;
-    for(auto& j:mcp->jobs) j->cancel->store(true);
+    for(auto& j:mcp->jobs)
+    {
+        j->cancel->store(true);
+        j->exportSession.reset();
+    }
     mcp->bridge.reset();mcp.reset();
 }
 juce::var MainComponent::liveMcpStatus() const
 {
-    const auto data=project.snapshot();
+    const auto dataSnapshot = project.readSnapshot();
+    const auto& data = *dataSnapshot;
     auto v=obj();put(v,"mode","live");put(v,"project_name",data.name);
     put(v,"project_path",currentProjectFile.getFullPathName());
-    put(v,"revision",(juce::int64)project.revisionNumber());put(v,"unsaved",project.revisionNumber()!=savedProjectRevision);
+    put(v,"revision",(juce::int64)project.revisionNumber());put(v,"unsaved",hasUnsavedProject());
+    put(v,"bpm",data.bpm);put(v,"reference_pitch_hz",data.referencePitchHz);
+    put(v,"track_count",int(data.tracks.size()));put(v,"duration_seconds",data.durationSeconds());
+    put(v,"analysing",pendingNativeAnalyses>0);put(v,"exporting",exportBlocksProjectEdits());
+    put(v,"source_edit",sourceEditActive);put(v,"modal",juce::Component::getCurrentlyModalComponent()!=nullptr);
     put(v,"session_id",mcp&&mcp->bridge?mcp->bridge->sessionId():juce::String());
     put(v,"document_id",mcp?mcp->document:juce::String());
     put(v,"selected_track_id",selectedTrackId);put(v,"selected_clip_id",selectedClipId);
@@ -270,6 +321,7 @@ juce::var MainComponent::liveMcpStatus() const
     for(const auto& track:data.tracks)for(const auto& clip:track.clips){int count=0;for(const auto& note:clip.notes)if(std::find(chosen.begin(),chosen.end(),note.id)!=chosen.end())++count;selectedNotes+=count;if(count)++selectedRegions;}
     put(v,"selected_note_count",selectedNotes);put(v,"selected_region_count",selectedRegions);
     put(v,"playing",audio.isPlaying());put(v,"position_seconds",audio.position());
+    put(v,"output_reconnecting",audio.outputReconnecting());
     const auto renderProgress=audio.renderProgress();put(v,"rendering",renderProgress.has_value());
     put(v,"render_progress",renderProgress.value_or(1.0));put(v,"backend",audio.activeRenderBackends());
     put(v,"render_warning",audio.activeRenderWarnings());put(v,"ds_busy",diffSingerBusy);
@@ -279,8 +331,11 @@ juce::var MainComponent::liveMcpStatus() const
 juce::var MainComponent::liveMcpNotes(const juce::var& args, bool selectionOnly) const
 {
     const auto scope = selectionOnly ? juce::String("selection") : args.getProperty("scope","selection").toString();
-    const auto data = project.snapshot();
+    const auto dataSnapshot = project.readSnapshot();
+    const auto& data = *dataSnapshot;
     const auto selected = pianoRoll.selectedNoteIds();
+    const auto requested = ids(args["note_ids"]);
+    const std::set<juce::String> subset(requested.begin(), requested.end());
     struct Row { const TrackData* track; const ClipData* clip; const NoteData* note; double start; };
     std::vector<Row> rows;
     for (const auto& track : data.tracks)
@@ -288,6 +343,7 @@ juce::var MainComponent::liveMcpNotes(const juce::var& args, bool selectionOnly)
             for (const auto& note : clip.notes)
             {
                 if (scope=="selection" && std::find(selected.begin(),selected.end(),note.id)==selected.end()) continue;
+                if (args.hasProperty("note_ids") && !subset.contains(note.id)) continue;
                 if (args.hasProperty("track_id") && str(args,"track_id")!=track.id) continue;
                 const auto start = clip.startSeconds + note.startSeconds;
                 if (args.hasProperty("from_seconds") && start+note.durationSeconds<=(double)args["from_seconds"]) continue;
@@ -320,7 +376,26 @@ juce::var MainComponent::liveMcpNotes(const juce::var& args, bool selectionOnly)
         // Only serialize rows on this page. Unselected curves never enter the response.
         auto n=selectionOnly&&!curves?obj():Server::noteJson(note,curves,isNativeWcsPitch(row.track->pitchAlgorithm));
         put(n,"id",note.id);put(n,"label",note.label);put(n,"lyric",note.label);
+        if(note.materialAudioId.isNotEmpty()&&note.materialRegionId.isNotEmpty())
+        {
+            put(n,"material_audio_id",note.materialAudioId);put(n,"material_region_id",note.materialRegionId);
+            put(n,"material_alias",note.materialBoundAlias);
+        }
         put(n,"midi",note.midiNote);
+        put(n,"native_tuning_note",trackShowsAllNativeRegions(*row.track)&&!row.track->referenceOnly
+            &&row.track->pitchAlgorithm!=PitchAlgorithm::utau&&note.pronunciationKind==PronunciationKind::normal&&!note.nativeUnpitched);
+        put(n,"reference_only",row.track->referenceOnly);
+        put(n,"score_reference_only",row.track->referenceOnly && !row.track->accompaniment && row.clip->sourceFile == juce::File{});put(n,"reference_track_id",row.track->referenceTrackId);
+        put(n,"transition",note.pronunciationKind==PronunciationKind::transition);put(n,"manual_pitch",note.pitchSupportAuthored);
+        put(n,"source_pitch_measured",note.sourcePitchMeasured);
+        if(note.sourcePitchMeasured&&note.sourceMidiCenter>=0)put(n,"score_minus_source_semitones",note.midiNote-note.sourceMidiCenter);
+        put(n,"gain",note.gain);put(n,"tension",note.tension);put(n,"breath",note.breath);
+        put(n,"formant_semitones",note.formantSemitones);put(n,"modulation",note.modulation);
+        put(n,"drift",note.drift);
+        if(note.scoreReferenceNoteId.isNotEmpty())put(n,"score_reference_note_id",note.scoreReferenceNoteId);
+        put(n,"engine",pitchAlgorithmName(row.track->pitchAlgorithm));
+        put(n,"native_unpitched",note.nativeUnpitched);
+        put(n,"material_unresolved",note.materialReferenceUnresolved);
         const auto pitch=juce::MidiMessage::getMidiNoteName(note.midiNote,true,true,4);
         put(n,"pitch_name",pitch);
         put(n,"start_seconds",note.startSeconds);put(n,"duration_seconds",note.durationSeconds);
@@ -385,6 +460,7 @@ bool MainComponent::reportMcpDiffSingerError(const juce::String& message)
 
 void MainComponent::liveMcpDocumentChanged()
 {
+    resetAiConversation();
     // Single-note tools belong to this document; bank tools edit external files.
     noteOtoWindows.clear();
     if(mcp)mcp->document=juce::Uuid().toString();
@@ -404,12 +480,20 @@ void MainComponent::pollLiveMcp()
     for(auto& j:mcp->jobs)
     {
         if(j->state!="running"||!(j->kind.startsWith("render:")||j->kind=="transport_play"))continue;
+        // Completed jobs remain queryable. Release their mixer and buffers on
+        // every terminal path, including stale edits, timeouts and errors.
+        const juce::ScopeGuard releaseSession([&] {
+            if (j->state != "running") j->exportSession.reset();
+        });
         if(j->cancel->load()){j->state="cancelled";continue;}
-        if(project.revisionNumber()!=j->revision && renderEditFingerprint(project.snapshot())!=j->renderFingerprint){j->state="failed";j->result=fail("STALE_REVISION: document changed before rendering completed");continue;}
+        if(project.revisionNumber()!=j->revision && renderEditFingerprint(*project.readSnapshot())!=j->renderFingerprint){j->state="failed";j->result=fail("STALE_REVISION: document changed before rendering completed");continue;}
         if((juce::Time::getMillisecondCounterHiRes()-j->began)*.001>j->timeout){j->state="failed";j->result=fail("Render timed out");continue;}
-        if(j->selection!=pianoRoll.selectedNoteIds()||j->track!=selectedTrackId){j->state="failed";j->result=fail("SELECTION_CHANGED: playback/render scope changed; request again");continue;}
-        if(audio.renderProgress())continue;
-        if(audio.activeRenderWarnings().isNotEmpty()){j->state="failed";j->result=fail(audio.activeRenderWarnings());continue;}
+        if (!j->exportSession && (j->selection!=pianoRoll.selectedNoteIds() || j->track!=selectedTrackId))
+        {j->state="failed";j->result=fail("SELECTION_CHANGED: playback/render scope changed; request again");continue;}
+        auto& renderer = j->exportSession ? *j->exportSession : audio;
+        if (renderer.renderProgress()) continue;
+        if (const auto warning = renderer.activeRenderWarnings(); warning.isNotEmpty())
+        {j->state="failed";j->result=fail(warning);continue;}
         if(j->kind=="transport_play")
         {
             if(j->args.hasProperty("position_seconds"))audio.setPosition((double)j->args["position_seconds"]);
@@ -418,18 +502,16 @@ void MainComponent::pollLiveMcp()
             if(!audio.ensureOutputDevice(deviceError)){j->state="failed";j->result=fail(deviceError);continue;}
             startPreparedPlayback();j->result=ok(liveMcpStatus());
         }
-        else if(j->kind=="render:export_wav")
+        else if(j->exportSession)
         {
-            const auto a=j->args;WavExportOptions opts;opts.channels=(int)a.getProperty("channels",2);
-            opts.sampleRate=(int)a.getProperty("sample_rate",0);opts.bitDepth=(int)a.getProperty("bit_depth",24);
+            const auto& a=j->args;
             juce::String error;const juce::File file(str(a,"path"));
-            if(audio.exportWav(file,error,str(a,"track_id"),(double)a.getProperty("from_seconds",0.0),(double)a.getProperty("to_seconds",0.0),opts))
+            if(renderer.exportWav(file,error,str(a,"track_id"),(double)a.getProperty("from_seconds",0.0),(double)a.getProperty("to_seconds",0.0),j->exportOptions))
             {auto v=obj();put(v,"path",file.getFullPathName());put(v,"size",file.getSize());j->result=ok(v);mcp->server->allowFile(file);}
             else j->result=fail(error);
         }
         else j->result=ok(liveMcpStatus());
         j->state=(bool)j->result["isError"]?"failed":"completed";
-        if (j->kind=="render:export_wav") syncAudio(project.snapshot());
     }
 }
 
@@ -438,7 +520,8 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
     respond=request.hasProperty("id");
     const auto method=str(request,"method");
     auto reply=obj();put(reply,"jsonrpc","2.0");put(reply,"id",request["id"]);
-    if(method=="tools/list") {auto v=obj();put(v,"tools",toolsForWindow());put(reply,"result",v);return reply;}
+    const bool backgroundOnly = bool(request.getProperty("background", false));
+    if(method=="tools/list") {auto v=obj();put(v,"tools",toolsForWindow(backgroundOnly));put(reply,"result",v);return reply;}
     if(method!="tools/call")
     {
         if(method=="resources/read" && str(request["params"],"uri")=="hachishifter://editor/selection")
@@ -463,6 +546,11 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
             "No selection means no notes; never fall back to the whole project. Read every page using next_offset. "
             "Only use project_snapshot or editor_query scope=project when the user asks for the whole project. "
             "editor_query also defaults to the real GUI selection. Long commands return job_id; poll editor_job_status until completed/failed/cancelled, and check result.isError. "
+            "For audio annotation request material_listen, inspect the returned WAV with audio input, review short ranges with context, then material_annotation_preview. Never infer words from energy alone or publish without approval. "
+            "Read native_workflow_status for paired tracks. Use native_materialize_reference to copy score notes into a different editable native track. "
+            "For selected native notes use native_tuning_inspect, native_tuning_preview or native_curve_preview, then native_tuning_audition. "
+            "Use native_engine_preview to compare psola or another built-in pitch algorithm on one native track. The engine change affects the entire track. "
+            "Only commit an approved preview_id using native_tuning_commit. Use native_material_picker for a single note, then native_material_candidates and native_material_action. "
             "Use editor_batch for one atomic Undo. project_new/open require discard_unsaved=true if dirty. "
             "DS actual, offset and prediction-reference curves are distinct; preserve original references.");
         return response;
@@ -476,10 +564,20 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         trace("validated");
         if(args.hasProperty("session_id")&&str(args,"session_id")!=mcp->bridge->sessionId())return fail("SESSION_CHANGED: reconnect to the intended window");
         if(args.hasProperty("expected_revision")&&(juce::int64)args["expected_revision"]!=(juce::int64)project.revisionNumber())return fail("STALE_REVISION: query the editor again; nothing changed");
-        if(!readOnly(name)&&!in(name,"editor_cancel_job transport_stop")&&juce::Component::getCurrentlyModalComponent()!=nullptr)
+        if (args.hasProperty("document_id") && str(args,"document_id")!=mcp->document) return fail("STALE_DOCUMENT");
+        const auto* modal=juce::Component::getCurrentlyModalComponent();
+        if(!readOnly(name)&&!in(name,"editor_cancel_job transport_stop")&&modal
+           && !(!backgroundOnly && name=="native_material_action" && modal==materialPronunciationPopup.getComponent()))
             return fail("EDITOR_MODAL: finish or close the active dialog first");
-        if(const auto e=targetsValid(project.snapshot(),args);e.isNotEmpty())return fail(e);
+        if(const auto e=targetsValid(*project.readSnapshot(),args);e.isNotEmpty())return fail(e);
+        // A disconnected client can leave a hidden, non-modal search behind.
+        // The next conflicting request may supersede it, but never a visible
+        // picker or a replacement already being committed.
+        if (materialInputSession && !readOnly(name)
+            && !in(name, "native_material_action native_material_picker editor_review_material editor_cancel_job transport_stop"))
+            dismissIdleBackgroundPicker();
         if(name=="editor_status"||name=="transport_status"||name=="render_status")return ok(liveMcpStatus());
+#include "McpNativeWorkflow.inc"
         if(name=="editor_query" || name=="editor_selection")
         {
             const auto scope=args.getProperty("scope","selection").toString();
@@ -490,7 +588,9 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         }
         if(name=="hamood_alignment_preview")
         {
-            const auto data=project.snapshot();const auto* clip=hamoodaudio::audioClip(data,str(args,"clip_id"));
+            const auto dataSnapshot = project.readSnapshot();
+            const auto& data = *dataSnapshot;
+            const auto* clip=hamoodaudio::audioClip(data,str(args,"clip_id"));
             if(!clip)return fail("Choose an existing accompaniment clip");
             const double from=(double)args.getProperty("from_seconds",clip->startSeconds),to=(double)args.getProperty("to_seconds",clip->startSeconds+clip->durationSeconds);
             const int division=(int)args.getProperty("grid_divisions_per_quarter",2);
@@ -500,7 +600,9 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         }
         if(name=="hamood_audio_context")
         {
-            const auto data=project.snapshot();const auto* clip=hamoodaudio::audioClip(data,str(args,"clip_id"));
+            const auto dataSnapshot = project.readSnapshot();
+            const auto& data = *dataSnapshot;
+            const auto* clip=hamoodaudio::audioClip(data,str(args,"clip_id"));
             if(!clip)return fail("Choose an existing accompaniment clip");
             double from=clip->startSeconds,to=from+clip->durationSeconds;
             if(!(bool)args.getProperty("whole_clip",false) && !(args.hasProperty("from_seconds")&&args.hasProperty("to_seconds")))
@@ -552,36 +654,70 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
             }
             put(result,"revision",(juce::int64)project.revisionNumber());return ok(result);
         }
+#include "McpNativeTuning.inc"
+#include "McpMaterialPicker.inc"
         if(name=="editor_select")
         {
             if(!args.hasProperty("note_ids")&&!args.hasProperty("track_id"))return fail("Provide note_ids or track_id");
             const auto selected=ids(args["note_ids"]);
+            if (!selected.empty())
+            {
+                const auto snapshot = project.readSnapshot();
+                const std::set<juce::String> wanted(selected.begin(), selected.end());
+                if (wanted.size()!=selected.size()) return fail("Duplicate note IDs in selection");
+                auto requestedTrack = str(args,"track_id");
+                for (const auto& track : snapshot->tracks)
+                    for (const auto& clip : track.clips)
+                        for (const auto& note : clip.notes)
+                        {
+                            if (!wanted.contains(note.id)) continue;
+                            if (requestedTrack.isNotEmpty() && requestedTrack!=track.id)
+                                return fail("CROSS_TRACK_SELECTION: select one track at a time. For an exact read, use editor_query with scope=project and note_ids.");
+                            requestedTrack=track.id;
+                        }
+            }
             if(args.hasProperty("track_id")) {selectedTrackId=str(args,"track_id");trackList.setSelectedTrack(selectedTrackId);pianoRoll.setFocusedTrack(selectedTrackId);}
             trace("select_focus");
             if(!selected.empty())focusNote(selected.front());
             trace("select_notes");
             pianoRoll.setSelectedNoteIds(selected);
+            const auto actual = pianoRoll.selectedNoteIds();
+            if (std::set<juce::String>(actual.begin(),actual.end()) != std::set<juce::String>(selected.begin(),selected.end()))
+            {
+                pianoRoll.setSelectedNoteIds({});
+                return fail("HIDDEN_NOTES: selection cleared. Select one visible region at a time.");
+            }
             trace("select_done");
             return ok(liveMcpStatus());
         }
-        pollLiveMcp();
+        // Honour a cancellation before a newly ready export starts writing.
+        if (name != "editor_cancel_job") pollLiveMcp();
         if(name=="editor_job_status"||name=="editor_cancel_job")
         {
             for(const auto& j:mcp->jobs)if(j->id==str(args,"job_id"))
             {
-                if(name=="editor_cancel_job"&&j->state=="running") {j->cancel->store(true);if(j->kind.startsWith("render:")||j->kind=="transport_play")j->state="cancelled";}
-                auto v=obj();put(v,"job_id",j->id);put(v,"state",j->state);put(v,"kind",j->kind);put(v,"result",j->result);put(v,"revision",(juce::int64)project.revisionNumber());return ok(v);
+                if (name=="editor_cancel_job" && j->state=="running")
+                {
+                    j->cancel->store(true);
+                    if(j->kind.startsWith("render:")||j->kind=="transport_play")j->state="cancelled";
+                    j->exportSession.reset();
+                }
+                auto v=obj();put(v,"job_id",j->id);put(v,"state",j->state);put(v,"kind",j->kind);put(v,"result",j->result);put(v,"revision",(juce::int64)project.revisionNumber());
+                if (j->exportSession) put(v,"render_progress",j->exportSession->renderProgress().value_or(1.0));
+                return ok(v);
             }
             return fail("Unknown or expired job_id");
         }
         auto accepted=[&](const std::shared_ptr<McpState::Job>& j){auto v=obj();put(v,"job_id",j->id);put(v,"state",j->state);put(v,"poll_tool","editor_job_status");return ok(v);};
+#include "McpMaterial.inc"
         if(name=="ds_generate_pitch"||name=="ds_generate_parameters")
         {
             if(diffSingerBusy)return fail("Another DS task is running");
             const bool whole=(bool)args.getProperty("whole_track",false);
             const auto selected=pianoRoll.selectedNoteIds();
             if(!whole&&selected.empty())return fail("Select notes first, or explicitly set whole_track=true");
-            const auto data=project.snapshot();
+            const auto dataSnapshot = project.readSnapshot();
+            const auto& data = *dataSnapshot;
             const auto t=std::find_if(data.tracks.begin(),data.tracks.end(),[&](const auto& t){return t.id==selectedTrackId&&trackIsDiffSinger(t);});
             if(t==data.tracks.end())return fail("Focused track is not DiffSinger");
             for(const auto& id:selected)if(!whole){bool found=false;for(const auto& c:t->clips)if(!c.muted)for(const auto& n:c.notes)found|=n.id==id;if(!found)return fail("Selection must belong to this track's unmuted clips");}
@@ -590,7 +726,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
             if(diffSingerBusy)j->cancel=diffSingerCancel;else if(mcp->dsJob)finishMcpDiffSinger(false,"No eligible notes or unsupported voicebank");
             return accepted(j);
         }
-        if(name=="transport_stop") {audio.stop();for(auto& j:mcp->jobs)if(j->kind=="transport_play"&&j->state=="running"){j->cancel->store(true);j->state="cancelled";}return ok(liveMcpStatus());}
+        if(name=="transport_stop") {stopPlayback();for(auto& j:mcp->jobs)if(j->kind=="transport_play"&&j->state=="running"){j->cancel->store(true);j->state="cancelled";}return ok(liveMcpStatus());}
         if(name=="transport_seek") {audio.setPosition((double)args["position_seconds"]);return ok(liveMcpStatus());}
         if(name=="utau_render_selection")
         {
@@ -598,22 +734,38 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
             if (!backend::McpServer::resolveUtauRenderSelection(project.snapshot(), args,
                 pianoRoll.selectedNoteIds(), chosen, error)) return fail(error);
             audio.setUtauRenderNoteSelection(chosen);activeUtauSelectionCount=(int)chosen.size();
-            syncAudio(project.snapshot());return ok(liveMcpStatus());
+            syncAudio(*project.readSnapshot());return ok(liveMcpStatus());
         }
         if(name=="render_prepare"||name=="transport_play"||name=="export_wav")
         {
-            if(exportWaitingForRender)return fail("A GUI export is running");
-            for(const auto& j:mcp->jobs)if(j->state=="running"&&(j->kind.startsWith("render:")||j->kind=="transport_play"))return fail("Another MCP render/play/export job is running");
+            const auto data = project.readSnapshot();
+            const auto revision = project.revisionNumber();
+            std::unique_ptr<AudioEngine> offline;
+            WavExportOptions opts;
             if(name=="export_wav")
             {
-                WavExportOptions opts;opts.channels=(int)args.getProperty("channels",2);opts.sampleRate=(int)args.getProperty("sample_rate",0);opts.bitDepth=(int)args.getProperty("bit_depth",24);
+                if (exportWaitingForRender) return fail("A GUI export is running");
+                if (mcpExportInProgress()) return fail("Another MCP export is running");
+                opts.channels=(int)args.getProperty("channels",2);opts.sampleRate=(int)args.getProperty("sample_rate",0);opts.bitDepth=(int)args.getProperty("bit_depth",24);
                 if(!opts.isValid())return fail("Invalid WAV channels, sample_rate or bit_depth");
-                activeUtauSelectionCount=audio.selectEveryUtauNote(project.snapshot());
+                offline = audio.createExportSession();
+                offline->setAuditionTrack(selectedTrackId);
+                offline->selectEveryUtauNote(*data);
+                offline->syncProject(*data, true);
             }
-            else if(name=="transport_play")armSelectionPlayback();
-            audio.syncProject(project.snapshot(),name=="export_wav");
-            auto j=mcp->add(name=="transport_play"?name:"render:"+name,project.revisionNumber(),args);
-            j->renderFingerprint=renderEditFingerprint(project.snapshot());j->selection=pianoRoll.selectedNoteIds();j->track=selectedTrackId;
+            else
+            {
+                for (const auto& other : mcp->jobs)
+                    if (other->state=="running" && (other->kind=="render:render_prepare" || other->kind=="transport_play"))
+                        return fail("Another MCP render/play job is running");
+                if (name=="transport_play") armSelectionPlayback();
+                audio.syncProject(*data);
+            }
+            auto j=mcp->add(name=="transport_play"?name:"render:"+name,revision,args);
+            j->renderFingerprint=renderEditFingerprint(*data);
+            j->exportSession=std::move(offline);
+            j->exportOptions=opts;
+            if (!j->exportSession) {j->selection=pianoRoll.selectedNoteIds();j->track=selectedTrackId;}
             return accepted(j);
         }
         if(name=="undo"||name=="redo")return mcp->server->executeTool(name,args);
@@ -621,23 +773,23 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         if(name=="project_save")
         {
             // Use the same prediction collection, path bookkeeping and cache migration as Ctrl+S.
-            rememberDiffSingerParameters();
             juce::String error;const juce::File file(str(args,"path"));
-            if(!project.save(file,error))return fail(error);
-            const bool cached=backend::DiffSingerRenderer::saveProjectCache(file);
-            discardProjectRecovery();
-            currentProjectFile=file;savedProjectRevision=project.revisionNumber();addRecentProject(file);mcp->server->allowFile(file);
-            auto v=liveMcpStatus();put(v,"cache_saved",cached);return ok(v);
+            bool cached=false;
+            if(!saveProjectTo(file,&error,&cached))return fail(error);
+            mcp->server->allowFile(file);
+            auto v=liveMcpStatus();put(v,"cache_saved",cached);
+            if(error.isNotEmpty())put(v,"warning",error);
+            return ok(v);
         }
         if(name=="set_utau_resampler")return mcp->server->executeTool(name,args);
         const bool replacing=in(name,"project_new project_open import_melodyne");
-        if(replacing&&project.revisionNumber()!=savedProjectRevision&&!(bool)args.getProperty("discard_unsaved",false))
+        if(replacing&&hasUnsavedProject()&&!(bool)args.getProperty("discard_unsaved",false))
             return fail("UNSAVED_DOCUMENT: save first, or explicitly pass discard_unsaved=true");
         // Read/file/import operations may be slow. They run on a captured draft,
         // then compare revision before a single, undoable commit on the UI thread.
         const bool background=in(name,"hamood_analyse_audio project_open import_audio analyse_audio analysis_status import_midi import_ust import_melodyne export_midi export_ust sample_settings_read sample_settings_save oto_import oto_export jie_oto_create voicebank_import read_file list_directory ds_capabilities ds_query_phonemes");
         auto draft=std::make_shared<ProjectModel>();draft->replace(project.snapshot());
-        auto roots=mcp->roots;for(const auto& r:Server::projectRoots(project.snapshot()))roots.addIfNotAlreadyThere(r.getFullPathName());
+        auto roots=mcp->roots;for(const auto& r:Server::projectRoots(*project.readSnapshot()))roots.addIfNotAlreadyThere(r.getFullPathName());
         if(currentProjectFile!=juce::File())roots.addIfNotAlreadyThere(currentProjectFile.getParentDirectory().getFullPathName());
         const auto before=draft->contentFingerprint();const auto revision=project.revisionNumber();
         const auto focusedTrack=selectedTrackId;
@@ -757,19 +909,24 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
             if(name=="hamood_analyse_audio" && project.revisionNumber()!=revision)return fail("STALE_REVISION: audio cached, but project changed; query hamood_audio_context again");
             const bool changed=draft->contentFingerprint()!=before;
             if((changed||replacing)&&project.revisionNumber()!=revision)return fail("STALE_REVISION: document changed during processing; draft discarded");
-            if(replacing)project.resetDocument(draft->snapshot());
-            else if(changed)project.replace(draft->snapshot());
             if(replacing)
             {
-                discardProjectRecovery();
-                audio.stop();audio.setPosition(0);audio.setUtauRenderNoteSelection({});pianoRoll.clearNoteSelection();selectedTrackId.clear();selectedClipId.clear();selectedNoteId.clear();
+                const auto install = [&] {
+                    project.resetDocument(draft->snapshot());
+                    discardProjectRecovery();
+                };
+                if ((bool)args.getProperty("discard_unsaved",false)) discardUnsavedDocument(install,false);
+                else install();
+                stopPlayback();audio.setPosition(0);audio.setUtauRenderNoteSelection({});pianoRoll.clearNoteSelection();selectedTrackId.clear();selectedClipId.clear();selectedNoteId.clear();
                 pianoRoll.setFocusedTrack({});pianoRoll.setFocusedClip({});
                 const juce::File file(str(args,"path"));
                 currentProjectFile=name=="project_open"&&file.hasFileExtension("hjpx;hspx")?file:juce::File();
-                backend::DiffSingerRenderer::openProjectCache(currentProjectFile);mcp->document=juce::Uuid().toString();
-                savedProjectRevision=currentProjectFile!=juce::File()||name=="project_new"?project.revisionNumber():0;
+                backend::DiffSingerRenderer::openProjectCache(currentProjectFile);resetAiConversation();mcp->document=juce::Uuid().toString();
+                if (currentProjectFile!=juce::File() || name=="project_new") project.markSaved();
+                else project.markUnsaved();
                 if(currentProjectFile!=juce::File())addRecentProject(currentProjectFile);
             }
+            else if(changed)project.replace(draft->snapshot());
             for(const auto* key:{"path","audio_path","oto_path","voicebank_path","voicebank_directory"})if(str(args,key).isNotEmpty())
             {const juce::File f(str(args,key));mcp->server->allowFile(f);mcp->roots.addIfNotAlreadyThere((f.isDirectory()?f:f.getParentDirectory()).getFullPathName());}
             put(result,"revision",(juce::int64)project.revisionNumber());put(result,"changed",changed);return result;

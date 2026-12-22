@@ -1,6 +1,11 @@
 #include "LegacyTextCodec.h"
+#include "AudioFileReader.h"
+#include "AnalysisModelIdentity.h"
 #include "UtauRenderer.h"
 #include "WcsK0Compatibility.h"
+#include "WcsSourceRecovery.h"
+#include "../PronunciationName.h"
+#include "WcsNativeRenderer.h"
 #include "../ProjectModel.h"
 #include "ChineseCvvcPhonemizer.h"
 #include "PlaybackRenderPriority.h"
@@ -92,6 +97,13 @@ struct VoiceSample
 {
     juce::File file;
     juce::String alias;
+    PronunciationNamePriority namePriority = PronunciationNamePriority::fileName;
+    void setPronunciation(const juce::String& declared)
+    {
+        const auto stem = file.getFileNameWithoutExtension();
+        namePriority = pronunciationNamePriority(declared, stem);
+        alias = namePriority == PronunciationNamePriority::fileName ? stem : declared.trim();
+    }
     double offset = 0.0;
     double end = 0.0;
     // The whole recording, so a shifted entry can be kept inside it.
@@ -109,6 +121,7 @@ struct VoiceSample
     // One letter per region from 谋•OTO; empty unless this voicebank has been
     // annotated and the track is in 谋•UTAU mode.
     juce::String mouClasses;
+    std::optional<juce::String> aliasRegionPolicy;
     std::shared_ptr<const hachi::VoicebankOtoEntry> sourceOto;
 };
 
@@ -159,11 +172,12 @@ struct ExternalResamplerAttempt
 struct VoicebankIndex
 {
     bool nativeAuthority = false;
+    juce::File recoveryEngine;
+    std::map<juce::String, juce::String> missingRecordings;
     std::vector<VoiceSample> samples;
     std::map<juce::String, std::pair<juce::String, juce::String>> prefixMap;
-    // The first sample for each alias and for each file name, keyed the way
-    // equalsIgnoreCase compares -- character by character in upper case -- so
-    // a lookup finds exactly what scanning the samples in order found.  Asked
+    // Index each spelling by naming priority, keeping the first sample on
+    // ties. The folded table uses the same comparison as equalsIgnoreCase. Asked
     // once per note on every layout of the roll, the scan was most of the time
     // an edit took.
     std::unordered_map<std::string, std::size_t> byAlias;
@@ -423,8 +437,37 @@ VoiceSample withNoteOto(const VoiceSample& entry, const UtauOtoOverride& oto,
     return sample;
 }
 
+// OTO coordinates, aliases and the external resampler retain the nominal WAV
+// path. Only duration lookup needs PCM here, once per missing recording.
+struct VoicebankDurations
+{
+    juce::AudioFormatManager formats;
+    VoicebankIndex& index;
+    std::map<juce::String,double> recovered;
+
+    explicit VoicebankDurations(VoicebankIndex& owner) : index(owner) { formats.registerBasicFormats(); }
+    double read(const juce::File& file)
+    {
+        auto duration = [&](const juce::File& input) {
+            std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(input));
+            return reader && reader->sampleRate > 0 ? double(reader->lengthInSamples) / reader->sampleRate : 0.;
+        };
+        if (index.recoveryEngine == juce::File{} || file.existsAsFile()) return duration(file);
+        auto key=file.getFullPathName();
+        if (auto it=recovered.find(key); it!=recovered.end()) return it->second;
+        const auto stamp=wcsSourceRecovery::signature(file,index.recoveryEngine);
+        index.missingRecordings.emplace(key,stamp);
+        juce::TemporaryFile pcm(".wav");
+        juce::String error;
+        const double seconds = stamp.isNotEmpty() && wcsSourceRecovery::decode(file,index.recoveryEngine,
+            pcm.getFile(),0.,{},error) ? duration(pcm.getFile()) : 0.;
+        recovered.emplace(key,seconds);
+        return seconds;
+    }
+};
+
 std::vector<VoiceSample> loadHjmVoicebank(const juce::File& root,
-                                          juce::AudioFormatManager& formats)
+                                          VoicebankDurations& durations)
 {
     std::vector<VoiceSample> result;
     if (!root.isDirectory()) return result;
@@ -448,15 +491,13 @@ std::vector<VoiceSample> loadHjmVoicebank(const juce::File& root,
     }
     for (const auto& [file, rows] : recordings)
     {
-        auto reader = std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(file));
-        if (reader == nullptr || reader->sampleRate <= 0.0) continue;
-        const auto duration = static_cast<double>(reader->lengthInSamples) / reader->sampleRate;
+        const auto duration = durations.read(file);
+        if (duration <= 0.) continue;
         for (const auto& row : rows)
         {
             VoiceSample sample;
             sample.file = file;
-            sample.alias = row.name.trim().isNotEmpty()
-                ? row.name.trim() : file.getFileNameWithoutExtension();
+            sample.setPronunciation(row.name);
             sample.fileSeconds = duration;
             sample.offset = juce::jlimit(0.0, duration, row.regionStartSeconds);
             sample.end = juce::jlimit(sample.offset + 0.001,
@@ -478,7 +519,9 @@ std::vector<VoiceSample> loadHjmVoicebank(const juce::File& root,
                 inferSourceMidi(sample);
             for (const auto& alias : row.additionalAliases)
             {
-                auto alternate = sample; alternate.alias = alias;
+                if (alias.trim().isEmpty()) continue;
+                auto alternate = sample;
+                alternate.setPronunciation(alias);
                 result.push_back(std::move(alternate));
             }
             result.push_back(std::move(sample));
@@ -488,16 +531,15 @@ std::vector<VoiceSample> loadHjmVoicebank(const juce::File& root,
 }
 
 std::vector<VoiceSample> loadVoicebank(const juce::File& root, bool fourRegion,
-                                      bool consonantClasses)
+                                      bool consonantClasses, VoicebankIndex& index)
 {
     std::vector<VoiceSample> result;
     if (!root.isDirectory()) return result;
 
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
+    VoicebankDurations durations(index);
     // An explicit native folder manifest is authoritative over its legacy OTO,
     // including an intentionally empty manifest. Never revive deleted aliases.
-    if (root.getChildFile("otto.ini").exists()) return loadHjmVoicebank(root, formats);
+    if (root.getChildFile("otto.ini").exists()) return loadHjmVoicebank(root, durations);
     // UTAU voicebanks are OTO-authoritative. HJM is a separate native-material
     // fallback for banks that do not have OTO at all; a partial HJM conversion
     // must never hide OTO rows or make an entire mixed bank switch authority.
@@ -506,16 +548,14 @@ std::vector<VoiceSample> loadVoicebank(const juce::File& root, bool fourRegion,
                                                              consonantClasses);
     for (const auto& entry : otoEntries)
     {
-        auto reader = std::unique_ptr<juce::AudioFormatReader>(
-            formats.createReaderFor(entry.audioFile));
-        if (reader == nullptr || reader->sampleRate <= 0.0) continue;
-        const auto duration = static_cast<double>(reader->lengthInSamples) / reader->sampleRate;
+        const auto duration = durations.read(entry.audioFile);
+        if (duration <= 0.) continue;
         VoiceSample sample;
         sample.file = entry.audioFile;
+        if (fourRegion) sample.aliasRegionPolicy = entry.aliasRegionPolicy;
         if (!fourRegion && !consonantClasses && entry.lineIndex >= 0 && entry.sourceFingerprint.isNotEmpty())
             sample.sourceOto = std::make_shared<const hachi::VoicebankOtoEntry>(entry);
-        sample.alias = entry.alias.trim().isNotEmpty()
-            ? entry.alias.trim() : entry.audioFile.getFileNameWithoutExtension();
+        sample.setPronunciation(entry.alias);
         applyOtoNumbers(sample, duration, entry.offsetMs, entry.consonantMs,
                         entry.cutoffMs, entry.preutteranceMs, entry.overlapMs,
                         entry.hasJieOto, entry.jieOnsetMs, entry.jieGlideMs,
@@ -527,7 +567,7 @@ std::vector<VoiceSample> loadVoicebank(const juce::File& root, bool fourRegion,
     // still be appended as migration fallbacks, but never replace an OTO row.
     if (!result.empty())
     {
-        if (auto native = loadHjmVoicebank(root, formats); !native.empty())
+        if (auto native = loadHjmVoicebank(root, durations); !native.empty())
         {
             const auto sameEntry = [&result](const VoiceSample& candidate)
             {
@@ -548,12 +588,23 @@ std::vector<VoiceSample> loadVoicebank(const juce::File& root, bool fourRegion,
     // deriving regions from the existing HJM sidecars or the whole file.
     juce::Array<juce::File> files;
     root.findChildFiles(files, juce::File::findFiles, true, "*");
+    if (index.recoveryEngine != juce::File{})
+    {
+        const int scanned = files.size();
+        for (int i = 0; i < scanned; ++i)
+        {
+            const auto model = files[i];
+            if (!model.hasFileExtension("llsm;llsm2;cs;l0")) continue;
+            auto wav = model.withFileExtension({});
+            if (!wav.hasFileExtension("wav")) wav = wav.getSiblingFile(wav.getFileName() + ".wav");
+            if (!wav.existsAsFile()) files.addIfNotAlreadyThere(wav);
+        }
+    }
     for (const auto& file : files)
     {
         if (!file.hasFileExtension("wav;flac;aif;aiff;mp3;ogg")) continue;
-        auto reader = std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(file));
-        if (reader == nullptr || reader->sampleRate <= 0.0) continue;
-        const auto duration = static_cast<double>(reader->lengthInSamples) / reader->sampleRate;
+        const auto duration = durations.read(file);
+        if (duration <= 0.) continue;
         juce::String annotationError;
         auto rows = SampleSettings::loadOrDerive(file, ProjectData{}, &annotationError);
         const auto hasSidecar = SampleSettings::hasNativeAnnotation(file, &annotationError);
@@ -570,8 +621,7 @@ std::vector<VoiceSample> loadVoicebank(const juce::File& root, bool fourRegion,
         {
             VoiceSample sample;
             sample.file = file;
-            sample.alias = row.name.trim().isNotEmpty()
-                ? row.name.trim() : file.getFileNameWithoutExtension();
+            sample.setPronunciation(hasSidecar ? row.name : juce::String{});
             sample.fileSeconds = duration;
             sample.offset = juce::jlimit(0.0, duration, row.regionStartSeconds);
             sample.end = juce::jlimit(sample.offset + 0.001, std::max(sample.offset + 0.001, duration),
@@ -707,6 +757,11 @@ bool entryCurrent(IndexCache::Entry& entry, const juce::File& root)
     if (root.isDirectory() != entry.rootExisted) return false;
     for (const auto& stamp : entry.stamps)
         if (modifiedStamp(stamp.file) != stamp.modified || stamp.file.getSize() != stamp.size) return false;
+    for (const auto& [name, previous] : entry.index->missingRecordings)
+    {
+        const juce::File file(name);
+        if (file.existsAsFile() || wcsSourceRecovery::signature(file,entry.index->recoveryEngine) != previous) return false;
+    }
     entry.checkedAt = now;
     return true;
 }
@@ -757,7 +812,7 @@ IndexPointer lookupIndex(IndexCache& cache, const std::string& key, const juce::
 // Reads the bank and files the result.  Every caller waiting on the reading
 // is answered, including with a failure; nothing is left waiting forever.
 void readVoicebankIndex(const std::string& key, const juce::File& root, bool fourRegion,
-                        bool consonantClasses, std::promise<IndexPointer>& promise)
+                        bool consonantClasses, std::promise<IndexPointer>& promise, const juce::File& recoveryEngine = {})
 {
     auto& cache = indexCache();
     try
@@ -767,14 +822,21 @@ void readVoicebankIndex(const std::string& key, const juce::File& root, bool fou
         const auto rootExisted = root.isDirectory();
         auto stamps = voicebankStamps(root);
         auto loaded = std::make_shared<VoicebankIndex>();
+        loaded->recoveryEngine = recoveryEngine;
         loaded->nativeAuthority = root.getChildFile("otto.ini").exists();
-        loaded->samples = loadVoicebank(root, fourRegion, consonantClasses);
+        loaded->samples = loadVoicebank(root, fourRegion, consonantClasses, *loaded);
         loaded->prefixMap = loadPrefixMap(root);
         for (std::size_t index = 0; index < loaded->samples.size(); ++index)
         {
             const auto& sample = loaded->samples[index];
-            loaded->byAlias.emplace(foldedKey(sample.alias), index);
-            loaded->byExactAlias.emplace(sample.alias.toStdString(), index);
+            const auto indexName = [&](auto& table, const auto& spelling)
+            {
+                const auto [it, inserted] = table.emplace(spelling, index);
+                if (!inserted && sample.namePriority > loaded->samples[it->second].namePriority)
+                    it->second = index;
+            };
+            indexName(loaded->byAlias, foldedKey(sample.alias));
+            indexName(loaded->byExactAlias, sample.alias.toStdString());
             loaded->byFileName.emplace(
                 foldedKey(sample.file.getFileNameWithoutExtension()), index);
         }
@@ -812,10 +874,32 @@ void readVoicebankIndex(const std::string& key, const juce::File& root, bool fou
     }
 }
 
-IndexPointer loadVoicebankIndex(const juce::File& root, bool fourRegion, bool consonantClasses)
+// The timing overlay and phonemizer need the same recording lengths as playback.
+// Other external resamplers continue to index only the audio they can read.
+const juce::File& timingEngine()
+{
+    static const auto engine = [] {
+        const auto native = WcsNativeRenderer::executable();
+        const auto classic = native.getSiblingFile("WCSNDM.exe");
+        return classic.existsAsFile() ? classic : (native.existsAsFile() ? native : juce::File{});
+    }();
+    return engine;
+}
+
+std::string recoveryIndexKey(const juce::File& root, bool fourRegion, bool consonantClasses,
+                             const juce::File& engine)
+{
+    auto key = indexKey(root, fourRegion, consonantClasses);
+    if (engine != juce::File{}) key += "|" + engine.getFullPathName().toStdString();
+    return key;
+}
+
+IndexPointer loadVoicebankIndex(const juce::File& root, bool fourRegion, bool consonantClasses,
+                                const juce::File& engine = timingEngine())
 {
     auto& cache = indexCache();
-    const auto key = indexKey(root, fourRegion, consonantClasses);
+    const auto wcs = engine.getFileNameWithoutExtension().startsWithIgnoreCase("WCSNDM") ? engine : juce::File{};
+    const auto key = recoveryIndexKey(root, fourRegion, consonantClasses, wcs);
     std::shared_future<IndexPointer> pending;
     std::shared_ptr<std::promise<IndexPointer>> promise;
     {
@@ -827,7 +911,7 @@ IndexPointer loadVoicebankIndex(const juce::File& root, bool fourRegion, bool co
     // Two renders of one bank used to read it twice at once; the second now
     // waits for the first.
     if (promise != nullptr)
-        readVoicebankIndex(key, root, fourRegion, consonantClasses, *promise);
+        readVoicebankIndex(key, root, fourRegion, consonantClasses, *promise,wcs);
     return pending.get();
 }
 
@@ -871,8 +955,13 @@ const VoiceSample* resolveSampleByScan(
         candidates.add(found->second.first + alias + found->second.second);
     candidates.add(alias);
     for (const auto& candidate : candidates)
+    {
+        const VoiceSample* best = nullptr;
         for (const auto& sample : samples)
-            if (sample.alias.equalsIgnoreCase(candidate)) return &sample;
+            if (sample.alias.equalsIgnoreCase(candidate) && (!best || sample.namePriority > best->namePriority))
+                best = &sample;
+        if (best) return best;
+    }
     if (strictAliases) return nullptr;
     // A single recorded tone is deliberately useful as a complete minimal
     // voicebank: any lyric and MIDI pitch map to that one region.
@@ -918,18 +1007,20 @@ const VoiceSample* resolveSample(const VoicebankIndex& voicebank,
     return file != voicebank.byFileName.end() ? &samples[file->second] : nullptr;
 }
 
-bool readAudio(const juce::File& file, juce::AudioBuffer<float>& buffer, double& rate)
+bool readAudio(const juce::File& file, juce::AudioBuffer<float>& buffer, double& rate,
+               bool voiceRecording = false)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    auto reader = std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(file));
+    auto reader = voiceRecording ? createAudioReader(formats, file)
+                                 : std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(file));
     if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
         return false;
     const auto count = static_cast<int>(std::min<juce::int64>(
         reader->lengthInSamples, std::numeric_limits<int>::max()));
     buffer.setSize(juce::jlimit(1, 2, static_cast<int>(reader->numChannels)), count);
     buffer.clear();
-    reader->read(&buffer, 0, count, 0, true, buffer.getNumChannels() > 1);
+    if (!reader->read(&buffer, 0, count, 0, true, buffer.getNumChannels() > 1)) return false;
     rate = reader->sampleRate;
     return true;
 }
@@ -996,28 +1087,27 @@ ExternalResamplerAttempt runExternalResampler(
                 ? &sample.mouClasses : nullptr);
         if (split.valid)
         {
-            // Left of the bar: the class string and the source boundaries it
-            // describes.  Only sent in 谋•UTAU, and only for an annotated
-            // entry -- left empty, as it always was, the engine reads the
-            // boundaries from the file itself, which is what UTAU and 界•UTAU
-            // still do to the byte.
+            // The resampler only receives a WAV and an offset. Send the selected
+            // alias's source boundaries and optional policy together, so two
+            // aliases at the same offset can have different divisions.
             auto left = juce::String();
-            if (request.consonantClasses && sample.mouClasses.isNotEmpty())
+            const bool hasClasses = request.consonantClasses && sample.mouClasses.isNotEmpty();
+            if (hasClasses || sample.aliasRegionPolicy.has_value())
             {
                 const auto b1 = sample.regionSeconds[0];
                 const auto b2 = b1 + sample.regionSeconds[1];
                 const auto b3 = b2 + sample.regionSeconds[2];
-                left = sample.mouClasses
-                    + "," + juce::String(b1 * 1000.0, 3)
+                if (hasClasses) left = sample.mouClasses + ",";
+                left += juce::String(b1 * 1000.0, 3)
                     + "," + juce::String(b2 * 1000.0, 3)
                     + "," + juce::String(b3 * 1000.0, 3);
+                if (sample.aliasRegionPolicy && sample.aliasRegionPolicy->isNotEmpty())
+                    left += "," + *sample.aliasRegionPolicy;
             }
             // As many lengths as the entry has regions.  The engine reads
             // the count from the class string, so sending four for a
             // three-region entry would leave it waiting for a fourth.
-            const auto count = request.consonantClasses
-                    && sample.mouClasses.isNotEmpty()
-                ? sample.mouClasses.length() : 4;
+            const auto count = hasClasses ? sample.mouClasses.length() : 4;
             juce::StringArray lengths;
             for (int index = 0; index < count; ++index)
                 lengths.add(juce::String(split.seconds[
@@ -1190,7 +1280,7 @@ juce::AudioBuffer<float> renderNative(const VoiceSample& sample,
 {
     juce::AudioBuffer<float> source;
     double sourceRate = 0.0;
-    if (!readAudio(sample.file, source, sourceRate)) return {};
+    if (!readAudio(sample.file, source, sourceRate, true)) return {};
     const auto outputSamples = std::max(1, static_cast<int>(std::lround(outputSeconds * mixSampleRate)));
     juce::AudioBuffer<float> result(source.getNumChannels(), outputSamples);
     result.clear();
@@ -1378,7 +1468,8 @@ std::vector<UtauAmplitudePoint> envelopeForNoteAsItIs(
     if (drawn.size() < 2) return drawn;
     auto points = drawn;
     const auto first = std::min(0.0, -preutteranceSeconds);
-    const auto last = std::max(first + 0.02, soundingEndSeconds);
+    const auto last = std::max(first + (points.back().autoFade == AutoFadeSide::tail ? 0.0 : 0.02),
+                               soundingEndSeconds);
     const auto startShift = first - points.front().timeSeconds;
     const auto endShift = last - points.back().timeSeconds;
     if (points.size() >= 4)
@@ -1565,6 +1656,12 @@ std::string renderedNoteKey(const UtauRenderRequest& request, const VoiceSample&
     stream.writeBool(request.consonantClasses);
     stream.writeBool(sample.hasRegions);
     for (const auto value : sample.regionSeconds) stream.writeDouble(value);
+    if (request.fourRegion && sample.hasRegions)
+    {
+        stream.writeString(sample.mouClasses);
+        stream.writeBool(sample.aliasRegionPolicy.has_value());
+        if (sample.aliasRegionPolicy) stream.writeString(*sample.aliasRegionPolicy);
+    }
     stream.writeBool(note.jieSplitSet);
     for (const auto value : note.jieSplit) stream.writeDouble(value);
     stream.writeBool(note.flagCurve);
@@ -1588,6 +1685,10 @@ std::string renderedNoteKey(const UtauRenderRequest& request, const VoiceSample&
     stream.write(samplePath.getAddress(), samplePath.sizeInBytes());
     stream.writeInt64(sample.file.getLastModificationTime().toMilliseconds());
     stream.writeInt64(sample.file.getSize());
+    if (request.resamplerExecutable.getFileNameWithoutExtension().startsWithIgnoreCase("WCSNDM"))
+        stream.writeString(sample.file.existsAsFile()
+            ? AnalysisModelIdentity::fileRevisionKey(sample.file)
+            : wcsSourceRecovery::signature(sample.file, request.resamplerExecutable));
     stream.writeDouble(sample.offset);
     stream.writeDouble(sample.end);
     stream.writeDouble(sample.preutterance);
@@ -1803,7 +1904,8 @@ bool UtauRenderer::voicebankIndexReady(const juce::File& voicebankDirectory, boo
                                        bool consonantClasses, std::function<void()> whenReady)
 {
     auto& cache = indexCache();
-    const auto key = indexKey(voicebankDirectory, fourRegion, consonantClasses);
+    const auto engine = timingEngine();
+    const auto key = recoveryIndexKey(voicebankDirectory, fourRegion, consonantClasses, engine);
     std::shared_future<IndexPointer> pending;
     std::shared_ptr<std::promise<IndexPointer>> promise;
     {
@@ -1813,9 +1915,9 @@ bool UtauRenderer::voicebankIndexReady(const juce::File& voicebankDirectory, boo
         if (whenReady) cache.entries[key].whenReady.push_back(std::move(whenReady));
     }
     if (promise != nullptr)
-        indexReadingPool().addJob([key, voicebankDirectory, fourRegion, consonantClasses, promise]
+        indexReadingPool().addJob([key, voicebankDirectory, fourRegion, consonantClasses, promise, engine]
         {
-            readVoicebankIndex(key, voicebankDirectory, fourRegion, consonantClasses, *promise);
+            readVoicebankIndex(key, voicebankDirectory, fourRegion, consonantClasses, *promise, engine);
         });
     return false;
 }
@@ -2336,7 +2438,8 @@ VoicebankFamilyResolution resolveRequestedVoicebankFamily(const UtauRenderReques
         // A mixed-format bank is valid when the chosen UTAU path can actually
         // resolve samples. Reuse the renderer's cached index, never scan from
         // scheduling/UI/cache-key code and never switch family to make it work.
-        const auto bank = loadVoicebankIndex(request.voicebankDirectory, request.fourRegion, request.consonantClasses);
+        const auto bank = loadVoicebankIndex(request.voicebankDirectory, request.fourRegion, request.consonantClasses,
+                                             request.resamplerExecutable);
         if (bank->samples.empty())
             resolution.warning = "UTAU track selected a DiffSinger-only bank with no readable UTAU samples; DiffSinger/piano fallback is disabled";
         else if (!request.chineseCvvc || request.cvvcPhonemes || request.fourRegion)
@@ -2419,7 +2522,7 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
     if (request.progress) request.progress(0.01);
     const auto voicebank = loadVoicebankIndex(request.voicebankDirectory,
                                               request.fourRegion,
-                                              request.consonantClasses);
+                                              request.consonantClasses, request.resamplerExecutable);
     const auto& samples = voicebank->samples;
     if (samples.empty())
     {
@@ -2750,8 +2853,15 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
                 }
             }
         }
-        const auto envelope = note.preserveEnvelopeTiming ? note.amplitudeEnvelope : fitAmplitudeEnvelope(note.amplitudeEnvelope,
-            rendered.preutterance, note.durationSeconds + crossfadeTailSeconds[index]);
+        // The rendered source may continue past the crossing. Anchor an
+        // automatic release to the actual handoff, even before the beat.
+        auto envelopeEnd = note.durationSeconds + crossfadeTailSeconds[index];
+        if (crossfadeVisible && sequenceFadeOutStart && !note.amplitudeEnvelope.empty()
+            && note.amplitudeEnvelope.back().autoFade == AutoFadeSide::tail)
+            envelopeEnd = (*sequenceFadeOutStart - start) / mixSampleRate
+                        + sequenceFadeOutSeconds - rendered.preutterance;
+        const auto envelope = note.preserveEnvelopeTiming ? note.amplitudeEnvelope
+            : fitAmplitudeEnvelope(note.amplitudeEnvelope, rendered.preutterance, envelopeEnd);
         auto gain = noteMixGain(rendered.audio.getNumSamples(), start,
                                       rendered.preutterance, envelope,
                                       rendered.overlap,
@@ -2759,6 +2869,8 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
                                       sequenceFadeOutStart, sequenceFadeOutSeconds,
                                       equalPowerFadeOut);
         gain.automatic.ramps.back().crossfade = crossfadeVisible;
+        gain.automatic.ramps.front().crossfade = rendered.overlap > 0 && !envelope.empty()
+            && envelope.front().autoFade == AutoFadeSide::head;
         if(request.cvvcPhonemes)
         {
             bool preceding=false;
@@ -2778,6 +2890,7 @@ UtauRenderResult UtauRenderer::render(const UtauRenderRequest& request)
                 useStandardUtauEnvelope(gain.automatic,envelope.back().timeSeconds-envelope.front().timeSeconds);
             }
         }
+        applyUtauAutoFadeCoverage(gain.automatic, utauAutoFadeCoverage(envelope, -rendered.preutterance));
         if((note.tailFadeMode!=0||note.tailFadeSettings.head.mode!=0)&&rendered.timing)
         {
             auto end=note.durationSeconds+crossfadeTailSeconds[index];

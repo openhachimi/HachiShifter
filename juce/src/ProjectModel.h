@@ -15,6 +15,7 @@
 #include <limits>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace hachi
@@ -114,8 +115,15 @@ enum class PitchAlgorithm
     vocalShifter,
     llsm2,
     utau,
-    wcsK1, wcsK2, wcsHF, wcsK0
+    wcsK1, wcsK2, wcsHF, wcsK0, mld3Smooth, psola
 };
+inline bool isMld3Pitch(PitchAlgorithm a)
+{return a==PitchAlgorithm::mld3 || a==PitchAlgorithm::mld3Smooth;}
+inline bool isMldPitch(PitchAlgorithm a)
+{return a==PitchAlgorithm::mld5 || isMld3Pitch(a);}
+inline constexpr int mld3CrispItem=5, mld3SmoothItem=13, psolaItem=14;
+inline constexpr bool usesContinuousSourcePolicy(PitchAlgorithm a)
+{return a==PitchAlgorithm::mld5 || a==PitchAlgorithm::psola;}
 inline bool isNativeWcsPitch(PitchAlgorithm a)
 {return a==PitchAlgorithm::wcsK0||a==PitchAlgorithm::wcsK1||a==PitchAlgorithm::wcsK2||a==PitchAlgorithm::wcsHF;}
 inline juce::String nativeWcsPitchName(PitchAlgorithm a)
@@ -154,6 +162,14 @@ enum class RenderOrder
     processThenSplice,
     stretchSpliceThenPitch
 };
+
+// Stable keys shared by the project format and MCP.
+[[nodiscard]] juce::String pitchAlgorithmName(PitchAlgorithm value);
+[[nodiscard]] PitchAlgorithm parsePitchAlgorithm(const juce::String& value);
+[[nodiscard]] juce::String stretchAlgorithmName(StretchAlgorithm value);
+[[nodiscard]] StretchAlgorithm parseStretchAlgorithm(const juce::String& value);
+[[nodiscard]] juce::String renderOrderName(RenderOrder value);
+[[nodiscard]] RenderOrder parseRenderOrder(const juce::String& value);
 
 struct PitchPoint
 {
@@ -210,6 +226,7 @@ struct AmplitudeEnvelopePoint
     // Explicit automation on a linked native cut, rather than a synthesized
     // fragment endpoint. Retained when rebuilding the group's shared curve.
     bool nativeSeamAnchor = false;
+    backend::AutoFadeSide autoFade = backend::AutoFadeSide::none;
 };
 
 // The envelope scaled by a base value, in linear percent -- the way UTAU
@@ -326,6 +343,7 @@ struct SourceTimePoint
 {
     double targetSeconds = 0.0;
     double sourceSeconds = 0.0;
+    bool userHandle = false; // Explicit pin, independent of generated timing knots.
 };
 
 struct NoteData
@@ -349,11 +367,16 @@ struct NoteData
     // Alias selection is not identity, and a project display label is not a
     // source selection. Primary-follow intent avoids copying a whole old row.
     juce::String materialBoundAlias;
+    // Explicit endpoints of an automatically supplied, physical VC recording.
+    juce::String materialBridgeLeft, materialBridgeRight;
+    bool materialBridgeVirtualOnly = false, materialBridgeUserSelected = false;
     bool materialAliasFollowsPrimary = true;
     bool materialLabelFollowsAlias = true;
     // Explicit source replacement locks the existing musical score while new
     // acoustic F0 is pending. Also provides a native singleton shared curve.
     bool materialTargetPitchLocked = false;
+    // One-shot automatic assignment intent, persisted while real F0 is pending.
+    bool materialUseSourceContourOnAnalysis = false;
     // Last complete pronunciation bounds, separate from a split/cropped
     // note's actual source slice. Copied with the reference, not rebound by trims.
     double materialSourceStartSeconds = -1.0, materialSourceEndSeconds = -1.0;
@@ -375,6 +398,9 @@ struct NoteData
     // Every signed integer, including negative values, is a valid resampler
     // velocity.  INT_MIN is reserved internally for the track-wide value.
     int utauConsonantVelocity = inheritedUtauConsonantVelocity;
+    // USTX allows fractional velocity; native material clocks can retain it.
+    std::optional<double> ustxConsonantVelocity;
+    bool ambiguousUstxVelocity = false;
     // Optional per-note UTAU timing.  Preutterance is the final lead-in after
     // consonant velocity has been applied; overlap is signed so a negative
     // value creates a real gap before this note.
@@ -441,6 +467,9 @@ struct NoteData
     // its own sits on its own pitch to its edges, as UTAU sings it, and a bend
     // it does carry is sung as written rather than having its ends replaced.
     bool utauAutoPitchTransition = true;
+    // A merged consonant can leave a zero-length pitch junction at the beat.
+    // In semitones relative to the body, so transposition moves both together.
+    std::optional<float> utauPitchAttackOffset;
     // Flattening a native note makes its pitch independent, while its source
     // timing/link and shared loudness envelope remain intact.
     bool nativeIndependentPitch = false;
@@ -491,6 +520,8 @@ struct NoteData
     bool robustPitchCurve = false;
     bool connectedToPrevious = false;
     bool connectedToNext = false;
+    // Reciprocal IDs identify this exact source seam when a soft cut is hardened.
+    juce::String originallySoftPreviousNoteId, originallySoftNextNoteId;
     std::vector<PitchPoint> contour;
     // Sparse, user-visible pitch handles used by the UTAU point editor.
     // These are stored separately from the dense 5 ms render contour so a
@@ -521,6 +552,8 @@ struct NoteData
     backend::TailFadeSettings utauTailFade;
     backend::NativeEnvelopeSettings nativeEnvelope;
     std::vector<double> sibilantMarkers;
+    // A score-derived target retains its origin but owns a distinct editable identity.
+    juce::String scoreReferenceNoteId;
 };
 
 // Scales an amplitude envelope by a base percent (100 = unchanged), in the
@@ -546,7 +579,9 @@ struct NativeSourcePitchPoint
     float midi = 0, withoutVibratoMidi = 0;
     bool voiced = false;
 };
+using NativeSourcePitchReference = std::shared_ptr<const std::vector<NativeSourcePitchPoint>>;
 
+struct Mld5OriginalAnalysis;
 struct ClipData
 {
     juce::String id;
@@ -590,7 +625,9 @@ struct ClipData
     std::vector<SourceTimePoint> sourceTimeMap;
     // Immutable acoustic reference in full-file coordinates; cropping does
     // not discard hidden source F0. The clock may extend outside this region.
-    std::shared_ptr<const std::vector<NativeSourcePitchPoint>> nativeSourcePitch;
+    // Import evidence only. Never substitutes for the current audio or an edited curve.
+    std::shared_ptr<const Mld5OriginalAnalysis> mld5OriginalAnalysis;
+    NativeSourcePitchReference nativeSourcePitch;
     bool nativeSourcePitchComplete = false;
     bool nativeSourcePitchPending = false;
     // Full-file byte fingerprint for explicit per-note source assignment.
@@ -656,6 +693,8 @@ struct TrackData
     bool compose = true;
     bool muted = false;
     bool solo = false;
+    bool soloOverridesMute = false;
+    [[nodiscard]] bool isEffectivelyMuted() const { return muted && !(solo && soloOverridesMute); }
     // A material track: something to work against rather than part of the
     // piece.  It is heard only while it is the track being worked on, and is
     // silent whenever anything else is playing -- so a reference vocal or a
@@ -680,6 +719,7 @@ struct TrackData
     // UTAU resampler positional parameter 4.  100 preserves the voicebank's
     // original consonant duration; larger values make consonants faster.
     int utauConsonantVelocity = 100;
+    std::optional<double> ustxDefaultConsonantVelocity;
     juce::String utauGlobalFlags;
     juce::String ustSourceDocument, ustSourceEncoding, ustSourceBytes, ustBaseline;
     bool ustSourceBom = false;
@@ -694,10 +734,17 @@ struct TrackData
     bool chineseCvvc = false;
     bool utauPianoPreview = true;
     bool cvvcCurveCrossfade = false;
-    // MLD5 is selectable through the recovered period DSP; MLD3 remains legacy
-    // load-only/disabled. New tracks still default to NSF-HiFiGAN, with missing
+    // MLD5 is selectable through the recovered period DSP; MLD3 keeps its
+    // original saved identifier for Crisp and a separate one for Smooth. New tracks still default to NSF-HiFiGAN, with missing
     // models reported rather than silently substituted.
     PitchAlgorithm pitchAlgorithm = defaultPitchAlgorithm();
+    // Stored only while a different engine is active. The track's actual
+    // pitch algorithm is authoritative for old projects and imported tracks.
+    PitchAlgorithm lastMldVariant = PitchAlgorithm::mld5;
+    [[nodiscard]] PitchAlgorithm preferredMldVariant() const
+    {
+        return isMldPitch(pitchAlgorithm) ? pitchAlgorithm : lastMldVariant;
+    }
     PitchAlgorithm lastWcsKernel = PitchAlgorithm::wcsHF;
     [[nodiscard]] PitchAlgorithm preferredWcsKernel() const
     {
@@ -705,6 +752,7 @@ struct TrackData
     }
     void selectPitchAlgorithm(PitchAlgorithm next)
     {
+        if (isMldPitch(pitchAlgorithm)) lastMldVariant = pitchAlgorithm;
         lastWcsKernel = isNativeWcsPitch(next) ? next : preferredWcsKernel();
         pitchAlgorithm = next;
     }
@@ -717,9 +765,10 @@ struct TrackData
     RenderOrder renderOrder = RenderOrder::processThenSplice;
     // Optional same-source decode continuity, also valid in process order.
     bool mergeContiguousSource = false;
-    // Initial MLD5 choice defaults to continuous same-source processing. Once
-    // initialized, explicit saved/user orders survive switching engines.
+    // MLD5 and PSOLA share the same-source policy. Keep the original
+    // persisted key so switching engines preserves the user's render order.
     bool mld5RenderPolicyInitialized = false;
+    bool mld5UseNativeGrid = true;
     std::vector<ClipData> clips;
     // Backing audio always uses the source reader; engine fields are inert.
     bool accompaniment = false;
@@ -729,6 +778,9 @@ struct TrackData
     // Null exists only for unadopted legacy/in-memory input. Creation, load and
     // replace resolve it once; persisted model tracks always carry one of 3 types.
     std::optional<TrackType> trackType;
+    // Renderers receive individual tracks. Filled from the project when taking a snapshot.
+    double referencePitchHz = 440.0;
+    juce::String referenceTrackId;
 };
 [[nodiscard]] TrackType effectiveTrackType(const TrackData&);
 void initialiseMld5RenderPolicy(TrackData&);
@@ -852,6 +904,10 @@ struct SharedPitchLines
 {
     return track.compose && !track.accompaniment && effectiveTrackType(track)==TrackType::hachi;
 }
+[[nodiscard]] inline bool trackAllowsMld5NativeGridChoice(const TrackData& track)
+{
+    return trackShowsAllNativeRegions(track) && !track.referenceOnly && track.pitchAlgorithm == PitchAlgorithm::mld5;
+}
 [[nodiscard]] inline UtauOutputEngine effectiveUtauOutputEngine(const TrackData& track,
     UtauOutputEngine defaultEngine = UtauOutputEngine::resampler)
 {
@@ -971,11 +1027,14 @@ struct ProjectData
     juce::String materialBrowserState;
     // Transient identity: distinct even for two new/identical documents.
     juce::String materialBrowserSessionId = juce::Uuid().toString();
+    // Recovery can resume the private WAV directory while opening a fresh plugin session.
+    juce::String recoveredTtsStagingId;
     std::vector<TempoChange> tempoChanges;
     std::vector<NativeConnection> nativeConnections;
     std::vector<TrackData> tracks;
     // Immutable JSON avoids sharing mutable metadata between undo snapshots.
     juce::String hamoodState;
+    double referencePitchHz = 440.0;
 
     [[nodiscard]] double durationSeconds() const;
     [[nodiscard]] double secondsForQuarterPosition(double quarterPosition) const;
@@ -989,11 +1048,34 @@ class ProjectModel final : public juce::ChangeBroadcaster
 public:
     ProjectModel();
 
+    // Pin one immutable, projected view across UI callbacks. Use snapshot()
+    // for a detached working copy (editing, expansion or serialization).
+    [[nodiscard]] std::shared_ptr<const ProjectData> readSnapshot() const;
     [[nodiscard]] ProjectData snapshot() const;
+    struct TrackListEntry
+    {
+        juce::String id, name;
+        bool hasClips;
+    };
+    [[nodiscard]] std::vector<TrackListEntry> trackListEntries() const;
     [[nodiscard]] std::uint64_t revisionNumber() const;
+    // Musical revisions are monotonic cancellation tokens. Saving/undo use
+    // the identity of the actual edit plus independent persistent changes.
+    void markSaved();
+    void markUnsaved();
+    [[nodiscard]] bool hasUnsavedChanges() const;
+    [[nodiscard]] std::uint64_t persistenceVersion() const;
+    [[nodiscard]] std::shared_ptr<const ProjectData> persistenceSnapshot(std::uint64_t& version) const;
     void replace(ProjectData replacement);
     // Opening/new documents never share undo history with the previous document.
     void resetDocument(ProjectData replacement = {});
+    // Portable native phrases use the existing project codec, without project UI state.
+    static juce::MemoryBlock encodeFavourite(const ProjectData&);
+    static bool decodeFavourite(const juce::MemoryBlock&, ProjectData&, juce::String& error);
+    static bool captureTuningFragment(const ProjectData&, const juce::String& trackId,
+        const std::vector<juce::String>& noteIds, ProjectData& fragment, juce::String& error);
+    juce::String applyTuningFragment(const ProjectData&, const juce::String& trackId,
+        double atSeconds, juce::String& error);
     void clear();
     // Saved document UI state; does not enter musical undo or trigger audio sync.
     void setAssetManagerVisible(bool visible);
@@ -1029,14 +1111,19 @@ public:
     [[nodiscard]] juce::String addTrack(const juce::String& name, bool compose = true,
                                        bool referenceOnly = false, bool accompaniment = false,
                                        TrackType type = TrackType::hachi);
+    // Insert an independent copy directly after the source. Pending analysis
+    // can use the returned clip/note identities to deliver to both tracks.
+    [[nodiscard]] juce::String duplicateTrack(const juce::String& trackId,
+        std::map<juce::String, juce::String>* copiedIds = nullptr);
     void setTrackReferenceOnly(const juce::String& trackId, bool referenceOnly);
     void setTrackName(const juce::String& trackId, const juce::String& name);
     bool setClipNotesIfEmpty(const juce::String& clipId, std::vector<NoteData> notes);
     std::size_t markNativeUnpitchedRegions(const juce::String& clipId);
     bool setNativeTrimSourceAnalysis(const juce::File& file, const std::vector<NoteData>& sourceNotes,
-                                     const juce::String& expectedSourceFingerprint = {});
+                                     const juce::String& expectedSourceFingerprint = {},
+                                     NativeSourcePitchReference sourcePitch = {});
     bool setClipAudioAnalysis(const juce::String& clipId, std::vector<NoteData> notes,
-                              const ClipData& importedClip = ClipData{});
+                              const ClipData& importedClip = ClipData{}, NativeSourcePitchReference sourcePitch = {});
     bool addMidiFile(const juce::File& file, juce::String& error);
     // One track of a MIDI file, as the import offers it.
     struct MidiTrackChoice
@@ -1052,9 +1139,9 @@ public:
     // One of them as a new track, the way 新建轨道 makes one, with its notes
     // and their lyrics.  The notes land on the project's beats -- as a UST's
     // do -- and the file's tempo, tempo changes and time signature are taken
-    // only when the project has no tracks yet.  One undo takes it away again.
+    // when the project has no tracks or just one empty track.
     // With targetTrackId, append a region to that existing melodic track at
-    // startSeconds, preserving its settings and the project's tempo map.
+    // startSeconds, preserving its settings.
     // Returns the destination track's id, or nothing with error set.
     [[nodiscard]] juce::String addMidiTrack(const juce::File& file, int trackIndex,
                                             juce::String& error,
@@ -1108,6 +1195,8 @@ public:
     void setGridDivision(const juce::String& division);
     void setNoteEditDivision(int division);
     void setBaseScale(const juce::String& scale);
+    [[nodiscard]] double currentReferencePitchHz() const;
+    bool setReferencePitchHz(double hz);
     void setTrackCompose(const juce::String& trackId, bool enabled);
     void setTrackMuted(const juce::String& trackId, bool muted);
     void setTrackSolo(const juce::String& trackId, bool solo);
@@ -1204,11 +1293,13 @@ public:
     void clearNotesUtauJieSplit(const std::vector<juce::String>& noteIds);
     void setTrackEditingType(const juce::String& trackId, TrackType type,
         std::optional<PitchAlgorithm> algorithm = {}, std::optional<UtauMode> mode = {});
-    void setTrackPitchAlgorithm(const juce::String& trackId, PitchAlgorithm algorithm);
+    void setTrackPitchAlgorithm(const juce::String& trackId, PitchAlgorithm algorithm,
+                                std::optional<UtauMode> mode = {});
     void setTrackStretchAlgorithm(const juce::String& trackId, StretchAlgorithm algorithm);
     void setPitchAlgorithm(PitchAlgorithm algorithm);
     void setStretchAlgorithm(StretchAlgorithm algorithm);
-    void setTrackRenderOrder(const juce::String& trackId, RenderOrder order,
+    void setTrackMld5UseNativeGrid(const juce::String& trackId, bool nativeGrid);
+    void setTrackRenderOrder(const juce::String& trackId, std::optional<RenderOrder> order,
                              std::optional<bool> mergeContiguous = {});
     void setRenderOrder(RenderOrder order);
     void moveClip(const juce::String& clipId, double startSeconds);
@@ -1224,8 +1315,8 @@ public:
     bool trimClip(const juce::String& clipId, double startSeconds, double durationSeconds);
     bool setClipEditableLength(const juce::String& clipId, double durationSeconds);
     void setClipGain(const juce::String& clipId, float gain);
-    void setClipFades(const juce::String& clipId, double fadeInSeconds,
-                      double fadeOutSeconds);
+    void setClipFades(const juce::String& clipId, std::optional<double> fadeInSeconds,
+                      std::optional<double> fadeOutSeconds);
     bool setNativeCrossfade(const juce::String& trackId, NativeCrossfadeSetting setting,
                             std::uint64_t expectedRevision);
     void setClipMuted(const juce::String& clipId, bool muted);
@@ -1252,6 +1343,8 @@ public:
                          double deltaSeconds, float semitones, juce::String* error = nullptr);
     bool trimNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge);
     bool resizeNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge);
+    bool scaleNativeNotes(const std::vector<juce::String>& noteIds, const juce::String& draggedId,
+                          double deltaSeconds, std::uint64_t expectedRevision);
     bool stretchNativeNoteBoundary(const juce::String& leftId, const juce::String& rightId,
                                    double deltaSeconds, std::uint64_t expectedRevision);
     // Align the physical preutterance marker (or score onset) to the nearest
@@ -1277,6 +1370,15 @@ public:
     void resizeNote(const juce::String& noteId, double newStart, double newDuration);
     [[nodiscard]] juce::String splitNote(const juce::String& noteId,
                                          double localSeconds);
+    [[nodiscard]] std::vector<juce::String> splitNativeNotesAt(
+        const std::vector<juce::String>& noteIds, double absoluteSeconds);
+    [[nodiscard]] std::vector<juce::String> separateNotesAsTrills(const std::vector<juce::String>& noteIds);
+    [[nodiscard]] std::vector<juce::String> removeNativeSeparations(
+        const juce::String& leftId, const juce::String& rightId, const std::vector<juce::String>& selected);
+    bool setNativeSeparationHard(const juce::String& leftId, const juce::String& rightId,
+                                 bool hard, juce::String& error);
+    bool moveNativeSeparations(const juce::String& leftId, const juce::String& rightId, double deltaSeconds,
+                               const std::vector<juce::String>& selected, juce::String& error);
     [[nodiscard]] juce::String mergeNotes(const std::vector<juce::String>& noteIds);
     [[nodiscard]] bool canJoinNativeNotes(const juce::String&,const juce::String&) const;
     [[nodiscard]] juce::String joinNativeNotes(const juce::String&,const juce::String&);
@@ -1318,8 +1420,10 @@ public:
                           const backend::TailFadeSettings& settings);
     void setNotesAmplitudeEnvelopeBase(const std::vector<juce::String>& noteIds,
                                        float basePercent);
-    void setNoteAttack(const juce::String& noteId, double consonantSeconds, float attackSpeed);
-    void setNoteAttackSpeed(const juce::String& noteId, float attackSpeed);
+    bool editTimeHandle(const juce::String& noteId, double from, double to, bool release,
+                        std::uint64_t expectedRevision, juce::String& error);
+    void setNoteAttack(const juce::String& noteId, std::optional<double> consonantSeconds,
+                       std::optional<float> attackSpeed);
     void setNoteLabel(const juce::String& noteId, const juce::String& label);
     // Every Chinese character in the lyrics of a UTAU track turned into its
     // pinyin (see lyricInPinyin), in one undoable step.  Nothing on a track
@@ -1338,8 +1442,10 @@ public:
                                    const std::optional<juce::String>& flags, juce::String& error);
     void setNotesUtauFlags(const std::vector<juce::String>& noteIds,
                            const juce::String& flags);
+    // A lead-in drag releases pinned timing in the same edit. Numeric velocity
+    // changes preserve explicit timing overrides.
     void setNotesUtauConsonantVelocity(const std::vector<juce::String>& noteIds,
-                                       int velocity);
+                                       int velocity, bool releasePinnedTiming = false);
     // Puts a note of no length immediately in front of this one: 拼字.
     //
     // A note with no body of its own sounds only its lead-in, and the lead-in
@@ -1496,6 +1602,8 @@ public:
     // Returns an empty id when there is no room, rather than making an overlap.
     [[nodiscard]] juce::String addNote(const juce::String& preferredClipId,
                                        double absoluteStart, double duration, float midiNote);
+    [[nodiscard]] juce::String addNoteToEmptyTrack(const juce::String& trackId, double absoluteStart,
+                                                   double duration, float midiNote, double seedSeconds);
     // Draws a note starting at the first free moment from here, no longer than
     // asked and no longer than the room before whatever follows.
     //
@@ -1594,20 +1702,29 @@ public:
     // A stale ticket can warm the cache but cannot resurrect its old binding;
     // only CURRENT pending owners of the same file/fingerprint are updated.
     bool completeMaterialSourceAnalysis(const MaterialSourceBindingTicket& ticket,
-        const std::vector<NoteData>& fullFileSourceNotes, juce::String& error);
+        const std::vector<NoteData>& fullFileSourceNotes, juce::String& error, NativeSourcePitchReference sourcePitch = {});
 
     bool save(const juce::File& file, juce::String& error) const;
+    [[nodiscard]] juce::String ttsStagingId() const;
+    bool saveWithPendingTts(const juce::File& file, const juce::File& pending, juce::String& error);
     bool load(const juce::File& file, juce::String& error);
-    static bool saveRecoverySnapshot(ProjectData data, const juce::File& recoveryFile,
+    static bool saveRecoverySnapshot(const ProjectData& data, const juce::File& recoveryFile,
                                      const juce::File& originalFile, juce::String& error);
 
 private:
+    juce::String importMidiParts(const juce::File& file, std::optional<int> trackIndex,
+                                 juce::String& error, const juce::String& targetTrackId, double startSeconds);
     [[nodiscard]] std::optional<double> clipSplitPositionLocked(
         const juce::String& clipId, double absoluteSeconds) const;
     // Exact cuts are internal to trimming; the Split action snaps to note gaps.
     [[nodiscard]] bool canSplitClipAt(const juce::String& clipId, double absoluteSeconds) const;
     [[nodiscard]] juce::String splitClipAt(const juce::String& clipId, double absoluteSeconds);
     void pushUndoLocked();
+    friend class NativeAutomaticMaterial;
+    [[nodiscard]] MaterialSourceReplacementReport replaceNoteMaterialSourceVerified(
+        const juce::String& noteId, const juce::File& audio, const std::vector<SampleRegionSetting>& completeRows,
+        const juce::String& audioId, const juce::String& regionId, const juce::String& chosenAlias,
+        juce::String& error, bool apply, const juce::String& verifiedFingerprint, bool repairingJoins = false);
     bool setNoteUtauOtoLocked(const juce::String& noteId, const backend::UtauOtoOverride& value);
     bool applyNoteMaterialLocalRowInternal(const NoteMaterialLocalBinding&, const SampleRegionSetting&,
         bool restoringSource, std::uint64_t& resultingRevision, juce::String& error,
@@ -1636,8 +1753,7 @@ private:
     // into.  Call with the lock, inside an operation that has already pushed
     // an undo step, so the notes and the clip come back together.
     void dropEmptyRecordedClipsLocked();
-    // The one place a drawn note is built, so the two entry points cannot
-    // drift apart over what a new note starts life as.  Call with the lock.
+    // Called under the lock after the owning operation has recorded its undo step.
     [[nodiscard]] juce::String addNoteLocked(ClipData& destination,
                                              const PlannedNote& planned, float midiNote);
     juce::ValueTree toValueTree(const juce::File& projectFile, bool includeDerived = true) const;
@@ -1645,17 +1761,95 @@ private:
                                      const juce::File& projectFile);
     static juce::String makeId(const char* prefix);
 
-    bool attachSourceAnalysisLocked(const juce::File&, const std::vector<NoteData>&,
+    bool attachSourceAnalysisLocked(const juce::File&, const NativeSourcePitchReference&,
                                     const juce::String& guardedFingerprint);
-    std::map<juce::String, std::shared_ptr<const std::vector<NoteData>>> materialSourceAnalysisCache;
+    std::map<juce::String, NativeSourcePitchReference> materialSourceAnalysisCache;
     mutable juce::CriticalSection lock;
     ProjectData project;
-    std::vector<ProjectData> undoHistory;
-    std::vector<ProjectData> redoHistory;
+    mutable std::shared_ptr<const ProjectData> published;
+    void advanceRevisionLocked();
+
+    struct TrackControls
+    {
+        juce::String id, name;
+        bool muted, solo;
+        float volume, pan;
+    };
+    struct NoteValues
+    {
+        float NoteData::* field;
+        std::map<juce::String, float> values;
+    };
+    // The undo stack is linear. Positions are reversible only after any
+    // later insert/remove has been undone. Verify identity before a swap.
+    struct TrackSlot
+    {
+        std::size_t row;
+        juce::String id;
+        std::optional<TrackData> removed;
+        std::optional<std::vector<NativeConnection>> connections;
+    };
+    struct TrackShift { std::size_t from, to; };
+    struct TrackEdits { std::vector<TrackData> tracks; };
+    struct ClipTimes { std::map<juce::String, double> starts; };
+    // Cross-track moves also sort the destination. Store the old row and
+    // order without duplicating the audio, note vectors or source analysis.
+    using ClipLayout = std::vector<std::vector<std::pair<juce::String, double>>>;
+    ClipLayout clipLayoutLocked() const;
+    bool swapClipLayoutLocked(ClipLayout&);
+    struct ClipEdits { std::vector<ClipData> clips; };
+    struct NoteEdit { NoteData note; double clipDuration; };
+    struct CurveEditState
+    {
+        std::map<juce::String, NoteData> notes;
+        std::map<juce::String, NativeConnection> connections;
+    };
+    bool swapCurvesLocked(CurveEditState&);
+    using HistoryEntry = std::variant<ProjectData, TrackControls, NoteValues, TrackSlot,
+                                      TrackShift, TrackEdits, ClipTimes, ClipLayout, ClipEdits, NoteEdit, CurveEditState>;
+    void saveClipLocked(const ClipData&);
+    void saveTrackLocked(const TrackData&);
+    void replaceClipLocked(ClipData&, ClipData&&);
+    bool swapClipsLocked(ClipEdits&);
+    bool swapTracksLocked(TrackEdits&);
+    bool setNoteValues(NoteValues edit, float lower, float upper,
+                       std::optional<std::uint64_t> expectedRevision = {});
+    bool swapNoteValuesLocked(NoteValues& edit, bool& changed);
+    struct HistoryRecord
+    {
+        HistoryEntry edit;
+        std::uint64_t step;
+        // Older snapshots predate completion. Share one immutable note list
+        // until each snapshot is first restored, rather than copying a song
+        // into every intervening gain/tempo edit on the message thread.
+        std::vector<std::pair<juce::String, std::shared_ptr<const std::vector<NoteData>>>> imports;
+    };
+    void finishImportLocked(const TrackData&, const ClipData&);
+    using History = std::vector<HistoryRecord>;
+    History undoHistory, redoHistory;
+    void recordUndoLocked(HistoryEntry entry);
+    bool transferHistory(History& from, History& to);
+    void updatePitchSettings(const juce::String* trackId, std::optional<PitchAlgorithm> algorithm,
+                             std::optional<UtauMode> mode);
+    template<class T> void setTrackControl(const juce::String& id, T TrackData::* field, T value);
     std::uint64_t revision = 0;
+    struct SavePoint
+    {
+        std::uint64_t step = 0;
+        std::uint64_t independent = 0;
+        bool operator==(const SavePoint&) const = default;
+    };
+    SavePoint currentState;
+    std::optional<SavePoint> savedState{SavePoint{}};
+    std::uint64_t persistentVersion = 0;
+    void persistentChangeLocked();
+    static juce::ValueTree snapshotTree(const ProjectData&, const juce::File&, bool includeDerived = true);
     bool suppressNestedUndo = false;
-    // Keep large Melodyne projects bounded: snapshots are full native project
-    // states, so a short history is preferable to unbounded contour copies.
+    std::vector<juce::String> splitNativeSelection(const std::vector<juce::String>&,
+                                                   std::optional<double> absoluteSeconds);
+    juce::String splitNoteInternal(const juce::String&, double, bool sourceSeparation);
+    // Global edits can still store a complete document. All edit types
+    // participate in the same undo/redo sequence.
     static constexpr std::size_t maxHistory = 24;
 };
 }

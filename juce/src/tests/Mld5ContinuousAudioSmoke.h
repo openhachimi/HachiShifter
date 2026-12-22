@@ -16,6 +16,22 @@ inline bool runMld5ContinuousAudioSmoke(const juce::File& root)
         NoteData n;n.id=juce::String(id)+"-note";n.label="a";n.midiNote=65;n.sourceMidiCenter=60;n.sourcePitchMeasured=true;n.durationSeconds=c.durationSeconds;n.contour={{0,0,0,true},{n.durationSeconds,0,0,true}};c.notes={n};return c;
     };
     TrackData track;track.id="MLD5";track.trackType=TrackType::hachi;track.compose=true;track.pitchAlgorithm=PitchAlgorithm::mld5;track.renderOrder=RenderOrder::processThenSplice;track.mergeContiguousSource=true;track.mld5RenderPolicyInitialized=true;track.normalizeVolume=false;track.smoothOverlaps=false;track.volume=1;
+    {
+        ProjectData p; p.tracks.push_back(track);
+        auto& lane=p.tracks.front();
+        lane.clips={clip("first",0,.5),clip("second",.5,1)};
+        const auto key=[&]{return AudioEngine::diagnosticUtauRenderKey(p,"first");};
+        const auto wave=[&]{return AudioEngine::nativeClipWaveformHash(lane.clips.front(),lane);};
+        auto before=key(); auto beforeWave=wave();
+        lane.mld5UseNativeGrid = false;
+        check("rate_policy_changes_render_and_waveform_keys",key()!=before && wave()!=beforeWave);
+        lane.mld5UseNativeGrid = true;
+        auto& peer=lane.clips.back(); peer.notes.front().midiNote+=2;
+        check("continuous_peer_changes_audio_and_waveform_keys",key()!=before && wave()!=beforeWave);
+        peer.sourceOffsetSeconds=0;
+        before=key(); beforeWave=wave(); peer.notes.front().midiNote+=2;
+        check("repeat_from_source_start_keeps_other_copy_cached",key()==before && wave()==beforeWave);
+    }
     AudioEngine engine(false);engine.prepareToPlay(257,48000);
     const auto render=[&](std::vector<ClipData> clips,juce::AudioBuffer<float>& out,int& phrases,bool merge=true,RenderOrder order=RenderOrder::processThenSplice)
     {
@@ -120,6 +136,22 @@ inline bool runMld5ContinuousAudioSmoke(const juce::File& root)
     const bool spliceOk=render({nonlinear},spliceFirst,count,false,RenderOrder::stretchSpliceThenPitch);
     const auto orderDelta=difference(sourceFirst,spliceFirst);log+="nonlinear_order_PCM_delta="+juce::String(orderDelta,12)+"\n";
     check("single_component_native_layouts_do_not_add_a_second_spectral_stage",sourceOk&&spliceOk&&orderDelta<2.e-6);
+    // Check that the common source planner retains the requested PSOLA
+    // carrier, including its pulse phase and single gain application.
+    track.pitchAlgorithm=PitchAlgorithm::psola;
+    track.normalizeVolume=false;
+    auto left=clip("pulse-a",0,.51),right=clip("pulse-b",.49,1);
+    juce::AudioBuffer<float> unsplit,pair;
+    const bool psolaOk=render({whole},unsplit,count)
+        && engine.activeRenderBackends().contains("psola")
+        && render({left,right},pair,count)
+        && engine.activeRenderBackends().contains("psola");
+    check("psola_continuous_source_keeps_backend_and_phase",
+          psolaOk && count==1 && difference(unsplit,pair)<2.e-6);
+    const bool ordered=render({left,right},pair,count,false,RenderOrder::stretchSpliceThenPitch);
+    check("psola_splice_first_single_coverage",ordered && count==1 && difference(unsplit,pair)<2.e-6);
+    right.materialSourceUsageGroupId="another-psola-take";
+    check("psola_different_takes_keep_separate_pulses",render({left,right},pair,count)&&count==0);
     root.getChildFile("verification.txt").replaceWithText(log);return ok;
 }
 }

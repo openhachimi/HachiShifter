@@ -2,7 +2,7 @@
 
 从 0.28 起，每次正式打包必须先读本文与 `packaging/profiles.json`，默认生成 **full（完整）和 light（轻量）两份**。机器可执行规则以 JSON 为唯一来源，不在临时脚本中另列一套模型清单。
 
-GitHub 正式发布默认使用 light 压缩包作为 Windows 更新包，随附 SHA-256 校验文件。使用正式版本标签（如 `v0.28`），将该版本设为 Latest。完整包和独立扩展按发布需求另行提供。
+GitHub 正式发布默认使用 light 压缩包作为 Windows 更新包，随附 SHA-256 校验文件。使用与编辑器版本匹配的标签（如 `v0.31`），将该版本设为 Latest。完整包和独立扩展按发布需求另行提供。
 
 唯一现行入口：
 
@@ -40,3 +40,5 @@ python tools/package-windows-profiles.py --runtime '本地完整软件目录' --
 更新 288：两版均保留 `engines/WCSNDM-RE.exe`、`engines/WCSNDM-RE-source.json` 与 `engines/licenses/resampler-MIT.txt`。RE 是合成内核，不属于可选分析组件。
 
 更新 300：“无中生有”的安装及桥接文件仅随完整版发布，素材管理器按照发布清单的 profile 显示入口。本机专用 `*.local.json` 和 `tts-sessions` 不打包。IndexTTS 2.5 的权重、Python 环境、参考录音和生成历史仍留在用户独立安装目录，本次不随编辑器复制。首次使用可选择已部署工作台的 `hachi-tts-plugin.json`，缺失插件时不自动下载模型。
+
+更新 303：轻量版仍默认省略“无中生有”。用户可以另行安装 Windows x64 离线扩展。使用 `tools/tts-plugin/package-portable.py` 制作独立 ZIP，参数及安装方式见 [无中生有插件文档](tts-generator-plugin.md)。ZIP 在编辑器根目录展开，提供 `plugins/tts/index-tts.json`、工作台、独立 Python、模型与许可。更新 302 的轻量编辑器需要同时替换 ZIP 中的主程序，已支持该清单的版本只需安装插件目录。发布前在轻量包的解压副本上验证中文路径下的离线合成、短句截取及回传素材。

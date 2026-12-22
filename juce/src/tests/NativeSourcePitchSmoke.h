@@ -274,8 +274,12 @@ inline bool MainComponent::diagnosticNativeSourcePitch(const juce::File& folder,
         {int count=0;for(int x=left;x<=right;++x)count+=green(x,y);best=std::max(best,count);}return best;};
         return vertical(left)>bottom-top-5&&vertical(right)>bottom-top-5
             &&horizontal(top)>(right-left)*.8&&horizontal(bottom)>(right-left)*.8;};
+    // The pitch stroke may cover parts of the green envelope at this zoom.
+    // Measure the envelope alone, then restore the pitch overlays for the combined preview.
+    syllableRoll.setShowPitchLine(false);
+    check("unity_envelope_has_four_visible_edges_without_note_range",closedEnvelope(syllableCapture()));
+    syllableRoll.setShowPitchLine(true);
     const auto unified=syllableCapture();
-    check("unity_envelope_has_four_visible_edges_without_note_range",closedEnvelope(unified));
     check("single_syllable_preview_written",saveImage("single-syllable-closed-envelope",unified.getClippedImage(imageArea)));
     auto withoutSegments=syllableData;withoutSegments.tracks[0].clips[0].notes[0].nativeSegments.clear();
     syllableModel.replace(withoutSegments);syllableModel.dispatchPendingMessages();syllableRoll.diagnosticRefresh();

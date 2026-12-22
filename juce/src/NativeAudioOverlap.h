@@ -4,16 +4,24 @@
 namespace hachi
 {
 struct NativeAudioWindow { juce::String owner; double start=0,end=0; };
+inline void appendNativeAudioWindows(std::vector<NativeAudioWindow>& windows, const ClipData& clip,
+                                     double previewOffset = 0.0)
+{
+    const auto add = [&](const ClipData& source, double offset)
+    {
+        if (source.audioLength() > 1.e-9 && source.sourceFile != juce::File{})
+            windows.push_back({clip.id, offset + source.audioStartSeconds,
+                offset + source.audioStartSeconds + source.audioLength()});
+    };
+    const auto start = clip.startSeconds + previewOffset;
+    if (clip.parts.empty()) add(clip, start);
+    else for (const auto& part : clip.parts) add(part, start + part.startSeconds);
+}
+
 inline std::vector<NativeAudioWindow> nativeAudioWindows(const TrackData& track)
 {
     std::vector<NativeAudioWindow> result;
-    for(const auto& clip:track.clips)
-    {
-        const auto add=[&](const ClipData& source,double offset){if(source.audioLength()>1.e-9&&source.sourceFile!=juce::File{})
-            result.push_back({clip.id,offset+source.audioStartSeconds,offset+source.audioStartSeconds+source.audioLength()});};
-        if(clip.parts.empty())add(clip,clip.startSeconds);
-        else for(const auto& part:clip.parts)add(part,clip.startSeconds+part.startSeconds);
-    }
+    for (const auto& clip : track.clips) appendNativeAudioWindows(result, clip);
     return result;
 }
 inline double nativeCollisionScale(const std::vector<NativeAudioWindow>& before,const std::vector<NativeAudioWindow>& after)
@@ -34,40 +42,85 @@ inline double nativeCollisionScale(const std::vector<NativeAudioWindow>& before,
     }
     return juce::jlimit(0.0,1.0,scale);
 }
-inline double constrainedNativeNoteDelta(const TrackData& track,const std::vector<juce::String>& ids,double delta,
-                                         NativeNoteTimeEdit edit=NativeNoteTimeEdit::move)
+inline double constrainedNativeNoteDelta(const TrackData& track, NativeMovePass& pass, double delta)
 {
+    const auto& ids = pass.ids;
+    const auto edit = pass.edit;
     if(track.allowNativeAudioOverlap||!trackShowsAllNativeRegions(track)||std::abs(delta)<1.e-9)return delta;
-    auto candidate=track;
-    for(auto& clip:candidate.clips)if(auto plan=planNativeNoteMove(clip,ids,delta,0,edit))clip=std::move(plan->clip);
-    return delta*nativeCollisionScale(nativeAudioWindows(track),nativeAudioWindows(candidate));
+    const auto before = nativeAudioWindows(track);
+    if (before.size() < 2) return delta;
+    std::vector<NativeAudioWindow> after;
+    after.reserve(before.size());
+    const auto selected = [&](const NoteData& note)
+        { return std::find(ids.begin(), ids.end(), note.id) != ids.end(); };
+    for (const auto& clip : track.clips)
+    {
+        if (std::none_of(clip.notes.begin(), clip.notes.end(), selected))
+            appendNativeAudioWindows(after, clip);
+        else if (!clip.parts.empty())
+        {
+            const auto& plan = pass.partPlan(clip, delta);
+            appendNativeAudioWindows(after, plan ? plan->clip : clip);
+        }
+        else if (clip.audioLength() > 1.e-9 && clip.sourceFile != juce::File{})
+        {
+            const auto warp = nativeNoteTimeWarp(clip, ids, delta, edit, selected);
+            const auto start = warp(clip.audioStartSeconds);
+            const auto end = warp(clip.audioStartSeconds + clip.audioLength());
+            if (end - start > 1.e-9)
+                after.push_back({clip.id, clip.startSeconds + start, clip.startSeconds + end});
+        }
+    }
+    return delta * nativeCollisionScale(before, after);
+}
+inline double constrainedNativeNoteDelta(const TrackData& track, const std::vector<juce::String>& ids,
+                                         double delta, NativeNoteTimeEdit edit=NativeNoteTimeEdit::move)
+{
+    NativeMovePass pass(ids, edit);
+    return constrainedNativeNoteDelta(track, pass, delta);
 }
 inline double constrainedNativeClipDelta(const TrackData& track,const std::vector<juce::String>& ids,double delta)
 {
     if(track.allowNativeAudioOverlap||!trackShowsAllNativeRegions(track))return delta;
-    auto candidate=track;for(auto& clip:candidate.clips)if(std::find(ids.begin(),ids.end(),clip.id)!=ids.end())clip.startSeconds+=delta;
-    return delta*nativeCollisionScale(nativeAudioWindows(track),nativeAudioWindows(candidate));
+    const auto before = nativeAudioWindows(track);
+    auto after = before;
+    for (auto& window : after)
+        if (std::find(ids.begin(), ids.end(), window.owner) != ids.end())
+        {
+            window.start += delta;
+            window.end += delta;
+        }
+    return delta * nativeCollisionScale(before, after);
 }
 
 inline double constrainedNativeTrimDelta(const TrackData& track,const juce::String& id,double delta,bool left)
 {
     if(track.allowNativeAudioOverlap || (left?delta>=0:delta<=0))return delta;
-    auto candidate=track;
-    for(auto& clip:candidate.clips)
-        if(auto plan=planNativeNoteTrim(clip,id,delta,left,false))clip=std::move(plan->clip);
-    return delta*nativeCollisionScale(nativeAudioWindows(track),nativeAudioWindows(candidate));
+    const auto before = nativeAudioWindows(track);
+    if (before.size() < 2) return delta;
+    std::vector<NativeAudioWindow> after;
+    for (const auto& clip : track.clips)
+    {
+        const auto plan = planNativeNoteTrim(clip, id, delta, left, false);
+        appendNativeAudioWindows(after, plan ? plan->clip : clip);
+    }
+    return delta * nativeCollisionScale(before, after);
 }
 inline void constrainNativeClipResize(const TrackData& track,const juce::String& id,double& start,double& duration)
 {
     if(!trackShowsAllNativeRegions(track)||track.allowNativeAudioOverlap)return;
-    auto candidate=track;const auto old=std::find_if(track.clips.begin(),track.clips.end(),[&](const auto& c){return c.id==id;});if(old==track.clips.end())return;
-    for(auto& c:candidate.clips)if(c.id==id)
+    const auto old = std::find_if(track.clips.begin(), track.clips.end(),
+        [&](const auto& clip) { return clip.id == id; });
+    if (old == track.clips.end() || old->durationSeconds <= 0.0) return;
+    const auto before = nativeAudioWindows(track);
+    auto after = before;
+    const auto ratio = duration / old->durationSeconds;
+    for (auto& window : after) if (window.owner == id)
     {
-        const auto ratio=duration/c.durationSeconds;c.startSeconds=start;c.durationSeconds=duration;c.audioStartSeconds*=ratio;
-        if(c.audioDurationSeconds>=0)c.audioDurationSeconds*=ratio;
-        for(auto& p:c.parts){p.startSeconds*=ratio;p.durationSeconds*=ratio;p.audioStartSeconds*=ratio;if(p.audioDurationSeconds>=0)p.audioDurationSeconds*=ratio;}
+        window.start = start + (window.start - old->startSeconds) * ratio;
+        window.end = start + (window.end - old->startSeconds) * ratio;
     }
-    const auto scale=nativeCollisionScale(nativeAudioWindows(track),nativeAudioWindows(candidate));
+    const auto scale=nativeCollisionScale(before, after);
     start=old->startSeconds+(start-old->startSeconds)*scale;duration=old->durationSeconds+(duration-old->durationSeconds)*scale;
 }
 inline bool nativeMovingClipsCollide(const ProjectData& data,const std::vector<juce::String>& ids,double delta,int rows)
@@ -77,9 +130,12 @@ inline bool nativeMovingClipsCollide(const ProjectData& data,const std::vector<j
         if(std::find(ids.begin(),ids.end(),moving.id)==ids.end())continue;
         const auto target=row+rows;if(target<0||target>=static_cast<int>(data.tracks.size()))return true;
         const auto& track=data.tracks[static_cast<std::size_t>(target)];if(!trackShowsAllNativeRegions(track)||track.allowNativeAudioOverlap)continue;
-        auto one=track;one.clips={moving};one.clips[0].startSeconds+=delta;
-        for(const auto& a:nativeAudioWindows(one))for(const auto& b:nativeAudioWindows(track))
-            if(std::find(ids.begin(),ids.end(),b.owner)==ids.end()&&std::min(a.end,b.end)-std::max(a.start,b.start)>1.e-7)return true;
+        std::vector<NativeAudioWindow> moved;
+        appendNativeAudioWindows(moved, moving);
+        const auto fixed = nativeAudioWindows(track);
+        for (const auto& a : moved) for (const auto& b : fixed)
+            if (std::find(ids.begin(), ids.end(), b.owner) == ids.end()
+                && std::min(a.end + delta, b.end) - std::max(a.start + delta, b.start) > 1.e-7) return true;
     }
     return false;
 }

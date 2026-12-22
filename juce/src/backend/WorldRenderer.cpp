@@ -3,6 +3,7 @@
 
 #include <world/cheaptrick.h>
 #include <world/d4c.h>
+#include <world/dio.h>
 #include <world/harvest.h>
 #include <world/synthesis.h>
 
@@ -14,16 +15,66 @@ namespace hachi::backend
 {
 namespace
 {
-double curveAt(const std::vector<float>& curve, double position, double fallback)
+enum class CurveKind { continuous, pitch };
+
+template<class Sample>
+double curveAt(const std::vector<Sample>& curve, double position, CurveKind kind)
 {
-    if (curve.empty() || !std::isfinite(position) || position < 0.0) return fallback;
+    if (curve.empty() || !std::isfinite(position) || position < 0.0) return 0.0;
     const auto left = static_cast<std::size_t>(std::floor(position));
-    if (left >= curve.size()) return fallback;
+    if (left >= curve.size()) return 0.0;
     const auto right = std::min(left + 1, curve.size() - 1);
     const auto amount = position - static_cast<double>(left);
     const auto a = static_cast<double>(curve[left]);
     const auto b = static_cast<double>(curve[right]);
-    return std::isfinite(a) && std::isfinite(b) ? a + (b - a) * amount : fallback;
+    if (!std::isfinite(a) || !std::isfinite(b)) return 0.0;
+    // Zero is a voicing marker on both the source Hz and target MIDI grids.
+    if (kind == CurveKind::pitch && (a <= 0.0 || b <= 0.0))
+        return std::max(0.0, amount < .5 ? a : b);
+    return a + (b - a) * amount;
+}
+
+double synthesisPitch(double sourceHz, const std::vector<float>& targetMidi, double frame)
+{
+    if (sourceHz <= 0.0 || targetMidi.empty()) return sourceHz;
+    const auto midi = curveAt(targetMidi, frame, CurveKind::pitch);
+    return midi > 0.0 ? 440.0 * std::exp2((midi - 69.0) / 12.0) : 0.0;
+}
+
+// Harvest can mark a very clean periodic source (even a sustained vowel) as
+// noise. Only fill missing periods that DIO independently tracks on the PCM.
+// Never use the requested note as evidence of voicing or replace Harvest F0.
+void analysePitch(std::vector<double>& mono, int fs, const HarvestOption& options,
+                  std::vector<double>& times, std::vector<double>& f0)
+{
+    const auto length = static_cast<int>(mono.size());
+    Harvest(mono.data(), length, fs, &options, times.data(), f0.data());
+    const auto minRun = std::max(3, static_cast<int>(std::ceil(20. / options.frame_period)));
+    if (length < fs / 25 || std::search_n(f0.begin(), f0.end(), minRun, 0.) == f0.end()) return;
+    DioOption dio;
+    InitializeDioOption(&dio);
+    dio.frame_period = options.frame_period;
+    dio.f0_floor = options.f0_floor;
+    dio.f0_ceil = options.f0_ceil;
+    if (GetSamplesForDIO(fs, length, dio.frame_period) != static_cast<int>(f0.size())) return;
+    std::vector<double> ticks(times.size()), pitch(f0.size());
+    Dio(mono.data(), length, fs, &dio, ticks.data(), pitch.data());
+    int stable = 0;
+    for (std::size_t i = 0; i < pitch.size(); ++i)
+    {
+        if (!(pitch[i] >= dio.f0_floor && pitch[i] <= dio.f0_ceil)) { stable = 0; continue; }
+        if (stable && std::abs(pitch[i] - pitch[i-1]) > .04 * pitch[i-1]) stable = 0;
+        if (++stable < minRun) continue;
+        const auto start = stable == minRun ? i + 1 - minRun : i;
+        for (auto j = start; j <= i; ++j)
+            if (f0[j] <= 0.) f0[j] = pitch[j];
+    }
+}
+
+int synthesisFrames(int fs, int samples, double period)
+{
+    // WORLD extrapolates from the final two F0 frames, even for sub-hop cuts.
+    return std::max(2, GetSamplesForHarvest(fs, samples, period));
 }
 
 double sourceTimeAt(const std::vector<WorldTimeMapPoint>& map,
@@ -74,11 +125,13 @@ double matrixAt(const std::vector<std::vector<double>>& matrix,
 bool hasPitchDifference(const std::vector<float>& sourceMidi,
                         const std::vector<float>& targetMidi)
 {
-    const auto count = std::min(sourceMidi.size(), targetMidi.size());
-    for (std::size_t index = 0; index < count; ++index)
-        if (sourceMidi[index] > 0.0f && targetMidi[index] > 0.0f
-            && std::abs(sourceMidi[index] - targetMidi[index]) > 1.0e-4f)
-            return true;
+    if (targetMidi.empty()) return false;
+    for (std::size_t index = 0; index < std::max(sourceMidi.size(), targetMidi.size()); ++index)
+    {
+        const auto source = index < sourceMidi.size() ? sourceMidi[index] : 0.f;
+        const auto target = index < targetMidi.size() ? targetMidi[index] : 0.f;
+        if (std::abs(source - target) > 1.0e-4f) return true;
+    }
     return false;
 }
 }
@@ -89,11 +142,11 @@ juce::AudioBuffer<float> WorldRenderer::renderAssembly(
     const std::vector<float>& formantSemitones, juce::AudioBuffer<float>* noiseOutput)
 {
     if (noiseOutput != nullptr) noiseOutput->setSize(0, 0);
-    if (assembly.empty() || targetSamples <= 0 || sampleRate <= 0.0) return {};
+    if (assembly.empty() || targetSamples <= 0 || !std::isfinite(sampleRate)
+        || sampleRate <= 0.0 || !std::isfinite(framePeriodMs)) return {};
     const auto fs = std::max(8000, static_cast<int>(std::llround(sampleRate)));
     const auto period = std::clamp(framePeriodMs, 1.0, 20.0);
-    const auto targetFrames = GetSamplesForHarvest(fs, targetSamples, period);
-    if (targetFrames <= 0) return {};
+    const auto targetFrames = synthesisFrames(fs, targetSamples, period);
 
     struct PartAnalysis {
         const NsfHifiganSourcePart* part = nullptr;
@@ -123,8 +176,7 @@ juce::AudioBuffer<float> WorldRenderer::renderAssembly(
             double v = 0.0; for (int c = 0; c < part.source->getNumChannels(); ++c) v += part.source->getSample(c, s);
             mono[static_cast<size_t>(s)] = v / part.source->getNumChannels();
         }
-        Harvest(mono.data(), part.source->getNumSamples(), item.fs, &ho,
-                item.times.data(), item.f0.data());
+        analysePitch(mono, item.fs, ho, item.times, item.f0);
         CheapTrickOption co; InitializeCheapTrickOption(item.fs, &co);
         co.f0_floor = ho.f0_floor; co.fft_size = GetFFTSizeForCheapTrick(item.fs, &co);
         item.fft = co.fft_size;
@@ -140,13 +192,15 @@ juce::AudioBuffer<float> WorldRenderer::renderAssembly(
     }
     if (parts.empty()) return {};
     CheapTrickOption outputCheapTrick; InitializeCheapTrickOption(fs, &outputCheapTrick);
+    outputCheapTrick.f0_floor = 40.0;
     outputCheapTrick.fft_size = GetFFTSizeForCheapTrick(fs, &outputCheapTrick);
     const auto outBins = outputCheapTrick.fft_size / 2 + 1;
-    // WORLD spectra are amplitudes. Accumulate gain^2 in power, then sqrt once;
-    // this is deliberately not NSF's Mel-amplitude rule.
+    // CheapTrick already returns power. D4C supplies an amplitude ratio,
+    // which WORLD squares during synthesis to recover aperiodic power.
     std::vector<std::vector<double>> power(static_cast<size_t>(targetFrames), std::vector<double>(static_cast<size_t>(outBins), 0.0));
-    std::vector<std::vector<double>> apPower(static_cast<size_t>(targetFrames), std::vector<double>(static_cast<size_t>(outBins), 0.0));
-    std::vector<double> weights(static_cast<size_t>(targetFrames), 0.0), f0Weights(static_cast<size_t>(targetFrames), 0.0), targetF0(static_cast<size_t>(targetFrames), 0.0);
+    auto ap = power;
+    std::vector<double> targetF0(static_cast<size_t>(targetFrames), 0.0);
+    std::vector<const double*> spp(targetFrames), app(targetFrames);
     std::vector<bool> active(static_cast<size_t>(targetFrames), false);
     const auto mapAt = [](const NsfHifiganSourcePart& p, double t) {
         if (p.timeMap.size() < 2) return t;
@@ -160,47 +214,45 @@ juce::AudioBuffer<float> WorldRenderer::renderAssembly(
     };
     for (int tf = 0; tf < targetFrames; ++tf) {
         const double t = tf * period / 1000.0;
+        double voicedWeight = 0.0, weightedHz = 0.0;
+        const auto groupFormant = curveAt(formantSemitones, tf, CurveKind::continuous);
         for (const auto& item : parts) {
             const auto& p = *item.part;
             if (t < p.supportFrom || t >= p.supportTo) continue;
             const double g = p.gainAt ? std::max(0.0f, p.gainAt(t)) : 1.0;
             if (g <= 0.0) continue;
             const double sf = std::clamp(mapAt(p, t) * 1000.0 / period, 0.0, double(item.frames - 1));
-            const auto l = static_cast<size_t>(std::floor(sf)); const auto r = std::min(l + 1, item.spectrum.size()-1); const auto u = sf-l;
-            const double sourceF0 = item.f0[l] + (item.f0[r]-item.f0[l])*u;
-            const double midi = p.sourceMidiAt ? p.sourceMidiAt(t) : 0.0f;
-            // sourceMidiAt marks source voicing for the common F0, but an
-            // unvoiced source still contributes its measured D4C noise/AP.
-            // This preserves consonants and UV material instead of dropping it.
-            const bool sourceVoiced=midi>0.0&&std::isfinite(midi);
+            const double sourceF0 = curveAt(item.f0, sf, CurveKind::pitch);
+            const bool sourceVoiced = sourceF0 > 0.0 && (!p.sourceMidiAt || p.sourceMidiAt(t) > 0.f);
             active[static_cast<size_t>(tf)] = true;
-            const double w = g*g; weights[static_cast<size_t>(tf)] += w;
-            if (sourceVoiced&&sourceF0>0.0) { targetF0[static_cast<size_t>(tf)] += w*sourceF0; f0Weights[static_cast<size_t>(tf)] += w; }
-            const double formant = curveAt(formantSemitones, t*1000.0/period, 0.0);
-            const double formantRatio = std::pow(2.0, formant / 12.0);
+            const double w = g*g;
+            if (sourceVoiced) { weightedHz += w*sourceF0; voicedWeight += w; }
+            const double formant = groupFormant + (p.formantAt ? p.formantAt(t) : 0.f);
+            if (!std::isfinite(formant) || !std::isfinite(w)) return {};
+            const double formantRatio = std::max(1.e-6, std::exp2(formant / 12.0));
+            const double binRatio = (double(fs) / outputCheapTrick.fft_size) * item.fft / item.fs;
             for (int b = 0; b < outBins; ++b) {
-                const double hz = b * double(fs) / (2.0 * outBins - 2.0);
-                const double sb = (hz / std::max(1.0e-6, formantRatio)) * item.fft / item.fs;
-                const auto sb0 = static_cast<size_t>(std::min(std::max(0.0, std::floor(sb)), double(item.spectrum[l].size()-1)));
-                const auto sb1 = std::min(sb0+1, item.spectrum[l].size()-1); const auto bu = sb-sb0;
-                const auto amp0 = item.spectrum[l][sb0] + (item.spectrum[l][sb1]-item.spectrum[l][sb0])*bu;
-                const auto amp1 = item.spectrum[r][sb0] + (item.spectrum[r][sb1]-item.spectrum[r][sb0])*bu;
-                const auto amp = amp0 + (amp1-amp0)*u;
-                const auto a0 = item.ap[l][sb0] + (item.ap[l][sb1]-item.ap[l][sb0])*bu;
-                const auto a1 = item.ap[r][sb0] + (item.ap[r][sb1]-item.ap[r][sb0])*bu;
-                power[static_cast<size_t>(tf)][static_cast<size_t>(b)] += w * amp * amp;
-                apPower[static_cast<size_t>(tf)][static_cast<size_t>(b)] += w * amp * amp * std::clamp(a0+(a1-a0)*u, 0.001, 0.999999);
+                const auto bin = b * binRatio;
+                const auto contribution = w * matrixAt(item.spectrum, sf, bin / formantRatio, true);
+                // A UV member must stay aperiodic even over another member's vowel.
+                const auto ratio = sourceVoiced ? matrixAt(item.ap, sf, bin, false) : 1.0;
+                power[tf][b] += contribution;
+                ap[tf][b] += contribution * ratio * ratio;
             }
         }
-        if (f0Weights[static_cast<size_t>(tf)] > 0.0) targetF0[static_cast<size_t>(tf)] /= f0Weights[static_cast<size_t>(tf)];
-        const auto tm = curveAt(targetMidi, t*1000.0/period, 0.0);
-        if (targetF0[static_cast<size_t>(tf)] > 0.0 && tm > 0.0)
-            targetF0[static_cast<size_t>(tf)] = 440.0 * std::pow(2.0, (tm-69.0)/12.0);
-        if (!active[static_cast<size_t>(tf)]) targetF0[static_cast<size_t>(tf)] = 0.0;
+        if (voicedWeight > 0.0)
+            targetF0[tf] = synthesisPitch(weightedHz / voicedWeight, targetMidi, tf);
+        for (int b = 0; b < outBins; ++b) {
+            const auto total = power[tf][b];
+            ap[tf][b] = total > 0.0 ? std::clamp(std::sqrt(ap[tf][b] / total), .001, .999999999999) : .999999999999;
+            // WORLD takes log(power) even on inactive frames. The sample mask
+            // below restores exact digital silence outside the members' support.
+            power[tf][b] = std::max(1.e-24, total);
+        }
+        spp[tf] = power[tf].data();
+        app[tf] = ap[tf].data();
     }
-    const int fft = outputCheapTrick.fft_size; std::vector<std::vector<double>> spec(targetFrames, std::vector<double>(outBins)), ap(targetFrames, std::vector<double>(outBins));
-    std::vector<double*> spp(targetFrames), app(targetFrames);
-    for (int f=0; f<targetFrames; ++f) for (int b=0;b<outBins;++b) { spec[f][b]=std::sqrt(std::max(0.0,power[f][b])); ap[f][b]=weights[f]>0?std::clamp(apPower[f][b]/std::max(1e-20,power[f][b]),.001,.999999):.999999; spp[f]=spec[f].data(); app[f]=ap[f].data(); }
+    const int fft = outputCheapTrick.fft_size;
     std::vector<double> out(static_cast<size_t>(targetSamples)), noise(static_cast<size_t>(targetSamples));
     SynthesisWithNoiseOutput(targetF0.data(), targetFrames, spp.data(), app.data(), fft, period, fs, targetSamples, out.data(), noiseOutput ? noise.data() : nullptr);
     juce::AudioBuffer<float> result(1, targetSamples); result.clear();
@@ -223,7 +275,8 @@ juce::AudioBuffer<float> WorldRenderer::render(
     if (noiseOutput != nullptr) noiseOutput->setSize(0, 0);
     const auto sourceSamples = source.getNumSamples();
     const auto channels = source.getNumChannels();
-    if (sourceSamples <= 0 || targetSamples <= 0 || channels <= 0 || sampleRate <= 0.0)
+    if (sourceSamples <= 0 || targetSamples <= 0 || channels <= 0 || !std::isfinite(sampleRate)
+        || sampleRate <= 0.0 || !std::isfinite(framePeriodMs))
         return {};
 
     auto timeChanged = sourceSamples != targetSamples;
@@ -246,8 +299,8 @@ juce::AudioBuffer<float> WorldRenderer::render(
     harvestOption.f0_floor = 40.0;
     harvestOption.f0_ceil = std::min(1'600.0, sampleRate * 0.45);
     const auto sourceFrames = GetSamplesForHarvest(fs, sourceSamples, period);
-    const auto targetFrames = GetSamplesForHarvest(fs, targetSamples, period);
-    if (sourceFrames <= 0 || targetFrames <= 0) return {};
+    const auto targetFrames = synthesisFrames(fs, targetSamples, period);
+    if (sourceFrames <= 0) return {};
 
     std::vector<double> analysisMono(static_cast<std::size_t>(sourceSamples), 0.0);
     for (int sample = 0; sample < sourceSamples; ++sample)
@@ -259,8 +312,7 @@ juce::AudioBuffer<float> WorldRenderer::render(
     }
     std::vector<double> temporalPositions(static_cast<std::size_t>(sourceFrames), 0.0);
     std::vector<double> analysedF0(static_cast<std::size_t>(sourceFrames), 0.0);
-    Harvest(analysisMono.data(), sourceSamples, fs, &harvestOption,
-            temporalPositions.data(), analysedF0.data());
+    analysePitch(analysisMono, fs, harvestOption, temporalPositions, analysedF0);
 
     CheapTrickOption cheapTrickOption;
     InitializeCheapTrickOption(fs, &cheapTrickOption);
@@ -279,18 +331,8 @@ juce::AudioBuffer<float> WorldRenderer::render(
         const auto sourceFrame = std::clamp(sourceTime * 1000.0 / period,
                                              0.0, static_cast<double>(sourceFrames - 1));
         sourceFramePositions[static_cast<std::size_t>(frame)] = sourceFrame;
-        const auto left = static_cast<std::size_t>(std::floor(sourceFrame));
-        const auto right = std::min(left + 1, analysedF0.size() - 1);
-        const auto amount = sourceFrame - static_cast<double>(left);
-        const auto sourceF0 = analysedF0[left] + (analysedF0[right] - analysedF0[left]) * amount;
-        const auto desiredMidi = curveAt(targetMidi, targetTime * 1000.0 / period, 0.0);
-        // Keep consonants, breaths and sibilants unvoiced even when a note blob
-        // spans them.  Voiced frames follow the imported/edited contour exactly.
-        if (sourceF0 > 0.0 && desiredMidi > 0.0)
-            targetF0[static_cast<std::size_t>(frame)] =
-                440.0 * std::pow(2.0, (desiredMidi - 69.0) / 12.0);
-        else
-            targetF0[static_cast<std::size_t>(frame)] = sourceF0 > 0.0 ? sourceF0 : 0.0;
+        targetF0[static_cast<std::size_t>(frame)] = synthesisPitch(
+            curveAt(analysedF0, sourceFrame, CurveKind::pitch), targetMidi, frame);
     }
 
     juce::AudioBuffer<float> output(channels, targetSamples);
@@ -330,8 +372,7 @@ juce::AudioBuffer<float> WorldRenderer::render(
         std::vector<const double*> warpedAperiodicityPointers(static_cast<std::size_t>(targetFrames));
         for (int frame = 0; frame < targetFrames; ++frame)
         {
-            const auto targetTime = std::min(targetDuration, frame * period / 1000.0);
-            const auto formant = curveAt(formantSemitones, targetTime * 1000.0 / period, 0.0);
+            const auto formant = curveAt(formantSemitones, frame, CurveKind::continuous);
             const auto formantRatio = std::pow(2.0, formant / 12.0);
             for (int bin = 0; bin < bins; ++bin)
             {

@@ -11,8 +11,7 @@ namespace hachi
 {
 class TimelineComponent final : public juce::Component,
                                 public juce::SettableTooltipClient,
-                                private juce::ChangeListener,
-                                private juce::Timer
+                                private juce::ChangeListener
 {
 public:
     explicit TimelineComponent(ProjectModel& modelToUse);
@@ -43,6 +42,7 @@ public:
     [[nodiscard]] const std::vector<juce::String>& selectedClipIds() const { return selectedClips; }
     [[nodiscard]] const std::vector<juce::String>& selectedTrackIds() const { return selectedTracks; }
     void setPixelsPerSecond(float value);
+    void updateCanvasSize(const ProjectData& arrangement);
     void setRowHeight(float value);
     void setClipStretchMode(bool enabled) { stretchClipEdges = enabled; }
     void setClipStretchHint(juce::String hint) { clipStretchHint = std::move(hint); }
@@ -67,7 +67,7 @@ public:
     [[nodiscard]] int diagnosticRulerHeight() const { return getRulerHeight(); }
     [[nodiscard]] int diagnosticRowHeight() const { return getRowHeight(); }
     // Takes the model's current state, as a change message would.
-    void diagnosticRefresh() { snapshot = model.snapshot(); }
+    void diagnosticRefresh() { rebuild(); }
     [[nodiscard]] juce::String clipHeaderText(const TrackData&, const ClipData&, float gain) const;
     void diagnosticShowTempoDialog(double quarterPosition) { showTempoDialog(quarterPosition); }
     std::function<void(double)> onSeek;
@@ -84,7 +84,6 @@ private:
     juce::String nativeFocusedNote;
     juce::String nativeOverlapLabel=juce::String::fromUTF8("重叠");
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
-    void timerCallback() override;
     void rebuild();
     void notifySelection();
     void beginMarquee(const juce::MouseEvent& event);
@@ -122,7 +121,17 @@ private:
 
     [[nodiscard]] bool nativeStretchEdgeAt(juce::Point<float> position) const;
     ProjectModel& model;
-    ProjectData snapshot;
+    std::shared_ptr<const ProjectData> snapshot;
+    float pitchTop = 72.0f, pitchSpan = 12.0f;
+    struct WaveformPart
+    {
+        std::string fileKey, id;
+        double audioStart, duration, sourceOffset;
+        bool muted;
+        std::vector<SourceTimePoint> clock;
+    };
+    const std::vector<WaveformPart>& waveformParts(const ClipData&);
+    std::unordered_map<const ClipData*, std::vector<WaveformPart>> waveformPartCache;
     juce::AudioFormatManager formats;
     juce::AudioThumbnailCache thumbnailCache { 96 };
     void rebuildNativeWaveformHashes();

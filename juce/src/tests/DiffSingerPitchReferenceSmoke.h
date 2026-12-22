@@ -106,8 +106,27 @@ inline bool runDiffSingerPitchReferenceSmoke(const juce::File& folder)
     model.replace(legacy);check("reference_not_in_audio_cache_key",AudioEngine::diagnosticUtauRenderKey(model.snapshot(),"clip")==beforeKey);
     check("legacy_project_loads_without_fabricated_prediction",model.save(folder.getChildFile("legacy.hjpx"),error)
         &&reopened.load(folder.getChildFile("legacy.hjpx"),error)&&find(reopened.snapshot(),"n0").diffSingerPitchReference.empty());
-    model.replace(generated);model.setTrackVoicebankDirectory("ds",{});model.dispatchPendingMessages();roll.diagnosticRefresh();
-    check("ordinary_UTAU_hides_DS_reference",roll.diagnosticDiffSingerPitchReference("n0").isEmpty());
+    // The voicebank is a setting of the track. Only an explicit editor switch
+    // changes its type. Keep the bank empty across the switch to isolate it.
+    const auto refresh=[&]{model.dispatchPendingMessages();roll.diagnosticRefresh();};
+    model.replace(generated);refresh();
+    const auto beforeClear=roll.diagnosticDiffSingerPitchReference("n0");
+    model.setTrackVoicebankDirectory("ds",{});refresh();
+    const auto cleared=model.readSnapshot();
+    check("clearing_bank_keeps_DS_type_and_reference",!beforeClear.isEmpty()
+        &&generated.tracks.front().voicebankDirectory.isDirectory()
+        &&cleared->tracks.front().voicebankDirectory==juce::File{}
+        &&trackIsDiffSinger(cleared->tracks.front())
+        &&equal(note().diffSingerPitchReference,original)
+        &&roll.diagnosticDiffSingerPitchReference("n0").toString()==beforeClear.toString());
+    model.setTrackEditingType("ds",TrackType::utau);refresh();
+    check("ordinary_UTAU_hides_DS_reference",effectiveTrackType(model.readSnapshot()->tracks.front())==TrackType::utau
+        &&equal(note().diffSingerPitchReference,original)
+        &&roll.diagnosticDiffSingerPitchReference("n0").isEmpty());
+    model.undo();refresh();
+    check("undo_type_switch_restores_DS_reference_without_bank",trackIsDiffSinger(model.readSnapshot()->tracks.front())
+        &&model.readSnapshot()->tracks.front().voicebankDirectory==juce::File{}
+        &&roll.diagnosticDiffSingerPitchReference("n0").toString()==beforeClear.toString());
     auto* result=new juce::DynamicObject();result->setProperty("passed",ok);result->setProperty("checks",checks);
     folder.getChildFile("report.json").replaceWithText(juce::JSON::toString(juce::var(result),true));return ok;
 }

@@ -139,6 +139,10 @@ inline bool MainComponent::diagnosticTimelineSelection(const juce::File& folder)
         return juce::String{};
     };
     const auto resetCross=[&] {project.replace(crossData);refresh();timelineViewport.setViewPosition(0,0);timeline.setSelectedClips({});};
+    resetCross();
+    gesture(at(1.7,80), at(1.7,176));
+    check("occupied_native_lane_rejects_overlap_by_default", owner("a1") == "track0");
+    crossData.tracks[1].allowNativeAudioOverlap = true;
     resetCross();timeline.setSelectedClips({"a1"});refresh();
     const auto crossRevision=project.revisionNumber();
     const auto from=at(1.7,80),to=at(1.7,176);

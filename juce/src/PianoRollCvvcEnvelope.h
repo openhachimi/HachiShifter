@@ -147,6 +147,7 @@ juce::Rectangle<float> PianoRollComponent::diagnosticCvvcPhonemeTab(const juce::
 
 void PianoRollComponent::drawCvvcPhonemeTabs(juce::Graphics& g) const
 {
+    if (diffSingerPhonemes.empty() || sourceEditMode) return;
     const auto focused=hasSelectedCvvcPhoneme();
     const auto clip=g.getClipBounds().toFloat();
     std::unordered_map<std::string,juce::Rectangle<float>> boundsByNote;
@@ -238,17 +239,58 @@ bool PianoRollComponent::cvvcPhonemeTabMouseDown(const juce::MouseEvent& event)
     return false;
 }
 
+void PianoRollComponent::resumePendingCrossfade()
+{
+    if (!pendingCrossfade) return;
+    const auto request = *pendingCrossfade;
+    pendingCrossfade.reset();
+    if (request.revision != model.revisionNumber() || request.selected != selectedNoteIds()) return;
+    const auto result = crossfadeSelectedNotes(request.curved);
+    if (result >= 0 && onCrossfadeTimingResolved) onCrossfadeTimingResolved(result);
+}
+
 int PianoRollComponent::crossfadeSelectedNotes(bool curved)
 {
-    if (selectedNotes.size() != 2) return 0;
+    pendingCrossfade.reset();
     refreshFromModel();
+    const auto selected = selectedNoteIds();
+    if (selected.empty() || selected.size() > 2) return 0;
+    const auto* track = trackForNote(selected.front());
+    if (!track || (selected.size() == 2 && trackForNote(selected.back()) != track)) return 0;
     const auto revision = model.revisionNumber();
+    const auto waitForTiming = [&]
+    {
+        pendingCrossfade = PendingCrossfade{revision, selected, curved};
+        return -1;
+    };
+    const bool utau = effectiveTrackType(*track) == TrackType::utau;
+    if (utau && track->voicebankDirectory.isDirectory() && !voicebankReadFor(*track))
+        return waitForTiming();
+    std::unordered_set<std::string> pair;
+    for (const auto& id : selected) pair.insert(id.toStdString());
+    if (selected.size() == 1)
+    {
+        // Preutterance and overlap on the incoming syllable set its join to the previous one.
+        const auto at = utauNeighbours.find(selected.front().toStdString());
+        if (!utau || at == utauNeighbours.end() || at->second.previous.empty()) return 0;
+        pair.insert(at->second.previous);
+    }
+    if (utau && track->chineseCvvc && track->utauMode == UtauMode::classic)
+        for (const auto& id : pair)
+            if (!usesCvvcEnvelope(juce::String::fromUTF8(id.c_str())))
+            {
+                const auto key = AudioEngine::utauPhonemeMixContextHash(*track)
+                    ^ static_cast<std::uint64_t>(track->id.hashCode64());
+                const auto job = cvvcLayoutRequests.find(key);
+                return job != cvvcLayoutRequests.end() && job->second ? waitForTiming() : 0;
+            }
     std::vector<ProjectModel::CrossfadeSpan> spans;
     for (const auto& piece : cvvcLanePieces(true))
-        if (selectedNotes.contains(piece.noteId.toStdString()))
+        if (pair.contains(piece.noteId.toStdString()))
         {
             ProjectModel::CrossfadeSpan span {piece.noteId,piece.part,piece.from,piece.to,{}};
-            for (const auto& p : piece.points) span.points.push_back({piece.from+p.position*(piece.to-piece.from),p.value,p.linear});
+            for (const auto& p : piece.points)
+                span.points.push_back({piece.from+p.position*(piece.to-piece.from),p.value,p.linear,false,p.autoFade});
             if (piece.mixEnvelope.available())
             {
                 span.soundingEnd = piece.mixEnvelope.endSeconds();
@@ -260,7 +302,7 @@ int PianoRollComponent::crossfadeSelectedNotes(bool curved)
         }
     for (const auto& hit : noteHits)
     {
-        if (!selectedNotes.contains(hit.id.toStdString()) || usesCvvcEnvelope(hit.id)) continue;
+        if (!pair.contains(hit.id.toStdString()) || usesCvvcEnvelope(hit.id)) continue;
         const auto* note = findNote(hit.id); const auto* track = trackForNote(hit.id);
         if (!note || !track) continue;
         const auto start = hit.startSeconds + hit.clipStartSeconds;
@@ -278,7 +320,11 @@ int PianoRollComponent::crossfadeSelectedNotes(bool curved)
         spans.push_back({hit.id,0,from,to,std::move(points)});
     }
     const auto count = model.crossfadeNotes(std::move(spans),revision,curved);
-    if (count > 0) { setTool(Tool::amplitude); refreshFromModel(); repaint(); }
+    if (count > 0)
+    {
+        refreshFromModel();
+        repaint();
+    }
     return count;
 }
 
@@ -303,9 +349,8 @@ bool PianoRollComponent::cvvcTimingEnabled(const juce::String& id) const
 
 bool PianoRollComponent::usesCvvcEnvelope(const juce::String& id) const
 {
-    if (!cvvcTimingEnabled(id)) return false;
     const auto found=diffSingerPhonemes.find(id.toStdString());
-    return found!=diffSingerPhonemes.end() && std::any_of(found->second.begin(),found->second.end(),
+    return found!=diffSingerPhonemes.end() && cvvcTimingEnabled(id) && std::any_of(found->second.begin(),found->second.end(),
         [](const auto& p){return p.envelopePart>0;});
 }
 

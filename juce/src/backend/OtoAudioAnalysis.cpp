@@ -1,5 +1,6 @@
 #include "OtoAudioAnalysis.h"
 #include "AudioFileReader.h"
+#include "../MaterialRecordingAnalysis.h"
 #include <juce_dsp/juce_dsp.h>
 #include <juce_events/juce_events.h>
 #include <algorithm>
@@ -145,21 +146,23 @@ bool makeSpectrum(const juce::File& file, OtoAudioAnalysisData& data,
 }
 }
 std::shared_ptr<OtoAudioAnalysisRequest> OtoAudioAnalysis::request(
-    const juce::File& audio, const AnalysisConfig& config)
+    const juce::File& audio, const AnalysisConfig& config, const juce::File& libraryRoot)
 {
     auto state = std::make_shared<OtoAudioAnalysisRequest>();
     const auto status = AnalysisService::status(config);
     const auto model = status.fcpeModelPath;
-    const auto key = fileKey(audio) + "|" + fileKey(model) + "|"
-        + inferenceBackendName(config.inference) + "|" + juce::String(config.deviceIndex);
     auto& shared = service();
+    const auto quickKey = fileKey(audio) + "|" + fileKey(model) + "|"
+        + inferenceBackendName(config.inference) + "|" + juce::String(config.deviceIndex);
+    if (libraryRoot == juce::File{})
     {
         std::scoped_lock lock(shared.mutex);
         for (const auto& item : shared.cache)
-            if (item.key == key) { state->data = item.data; return state; }
+            if (item.key == quickKey && MaterialRecordingAnalysis::libraryFor(audio) == juce::File{})
+            { state->data = item.data; return state; }
     }
     std::weak_ptr<OtoAudioAnalysisRequest> weak = state;
-    shared.pool.addJob([weak, audio, model, config, key]
+    shared.pool.addJob([weak, audio, model, config, libraryRoot, quickKey]
     {
         const auto cancelled = [weak]
         { const auto request = weak.lock(); return !request || request->cancelled.load(); };
@@ -169,6 +172,15 @@ std::shared_ptr<OtoAudioAnalysisRequest> OtoAudioAnalysis::request(
             { std::scoped_lock lock(request->mutex); request->data = std::move(data); }
         };
         if (cancelled()) return;
+        const auto root = MaterialRecordingAnalysis::libraryFor(audio, libraryRoot);
+        const auto configKey = root == juce::File{} ? juce::String{} : AnalysisService::materialConfigSignature(config);
+        const auto sourceSHA = configKey.isEmpty() ? juce::String{} : MaterialSourceAnalysisCache::sourceSignature(audio);
+        const auto key = configKey.isEmpty() ? quickKey : root.getFullPathName() + "|" + sourceSHA + "|" + configKey;
+        {
+            auto& cache = service(); std::scoped_lock lock(cache.mutex);
+            for (const auto& item : cache.cache)
+                if (item.key == key) { publish(item.data); return; }
+        }
         auto result = std::make_shared<OtoAudioAnalysisData>();
         try
         {
@@ -179,7 +191,19 @@ std::shared_ptr<OtoAudioAnalysisRequest> OtoAudioAnalysis::request(
                 juce::String pitchError;
                 const auto progress = [cancelled](double)
                 { if (cancelled()) throw std::runtime_error("OTO analysis cancelled"); };
-                if (model.existsAsFile())
+                if (configKey.isNotEmpty())
+                {
+                    const auto analysis = MaterialRecordingAnalysis::analyse(root, audio, config, pitchError, progress, nullptr, sourceSHA);
+                    if (analysis.sourcePitch)
+                    {
+                        result->pitch.reserve(analysis.sourcePitch->size());
+                        for (const auto& frame : *analysis.sourcePitch)
+                            result->pitch.push_back({ frame.sourceSeconds, frame.midi, 0.0f, frame.voiced });
+                    }
+                    if (!result->pitch.empty()) result->pitchBackend = "FCPE";
+                }
+                if (cancelled()) return;
+                if (result->pitch.empty() && model.existsAsFile())
                 {
                     result->pitch = FcpeAnalyzer::analyse(audio, model,
                         { config.inference, config.deviceIndex, std::min(4, std::max(1, juce::SystemStats::getNumCpus())) },

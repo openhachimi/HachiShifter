@@ -131,7 +131,7 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteTrim(
         owner->sourceTimeMap.clear();owner->sourceTimeMap.push_back({audioStart-begin,0});
         for(const auto& p:owner->nativeTrimClock)
             if(p.targetSeconds>audioStart+1.e-8&&p.targetSeconds<audioEnd-1.e-8)
-                owner->sourceTimeMap.push_back({p.targetSeconds-begin,p.sourceSeconds-sourceStart});
+                owner->sourceTimeMap.push_back({p.targetSeconds-begin,p.sourceSeconds-sourceStart,p.userHandle});
         owner->sourceTimeMap.push_back({audioEnd-begin,sourceEnd-sourceStart});
         owner->sourceOffsetSeconds=sourceStart;owner->sourceDurationSeconds=sourceEnd-sourceStart;
         owner->startSeconds+=begin;owner->durationSeconds=finish-begin;

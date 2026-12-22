@@ -16,6 +16,7 @@ struct UtauMixRamp
     int activeSamples = -1; // finite NSF attenuation window; -1 holds the end
     bool crossfade = false;
     bool smoothCurve = false;
+    bool coveredByEnvelope = false;
 
     [[nodiscard]] float gainAt(int sample) const
     {
@@ -23,6 +24,9 @@ struct UtauMixRamp
         if (activeSamples >= 0 && (local < 0 || local >= activeSamples)) return 1.f;
         if (local < 0) return rising ? 0.f : 1.f;
         if (local >= length) return rising ? 1.f : 0.f;
+        // The score already supplies this gain. Retain the gate outside
+        // the window, including the hard stop after an outgoing ramp.
+        if (coveredByEnvelope) return 1.f;
         const auto u = std::clamp((local + phaseOffset) / std::max(1, length), 0.0, 1.0);
         if (smoothCurve) { const auto v=u*u*(3-2*u); return static_cast<float>(rising?v:1-v); }
         if (!equalPower) return static_cast<float>(rising ? u : 1.0 - u);

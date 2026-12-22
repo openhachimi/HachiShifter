@@ -3,6 +3,7 @@
 #include "ProjectModel.h"
 #include "PronunciationTiming.h"
 #include <juce_core/juce_core.h>
+#include <optional>
 #include <vector>
 
 namespace hachi
@@ -84,6 +85,9 @@ struct VoicebankOtoEntry
     // of the annotation and the engine must not be told about one.
     juce::String mouClasses;
     juce::String sourceEncoding, sourceFingerprint;
+    // One-based occurrence of this literal alias on the same recording.
+    int aliasOccurrence = 1;
+    std::optional<juce::String> aliasRegionPolicy;
 };
 
 class SampleSettings final
@@ -188,6 +192,12 @@ public:
     static bool updateVoicebankOtoEntry(const VoicebankOtoEntry& original,
                                         const VoicebankOtoEntry& updated,
                                         juce::String& error);
+    // Remove authored timing rows; leave recordings intact. The timing file on
+    // each entry determines whether the classic or independent table is edited.
+    static bool deleteVoicebankOtoEntries(const std::vector<VoicebankOtoEntry>& entries,
+                                          juce::String& error);
+    static bool setMouRegionCount(const std::vector<VoicebankOtoEntry>& entries,
+                                  int count, juce::String& error);
     // Jie mode keeps its classic six oto fields in oto.jie.ini.  The file is
     // seeded from oto.ini on first use and is never allowed to rewrite the
     // original voicebank configuration.
@@ -233,11 +243,7 @@ public:
     // starting at CVVV -- which is exactly what an oto4 row has always meant,
     // so a freshly seeded file renders identically to 界.  Rows already there
     // are left alone.
-    // merged counts rows removed because another row already had the same
-    // wav and offset.  otomou.ini keys a row by those two, so a second row for
-    // them is malformed -- seeding used to write one per alias, and an
-    // annotation saved into such a file was written to one of them and read
-    // back out of another.  Seeding repairs that, keeping the annotated row.
+    // merged counts obsolete region rows removed during conversion.
     static bool createMouOto(const juce::File& root, int& written, int& kept,
                              int& merged, juce::String& error);
     [[nodiscard]] static juce::File mouOtoFileFor(const juce::File& otoFile);

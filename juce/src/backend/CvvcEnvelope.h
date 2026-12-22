@@ -8,6 +8,8 @@
 
 namespace hachi::backend
 {
+enum class AutoFadeSide : unsigned char { none, head, tail };
+
 // Positions are fractions of one generated phoneme's sounding span, so an
 // edit follows timing/pitch changes without becoming another score note.
 struct CvvcEnvelopePoint
@@ -16,6 +18,7 @@ struct CvvcEnvelopePoint
     float value = 0;
     bool linear = true;
     std::optional<EnvelopeBezier> bezier;
+    AutoFadeSide autoFade = AutoFadeSide::none;
     bool operator==(const CvvcEnvelopePoint&) const = default;
 };
 using CvvcEnvelopeCurve = std::vector<CvvcEnvelopePoint>;
@@ -74,6 +77,11 @@ inline juce::var cvvcEnvelopesToVar(const CvvcEnvelopeEdits& edits)
         {
             juce::Array<juce::var> row{p.position,p.value,p.linear};
             if(p.bezier)row.add(envelopeBezierToVar(*p.bezier));
+            if (p.autoFade != AutoFadeSide::none)
+            {
+                if (!p.bezier) row.add(juce::var());
+                row.add(static_cast<int>(p.autoFade));
+            }
             values.add(juce::var(row));
         }
         entry->setProperty("points",juce::var(values));list.add(juce::var(entry));
@@ -95,8 +103,10 @@ inline CvvcEnvelopeEdits cvvcEnvelopesFromVar(const juce::var& data)
                 points.push_back({juce::jlimit(0.0,1.0,t),
                     juce::jlimit(key.isEmpty()?-60.f:-100000.f,key.isEmpty()?12.f:100000.f,v),
                     fields->size()<3||static_cast<bool>(fields->getReference(2))});
-                if(!points.empty()&&fields->size()>3)
+                if(fields->size()>3 && (fields->size()==4 || !fields->getReference(3).isVoid()))
                 {EnvelopeBezier b;if(envelopeBezierFromVar(fields->getReference(3),b))points.back().bezier=b;}
+                if (fields->size() > 4)
+                    points.back().autoFade = static_cast<AutoFadeSide>(juce::jlimit(0, 2, static_cast<int>(fields->getReference(4))));
             }
         std::stable_sort(points.begin(),points.end(),[](const auto& a,const auto& b){return a.position<b.position;});
         points.erase(std::unique(points.begin(),points.end(),[](const auto& a,const auto& b){return std::abs(a.position-b.position)<1.e-8;}),points.end());

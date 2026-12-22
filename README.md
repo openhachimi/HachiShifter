@@ -2,7 +2,7 @@
 
 HachiShifter 是用于录音调音、UTAU 音源合成与 DiffSinger 歌声合成的桌面编辑器。本仓库基于 [HiFiShifter](https://github.com/ARounder-183/HiFiShifter) 的项目历史继续开发，当前整合版采用 C++20 / JUCE 界面，并通过原生后端和 Python 桥接处理分析与合成。
 
-当前公开版本为 **0.28**，对应内部更新 **302**。本次修正音高线叠加与拖动预览。详见 [更新记录](docs/updates.md) 与 [源码包说明](源码包说明.md)。
+当前编辑器版本为 **0.31**，内部更新 **375**，WCSNDM 引擎版本为 **0.0803**。原生轨可以用[时间锚点](docs/AI_CODE_GUIDE.md#handles375)调整音符内的发音时机。编辑器支持 CSV 数据集导入、素材编辑器内的日语标注、五语外置翻译与 Melodyne 导入。完整与轻量版的配布规则见[打包规则](docs/packaging.md)，ASR/TIFA 的使用方法见[日语标注](docs/japanese-annotation.md)。
 
 ## 从哪里开始
 
@@ -11,7 +11,7 @@ HachiShifter 是用于录音调音、UTAU 音源合成与 DiffSinger 歌声合�
 - 查找具体实现文件与诊断命令：[逐文件索引与命令入口](docs/AI_SOURCE_INDEX.md)。
 - 查看每次修复与验证记录：[更新记录](docs/updates.md)。
 - 查看本次源码同步范围和验证摘要：[源码状态](docs/SOURCE_STATUS.md)、[源码包说明](源码包说明.md)。
-- AI 修改源码前先阅读 [AGENTS.md](AGENTS.md)。导航中保留的本机路径用于追溯开发环境，其他开发者按下方通用步骤构建。
+- AI 修改源码前先阅读 [AGENTS.md](AGENTS.md)。开发环境示例路径请按本机位置调整。
 
 ## 主要功能与代码位置
 
@@ -56,7 +56,7 @@ cmake --build build --config Release --target HachiShifterNext --parallel 4
 
 ## 验证与当前边界
 
-更新 143 的开发构建已通过 9 组、310 项检查，日常配布通过 3 组、96 项检查。本次同步另核对源文件哈希、本地 C++/CMake 引用、Python 语法和归档完整性；具体范围见 [源码状态](docs/SOURCE_STATUS.md)。这些是专项验证，不代表所有功能、所有音源或所有模型都经过完整测试。
+更新 375 的本机维护回归通过 23 项，包含原生时间锚点测试。验证范围和已知限制见[源码状态](docs/SOURCE_STATUS.md)。
 
 中文 CVVC 当前针对同一区域内的一音符一音节，不是完整 OpenUtau 插件运行环境。气声/清音判断属于声学证据，不等同于完整音素或语音识别。NSF 局部复用主要减少声码器推理，源特征准备仍按整段进行。其他后端及模型兼容边界见维护指南和对应使用文档。
 

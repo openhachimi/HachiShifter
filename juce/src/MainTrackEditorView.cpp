@@ -14,12 +14,17 @@ void MainComponent::rememberTrackEditorView()
 void MainComponent::restoreTrackEditorView(const juce::String& trackId)
 {
     if(restoringTrackEditorView || editorViewTrackId==trackId) return;
-    const auto data=project.snapshot();
+    const auto dataSnapshot = project.readSnapshot();
+    const auto& data = *dataSnapshot;
     editorViewTrackId=trackId;editorViewSessionId=data.materialBrowserSessionId;
     pendingTrackEditorView.reset();
     if(sourceEditActive) return;
     if(const auto it=data.trackEditorViews.find(trackId);it!=data.trackEditorViews.end())
     {
+        // A document can change before the timeline receives its change callback.
+        // Size for this arrangement so the viewport can reach the saved time.
+        timeline.setPixelsPerSecond(static_cast<float>(timelineHorizontalZoom));
+        timeline.updateCanvasSize(data);
         pendingTrackEditorView=it->second;
         applyPendingTrackEditorView();
     }
@@ -41,8 +46,6 @@ void MainComponent::applyPendingTrackEditorView()
     pianoViewport.setViewPosition(std::max(0,pianoRoll.pixelForSeconds(view.leftSeconds)),
         std::max(0,pianoRoll.viewPixelForMidi(view.topMidi)));
     // Keep the two time rulers aligned, retaining the upper pane's own zoom.
-    // A newly opened song can be longer than the previous timeline canvas.
-    timeline.setPixelsPerSecond(static_cast<float>(timelineHorizontalZoom));
     if(view.leftSeconds<=0) timelineViewport.setViewPosition(0,timelineViewport.getViewPositionY());
     else timelineViewport.setViewPosition(std::max(0,timeline.pixelForSeconds(view.leftSeconds)),timelineViewport.getViewPositionY());
     lastPianoX=pianoViewport.getViewPositionX();lastTimelineX=timelineViewport.getViewPositionX();

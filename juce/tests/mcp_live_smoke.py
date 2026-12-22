@@ -2,6 +2,11 @@
 import json, os, pathlib, queue, subprocess, sys, threading, time, wave, struct, math
 EXE=pathlib.Path(sys.argv[1]).resolve()
 WORK=pathlib.Path(sys.argv[2]).resolve(); WORK.mkdir(parents=True,exist_ok=True)
+# Isolate settings, the live mailbox and the recovery directory from real windows.
+sandbox=WORK/"sandbox"
+sandbox.mkdir(exist_ok=True)
+os.environ.update(TEMP=str(sandbox),TMP=str(sandbox),APPDATA=str(sandbox),LOCALAPPDATA=str(sandbox),
+                  HACHI_TEST_SETTINGS_DIR=str(sandbox/"settings"))
 REG=pathlib.Path(os.environ['TEMP'])/'HachiShifter-MCP'
 checks=[]; owned=[]; clients=[]
 def check(value, message):
@@ -64,7 +69,7 @@ def window():
 try:
     sid=window();c=Client('--mcp-live','--session='+sid)
     initialized=c.rpc('initialize',{});print('INIT',initialized,flush=True)
-    check(initialized['result']['serverInfo']['version']=='0.2.3','live initialize keeps 0.2.3')
+    check(initialized['result']['serverInfo']['version']=='0.31','live initialize reports installed version 0.31')
     tool_list=c.rpc('tools/list')['result']['tools']
     toolnames={t['name'] for t in tool_list}
     check(tool_list[0]['name']=='editor_selection' and 'editor_selection FIRST' in initialized['result']['instructions'],'selection is the first discoverable tool and initialize recommendation')
@@ -131,9 +136,14 @@ try:
     c.wait(c.edit('import_ust',{'path':str(ust)}))
     other=next(t for t in c.call('project_snapshot')['tracks'] if t['id']!=track['id'])
     on=other['clips'][0]['notes'][0]
-    c.edit('editor_select',{'note_ids':[n1['id'],on['id']]})
-    cross=c.call('editor_selection')
-    check([r['id'] for r in cross['notes']]==[on['id'],n1['id']] and len(cross['tracks'])==2 and cross['notes'][1]['project_start_seconds']==7.5,'cross-track selection sorts by absolute time after clip movement')
+    old_selection=c.status()['selected_note_ids']
+    wanted=[n1['id'],on['id']]
+    refused=c.raw('editor_select',dict(note_ids=wanted,expected_revision=c.status()['revision']))
+    check(refused.get('isError') and 'CROSS_TRACK_SELECTION' in refused['content'][0]['text']
+          and old_selection==c.status()['selected_note_ids'],'no partial or invisible selection across lanes')
+    cross=c.call('editor_query',{'scope':'project','note_ids':wanted})
+    check([r['id'] for r in cross['notes']]==[on['id'],n1['id']] and len(cross['tracks'])==2 and cross['notes'][1]['project_start_seconds']==7.5,'cross-track query sorts by absolute time after clip movement')
+    c.edit('editor_select',{'note_ids':[n1['id']]})
     filtered=c.call('editor_query',{'track_id':track['id'],'from_seconds':7.4,'to_seconds':7.6})
     check(filtered['total']==1 and filtered['notes'][0]['id']==n1['id'],'range and track filters intersect selection rather than including neighbours')
     check(c.raw('editor_query',{'from_seconds':8,'to_seconds':7})['isError'],'inverted time range rejected')
@@ -157,7 +167,10 @@ try:
     with wave.open(str(out),'rb') as f:check(f.getnchannels()==1 and f.getframerate()==22050 and f.getsampwidth()==2 and f.getnframes()>0,'live WAV export honors channels/rate/depth')
     c.wait(c.edit('transport_play',{'position_seconds':0}));c.call('transport_stop')
     check(not c.status()['playing'],'live transport uses window engine')
-    if len(sys.argv)>3:
+    if len(sys.argv)>4 and sys.argv[3]=="--native":
+        from mcp_native_cases import exercise_native
+        exercise_native(c, WORK, pathlib.Path(sys.argv[4]), tool_list, check)
+    elif len(sys.argv)>3:
         import shutil
         dsfile=WORK/'ds-fixture.hjpx';shutil.copyfile(sys.argv[3],dsfile)
         c.wait(c.edit('project_open',{'path':str(dsfile),'discard_unsaved':True}))

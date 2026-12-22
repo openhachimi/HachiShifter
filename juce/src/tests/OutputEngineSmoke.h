@@ -35,7 +35,14 @@ inline bool MainComponent::diagnosticOutputEngine(const juce::File& folder,
     TrackData other = track; other.id = "other"; other.clips.clear();
     ProjectData data; data.tracks = { track, other };
     project.resetDocument(data); project.dispatchPendingMessages(); diagnosticSelectTrack(track.id);
-    check("duplicate_nsf_jie_mou_algorithms_removed", pitchAlgorithm.indexOfItemId(10) < 0 && pitchAlgorithm.indexOfItemId(11) < 0);
+    // IDs 10 and 11 were reused for DiffSinger and WCSNDM. Check the actual
+    // UTAU modes instead of expecting their former numeric slots to be empty.
+    int utauChoices=0;
+    for(int n=0;n<pitchAlgorithm.getNumItems();++n)
+        if(pitchAlgorithm.getItemText(n).containsIgnoreCase("UTAU"))++utauChoices;
+    check("duplicate_nsf_jie_mou_algorithms_removed",utauChoices==3
+        &&pitchAlgorithm.indexOfItemId(7)>=0&&pitchAlgorithm.indexOfItemId(8)>=0
+        &&pitchAlgorithm.indexOfItemId(9)>=0);
     check("ordinary_mou_mode_visible", pitchAlgorithm.getSelectedId() == 9);
     auto menu = clipContextMenu(clip.id, .5);
     bool submenu = false, allChoices = false;
@@ -75,9 +82,18 @@ inline bool MainComponent::diagnosticOutputEngine(const juce::File& folder,
     const auto nativeName=juce::String::fromUTF8("HiFisampler（PC-NSF-HiFiGAN）");
     audio.setUtauOutputDefaults(UtauOutputEngine::pcNsfHifigan,{});
     check("inherited_output_label_resolves_actual_hifisampler_default",audio.outputEngineDisplayName(data.tracks[0])==nativeName);
-    audio.setUtauOutputDefaults(UtauOutputEngine::resampler,{});
-    check("inherited_output_label_names_actual_bundled_resampler",audio.outputEngineDisplayName(data.tracks[0])
-        ==audio.currentUtauResamplerFile().getFileNameWithoutExtension());
+    juce::TemporaryFile removable(".exe");
+    if (!removable.getFile().replaceWithText("selection fixture")) return false;
+    audio.setUtauResamplerFile(removable.getFile());
+    check("inherited_output_label_names_chosen_tool",audio.outputEngineDisplayName(data.tracks[0])
+        ==removable.getFile().getFileNameWithoutExtension());
+    if (!removable.getFile().deleteFile()) return false;
+    syncAudio(data);
+    check("missing_external_refreshes_inherited_label_and_preferences",
+        audio.outputEngineDisplayName(data.tracks[0])==nativeName
+        && preferences->getValue("algorithm.utauOutputEngine")=="pc-nsf-hifigan");
+    audio.setUtauResamplerFile(AudioEngine::bundledUtauResampler(
+        juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory()));
     check("explicit_hifisampler_overrides_resampler_header_default",timeline.clipHeaderText(changed.tracks[0],clip,1).contains(nativeName));
     auto customTrack=data.tracks[0];customTrack.outputEngine=UtauOutputEngine::resampler;
     customTrack.outputResampler=folder.getChildFile("custom-resampler.exe");
@@ -151,7 +167,29 @@ inline bool MainComponent::diagnosticOutputEngine(const juce::File& folder,
         && loaded.snapshot().tracks[0].outputEngine == UtauOutputEngine::resampler
         && loaded.snapshot().tracks[0].outputResampler == toolFile && loaded.snapshot().tracks[0].outputWavtool == wavtool);
     ProjectModel legacy;
-    const auto legacyFile = folder.getChildFile("legacy.hjpx");
+    auto legacyFile = folder.getChildFile("legacy.hjpx");
+    if (!legacyFile.existsAsFile())
+    {
+        // Recreate the pre-outputEngine encoding from this test's own project.
+        juce::MemoryBlock bytes;
+        if (!saved.loadFileAsData(bytes)) return false;
+        auto tree=juce::ValueTree::readFromData(bytes.getData(),bytes.getSize());
+        auto oldTrack=tree.getChildWithName("Track");
+        auto oldNote=oldTrack.getChildWithName("Clip").getChildWithName("Note");
+        if (!oldNote.isValid()) return false;
+        for (auto key:{"trackType","nativeNsfAudio","outputEngine","outputResampler",
+                       "outputResamplerRelative","outputWavtool","outputWavtoolRelative"})
+            oldTrack.removeProperty(key,nullptr);
+        oldTrack.setProperty("pitchAlgorithm","nsf-hifigan",nullptr);
+        oldNote.setProperty("utauJieSplitSet",true,nullptr);
+        oldNote.setProperty("utauJieSplit1",0.1,nullptr);
+        oldNote.setProperty("utauJieSplit2",0.3,nullptr);
+        oldNote.setProperty("utauJieSplit3",0.7,nullptr);
+        juce::MemoryOutputStream stream;
+        tree.writeToStream(stream);
+        legacyFile = folder.getChildFile("generated-legacy.hjpx");
+        if (!legacyFile.replaceWithData(stream.getData(),stream.getDataSize())) return false;
+    }
     check("legacy_native_jie_mou_projects_migrate_without_losing_engine", legacy.load(legacyFile, error)
         && legacy.snapshot().tracks[0].pitchAlgorithm == PitchAlgorithm::utau
         && legacy.snapshot().tracks[0].outputEngine == UtauOutputEngine::pcNsfHifigan

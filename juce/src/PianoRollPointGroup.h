@@ -6,7 +6,8 @@ namespace hachi
 {
 void PianoRollComponent::cancelPointDrag()
 {
-    sharedBoundaryNotes.clear();
+    timeGesture.reset();
+    nativeStretchDrag.reset();
     draggedNote.clear();draggedPitchAnchor=draggedAmplitudePoint=draggedFlagPoint=-1;
     pitchStroke.clear();amplitudeStroke.clear();flagStroke.clear();cvvcLaneDrag.reset();dragMode=DragMode::none;
     graphPointDragging=false;graphDragValid=false;clearPitchPlanPreview();
@@ -14,6 +15,30 @@ void PianoRollComponent::cancelPointDrag()
 
 void PianoRollComponent::mouseDown(const juce::MouseEvent& event)
 {
+    if (timeMouseDown(event)) return;
+    // A badge selects its spelling note even above a pitch point or envelope.
+    // Never let its down event start a draw, move or resize gesture.
+    if (event.mods.isLeftButtonDown() || event.mods.isPopupMenu())
+        if (const auto* hit = prefixBadgeAt(event.position))
+        {
+            const auto id = hit->id;
+            grabKeyboardFocus();
+            timePreview.reset();
+            pointGroupGesture.reset();
+            clearPointSelection();
+            pendingCvvcBoundary.reset();
+            pendingCvvcHead.clear();
+            noteDragPassedThreshold = false;
+            if (event.mods.isPopupMenu()) openNoteMenu(id, event.getScreenPosition());
+            else
+            {
+                cancelPointDrag();
+                selectClickedNote(id, event.mods);
+                repaint();
+            }
+            return;
+        }
+    if (separationMouseDown(event)) return;
     if(nativeCrossfadeMouseDown(event)){pointGroupGesture.reset();clearPointSelection();cancelPointDrag();return;}
     auto previous=selectedPoints;
     if(previous.empty()&&selectedPoint&&selectedPoint->index>=0)previous.push_back(*selectedPoint);
@@ -98,7 +123,9 @@ std::vector<PianoRollComponent::PointCurveDraft> PianoRollComponent::pointCurveD
                     d.first=std::min(0.0,d.edit.pitchPoints.front().timeSeconds);
                     d.last=std::max(note->durationSeconds,d.edit.pitchPoints.back().timeSeconds);
                     if(const auto span=utauSoundSpans.find(p.noteId.toStdString());span!=utauSoundSpans.end())d.first=std::min(d.first,span->second.first-d.start);
-                    if(const auto prev=previousUtauNoteFor(p.noteId))d.first=std::min(d.first,lastShownPitchPoint(prev->id,prev->startSeconds).value_or(prev->startSeconds)-d.start);
+                    if(const auto* track=trackOf(p.noteId);track&&trackUsesVoicebankSynthesis(*track)&&!trackIsDiffSinger(*track))
+                        d.first=utauPitchHeadMinimum(p.noteId,d.start,d.edit.pitchPoints.front().timeSeconds);
+                    else if(const auto prev=previousUtauNoteFor(p.noteId))d.first=std::min(d.first,lastShownPitchPoint(prev->id,prev->startSeconds).value_or(prev->startSeconds)-d.start);
                     if(const auto next=nextUtauNoteFor(p.noteId))d.last=std::max(d.last,firstShownPitchPoint(next->id,next->startSeconds).value_or(next->startSeconds)-d.start);
                 }
             }
@@ -207,7 +234,13 @@ void PianoRollComponent::movePointGroup(const juce::MouseEvent& event)
         else if(d.identity.kind==PointSelection::flag){auto& p=d.edit.flagPoints[(size_t)i];p.timeSeconds=t;p.value=(float)v;}
         else {auto& p=d.edit.cvvcPoints[(size_t)i];p.position=t/d.length;p.value=d.identity.key.isEmpty()?backend::envelopeDbFromGain((float)(v/d.base)):(float)v;}
     }
-    if(std::any_of(gesture.curves.begin(),gesture.curves.end(),[&](const auto& d){return d.identity.kind==PointSelection::connectionPitch || (d.identity.kind==PointSelection::pitch && nativeNoteTimingEnabled(d.identity.noteId));}))
+    if(std::any_of(gesture.curves.begin(),gesture.curves.end(),[&](const auto& d)
+    {
+        if(d.identity.kind==PointSelection::connectionPitch)return true;
+        if(d.identity.kind!=PointSelection::pitch)return false;
+        const auto* track=trackOf(d.identity.noteId);
+        return nativeNoteTimingEnabled(d.identity.noteId)||(track&&trackUsesVoicebankSynthesis(*track)&&!trackIsDiffSinger(*track));
+    }))
     {std::vector<ProjectModel::PointCurveEdit> edits;for(const auto& d:gesture.curves)edits.push_back(d.edit);updatePitchPlanPreview(edits,gesture.revision);}
     repaint();
 }

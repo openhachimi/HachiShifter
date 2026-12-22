@@ -51,8 +51,8 @@ private:
     void allow(const juce::File& file);
     juce::var projectJson() const;
     juce::int64 currentProjectFingerprint() const;
-    void syncAudio(bool diffSingerExport = false);
-    bool waitForRender(double timeoutSeconds, juce::String& error);
+    void syncAudio();
+    static bool waitForRender(const AudioEngine& renderer, double timeoutSeconds, juce::String& error);
     juce::var transportStatusJson() const;
     static juce::var toolResult(const juce::String& text, bool isError = false);
     static juce::var errorResponse(const juce::var& id, int code, const juce::String& message);

@@ -8,6 +8,19 @@ inline bool MainComponent::diagnosticNativeWaveformPreview(const juce::File& fol
     const auto check = [&](const char* name, bool pass)
     { ok = ok && pass; std::cout << name << '=' << pass << std::endl; };
     const auto near = [](double a, double b) { return std::abs(a-b)<1.0e-7; };
+    {
+        constexpr int origin = 1 << 23;
+        juce::Image tile(juce::Image::ARGB, 64, 32, true);
+        juce::Graphics g(tile);
+        g.setOrigin(-origin, 0);
+        int samples = 0;
+        drawNativePeakShape(g, 1.0, [&](double begin, double end)
+        {
+            if (end > begin) ++samples;
+            return 0.f;
+        }, {static_cast<float>(origin), 0.f, 64.f, 32.f}, 1.f, false, NativeWaveformTint::warm);
+        check("waveform_advances_at_far_zoomed_in_position", samples == 128);
+    }
     juce::AudioFormatManager formats; formats.registerBasicFormats();
     const auto source = folder.getChildFile("pulses.wav");
     juce::AudioBuffer<float> samples(1, 48000); samples.clear();

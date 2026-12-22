@@ -15,8 +15,10 @@ juce::String algorithmLabel(const TrackData& track, const juce::String& outputNa
         ? juce::String("nsf-hifigan") + (trackUsesVoicebankSynthesis(track) && utauModeUsesRegions(track.utauMode)
             ? " · " + utauModeLabel(track.utauMode) : juce::String())
         : track.pitchAlgorithm == PitchAlgorithm::world ? juce::String("WORLD")
+        : track.pitchAlgorithm == PitchAlgorithm::psola ? juce::String("PSOLA")
         : track.pitchAlgorithm == PitchAlgorithm::vocalShifter ? juce::String("vslib")
-        : track.pitchAlgorithm == PitchAlgorithm::mld3 ? juce::String("mld3 (disabled)")
+        : track.pitchAlgorithm == PitchAlgorithm::mld3 ? I18n::uiText("algo.pitch.mld3Crisp")
+        : track.pitchAlgorithm == PitchAlgorithm::mld3Smooth ? I18n::uiText("algo.pitch.mld3Smooth")
         : isNativeWcsPitch(track.pitchAlgorithm) ? nativeWcsPitchName(track.pitchAlgorithm).toUpperCase()
         : track.pitchAlgorithm == PitchAlgorithm::llsm2 ? juce::String("llsm2")
         : track.pitchAlgorithm == PitchAlgorithm::utau
@@ -41,7 +43,7 @@ juce::String algorithmLabel(const TrackData& track, const juce::String& outputNa
 }
 
 TrackListComponent::TrackListComponent(ProjectModel& modelToUse, I18n& stringsToUse)
-    : model(modelToUse), strings(stringsToUse), snapshot(model.snapshot())
+    : model(modelToUse), strings(stringsToUse), snapshot(model.readSnapshot())
 {
     model.addChangeListener(this);
     consonantVelocityLabel.setText(I18n::uiText("辅音速度"),
@@ -83,7 +85,7 @@ TrackListComponent::TrackListComponent(ProjectModel& modelToUse, I18n& stringsTo
     globalFlagsEditor.onFocusGained = [this] { resized(); };
 
     refreshUtauEditors();
-    setSize(280, rulerHeight + std::max(rowHeight, static_cast<int>(snapshot.tracks.size()) * rowHeight));
+    setSize(280, rulerHeight + std::max(rowHeight, static_cast<int>(snapshot->tracks.size()) * rowHeight));
 }
 
 TrackListComponent::~TrackListComponent()
@@ -103,7 +105,7 @@ void TrackListComponent::setSelectedTrack(const juce::String& trackId)
 void TrackListComponent::setRowHeight(float value)
 {
     rowHeight = juce::jlimit(40, 220, static_cast<int>(std::round(value)));
-    setSize(280, rulerHeight + std::max(rowHeight, static_cast<int>(snapshot.tracks.size()) * rowHeight));
+    setSize(280, rulerHeight + std::max(rowHeight, static_cast<int>(snapshot->tracks.size()) * rowHeight));
     refreshUtauEditors();
     resized();
     repaint();
@@ -112,11 +114,11 @@ void TrackListComponent::setRowHeight(float value)
 void TrackListComponent::changeListenerCallback(juce::ChangeBroadcaster*)
 {
     cancelReorder();
-    snapshot = model.snapshot();
-    const auto selectedStillExists = std::any_of(snapshot.tracks.begin(), snapshot.tracks.end(),
+    snapshot = model.readSnapshot();
+    const auto selectedStillExists = std::any_of(snapshot->tracks.begin(), snapshot->tracks.end(),
         [this](const auto& track) { return track.id == selectedTrack; });
     if (!selectedStillExists) selectedTrack.clear();
-    setSize(280, rulerHeight + std::max(rowHeight, static_cast<int>(snapshot.tracks.size()) * rowHeight));
+    setSize(280, rulerHeight + std::max(rowHeight, static_cast<int>(snapshot->tracks.size()) * rowHeight));
     refreshUtauEditors();
     resized();
     repaint();
@@ -124,9 +126,9 @@ void TrackListComponent::changeListenerCallback(juce::ChangeBroadcaster*)
 
 void TrackListComponent::refreshUtauEditors()
 {
-    const auto found = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
+    const auto found = std::find_if(snapshot->tracks.begin(), snapshot->tracks.end(),
         [this](const auto& track) { return track.id == selectedTrack; });
-    const auto visible = found != snapshot.tracks.end()
+    const auto visible = found != snapshot->tracks.end()
         && !found->accompaniment && found->pitchAlgorithm == PitchAlgorithm::utau && rowHeight >= 80;
     consonantVelocityLabel.setVisible(visible);
     consonantVelocityEditor.setVisible(visible);
@@ -159,10 +161,10 @@ void TrackListComponent::commitUtauEditors()
 
 void TrackListComponent::resized()
 {
-    const auto found = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
+    const auto found = std::find_if(snapshot->tracks.begin(), snapshot->tracks.end(),
         [this](const auto& track) { return track.id == selectedTrack; });
-    if (found == snapshot.tracks.end()) return;
-    const auto index = static_cast<int>(std::distance(snapshot.tracks.begin(), found));
+    if (found == snapshot->tracks.end()) return;
+    const auto index = static_cast<int>(std::distance(snapshot->tracks.begin(), found));
     const auto y = rulerHeight + index * rowHeight + 59;
     consonantVelocityLabel.setBounds(8, y, 49, 19);
     consonantVelocityEditor.setBounds(58, y, 40, 19);
@@ -200,7 +202,7 @@ void TrackListComponent::paint(juce::Graphics& g)
     g.fillRect(0, 0, getWidth(), rulerHeight);
     g.setColour(Palette::border);
     g.drawHorizontalLine(rulerHeight - 1, 0.0f, static_cast<float>(getWidth()));
-    if (snapshot.tracks.empty())
+    if (snapshot->tracks.empty())
     {
         g.setColour(Palette::textMuted);
         g.drawFittedText(strings.text("status.noTracks"), getLocalBounds().reduced(14),
@@ -213,9 +215,9 @@ void TrackListComponent::paint(juce::Graphics& g)
         Palette::accent, Palette::accentLight, Palette::noteFill,
         juce::Colour(0xff9b8bdd), juce::Colour(0xffdedcff), juce::Colour(0xffffd94f)
     };
-    for (std::size_t index = 0; index < snapshot.tracks.size(); ++index)
+    for (std::size_t index = 0; index < snapshot->tracks.size(); ++index)
     {
-        const auto& track = snapshot.tracks[index];
+        const auto& track = snapshot->tracks[index];
         auto row = juce::Rectangle<int>(0, rulerHeight + static_cast<int>(index) * rowHeight,
                                         getWidth(), rowHeight);
         auto rowSurface = index % 2 == 0 ? Palette::panel : Palette::panelRaised.darker(0.1f);
@@ -241,8 +243,8 @@ void TrackListComponent::paint(juce::Graphics& g)
             : colours[index % colours.size()];
         g.setColour(colour);
         g.fillEllipse(9.0f, static_cast<float>(row.getY() + 12), 9.0f, 9.0f);
-        g.setColour(light ? Palette::contrastingText(rowSurface, track.muted)
-                          : track.muted ? Palette::textMuted : Palette::text);
+        g.setColour(light ? Palette::contrastingText(rowSurface, track.isEffectivelyMuted())
+                          : track.isEffectivelyMuted() ? Palette::textMuted : Palette::text);
         g.setFont(13.0f);
         const auto displayedName = track.name
             + (track.accompaniment ? "  [" + strings.text("track.accompaniment") + "]"
@@ -388,10 +390,10 @@ const char* TrackListComponent::tooltipKeyFor(TrackToggle toggle)
 juce::String TrackListComponent::tooltipAt(int x, int y) const
 {
     const auto index = rowIndexAt(y, rulerHeight, rowHeight,
-                                 static_cast<int>(snapshot.tracks.size()));
+                                 static_cast<int>(snapshot->tracks.size()));
     if (index < 0) return {};
     const auto toggle = toggleAt(x, y - rulerHeight - index * rowHeight);
-    if (snapshot.tracks[static_cast<std::size_t>(index)].accompaniment
+    if (snapshot->tracks[static_cast<std::size_t>(index)].accompaniment
         && (toggle == TrackToggle::compose || toggle == TrackToggle::normalizeVolume))
         return strings.text("track.accompanimentHelp");
     const auto* key = tooltipKeyFor(toggle);
@@ -406,7 +408,7 @@ juce::String TrackListComponent::getTooltip()
 void TrackListComponent::mouseMove(const juce::MouseEvent& event)
 {
     pointer = event.getPosition();
-    const auto row = rowIndexAt(event.y,rulerHeight,rowHeight,static_cast<int>(snapshot.tracks.size()));
+    const auto row = rowIndexAt(event.y,rulerHeight,rowHeight,static_cast<int>(snapshot->tracks.size()));
     setMouseCursor(row >= 0 && event.y-rulerHeight-row*rowHeight < 32 && event.x < getWidth()-28
         ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
 }
@@ -422,7 +424,7 @@ void TrackListComponent::mouseDown(const juce::MouseEvent& event)
 {
     cancelReorder();
     const auto index = rowIndexAt(event.y, rulerHeight, rowHeight,
-                                 static_cast<int>(snapshot.tracks.size()));
+                                 static_cast<int>(snapshot->tracks.size()));
     if (index < 0)
     {
         // No track under the pointer.  A right-click on that space is asking
@@ -431,7 +433,7 @@ void TrackListComponent::mouseDown(const juce::MouseEvent& event)
             onEmptyAreaMenu(event.getScreenPosition());
         return;
     }
-    const auto& track = snapshot.tracks[static_cast<std::size_t>(index)];
+    const auto& track = snapshot->tracks[static_cast<std::size_t>(index)];
     // Hit-test the readout that was visible before selecting this row (UTAU
     // selection replaces this part of the row with its velocity/Flags fields).
     const auto wasShowingUtauEditors = track.id == selectedTrack && !track.accompaniment
@@ -523,8 +525,8 @@ void TrackListComponent::mouseUp(const juce::MouseEvent& event)
         if (reordering) updateReorderTarget();
         const auto source = reorderTrack;
         const auto gap = reorderGap;
-        const auto before = gap >= 0 && gap < static_cast<int>(snapshot.tracks.size())
-            ? snapshot.tracks[static_cast<std::size_t>(gap)].id : juce::String();
+        const auto before = gap >= 0 && gap < static_cast<int>(snapshot->tracks.size())
+            ? snapshot->tracks[static_cast<std::size_t>(gap)].id : juce::String();
         const auto commit = reordering && gap >= 0;
         cancelReorder();
         if (commit) model.moveTrackBefore(source,before);
@@ -547,7 +549,7 @@ void TrackListComponent::updateReorderTarget()
 {
     const auto point=getLocalPoint(nullptr,reorderScreenPoint);
     reorderGap=point.x < 0 || point.x >= getWidth() ? -1
-        : juce::jlimit(0,static_cast<int>(snapshot.tracks.size()),
+        : juce::jlimit(0,static_cast<int>(snapshot->tracks.size()),
             static_cast<int>(std::floor(static_cast<double>(point.y-rulerHeight)/rowHeight+0.5)));
     repaint();
 }

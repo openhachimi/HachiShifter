@@ -30,7 +30,58 @@ struct UtauAmplitudePoint
     // As AmplitudeEnvelopePoint::linearToNext.
     bool linearToNext = false;
     std::optional<EnvelopeBezier> bezier;
+    AutoFadeSide autoFade = AutoFadeSide::none;
 };
+
+// Only automatically generated, still intact envelope edges can own a
+// mixer ramp. Coordinates are in seconds relative to the first audio sample.
+struct UtauAutoFadeCoverage
+{
+    struct Span { double from = 0, to = 0; };
+    Span head, tail;
+};
+
+inline UtauAutoFadeCoverage utauAutoFadeCoverage(
+    const std::vector<UtauAmplitudePoint>& points, double localSoundStart)
+{
+    UtauAutoFadeCoverage coverage;
+    if (points.size() < 2) return coverage;
+    const auto edge = [&](bool rising) -> UtauAutoFadeCoverage::Span
+    {
+        const auto side = rising ? AutoFadeSide::head : AutoFadeSide::tail;
+        const auto at = [&](size_t i) -> const UtauAmplitudePoint&
+        { return points[rising ? i : points.size() - 1 - i]; };
+        if (at(0).autoFade != side || at(0).gainDb > -59.9f) return {};
+        size_t count = 0;
+        while (count < points.size() && at(count).autoFade == side)
+        {
+            if (count && at(count).gainDb < at(count - 1).gainDb) return {};
+            ++count;
+        }
+        if (count < 2) return {};
+        const auto a = at(0).timeSeconds - localSoundStart;
+        const auto b = at(count - 1).timeSeconds - localSoundStart;
+        return rising ? UtauAutoFadeCoverage::Span{a,b} : UtauAutoFadeCoverage::Span{b,a};
+    };
+    coverage.head = edge(true);
+    coverage.tail = edge(false);
+    return coverage;
+}
+
+inline void applyUtauAutoFadeCoverage(UtauMixEnvelope& mix, const UtauAutoFadeCoverage& coverage)
+{
+    if (mix.replacesStandardEnvelope || !mix.available()) return;
+    for (auto& ramp : mix.ramps)
+    {
+        if (!ramp.crossfade) continue;
+        const auto& span = ramp.rising ? coverage.head : coverage.tail;
+        // Rounding the two note starts and the overlap separately can move
+        // an edge by up to two samples. Never suppress a different fade.
+        if (span.to > span.from && std::abs(span.from * mix.sampleRate - ramp.start) <= 2.
+            && std::abs(span.to * mix.sampleRate - ramp.start - ramp.length) <= 2.)
+            ramp.coveredByEnvelope = true;
+    }
+}
 
 struct UtauNoteRenderSpec
 {

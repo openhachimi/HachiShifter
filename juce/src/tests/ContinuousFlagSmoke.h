@@ -1,5 +1,6 @@
 #pragma once
 #include "../MainComponent.h"
+#include "../backend/DiffSingerRenderer.h"
 #include "../FlagCurveDrawing.h"
 #include <iostream>
 
@@ -82,6 +83,30 @@ inline bool MainComponent::diagnosticContinuousFlag(const juce::File& output)
             return NoteData{};
         };
         const auto curve = [&](const juce::String& id) {return flagCurvePointsFor(noteIn(model.snapshot(),id),flag);};
+        if (!ds)
+        {
+            for (const int count : {25, 64, 65, 80, 300})
+            {
+                const auto shape = count == 25 ? PitchCurveShape::smooth : PitchCurveShape::linear;
+                std::vector<FlagCurvePoint> points;
+                for (int i = 0; i < count; ++i)
+                    points.push_back({ double(i) / (count - 1), i == count-1 ? 45.f : i == count/2 ? -15.f : 0.f, shape });
+                ProjectModel probe;
+                probe.replace(data);
+                probe.setNoteUtauFlagCurve("n0", "g", points);
+                const auto snapshot = probe.snapshot();
+                const auto notes = AudioEngine::diagnosticUtauRequestNotes(snapshot, "clip");
+                bool passed = false;
+                if (!notes.empty())
+                    for (const auto& [key, sent] : notes.front().flagCurves)
+                        if (key == "g" && !sent.empty())
+                            passed = sent.size() <= 64 && sent.front().first == 0.0
+                                && sent.back().first == 1.0 && sent.back().second == 45.0
+                                && std::any_of(sent.begin(), sent.end(), [](const auto& p){ return p.second == -15.0; });
+                check(prefix + "full_tail_" + juce::String(count), passed
+                    && flagCurvePointsFor(noteIn(snapshot,"n0"),"g").size() == points.size());
+            }
+        }
         model.dispatchPendingMessages();
         I18n labels;PianoRollComponent roll(model,labels);
         roll.setSize(1100,900);roll.setFocusedTrack("track");roll.setFocusedClip("clip");

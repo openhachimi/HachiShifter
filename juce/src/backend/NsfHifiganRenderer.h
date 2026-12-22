@@ -174,6 +174,7 @@ struct NsfUtauMixNote
     bool rest = false;
     double standardEnvelopeSeconds = 0;
     int cvvcCrossfadeStyle = -1; // -1 preserves legacy NSF behavior, 0 linear, 1 smooth
+    UtauAutoFadeCoverage autoFadeCoverage {};
 };
 
 [[nodiscard]] juce::AudioBuffer<float> mixNsfUtauNotes(

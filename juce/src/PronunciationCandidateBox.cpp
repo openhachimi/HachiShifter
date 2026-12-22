@@ -1,4 +1,5 @@
 #include "PronunciationCandidateBox.h"
+#include "PronunciationName.h"
 #include "Theme.h"
 #include <algorithm>
 
@@ -55,24 +56,33 @@ void PronunciationCandidateBox::setQuery(juce::String text)
     filter();
 }
 
-void PronunciationCandidateBox::filter()
+std::vector<std::size_t> PronunciationCandidateBox::rankedRows(const std::vector<Candidate>& candidates,
+                                                                const juce::String& query)
 {
-    const auto text = query.getText().trim();
+    const auto text = query.trim();
     const auto rank = [&](const Candidate& candidate)
     {
         if (text.isEmpty()) return 3;
-        if (candidate.alias.equalsIgnoreCase(text)) return 0;
-        if (candidate.alias.startsWithIgnoreCase(text)) return 1;
-        if (candidate.alias.containsIgnoreCase(text)) return 2;
+        if (candidate.alias.equalsIgnoreCase(text))
+            return pronunciationNamePriority(candidate.alias, candidate.audio.getFileNameWithoutExtension())
+                == PronunciationNamePriority::alias ? 0 : 1;
+        if (candidate.alias.startsWithIgnoreCase(text)) return 2;
+        if (candidate.alias.containsIgnoreCase(text)) return 3;
         return -1;
     };
-    visible.clear();
+    std::vector<std::size_t> visible;
     for (std::size_t i = 0; i < candidates.size(); ++i)
         if (rank(candidates[i]) >= 0) visible.push_back(i);
     // Stable original order breaks equal-rank ties. Never collapse aliases or
     // pronunciation IDs: IDs are scoped by audio, not globally unique.
     std::stable_sort(visible.begin(), visible.end(), [&](std::size_t a, std::size_t b)
         { return rank(candidates[a]) < rank(candidates[b]); });
+    return visible;
+}
+
+void PronunciationCandidateBox::filter()
+{
+    visible = rankedRows(candidates, query.getText());
     list.updateContent();
     if (visible.empty()) list.deselectAllRows();
     else { list.selectRow(0); list.scrollToEnsureRowIsOnscreen(0); }

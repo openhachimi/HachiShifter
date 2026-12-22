@@ -1,5 +1,6 @@
 #pragma once
 #include "Hamood.h"
+#include "backend/AudioFileReader.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <atomic>
 
@@ -57,7 +58,7 @@ inline juce::var analyse(const ProjectData& data,const juce::String& clipId,cons
     // Use the editor's decoder, including its MP3 priming/padding. External
     // MP3 decoders can disagree by tens of milliseconds on identical bytes.
     juce::AudioFormatManager formats;formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(clip->sourceFile));
+    auto reader = backend::createAudioReader(formats, clip->sourceFile);
     if(!reader)return failure("The editor cannot decode this audio source");
     {
         auto stream=decoded.file.createOutputStream();juce::WavAudioFormat wav;

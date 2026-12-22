@@ -1,0 +1,4 @@
+interface:
+  display_name: "HachiShifter 类麦鬼畜调音"
+  short_description: "用角色语音制作可编辑的音 MAD，三段伸缩、元音对拍并复核干声"
+  default_prompt: "使用 $hachishifter-otomad 把我的录音按指定曲子做成类麦鬼畜，保护字头和音尾，让元音起点落拍，试听后交付成品与可编辑工程。"

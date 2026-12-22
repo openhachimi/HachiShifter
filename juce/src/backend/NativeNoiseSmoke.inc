@@ -80,13 +80,24 @@ bool runNativeNoiseSmoke(const juce::File& folder, const juce::File& directory,
             {{0,0},{1,.5},{3,2}},directory,{InferenceBackend::cpu,-1,2},NsfHifiganStretchOrder::hifiShifterMel,
             false,{}, {},true);
         check("noise_follows_piecewise_time_map",stretched.usedModel && stretched.buffer.getNumSamples()==sr*3);
-        double stretchError=0;
-        if(stretched.usedModel) for(int i=int(sr*.1);i<int(sr*.3);++i) {
-            const auto pos=double(i)*.5;const auto j=int(pos);
-            const auto expected=source.getSample(0,j)+(source.getSample(0,j+1)-source.getSample(0,j))*float(pos-j);
-            stretchError=std::max(stretchError,double(std::abs(stretched.buffer.getSample(0,i)-expected)));
-        }
-        check("noise_not_pitch_shifted_when_stretched",stretched.usedModel && stretchError<2.e-5);
+        // First-difference power relative to signal power measures the
+        // high-frequency content of this deterministic fricative. Comparing
+        // to source[i/2] would require an octave of unintended downsampling.
+        const auto brightness = [](const juce::AudioBuffer<float>& audio, int first, int last) {
+            double power = 0., high = 0.;
+            for (int i = first; i < last; ++i) {
+                const double value = audio.getSample(0, i);
+                const double delta = value - audio.getSample(0, i-1);
+                power += value * value;
+                high += delta * delta;
+            }
+            return power > 1.e-9 ? high / power : 0.;
+        };
+        const auto originalHigh = brightness(source, int(sr*.05), int(sr*.15));
+        const auto stretchedHigh = stretched.usedModel ? brightness(stretched.buffer, int(sr*.1), int(sr*.3)) : 0.;
+        report->setProperty("noise_original_difference_power", originalHigh);
+        report->setProperty("noise_stretched_difference_power", stretchedHigh);
+        check("noise_not_pitch_shifted_when_stretched",originalHigh > 2. && std::abs(stretchedHigh / originalHigh - 1.) < .10);
         // Reproduce the user's recording with aggressively flattened frame
         // targets, including intentionally wrong targets on unvoiced material.
         juce::AudioFormatManager formats;formats.registerBasicFormats();

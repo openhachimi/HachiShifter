@@ -1,5 +1,6 @@
 #pragma once
 #include "../backend/Mld5Renderer.h"
+#include "../backend/Mld5VcCandidateGuard.h"
 #include "../backend/RenderService.h"
 #include <iostream>
 namespace hachi
@@ -7,6 +8,17 @@ namespace hachi
 inline bool runMld5FalseUvAudioSmoke(const juce::File& out)
 {
     out.createDirectory();bool ok=true;juce::String log,error;const auto check=[&](const char* name,bool pass){ok&=pass;log<<name<<"="<<(pass?"PASS":"FAIL")<<" "<<error<<"\n";std::cout<<name<<"="<<pass<<std::endl;error.clear();};
+    {
+        using Decision=backend::Mld5VcCandidateDecision;
+        const std::array<float,5> dry{0,.1f,.2f,.1f,0};
+        std::vector<backend::Mld5VcPitchCheck> pitch;
+        for(int i=-12;i<=24;i+=3)pitch.push_back({double(i),i>=0&&i<=9?70.:10.,10.,true,true});
+        const auto assess=[&](auto test){return backend::validateMld5VcCandidate(pitch,dry,test,1,4,1,4);};
+        check("vc_improved",assess(dry)==Decision::accept);
+        auto wet=dry;wet[0]=.01f;check("vc_scope",assess(wet)==Decision::scopeViolation);
+        pitch[3].candidateCents=75.;check("vc_pitch_regression",assess(dry)==Decision::pitchRegression);
+        pitch[3].candidateReliable=false;check("vc_unknown",assess(dry)==Decision::insufficientEvidence);
+    }
     constexpr double fs=48000,sourceHz=420;const float sourceMidi=float(69+12*std::log2(sourceHz/440.));const double targetHz=440*std::exp2((79.-69)/12.);
     juce::AudioBuffer<float> source(1,48000);for(int i=0;i<48000;++i)source.setSample(0,i,float(.04*std::sin(2*juce::MathConstants<double>::pi*sourceHz*i/fs)));
     backend::Mld5RenderRequest request;request.input=&source;request.sampleRate=fs;request.framePeriodMs=5;request.sourceMidi.assign(201,sourceMidi);request.targetMidi.assign(201,79);request.timeMap={{0,0},{1,1}};

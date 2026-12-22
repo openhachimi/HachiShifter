@@ -117,7 +117,11 @@ inline bool runNativeNoteJoinSmoke(const juce::File& folder)
     auto linked=model.snapshot();check("linked_children_preserve_all_notes_and_sources",linked.tracks[0].clips[0].notes.size()==2&&linked.tracks[0].clips[0].parts.size()==2);
     check("linked_child_join_still_allows_unified_stretch",model.resizeNativeNoteEdge("whole",.2,false)&&near(model.snapshot().tracks[0].clips[0].notes[0].durationSeconds,1.7));
     auto gap=split;gap.tracks[0].clips[0].notes[1].startSeconds+=.1;model.replace(gap);check("gap_is_not_a_removable_seam",!model.canJoinNativeNotes("whole",middle));
-    auto u=split;u.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;model.replace(u);check("utau_seam_behavior_unchanged",!model.canJoinNativeNotes("whole",middle));
+    auto u=split;
+    u.tracks[0].trackType=TrackType::utau;
+    u.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;
+    model.replace(u);
+    check("utau_seam_behavior_unchanged",!model.canJoinNativeNotes("whole",middle));
     model.replace(split);model.disconnectNativeAudio({"whole",middle,last});check("disconnected_notes_do_not_join_implicitly",!model.canJoinNativeNotes("whole",middle));
     // Real audio output must be unchanged by removing a split boundary.
     AudioEngine engine;engine.prepareToPlay(256,48000);WavExportOptions options;options.sampleRate=48000;options.channels=2;options.bitDepth=32;

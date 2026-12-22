@@ -77,6 +77,51 @@ inline bool otoProvenanceSmoke(const juce::File& output)
     const auto jie=UtauRenderer::resolveVoiceSample(bank,"dup",60,100,true,false);
     const auto mou=UtauRenderer::resolveVoiceSample(bank,"dup",60,100,true,true);
     check("Jie_Mou_unpinned_aux_sources_return_null",jie.found&&!jie.sourceOto&&mou.found&&!mou.sourceOto);
+
+    // Deliberately sort the recording named like the lyric ahead of the
+    // recordings with real aliases. The two real "ni" aliases retain their
+    // existing first-row precedence.
+    const auto collisions = root.getChildFile("alias-collisions");
+    bool collisionAudio = collisions.createDirectory().wasOk();
+    for (const auto* file : {"ni.wav", "nu.wav", "na.wav", "PniS.wav", "PnuS.wav",
+                             "filename.wav", "z.wav", "z-mapped.wav", "zzzz.wav"})
+        collisionAudio = collisionAudio && writeAudio(collisions.getChildFile(file));
+    const juce::String collisionOto =
+        "ni.wav=,0,30,-150,20,5\nna.wav=na,0,30,-150,20,5\n"
+        "PniS.wav=,0,30,-150,20,5\nPnuS.wav=,0,30,-150,20,5\n"
+        "filename.wav=only-other-name,0,30,-150,20,5\n"
+        "z.wav=ni,8,30,-150,20,5\nz.wav=nu,9,30,-150,20,5\nz.wav=na,10,30,-150,20,5\n"
+        "z-mapped.wav=PniS,11,30,-150,20,5\nzzzz.wav=ni,12,30,-150,20,5\n";
+    check("alias_collision_bank_written", collisionAudio
+        && collisions.getChildFile("oto.ini").replaceWithText(collisionOto)
+        && collisions.getChildFile("oto.jie.ini").replaceWithText(collisionOto)
+        && collisions.getChildFile("prefix.map").replaceWithText("C4\tP\tS\n"));
+    for (const auto mode : {UtauMode::classic, UtauMode::jie, UtauMode::mou})
+    {
+        const bool regions = mode != UtauMode::classic, classes = mode == UtauMode::mou;
+        const juce::String tag = classes ? "mou_" : regions ? "jie_" : "classic_";
+        const auto selects = [&](const char* lyric, int midi, const char* wav, bool finalAlias = false)
+        {
+            const auto sample = UtauRenderer::resolveVoiceSample(collisions, lyric, float(midi),
+                100, regions, classes, 0, false, 0, false, 0, nullptr, finalAlias);
+            return sample.found && sample.file == collisions.getChildFile(wav);
+        };
+        check(tag + "alias_over_blank_alias_filename", selects("ni", 61, "z.wav"));
+        check(tag + "alias_over_unlisted_filename", selects("nu", 61, "z.wav"));
+        check(tag + "alias_over_self_named_row", selects("na", 61, "z.wav"));
+        check(tag + "resolved_lyric_uses_same_alias", selects("ni", 60, "z.wav", true));
+        check(tag + "mapped_alias_over_mapped_filename", selects("ni", 60, "z-mapped.wav"));
+        check(tag + "mapped_spelling_still_first", selects("nu", 60, "PnuS.wav"));
+        check(tag + "filename_still_available_without_alias", selects("filename", 61, "filename.wav"));
+        juce::StringArray warnings;
+        const auto rows = SampleSettings::loadVoicebankOto(collisions, warnings, regions, classes);
+        for (const auto* lyric : {"ni", "nu", "na"})
+        {
+            const auto index = SampleSettings::findEntryForAlias(rows, lyric);
+            check(tag + "settings_select_same_" + lyric,
+                juce::isPositiveAndBelow(index, int(rows.size())) && rows[size_t(index)].sourceName == "z.wav");
+        }
+    }
     // Native manifest authority is never bypassed to manufacture a legacy row.
     check("old_OTO_beside_native_written",native.getChildFile("oto.ini").replaceWithText("a.wav=old,0,30,-180,20,5\n"));
     SampleRegionSetting nativeRow;nativeRow.name="native";nativeRow.materialAudioId="native-audio";nativeRow.materialRegionId="native-row";
@@ -109,7 +154,7 @@ inline bool otoProvenanceSmoke(const juce::File& output)
     check("ticket_remains_unmodified_after_source_change",duplicate.sourceOto&&duplicate.sourceOto->lineIndex==1&&duplicate.sourceOto->offsetMs==10
         &&duplicate.sourceOto->sourceFingerprint==source.fingerprint);
     auto* report=new juce::DynamicObject;report->setProperty("ok",ok);report->setProperty("checks",checks);report->setProperty("failures",failures);
-    report->setProperty("scope","exact classic OTO provenance only; metadata must not change DSP/cache; parent real-project regressions separate");
+    report->setProperty("scope","classic OTO source provenance, alias and filename selection in all three UTAU modes, and metadata-only cache behavior");
     const auto written=output.getChildFile("verification.json").replaceWithText(juce::JSON::toString(juce::var(report),true));
     return ok&&written;
 }

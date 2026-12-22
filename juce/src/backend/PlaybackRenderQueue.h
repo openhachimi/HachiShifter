@@ -79,6 +79,7 @@ public:
         discard(item);
     }
     // Read-only shutdown diagnostics; never changes scheduling or ownership.
+    [[nodiscard]] bool hasUnhandledFailure() const noexcept { return unhandledFailure.load(); }
     [[nodiscard]] bool hasActiveJobs()
     { const std::scoped_lock lock(mutex); return !active.empty(); }
     void cancelAll()
@@ -136,7 +137,11 @@ private:
                 active.push_back(&*item);
             }
             try { item->job->runJob(); }
-            catch (...) { item->job->signalJobShouldExit(); }
+            catch (...)
+            {
+                if (!item->job->shouldExit()) unhandledFailure.store(true);
+                item->job->signalJobShouldExit();
+            }
             if (item->job->shouldExit()) discard(*item);
             {
                 const std::scoped_lock lock(mutex);
@@ -147,6 +152,7 @@ private:
         }
     }
     std::shared_ptr<std::atomic<double>> clock = std::make_shared<std::atomic<double>>(0.0);
+    std::atomic<bool> unhandledFailure{false};
     std::mutex mutex;
     std::condition_variable changed, idle;
     std::vector<Item> pending;

@@ -10,8 +10,11 @@ inline bool MainComponent::diagnosticNativeLoudness(const juce::File& folder)
     const auto file=folder.getChildFile("source.wav");juce::WavAudioFormat wav;auto stream=file.createOutputStream();
     if(!stream)return false;stream->setPosition(0);stream->truncate();
     std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.release(),48000,1,24,{},0));if(!writer)return false;
+    // At this zoom the 0 and +6 dB peaks lie about 16 and 32 px from the
+    // centre. Neither endpoint is hidden by the selected note's outline.
+    constexpr float peak=.28f, previewRow=48.f;
     juce::AudioBuffer<float> pcm(1,96000);
-    for(int i=0;i<96000;++i)pcm.setSample(0,i,float(.35*std::sin(i*2*juce::MathConstants<double>::pi*220/48000)));
+    for(int i=0;i<96000;++i)pcm.setSample(0,i,float(peak*std::sin(i*2*juce::MathConstants<double>::pi*220/48000)));
     check("fixture_written",writer->writeFromAudioSampleBuffer(pcm,0,96000));writer.reset();const auto sourceHash=juce::SHA256(file).toHexString();
     ProjectData data;TrackData track;track.id="native";track.trackType=TrackType::hachi;track.pitchAlgorithm=PitchAlgorithm::world;track.normalizeVolume=false;
     ClipData clip;clip.id="audio";clip.sourceFile=file;clip.startSeconds=1;clip.durationSeconds=clip.sourceDurationSeconds=2;
@@ -32,28 +35,52 @@ inline bool MainComponent::diagnosticNativeLoudness(const juce::File& folder)
         juce::Desktop::getInstance().getMainMouseSource(),p,juce::ModifierKeys::leftButtonModifier,0,0,0,0,0,
         &pianoRoll,&pianoRoll,juce::Time::getCurrentTime(),down,juce::Time::getCurrentTime(),1,p!=down);};
     const auto capture=[&](const char* name){
-        const auto bounds=pianoRoll.diagnosticHitBounds(0);
-        juce::Image image(juce::Image::RGB,950,220,true,juce::SoftwareImageType{});
-        {juce::Graphics g(image);g.fillAll(Palette::background);g.setOrigin(0,110-int(bounds.getCentreY()));pianoRoll.paint(g);}
+        const int origin=210-int(pianoRoll.diagnosticHitBounds(0).getCentreY());
+        juce::Image image(juce::Image::RGB,950,280,true,juce::SoftwareImageType{});
+        {juce::Graphics g(image);g.fillAll(Palette::background);g.setOrigin(0,origin);pianoRoll.paint(g);}
         if(auto out=folder.getChildFile(name).createOutputStream()){out->setPosition(0);out->truncate();juce::PNGImageFormat().writeImageToStream(image,*out);}
-        // Warm waveform pixels near its centre; exclude note edges and the gain label.
-        int height=0;const int x=int(bounds.getCentreX());
-        for(int y=75;y<145;++y){const auto c=image.getPixelAt(x,y);if(c.getRed()>c.getBlue()+35&&c.getRed()>100)++height;}
-        return height;
+        return image;
+    };
+    const auto waveformHeight=[&](const juce::Image& image,size_t index,float stroke){
+        // The pitch line and selection border cover interior pixels. Measure
+        // the outer span over many columns away from both ends and the dB tag.
+        const int x0=int(pianoRoll.diagnosticHitBounds(index).getCentreX());
+        std::array<int,49> spans{};
+        if(x0<24||x0+24>=image.getWidth())return 0.f;
+        for(int dx=-24;dx<=24;++dx){
+            int top=image.getHeight(),bottom=-1;
+            for(int y=0;y<image.getHeight();++y){
+                const auto c=image.getPixelAt(x0+dx,y);
+                if(c.getRed()>c.getBlue()+35&&c.getRed()>100){top=std::min(top,y);bottom=y;}
+            }
+            spans[dx+24]=std::max(0,bottom-top+1);
+        }
+        std::sort(spans.begin(),spans.end());
+        // The outline adds half the stroke width on each side at either gain.
+        return std::max(0.f,float(spans[spans.size()/2])-stroke);
     };
     install(data);
     check("loudness_replaces_stretch_next_to_trim",nativeLoudnessButton.isVisible()&&nativeLoudnessButton.isEnabled()
         &&findChildWithID("tool.nativeLoudness")==&nativeLoudnessButton&&findChildWithID("tool.clipStretch")==nullptr
         &&nativeLoudnessButton.getX()>=trimButton.getRight());
     nativeLoudnessButton.onClick();check("toolbar_activates_only_loudness",nativeLoudnessButton.getToggleState()&&pianoRoll.isNativeLoudnessMode()&&!timeline.clipStretchMode());
+    pianoRoll.setRowHeight(previewRow);refresh();
     for(int i=0;i<50;++i){juce::Thread::sleep(10);(void)pianoRoll.createComponentSnapshot(pianoRoll.getLocalBounds());}
     pianoRoll.setSelectedNoteIds({"note-0"});
     auto down=pianoRoll.diagnosticHitBounds(0).getCentre();auto up=down.translated(0,-40);
-    pianoRoll.mouseDown(mouse(down,down));const auto small=capture("before.png");const auto rev=project.revisionNumber();
-    pianoRoll.mouseDrag(mouse(up,down));const auto large=capture("preview-up.png");
-    check("live_preview_doubles_original_waveform_height",small>4&&large>small*1.6&&large<small*2.5);
+    pianoRoll.mouseDown(mouse(down,down));const auto initial=capture("before.png");const auto rev=project.revisionNumber();
+    pianoRoll.mouseDrag(mouse(up,down));const auto preview=capture("preview-up.png");
+    const auto small=waveformHeight(initial,0,1.6f),large=waveformHeight(preview,0,1.6f);
+    const auto neighbour=waveformHeight(initial,1,1.f);
+    const auto gain=juce::Decibels::decibelsToGain(6.f);
+    const auto expectedHeight=previewRow*2.4f*peak;
+    std::cout<<"waveform_height_px="<<small<<" -> "<<large<<", neighbour="<<neighbour<<std::endl;
+    check("live_preview_doubles_original_waveform_height",std::abs(small-expectedHeight)<=2.f
+        &&std::abs(large-expectedHeight*gain)<=2.f&&std::abs(large/small-gain)<.1f);
+    check("adjacent_waveform_height_unchanged",std::abs(neighbour-expectedHeight)<=2.f
+        &&waveformHeight(preview,1,1.f)==neighbour);
     check("preview_does_not_mutate_model",near(current().notes[0].gain,1)&&project.revisionNumber()==rev);
-    pianoRoll.mouseUp(mouse(up,down));refresh();const auto gain=juce::Decibels::decibelsToGain(6.f);
+    pianoRoll.mouseUp(mouse(up,down));refresh();
     check("up_40_pixels_is_plus_6_db",near(current().notes[0].gain,gain));
     check("unselected_note_unchanged",near(current().notes[1].gain,1));
     const auto louder=project.snapshot();
@@ -127,7 +154,10 @@ inline bool MainComponent::diagnosticNativeLoudness(const juce::File& folder)
         std::array<float,2> rms{};if(reader)for(int i=0;i<2;++i){juce::AudioBuffer<float> buffer(1,24000);reader->read(&buffer,0,24000,i*48000+12000,true,false);rms[i]=buffer.getRMSLevel(0,0,24000);}return rms;
     };
     const auto before=render(data,"original.wav"),after=render(louder,"louder.wav");
+    std::cout<<"rms_gain_db="<<juce::Decibels::gainToDecibels(before[0]>0 ? after[0]/before[0] : 0.f)
+        <<", neighbour_db="<<juce::Decibels::gainToDecibels(before[1]>0 ? after[1]/before[1] : 0.f)<<std::endl;
     check("actual_audio_gain_matches_display",before[0]>.001f&&std::abs(after[0]/before[0]-gain)<.04f);
+    check("waveform_and_audio_gain_agree",before[0]>.001f&&small>0&&std::abs(after[0]/before[0]-large/small)<.1f);
     check("adjacent_audio_unchanged",before[1]>.001f&&std::abs(after[1]/before[1]-1)<.02f);
     render(batch,"batch-original.wav");render(batchLouder,"batch-louder.wav");
     const auto rmsAt=[&](const char* name,double seconds){

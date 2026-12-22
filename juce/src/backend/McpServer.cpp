@@ -1,9 +1,11 @@
 #include "McpServer.h"
+#include "../MaterialRecordingAnalysis.h"
 #include "LegacyTextCodec.h"
 #include "MelodyneProvider.h"
 #include "AudioFileReader.h"
 #include "AnalysisService.h"
 #include "DiffSingerRenderer.h"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
@@ -52,7 +54,7 @@ juce::var pitchPointShape()
 {
     return typedSchema({
         { .name = "time_seconds", .type = "number",
-          .description = "When, in seconds from the clip start", .required = true },
+          .description = "Note-local seconds from the start of this note (0 to note duration). Restart at 0 for each note.", .required = true },
         { .name = "midi", .type = "number",
           .description = "The pitch sung there, as a MIDI note with fractions",
           .required = true },
@@ -193,6 +195,12 @@ double number(const juce::var& args, const char* key, double fallback = 0.0)
     return value.isDouble() || value.isInt() || value.isInt64() ? static_cast<double>(value) : fallback;
 }
 
+std::optional<double> optionalNumber(const juce::var& args, const char* key, double fallback = 0.0)
+{
+    if (!args.hasProperty(key)) return std::nullopt;
+    return number(args, key, fallback);
+}
+
 juce::String string(const juce::var& args, const char* key)
 {
     return args.getProperty(key, {}).toString();
@@ -242,35 +250,6 @@ juce::String analysisSummary(const AnalysisStatus& status)
         + "; inference_requested=" + status.requestedInference
         + "; inference_active=" + status.activeInference
         + "; message=" + status.message;
-}
-
-juce::String pitchAlgorithmText(PitchAlgorithm value)
-{
-    if (value == PitchAlgorithm::nsfHifigan) return "nsf-hifigan";
-    if (value == PitchAlgorithm::world) return "world";
-    if (value == PitchAlgorithm::vocalShifter) return "vslib";
-    if (value == PitchAlgorithm::mld3) return "mld3";
-    if (isNativeWcsPitch(value)) return nativeWcsPitchName(value);
-    if (value == PitchAlgorithm::llsm2) return "llsm2";
-    if (value == PitchAlgorithm::utau) return "utau";
-    return "mld5";
-}
-
-juce::String stretchAlgorithmText(StretchAlgorithm value)
-{
-    if (value == StretchAlgorithm::variableMelHop) return "variable-mel-hop";
-    if (value == StretchAlgorithm::loop) return "loop";
-    if (value == StretchAlgorithm::soundTouch) return "soundtouch";
-    if (value == StretchAlgorithm::nsfShiftThenSplice) return "nsf-shift-then-splice";
-    if (value == StretchAlgorithm::hifiShifterMel) return "hifishifter-mel";
-    if (value == StretchAlgorithm::wcsNonLoop) return "wcsndm-nonloop";
-    return "melodyne-hybrid";
-}
-
-juce::String renderOrderText(RenderOrder value)
-{
-    if (value == RenderOrder::stretchSpliceThenPitch) return "stretch-splice-then-pitch";
-    return "process-then-splice";
 }
 
 juce::String summary(const ProjectData& project)
@@ -562,9 +541,9 @@ juce::var McpServer::diagnosticTools()
                 { .name = "normalize_volume", .type = "boolean",
                   .description = "Even out the level across the track" },
                 { .name = "pitch_algorithm", .type = "string",
-                  .description = "What sings the notes.  utau is a plain UTAU track; utau4 (jie) "
+                  .description = "Native psola uses pulse-synchronous pitch shifting. utau is a plain UTAU track; utau4 (jie) "
                                  "and utaumou (mou) are the four-region modes.",
-                  .choices = { "mld5", "mld3", "llsm2", "world", "vslib", "nsf-hifigan", "wcsndm-k0", "wcsndm-k1", "wcsndm-k2", "wcsndm-hf",
+                  .choices = { "mld5", "mld3", "mld3-smooth", "psola", "llsm2", "world", "vslib", "nsf-hifigan", "wcsndm-k0", "wcsndm-k1", "wcsndm-k2", "wcsndm-hf",
                                "utau", "utau4", "jie", "utaumou", "mou" } },
                 { .name = "output_engine", .type = "string",
                   .description = "UTAU output backend, independent of classic/jie/mou editing mode. pc-nsf-hifigan selects HiFisampler (PC-NSF-HiFiGAN); inherit follows Settings; DiffSinger keeps its own renderer.",
@@ -1053,7 +1032,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
 {
     juce::String error;
     if (audio == nullptr && (name.startsWith("transport_") || name.startsWith("render_")
-        || name == "export_wav" || name == "utau_render_selection" || name == "set_utau_resampler"))
+        || name == "utau_render_selection" || name == "set_utau_resampler"))
     {
         ownedAudio = std::make_unique<AudioEngine>();
         audio = ownedAudio.get();
@@ -1103,8 +1082,8 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             project.clear();
             const auto clipId = project.addAudioFile(file,
                 static_cast<double>(reader->lengthInSamples) / reader->sampleRate);
-            auto analysis = AnalysisService::analyse(file, analysisConfig(args), error);
-            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes));
+            auto analysis = MaterialRecordingAnalysis::analyse(MaterialRecordingAnalysis::libraryFor(file), file, analysisConfig(args), error);
+            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes), {}, analysis.sourcePitch);
             return toolResult(summary(project.snapshot()));
         }
         else error = "Unsupported or unreadable file";
@@ -1117,10 +1096,10 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             const auto clipId = project.addAudioFile(file,
                 static_cast<double>(reader->lengthInSamples) / reader->sampleRate,
                 number(args, "start_seconds"), string(args, "track_id"));
-            auto analysis = AnalysisService::analyse(file, analysisConfig(args), error);
+            auto analysis = MaterialRecordingAnalysis::analyse(MaterialRecordingAnalysis::libraryFor(file), file, analysisConfig(args), error);
             const auto backend = AnalysisService::backendText(analysis.status);
             const auto noteCount = analysis.notes.size();
-            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes));
+            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes), {}, analysis.sourcePitch);
             return toolResult("ok; backend=" + backend + "; notes="
                 + juce::String(static_cast<juce::int64>(noteCount))
                 + (analysis.warning.isNotEmpty() ? "; warning=" + analysis.warning
@@ -1133,8 +1112,8 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     else if (name == "analyse_audio")
     {
         const juce::File file(string(args, "path"));
-        auto analysis = AnalysisService::analyse(file, analysisConfig(args), error);
-        if (!analysis.notes.empty())
+        auto analysis = MaterialRecordingAnalysis::analyse(MaterialRecordingAnalysis::libraryFor(file), file, analysisConfig(args), error);
+        if (!analysis.notes.empty() || analysis.sourcePitch)
             return toolResult(analysisSummary(analysis.status) + "; notes="
                 + juce::String(static_cast<juce::int64>(analysis.notes.size()))
                 + (analysis.warning.isNotEmpty() ? "; warning=" + analysis.warning
@@ -1208,7 +1187,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     else if (name == "set_track")
     {
         const auto id = string(args, "track_id");
-        for (const auto& track : project.snapshot().tracks)
+        for (const auto current = project.readSnapshot(); const auto& track : current->tracks)
             if (track.id == id && track.accompaniment
                 && ((args.hasProperty("compose") && static_cast<bool>(args["compose"]))
                     || args.hasProperty("pitch_algorithm") || args.hasProperty("stretch_algorithm")
@@ -1216,17 +1195,27 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
                     || args.hasProperty("utau_global_flags") || args.hasProperty("output_engine")
                     || args.hasProperty("output_resampler") || args.hasProperty("output_wavtool")))
                 return toolResult("Accompaniment tracks play original audio and cannot enable tuning engines", true);
+        std::optional<PitchAlgorithm> algorithm;
+        UtauMode mode = UtauMode::classic;
         if (args.hasProperty("pitch_algorithm"))
         {
             const auto chosen = string(args, "pitch_algorithm").toLowerCase();
-            if (chosen == "mld3")
-                return toolResult(chosen + " is disabled (incomplete algorithm)", true);
             if (chosen == "vslib")
                 return toolResult("vslib native implementation is not integrated", true);
-            if (chosen != "mld5" && chosen != "nsf-hifigan" && chosen != "world" && chosen != "llsm2"
-                && chosen != "wcsndm-k0" && chosen != "wcsndm-k1" && chosen != "wcsndm-k2" && chosen != "wcsndm-hf"
-                && chosen != "utau" && chosen != "utau4" && chosen != "utaumou")
+            mode = parseUtauMode(chosen);
+            // The project reader tolerates unknown legacy keys. MCP accepts only
+            // exact wire keys, including the separate UTAU mode spellings.
+            algorithm = chosen == utauModeKey(mode) ? PitchAlgorithm::utau : parsePitchAlgorithm(chosen);
+            if (*algorithm != PitchAlgorithm::utau && pitchAlgorithmName(*algorithm) != chosen)
                 return toolResult("Unknown pitch algorithm: " + chosen, true);
+            if (*algorithm == PitchAlgorithm::psola)
+            {
+                const auto data = project.readSnapshot();
+                const auto it = std::find_if(data->tracks.begin(), data->tracks.end(), [&](const auto& t) { return t.id == id; });
+                if (it == data->tracks.end() || it->referenceOnly || it->accompaniment
+                    || effectiveTrackType(*it) != TrackType::hachi || !static_cast<bool>(args.getProperty("compose", it->compose)))
+                    return toolResult("PSOLA requires an editable native tuning track", true);
+            }
         }
         if (args.hasProperty("name")) project.setTrackName(id, string(args, "name"));
         if (args.hasProperty("utau_global_flags"))
@@ -1247,26 +1236,12 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             project.setTrackNsfNoiseProtection(id, static_cast<bool>(args["nsf_noise_protection"]));
         if (args.hasProperty("normalize_volume"))
             project.setTrackNormalizeVolume(id, static_cast<bool>(args["normalize_volume"]));
-        if (args.hasProperty("pitch_algorithm"))
-        {
-            const auto value = string(args, "pitch_algorithm").toLowerCase();
-            project.setTrackPitchAlgorithm(id,
-                value == "nsf-hifigan" ? PitchAlgorithm::nsfHifigan
-                : value == "world" ? PitchAlgorithm::world
-                : value == "vslib" ? PitchAlgorithm::vocalShifter
-                : value == "mld3" ? PitchAlgorithm::mld3
-                : value == "wcsndm-k0" ? PitchAlgorithm::wcsK0
-                : value == "wcsndm-k1" ? PitchAlgorithm::wcsK1
-                : value == "wcsndm-k2" ? PitchAlgorithm::wcsK2
-                : value == "wcsndm-hf" ? PitchAlgorithm::wcsHF
-                : value == "llsm2" ? PitchAlgorithm::llsm2
-                : value.startsWith("utau") ? PitchAlgorithm::utau
-                : PitchAlgorithm::mld5);
-            project.setTrackUtauMode(id, parseUtauMode(value));
-        }
+        if (algorithm == PitchAlgorithm::psola)
+            project.setTrackEditingType(id, TrackType::hachi, *algorithm);
+        else if (algorithm) project.setTrackPitchAlgorithm(id, *algorithm, mode);
         if (args.hasProperty("output_engine") || args.hasProperty("output_resampler") || args.hasProperty("output_wavtool"))
         {
-            for (const auto& track : project.snapshot().tracks) if (track.id == id) {
+            for (const auto current = project.readSnapshot(); const auto& track : current->tracks) if (track.id == id) {
                 if (!trackUsesVoicebankSynthesis(track) || trackIsDiffSinger(track))
                     return toolResult("Output engine selection requires a non-DiffSinger UTAU track", true);
                 const auto key = args.hasProperty("output_engine") ? string(args, "output_engine") : utauOutputEngineKey(track.outputEngine);
@@ -1279,24 +1254,12 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             }
         }
         if (args.hasProperty("stretch_algorithm"))
-        {
-            const auto value = string(args, "stretch_algorithm").toLowerCase();
-            project.setTrackStretchAlgorithm(id,
-                value == "variable-mel-hop" ? StretchAlgorithm::variableMelHop
-                : value == "loop" ? StretchAlgorithm::loop
-                : value == "soundtouch" ? StretchAlgorithm::soundTouch
-                : value == "wcsndm-nonloop" ? StretchAlgorithm::wcsNonLoop
-                : value == "hifishifter-mel" ? StretchAlgorithm::hifiShifterMel
-                : value == "nsf-shift-then-splice" ? StretchAlgorithm::nsfShiftThenSplice
-                : StretchAlgorithm::melodyneHybrid);
-        }
+            project.setTrackStretchAlgorithm(id, parseStretchAlgorithm(string(args, "stretch_algorithm").toLowerCase()));
         if (args.hasProperty("render_order") || args.hasProperty("merge_contiguous_source"))
         {
-            auto order = RenderOrder::processThenSplice;
-            for (const auto& track : project.snapshot().tracks) if (track.id == id) order = track.renderOrder;
+            std::optional<RenderOrder> order;
             if (args.hasProperty("render_order"))
-                order = string(args, "render_order").toLowerCase() == "stretch-splice-then-pitch"
-                    ? RenderOrder::stretchSpliceThenPitch : RenderOrder::processThenSplice;
+                order = parseRenderOrder(string(args, "render_order").toLowerCase());
             project.setTrackRenderOrder(id, order, args.hasProperty("merge_contiguous_source")
                 ? std::optional<bool>(static_cast<bool>(args["merge_contiguous_source"])) : std::nullopt);
         }
@@ -1308,19 +1271,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         if (args.hasProperty("gain"))
             project.setClipGain(id, static_cast<float>(number(args, "gain", 1.0)));
         if (args.hasProperty("fade_in_seconds") || args.hasProperty("fade_out_seconds"))
-        {
-            auto fadeIn = number(args, "fade_in_seconds");
-            auto fadeOut = number(args, "fade_out_seconds");
-            const auto data = project.snapshot();
-            for (const auto& track : data.tracks)
-                for (const auto& clip : track.clips)
-                    if (clip.id == id)
-                    {
-                        if (!args.hasProperty("fade_in_seconds")) fadeIn = clip.fadeInSeconds;
-                        if (!args.hasProperty("fade_out_seconds")) fadeOut = clip.fadeOutSeconds;
-                    }
-            project.setClipFades(id, fadeIn, fadeOut);
-        }
+            project.setClipFades(id, optionalNumber(args, "fade_in_seconds"), optionalNumber(args, "fade_out_seconds"));
         if (args.hasProperty("muted"))
             project.setClipMuted(id, static_cast<bool>(args["muted"]));
         return toolResult("ok");
@@ -1392,8 +1343,8 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         backend::TailFadeSettings tailSettings;int tailMode=0;
         if(editsTail)
         {
-            bool eligible=false;const auto data=project.snapshot();
-            for(const auto& t:data.tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)
+            bool eligible=false;const auto data=project.readSnapshot();
+            for(const auto& t:data->tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)
                 if(n.id==id&&t.pitchAlgorithm==PitchAlgorithm::utau&&!trackIsDiffSinger(t))
                 {eligible=true;tailSettings=n.utauTailFade;tailMode=n.utauTailFadeMode;}
             if(!eligible)return toolResult("tail_fade requires a non-DS UTAU note with OTO regions",true);
@@ -1545,20 +1496,8 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             project.setNoteRobustPitchCurve(id,
                 static_cast<bool>(args["robust_pitch_curve"]));
         if (args.hasProperty("consonant_seconds") || args.hasProperty("attack_speed"))
-        {
-            auto consonant = number(args, "consonant_seconds", 0.04);
-            auto speed = static_cast<float>(number(args, "attack_speed", 1.0));
-            const auto data = project.snapshot();
-            for (const auto& track : data.tracks)
-                for (const auto& clip : track.clips)
-                    for (const auto& note : clip.notes)
-                        if (note.id == id)
-                        {
-                            if (!args.hasProperty("consonant_seconds")) consonant = note.consonantSeconds;
-                            if (!args.hasProperty("attack_speed")) speed = note.attackSpeed;
-                        }
-            project.setNoteAttack(id, consonant, speed);
-        }
+            project.setNoteAttack(id, optionalNumber(args, "consonant_seconds", 0.04),
+                                  optionalNumber(args, "attack_speed", 1.0));
         return toolResult("ok");
     }
     else if (name == "set_pitch_curve")
@@ -1643,7 +1582,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         if (static_cast<bool>(args.getProperty("wait", false)))
         {
             const auto timeout = juce::jlimit(0.1, 3600.0, number(args, "timeout_seconds", 300.0));
-            if (!waitForRender(timeout, error)) return toolResult(error, true);
+            if (!waitForRender(*audio, timeout, error)) return toolResult(error, true);
         }
         return toolResult(juce::JSON::toString(transportStatusJson(), false));
     }
@@ -1653,14 +1592,6 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     }
     else if (name == "export_wav")
     {
-        // Export renders the whole song, as it does from the window: rendering
-        // is selection-driven, so exporting what happened to be selected would
-        // write one phrase and silence everywhere else.
-        audio->selectEveryUtauNote(project.snapshot());
-        audioPrepared = false;
-        syncAudio(true);
-        const auto timeout = juce::jlimit(0.1, 3600.0, number(args, "timeout_seconds", 300.0));
-        if (!waitForRender(timeout, error)) return toolResult(error, true);
         const juce::File file(string(args, "path"));
         if (file.getFullPathName().isEmpty()) return toolResult("WAV output path is empty", true);
         // A track id exports that track alone, for one file per track; a
@@ -1670,14 +1601,22 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         options.sampleRate = static_cast<int>(number(args, "sample_rate", 0));
         options.bitDepth = static_cast<int>(number(args, "bit_depth", 24));
         if (!options.isValid()) return toolResult("Invalid WAV format", true);
-        if (audio->exportWav(file, error, string(args, "track_id"),
-                             number(args, "from_seconds", 0.0),
-                             number(args, "to_seconds", 0.0), options))
+        // An export-only client can work without an audio device. A client
+        // with a live transport inherits its settings and keeps its selection.
+        const auto data = project.readSnapshot();
+        auto offline = audio ? audio->createExportSession() : std::make_unique<AudioEngine>(false);
+        offline->selectEveryUtauNote(*data);
+        offline->syncProject(*data, true);
+        const auto timeout = juce::jlimit(0.1, 3600.0, number(args, "timeout_seconds", 300.0));
+        if (!waitForRender(*offline, timeout, error)) return toolResult(error, true);
+        if (offline->exportWav(file, error, string(args, "track_id"),
+                               number(args, "from_seconds", 0.0),
+                               number(args, "to_seconds", 0.0), options))
         {
             auto value = object();
             set(value, "path", file.getFullPathName());
             set(value, "size", file.getSize());
-            set(value, "backend", audio->activeRenderBackends());
+            set(value, "backend", offline->activeRenderBackends());
             return toolResult(juce::JSON::toString(value, false));
         }
     }
@@ -1685,7 +1624,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     {
         syncAudio();
         const auto timeout = juce::jlimit(0.1, 3600.0, number(args, "timeout_seconds", 300.0));
-        if (!waitForRender(timeout, error)) return toolResult(error, true);
+        if (!waitForRender(*audio, timeout, error)) return toolResult(error, true);
         if (args.hasProperty("position_seconds"))
             audio->setPosition(number(args, "position_seconds"));
         // Playing a selection stops where the selection ends; the window sets
@@ -2029,9 +1968,9 @@ juce::var McpServer::projectJson() const
         set(trackValue, "pitch_algorithm",
             track.accompaniment ? juce::String("none") : track.pitchAlgorithm == PitchAlgorithm::utau
                 ? utauModeKey(track.utauMode)
-                : pitchAlgorithmText(track.pitchAlgorithm));
-        set(trackValue, "stretch_algorithm", track.accompaniment ? juce::String("none") : stretchAlgorithmText(track.stretchAlgorithm));
-        set(trackValue, "render_order", renderOrderText(track.renderOrder));
+                : pitchAlgorithmName(track.pitchAlgorithm));
+        set(trackValue, "stretch_algorithm", track.accompaniment ? juce::String("none") : stretchAlgorithmName(track.stretchAlgorithm));
+        set(trackValue, "render_order", renderOrderName(track.renderOrder));
         set(trackValue, "merge_contiguous_source", track.mergeContiguousSource);
         std::vector<juce::var> clips;
         for (const auto& clip : track.clips)
@@ -2058,6 +1997,7 @@ juce::var McpServer::projectJson() const
                 auto pointValue = object();
                 set(pointValue, "target_seconds", point.targetSeconds);
                 set(pointValue, "source_seconds", point.sourceSeconds);
+                if (point.userHandle) set(pointValue, "time_handle", true);
                 sourceTimeMap.push_back(std::move(pointValue));
             }
             set(clipValue, "source_time_map", array(std::move(sourceTimeMap)));
@@ -2087,22 +2027,22 @@ juce::int64 McpServer::currentProjectFingerprint() const
     return project.contentFingerprint();
 }
 
-void McpServer::syncAudio(bool diffSingerExport)
+void McpServer::syncAudio()
 {
     const auto fingerprint = currentProjectFingerprint();
-    const auto ds = juce::JSON::toString(DiffSingerRenderer::inferenceOptions(diffSingerExport));
+    const auto ds = juce::JSON::toString(DiffSingerRenderer::inferenceOptions());
     if (audioPrepared && fingerprint == preparedFingerprint && ds == preparedDiffSingerOptions) return;
     audio->stop();
-    audio->syncProject(project.snapshot(), diffSingerExport);
+    audio->syncProject(*project.readSnapshot());
     preparedDiffSingerOptions = ds;
     preparedFingerprint = fingerprint;
     audioPrepared = true;
 }
 
-bool McpServer::waitForRender(double timeoutSeconds, juce::String& error)
+bool McpServer::waitForRender(const AudioEngine& renderer, double timeoutSeconds, juce::String& error)
 {
     const auto started = juce::Time::getMillisecondCounterHiRes();
-    while (audio->renderProgress().has_value())
+    while (renderer.renderProgress().has_value())
     {
         if ((juce::Time::getMillisecondCounterHiRes() - started) * 0.001 >= timeoutSeconds)
         {
@@ -2111,7 +2051,7 @@ bool McpServer::waitForRender(double timeoutSeconds, juce::String& error)
         }
         juce::Thread::sleep(10);
     }
-    error = audio->activeRenderWarnings();
+    error = renderer.activeRenderWarnings();
     return error.isEmpty();
 }
 

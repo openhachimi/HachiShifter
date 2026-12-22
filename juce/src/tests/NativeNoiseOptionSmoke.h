@@ -58,15 +58,18 @@ inline bool runNativeNoiseOptionSmoke(const juce::File& folder, const juce::File
     check("off_retains_incremental_render_cache", offWarm.usedModel && offWarm.inferredChunks == 0 && offWarm.reusedChunks > 0 && repeatError == 0);
     auto stretched = render(true, 2.8, {{0,0},{.5,.25},{1.9,1.65},{2.8,2}});
     check("on_handles_nonlinear_stretch", valid(stretched, int(2.8 * rate)) && stretched.usedHarmonicNoise);
+    // The second consonant is offset by .25 s on a unity-rate section.
+    // It must be copied exactly. The first one doubles in length without
+    // halving its frequencies, so it cannot equal a half-rate PCM read.
     double mappedError = 0;
-    if (stretched.usedModel) for (int i = int(rate * .14); i < int(rate * .35); ++i)
-    {
-        const auto position = i * .5; const auto index = int(position);
-        const auto expected = source.getSample(0, index) + float(position - index)
-            * (source.getSample(0, index + 1) - source.getSample(0, index));
-        mappedError = std::max(mappedError, double(std::abs(stretched.buffer.getSample(0, i) - expected)));
-    }
+    if (stretched.usedModel) for (int i = int(rate * 1.66); i < int(rate * 1.79); ++i)
+        mappedError = std::max(mappedError, double(std::abs(stretched.buffer.getSample(0, i)
+            - source.getSample(0, i - rate / 4))));
     check("source_noise_and_clear_pcm_follow_time_map", stretched.usedModel && mappedError < 2.e-5);
+    const auto level = source.getRMSLevel(0, int(.07 * rate), int(.10 * rate));
+    const auto stretchedLevel = stretched.usedModel
+        ? stretched.buffer.getRMSLevel(0, int(.14 * rate), int(.20 * rate)) : 0.f;
+    check("doubled_consonant_retains_level", level > 0 && std::abs(stretchedLevel/level - 1.f) < .12f);
     const auto again = render(true);
     check("reenabling_restores_protected_path", again.usedModel && again.usedHarmonicNoise && again.reusedChunks > 0);
     const auto file = folder.getChildFile("fricative-vowel.wav");
@@ -103,6 +106,7 @@ inline bool runNativeNoiseOptionSmoke(const juce::File& folder, const juce::File
     check("unedited_original_pcm_bypasses_both_switch_states", originalsEqual
         && originalOn.backend.contains("native-source-preserved") && originalOff.backend.contains("native-source-preserved"));
     auto* report = new juce::DynamicObject(); report->setProperty("passed", ok); report->setProperty("checks", checks);
+    report->setProperty("doubled_consonant_rms_ratio", level > 0 ? stretchedLevel/level : 0.f);
     report->setProperty("protected_pcm_max_error", dryError); report->setProperty("mapped_pcm_max_error", mappedError);
     report->setProperty("disabled_original_difference", offDifference);
     return folder.getChildFile("report.json").replaceWithText(juce::JSON::toString(juce::var(report), true)) && ok;

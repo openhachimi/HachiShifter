@@ -1,27 +1,32 @@
 """Run the self-contained smoke cases without touching a user's running app.
 
 Optional arguments select specific --smoke-* entries; otherwise discover all
-zero-argument entries in Main.cpp. Logs and settings stay in integration-tests.
+zero-argument entries from the actual executable. Logs and settings stay in integration-tests.
 """
 from pathlib import Path
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import time
 
+from editor_commands import query_editor
+
 root = Path(__file__).resolve().parent.parent
-exe = root / 'build-integrated/HachiShifterNext_artefacts/RelWithDebInfo/HachiShifter Next.exe'
+exe = Path(os.environ.get('HACHI_EDITOR_EXE', root / 'build-integrated/HachiShifterNext_artefacts/RelWithDebInfo/HachiShifter Next.exe')).resolve()
 out = root / 'integration-tests'
 out.mkdir(exist_ok=True)
 env = dict(os.environ)
 settings_run = out / 'settings-runs' / str(time.time_ns())
 env['PYTHONIOENCODING'] = 'utf-8'
-source = (root / 'juce/src/Main.cpp').read_text(encoding='utf-8')
-cases = sys.argv[1:] or list(dict.fromkeys(re.findall(
-    r'if \((?:arguments.size\(\) >= 1|!arguments.isEmpty\(\)) && arguments\[0\] == "(--smoke-[^"]+)"\)', source)))
+settings_run.mkdir(parents=True)
+env['HACHI_TEST_SETTINGS_DIR'] = str(settings_run / 'discovery')
+registry, _ = query_editor(exe, env, settings_run)
+available = [name for name, row in registry.items() if name.startswith('--smoke-') and row['min_args'] == 0]
+cases = sys.argv[1:] or available
+if not cases or not set(cases).issubset(available):
+    sys.exit('Choose registered zero-argument --smoke-* cases. Use run-editor-smoke.py for fixtures.')
 results = []
 # These fixtures distinguish source regions by their original tone frequency.
 # A real pitch-shifting resampler deliberately makes both regions the same pitch,

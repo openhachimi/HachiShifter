@@ -32,7 +32,8 @@ Catalog::Format formatFor(UtauMode mode)
         : mode == UtauMode::jie ? Catalog::Format::jieOto : Catalog::Format::mouOto;
 }
 void append(std::vector<Catalog::Entry>& entries, const File& audio, const Catalog::Root& root,
-            const SampleRegionSetting& row, Catalog::Format format, const String& fingerprint)
+            const SampleRegionSetting& row, Catalog::Format format, const String& fingerprint,
+            const String& declaredName)
 {
     Catalog::Entry entry;
     entry.audio = audio; entry.root = root.folder;
@@ -41,14 +42,25 @@ void append(std::vector<Catalog::Entry>& entries, const File& audio, const Catal
     entry.row = row; entry.format = format; entry.otoMode = root.otoMode;
     entry.sourceFingerprint = fingerprint;
     entry.alias = row.name;
+    const auto stem = audio.getFileNameWithoutExtension();
+    entry.namePriority = pronunciationNamePriority(declaredName, stem);
     if (entry.alias.isNotEmpty()) entries.push_back(entry);
     for (const auto& alias : row.additionalAliases)
         if (alias.isNotEmpty() && alias != row.name)
-        { entry.alias = alias; entries.push_back(entry); }
+        {
+            entry.alias = alias;
+            entry.namePriority = pronunciationNamePriority(alias, stem);
+            entries.push_back(entry);
+        }
 }
 }
 
 Catalog::Result Catalog::index(const std::vector<Root>& requested, Cancel cancel)
+{
+    return index(requested, std::move(cancel), false);
+}
+
+Catalog::Result Catalog::index(const std::vector<Root>& requested, Cancel cancel, bool includeOtoFilenameAliases)
 {
     Result result;
     std::map<String, Root> unique;
@@ -107,7 +119,7 @@ Catalog::Result Catalog::index(const std::vector<Root>& requested, Cancel cancel
                 if (!audio.existsAsFile())
                 { result.warnings.add("Missing annotated recording: " + audio.getFullPathName()); continue; }
                 for (const auto& row : recording.rows)
-                    append(rootEntries, audio, root, row, Format::otto, {});
+                    append(rootEntries, audio, root, row, Format::otto, {}, row.name);
             }
         }
         else
@@ -133,7 +145,7 @@ Catalog::Result Catalog::index(const std::vector<Root>& requested, Cancel cancel
                 auto entries = SampleSettings::loadVoicebankOto(root.folder, warnings,
                     root.otoMode == UtauMode::jie, root.otoMode == UtauMode::mou, file);
                 result.warnings.addArray(warnings);
-                if (!warnings.isEmpty())
+                if (!warnings.isEmpty() && !includeOtoFilenameAliases)
                 {
                     result.errors.add("OTO source reported errors: " + file.getFullPathName()
                                       + ": " + warnings.joinIntoString("; "));
@@ -150,6 +162,7 @@ Catalog::Result Catalog::index(const std::vector<Root>& requested, Cancel cancel
             if (failed) continue;
             for (const auto& [audioKey, entries] : byAudio)
             {
+                const auto recordingBegin=rootEntries.size();
                 if (cancelled()) return result;
                 const auto audio = entries.front().audioFile;
                 if (!audio.existsAsFile())
@@ -184,12 +197,21 @@ Catalog::Result Catalog::index(const std::vector<Root>& requested, Cancel cancel
                     SampleRegionSetting row;
                     if (!OttoMaterialMigration::convertOtoEntry(entry, root.otoMode, duration, source->second, row, error))
                     { result.errors.add(error); failed = true; break; }
-                    // An empty classic alias means filename fallback in UTAU;
-                    // this catalog intentionally never advertises that inference.
-                    if (entry.alias.isNotEmpty())
-                        append(rootEntries, audio, root, row, formatFor(root.otoMode), entry.sourceFingerprint);
+                    // Manual pronunciation pickers list authored aliases. Automatic UTAU
+                    // matching also supports the standard implicit WAV-stem alias.
+                    if (entry.alias.isNotEmpty() || includeOtoFilenameAliases)
+                        append(rootEntries, audio, root, row, formatFor(root.otoMode), entry.sourceFingerprint, entry.alias);
                 }
-                if (failed) break;
+                if (failed)
+                {
+                    if (!includeOtoFilenameAliases) break;
+                    // Exclude the complete malformed recording. A broken WAV/OTO
+                    // elsewhere in a real bank must not suppress valid choices.
+                    rootEntries.resize(recordingBegin);
+                    result.warnings.add(result.errors[result.errors.size()-1]);
+                    result.errors.remove(result.errors.size()-1);
+                    failed=false;
+                }
             }
             if (failed) continue; // No partial root result after a conversion error.
         }
@@ -231,3 +253,7 @@ bool Catalog::resolve(const Entry& selected, Entry& current, String& error,
     return false;
 }
 }
+
+#include "NativeAutomaticMaterial.inc"
+#include "MaterialSourceAnalysisCache.h"
+#include "ManualMaterialJoin.inc"

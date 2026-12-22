@@ -1,12 +1,17 @@
 #include "AssetManagerComponent.h"
 #include "OtoWaveformEditorComponent.h"
 #include "OttoMaterialMigration.h"
+#include "MaterialRecordingAnalysis.h"
+#include <stdexcept>
 #include "OttoMaterialIO.h"
+#include "TtsMaterialMove.h"
+#include "TtsPluginLocation.h"
 #include "Pinyin.h"
 #include "ProjectModel.h"
 #include "Theme.h"
 #include "backend/UtauRenderer.h"
 #include <algorithm>
+#include <cstdio>
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace hachi
@@ -14,15 +19,18 @@ namespace hachi
 namespace
 {
 constexpr const char* audioExtensions = "wav;flac;aif;aiff;mp3;ogg";
+juce::File editorFolder()
+{
+    return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
+}
 bool includesTtsGenerator()
 {
     static const bool included = []
     {
-        const auto manifest = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
-            .getSiblingFile("package-manifest.json");
+        const auto manifest = editorFolder().getChildFile("package-manifest.json");
         return juce::JSON::parse(manifest).getProperty("profile", "full").toString() != "light";
     }();
-    return included;
+    return included || TtsPluginLocation::portableManifest(editorFolder()).existsAsFile();
 }
 juce::String materialPathKey(const juce::File& file)
 {
@@ -51,14 +59,40 @@ AssetManagerComponent::AssetManagerComponent(I18n& stringsToUse,
     folderActionsButton.setButtonText(strings.text("Material folders ▾"));
     folderActionsButton.onClick = [this] { showFolderActions(); };
 
+    addAndMakeVisible(collectionTab);
+    addChildComponent(saveSelection);
+    addChildComponent(placeSelection);
+    addChildComponent(previewSelection);
+    addChildComponent(collectionList);
+    collectionList.setMultipleSelectionEnabled(false);
+    collectionList.setRowHeight(48);
+    collectionList.setColour(juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+    collectionList.setOpaque(false);
+    collectionTab.onClick = [this] { showCollections(!collectionsVisible); };
+    saveSelection.onClick = [this] { if (onCollectSelection) onCollectSelection(); };
+    placeSelection.onClick = [this] { returnKeyPressed(collectionList.getSelectedRow()); };
+    previewSelection.onClick = [this]
+    {
+        const auto* item = collectionAt(collectionList.getSelectedRow());
+        const auto id = item ? item->id : juce::String{};
+        if (onPreviewCollection) onPreviewCollection(id);
+    };
+    updateCollectionLabels();
+
     addAndMakeVisible(searchEditor);
-    searchEditor.setTextToShowWhenEmpty(strings.text("asset.search"), Palette::textMuted);
     searchEditor.onTextChange = [this]
     {
+        clearSearchButton.setEnabled(searchEditor.getText().isNotEmpty());
+        if (collectionsVisible)
+        {
+            collectionQuery = searchEditor.getText().trim();
+            const auto* selected = collectionAt(collectionList.getSelectedRow());
+            filterCollections(selected ? selected->id : juce::String{});
+            return;
+        }
         searchQuery = searchEditor.getText().trim();
         selectedMember = -1;
         scrollOffset = 0;
-        clearSearchButton.setEnabled(searchEditor.getText().isNotEmpty());
         rebuildTreeRows();
     };
     searchEditor.onEscapeKey = [this] { searchEditor.setText({}); };
@@ -77,6 +111,37 @@ AssetManagerComponent::AssetManagerComponent(I18n& stringsToUse,
 
 // ---------------------------------------------------------------------------
 // Persistence
+
+AssetManagerComponent::~AssetManagerComponent()
+{
+    collectionList.setModel(nullptr);
+    analysisPreparation.removeAllJobs(true, -1);
+}
+
+void AssetManagerComponent::prepareMaterialAnalysis(const juce::File& root, std::vector<juce::File> recordings)
+{
+    if (recordings.empty()) return;
+    const auto config = backend::AnalysisService::configFromProperties(&properties);
+    analysisPreparation.addJob([root, recordings = std::move(recordings), config]
+    {
+        auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
+        const auto cancelled = [job] { return job && job->shouldExit(); };
+        for (const auto& audio : recordings)
+        {
+            if (cancelled()) return;
+            juce::String error;
+            try
+            {
+                MaterialRecordingAnalysis::analyse(root, audio, config, error, [&](double)
+                {
+                    if (cancelled()) throw std::runtime_error("Material preparation cancelled");
+                }, nullptr, {}, true);
+            }
+            catch (const std::exception& e) { error = juce::String::fromUTF8(e.what()); }
+            if (!cancelled() && error.isNotEmpty()) juce::Logger::writeToLog(audio.getFullPathName() + ": " + error);
+        }
+    });
+}
 
 void AssetManagerComponent::load()
 {
@@ -136,7 +201,7 @@ bool AssetManagerComponent::registerMaterialRoot(const juce::File& folder, juce:
 }
 
 int AssetManagerComponent::registerFolder(const juce::File& folder,
-                                          const juce::String& displayName)
+                                          const juce::String& displayName, bool prepareFolder)
 {
     projectAudioDirty = true;
     registrationError.clear();
@@ -155,6 +220,7 @@ int AssetManagerComponent::registerFolder(const juce::File& folder,
             save();
             selectedFolder = static_cast<int>(index);
             rebuildMemberList();
+            if (prepareFolder) prepareMaterialAnalysis(folder, members);
             return selectedFolder;
         }
     folders.push_back({ folder,
@@ -162,6 +228,7 @@ int AssetManagerComponent::registerFolder(const juce::File& folder,
     save();
     selectedFolder = static_cast<int>(folders.size()) - 1;
     rebuildMemberList();
+    if (prepareFolder) prepareMaterialAnalysis(folder, members);
     return selectedFolder;
 }
 
@@ -179,7 +246,12 @@ bool AssetManagerComponent::setProjectVoicebanks(const ProjectData& project)
         if (changedDocument)
         {
             chooser.reset(); dialog.reset(); editorWindows.clear();
-            searchQuery.clear(); searchEditor.setText({}, juce::dontSendNotification);
+            searchQuery.clear();
+            if (!collectionsVisible)
+            {
+                searchEditor.setText({}, juce::dontSendNotification);
+                clearSearchButton.setEnabled(false);
+            }
         }
         browserSession = project.materialBrowserSessionId;
         browserState = project.materialBrowserState;
@@ -342,7 +414,7 @@ std::vector<juce::File> AssetManagerComponent::membersOf(const juce::File& folde
 
 void AssetManagerComponent::rebuildMemberList(bool refresh)
 {
-    const auto previousAudio = diagnosticSelectedAudio();
+    const auto previousAudio = selectedMaterialAudio();
     members.clear();
     selectedMember = -1;
     if (selectedFolder >= 0 && selectedFolder < static_cast<int>(folders.size()))
@@ -375,13 +447,28 @@ juce::File AssetManagerComponent::takeAudioIntoFolder(const juce::File& source,
     auto destination = folder.getChildFile(source.getFileName());
     // Register-in-place when the audio is already inside the folder; otherwise
     // copy it in so the material folder is self-contained and reusable.
-    if (source.getParentDirectory().getFullPathName() != folder.getFullPathName())
+    if (source.getParentDirectory() != folder)
     {
-        destination = folder.getNonexistentChildFile(
-            source.getFileNameWithoutExtension(), source.getFileExtension(), false);
-        if (!source.copyFileTo(destination))
+#if JUCE_WINDOWS
+        const juce::TemporaryFile staged(destination, folder.getChildFile(juce::Uuid().toString() + ".tmp"));
+        if (!source.copyFileTo(staged.getFile()))
         {
             error = "Could not copy " + source.getFileName();
+            return {};
+        }
+#endif
+        destination = folder.getNonexistentChildFile(
+            source.getFileNameWithoutExtension(), source.getFileExtension(), false);
+#if JUCE_WINDOWS
+        // The Windows CRT rename publishes the completed copy without replacing an existing file.
+        const bool published = _wrename(staged.getFile().getFullPathName().toWideCharPointer(),
+                                        destination.getFullPathName().toWideCharPointer()) == 0;
+#else
+        const bool published = source.copyFileTo(destination);
+#endif
+        if (!published)
+        {
+            error = "Could not publish " + destination.getFullPathName();
             return {};
         }
     }
@@ -393,6 +480,7 @@ juce::File AssetManagerComponent::takeAudioIntoFolder(const juce::File& source,
     // a partial OTTO that would preempt an existing classic OTO destination.
     if (source != destination && folder.getChildFile("otto.ini").existsAsFile())
         if (!SampleSettings::copyAnnotations(source, destination, error)) return destination;
+    prepareMaterialAnalysis(folder, { destination });
     return destination;
 }
 
@@ -428,7 +516,10 @@ void AssetManagerComponent::showFolderActions()
     menu.addItem(1, strings.text("asset.importFolder"));
     addCommunityDatasetImportAction(menu);
     if (includesTtsGenerator())
-        menu.addItem(21, strings.text("tts.menu"));
+    {
+        const auto iconFile = TtsPluginLocation::portableManifest(editorFolder()).getSiblingFile("wuzhongshengyou.png");
+        menu.addItem(21, strings.text("tts.menu"), true, false, juce::ImageCache::getFromFile(iconFile));
+    }
     menu.addItem(2, strings.text("asset.newFolder"));
     menu.addSeparator();
     menu.addItem(3, strings.text("asset.addAudio"), selected);
@@ -452,11 +543,8 @@ void AssetManagerComponent::showFolderActions()
 // material-copy and project browser persistence paths.
 void AssetManagerComponent::openTtsGenerator()
 {
-    const auto configured = properties.getValue("tts.pluginManifest");
-    const auto bundled = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
-        .getSiblingFile("plugins/tts/index-tts.local.json");
-    const auto manifest = juce::File::isAbsolutePath(configured) ? juce::File(configured) : bundled;
-    if (manifest.existsAsFile()) { launchTtsGenerator(manifest); return; }
+    const auto manifest = TtsPluginLocation::find(editorFolder(), properties);
+    if (manifest != juce::File{}) { launchTtsGenerator(manifest); return; }
     chooser = std::make_unique<juce::FileChooser>(strings.text("tts.choosePlugin"), juce::File{}, "*.json");
     chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
         [safe = juce::Component::SafePointer<AssetManagerComponent>(this), owningSession = browserSession]
@@ -470,38 +558,54 @@ void AssetManagerComponent::openTtsGenerator()
 
 void AssetManagerComponent::launchTtsGenerator(const juce::File& manifest)
 {
-    auto target = copyRoot().getChildFile("tts-materials").getChildFile(juce::Uuid().toString());
-    for (const auto& folder : folders)
-        if (folder.registered && folder.directory.isAChildOf(copyRoot().getChildFile("tts-materials")))
-        { target = folder.directory; break; }
     juce::String error;
     const auto opened = ttsGenerator.open(manifest, properties.getFile().getSiblingFile("tts-sessions"),
         browserSession, strings.text("tts.materialFolder"),
-        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), target, owningSession = browserSession]
+        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), owningSession = browserSession]
         (const juce::File& audio, juce::String& issue) -> juce::File
         {
             if (!safe) { issue = "Material manager closed."; return {}; }
-            return safe->importGeneratedAudio(audio, target, owningSession, issue);
+            return safe->importGeneratedAudio(audio, owningSession, issue);
         }, error);
     if (opened)
     {
-        properties.setValue("tts.pluginManifest", manifest.getFullPathName());
+        TtsPluginLocation::remember(editorFolder(), manifest, properties);
         properties.saveIfNeeded();
     }
     else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
         strings.text("tts.menu"), error);
 }
 
+juce::File AssetManagerComponent::pendingTtsFolder(const juce::File& settingsFile, const juce::String& session)
+{
+    if (settingsFile == juce::File{} || session.length() != 32 || !session.containsOnly("0123456789abcdef"))
+        return {};
+    return settingsFile.getSiblingFile("tts-pending").getChildFile(session)
+        .getChildFile(juce::String::fromUTF8("无中生有"));
+}
+
 juce::File AssetManagerComponent::importGeneratedAudio(const juce::File& audio,
-    const juce::File& target, const juce::String& owningSession, juce::String& error)
+    const juce::String& owningSession, juce::String& error)
 {
     error.clear();
     if (owningSession.isEmpty() || browserSession != owningSession)
     { error = "The target project has changed. Open the generator from the current project."; return {}; }
+    const auto target = getTtsMaterialFolder ? getTtsMaterialFolder(owningSession) : juce::File{};
+    if (target == juce::File{}) { error = "The project material folder is unavailable."; return {}; }
+    juce::InterProcessLock folderLock(TtsMaterialMove::lockName(target));
+    const juce::InterProcessLock::ScopedLockType holdFolder(folderLock);
+    if (!holdFolder.isLocked()) { error = "Could not lock " + target.getFullPathName(); return {}; }
     const auto landed = takeAudioIntoFolder(audio, target, error);
-    if (landed == juce::File{} || error.isNotEmpty()) return {};
-    const auto index = registerFolder(target, strings.text("tts.materialFolder"));
-    if (index < 0) { error = registrationError; return {}; }
+    if (landed == juce::File{}) return {};
+    const auto index = error.isEmpty() ? registerFolder(target, {}, false) : -1;
+    if (index < 0)
+    {
+        if (error.isEmpty()) error = registrationError;
+        // A failed transfer owns only the new copy. In-place registration owns no audio.
+        if (landed != audio && !landed.deleteFile())
+            error += " Could not remove the unregistered copy: " + landed.getFullPathName();
+        return {};
+    }
     if (!folders[static_cast<size_t>(index)].expanded) toggleFolder(index);
     return landed;
 }
@@ -877,11 +981,16 @@ bool AssetManagerComponent::isInterestedInFileDrag(const juce::StringArray& file
 void AssetManagerComponent::filesDropped(const juce::StringArray& files, int, int)
 {
     juce::StringArray audioPaths;
+    std::set<juce::String> seenRoots;
+    const auto registerOnce = [&](const juce::File& root)
+    {
+        if (seenRoots.insert(materialPathKey(root)).second) registerFolder(root);
+    };
     for (const auto& path : files)
     {
         const juce::File file(path);
-        if (file.isDirectory()) registerFolder(file);
-        else if (file.hasFileExtension(audioExtensions)) audioPaths.add(path);
+        if (file.isDirectory()) registerOnce(file);
+        else if (file.hasFileExtension(audioExtensions)) audioPaths.addIfNotAlreadyThere(path);
     }
     // Bare audio drops need a folder to live in.  With one selected they join
     // it (and are detected); with none, the parent directory is registered.
@@ -899,7 +1008,7 @@ void AssetManagerComponent::filesDropped(const juce::StringArray& files, int, in
         else
         {
             for (const auto& path : audioPaths)
-                registerFolder(juce::File(path).getParentDirectory());
+                registerOnce(juce::File(path).getParentDirectory());
         }
     }
     rebuildMemberList();
@@ -1327,7 +1436,7 @@ void AssetManagerComponent::updateScrollRange()
     treeScroll.setRangeLimits(0.0, static_cast<double>(std::max(height, contentHeight)), juce::dontSendNotification);
     treeScroll.setCurrentRange(scrollOffset, height, juce::dontSendNotification);
     treeScroll.setSingleStepSize(audioRowHeight);
-    treeScroll.setVisible(contentHeight > height);
+    treeScroll.setVisible(!collectionsVisible && contentHeight > height);
     treeScroll.setBounds(getWidth() - 12, toolbarHeight, 12, height);
 }
 
@@ -1339,6 +1448,7 @@ void AssetManagerComponent::scrollBarMoved(juce::ScrollBar*, double newRangeStar
 
 void AssetManagerComponent::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
 {
+    if (collectionsVisible) return;
     scrollOffset -= juce::roundToInt(wheel.deltaY * audioRowHeight * 5.0f);
     updateScrollRange();
     repaint();
@@ -1346,7 +1456,7 @@ void AssetManagerComponent::mouseWheelMove(const juce::MouseEvent&, const juce::
 
 int AssetManagerComponent::treeRowAt(int y) const
 {
-    if (y < toolbarHeight || y >= getHeight()) return -1;
+    if (collectionsVisible || y < toolbarHeight || y >= getHeight()) return -1;
     const auto contentY = y - toolbarHeight + scrollOffset;
     const auto found = std::lower_bound(treeRows.begin(), treeRows.end(), contentY,
         [](const auto& row, int position) { return row.top + row.height <= position; });
@@ -1364,7 +1474,7 @@ void AssetManagerComponent::toggleFolder(int index)
         folder.childrenLoaded = true;
         if (index == selectedFolder)
         {
-            const auto previous = diagnosticSelectedAudio();
+            const auto previous = selectedMaterialAudio();
             members = folder.children;
             const auto found = std::find(members.begin(), members.end(), previous);
             selectedMember = found == members.end() ? -1 : static_cast<int>(found - members.begin());
@@ -1373,7 +1483,7 @@ void AssetManagerComponent::toggleFolder(int index)
     rebuildTreeRows();
 }
 
-juce::File AssetManagerComponent::diagnosticSelectedAudio() const
+juce::File AssetManagerComponent::selectedMaterialAudio() const
 {
     return selectedMember >= 0 && selectedMember < static_cast<int>(members.size())
         ? members[static_cast<std::size_t>(selectedMember)] : juce::File{};
@@ -1417,8 +1527,9 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
     const auto member = std::find(members.begin(), members.end(), file);
     selectedMember = member != members.end() ? static_cast<int>(member - members.begin()) : -1;
     if (row.region >= 0)
-        selectPronunciation(file, row.regionId, event.mods.isCtrlDown() || event.mods.isCommandDown(),
-                            event.mods.isShiftDown(), true, row.audioVariantId);
+        selectPronunciation(file, row.regionId,
+                            !event.mods.isPopupMenu() && (event.mods.isCtrlDown() || event.mods.isCommandDown()),
+                            !event.mods.isPopupMenu() && event.mods.isShiftDown(), true, row.audioVariantId);
     else
     {
         pronunciationSelectionAudio = file; selectedAudioVariantId = row.audioVariantId; selectedRegionIds.clear(); selectionAnchor.clear(); pronunciationSelectionActive = false;
@@ -1458,6 +1569,15 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
         juce::PopupMenu menu;
         menu.addItem(1, strings.text("asset.loadAudio"), onLoadMaterialSelection != nullptr || onLoadPronunciations != nullptr || onLoadAudio != nullptr);
         menu.addItem(2, strings.text("Edit material annotations..."));
+        if (onCollectRecording && (row.region == -1 || (row.region >= 0
+            && pronunciationSelectionAudio == file && selectedAudioVariantId == row.audioVariantId
+            && selectedRegionIds.contains(row.regionId))))
+        {
+            menu.addSeparator();
+            menu.addItem(7, strings.text(row.region >= 0 ? "asset.collection.copyRegions" : "asset.collection.copyAudio"));
+            menu.addItem(8, strings.text(row.region >= 0 ? "asset.collection.linkRegions" : "asset.collection.linkAudio"));
+            menu.addSeparator();
+        }
         if(row.region==-1){
             const auto& manifest=ensureManifest(rootForAudio(file));
             const auto entries=manifest.recordings.find(materialPathKey(file));
@@ -1482,6 +1602,8 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
                     safe->dispatchSelection(file, audioId, ids);
                 }
                 else if (result == 2) safe->openMemberEditor(file, regionId, audioId);
+                else if ((result == 7 || result == 8) && safe->onCollectRecording)
+                    safe->onCollectRecording({file, safe->rootForAudio(file), audioId, ids}, result == 7);
                 else if(result==6 && safe->onRegisterJapaneseLanguage)
                     safe->onRegisterJapaneseLanguage(safe->rootForAudio(file),file,audioId);
                 else if (result == 3) safe->removeFromBrowser(file, false);
@@ -1521,6 +1643,7 @@ bool AssetManagerComponent::loadAudio(const juce::File& member)
 
 bool AssetManagerComponent::keyPressed(const juce::KeyPress& key)
 {
+    if (collectionsVisible) return false;
     if (key == juce::KeyPress(juce::KeyPress::returnKey)
         && selectedMember >= 0 && selectedMember < static_cast<int>(members.size()))
         return loadAudio(members[static_cast<std::size_t>(selectedMember)]);
@@ -1561,6 +1684,15 @@ void AssetManagerComponent::mouseDrag(const juce::MouseEvent& event)
     }
     const juce::StringArray files { dragFileFor(member).getFullPathName() };
     juce::DragAndDropContainer::performExternalDragDropOfFiles(files, false, this);
+}
+
+juce::File AssetManagerComponent::analysisRootForAudio(const juce::File& file) const
+{
+    juce::File root;
+    for (const auto& folder : folders)
+        if ((folder.registered || folder.projectVoicebank) && file.isAChildOf(folder.directory)
+            && (root == juce::File{} || folder.directory.isAChildOf(root))) root = folder.directory;
+    return root;
 }
 
 juce::File AssetManagerComponent::rootForAudio(const juce::File& file) const
@@ -1805,9 +1937,141 @@ bool AssetManagerComponent::diagnosticWriteNativeTiming(const juce::File& member
     return writeNativeTiming(member, edited, error);
 }
 
+void AssetManagerComponent::updateCollectionLabels()
+{
+    collectionTab.setButtonText(strings.text(collectionsVisible ? "asset.collection.back" : "asset.collection.tab"));
+    saveSelection.setButtonText(strings.text("asset.collection.save"));
+    previewSelection.setButtonText(strings.text("asset.collection.preview"));
+    placeSelection.setButtonText(strings.text("asset.collection.place"));
+    searchEditor.setTextToShowWhenEmpty(strings.text(collectionsVisible ? "asset.collection.search" : "asset.search"),
+                                        Palette::textMuted);
+}
+
+void AssetManagerComponent::showCollections(bool show)
+{
+    const auto leaving = collectionsVisible && !show;
+    collectionsVisible = show;
+    dragStartFile = {};
+    dragStartVariantId.clear();
+    collectionTab.setToggleState(show, juce::dontSendNotification);
+    folderActionsButton.setVisible(!show);
+    saveSelection.setVisible(show);
+    placeSelection.setVisible(show);
+    previewSelection.setVisible(show);
+    collectionList.setVisible(show);
+    // The global collection search must not filter the project's recording tree.
+    searchEditor.setText(show ? collectionQuery : searchQuery, juce::dontSendNotification);
+    clearSearchButton.setEnabled(searchEditor.getText().isNotEmpty());
+    updateCollectionLabels();
+    selectedRowsChanged(collectionList.getSelectedRow());
+    resized();
+    repaint();
+    if (show && onCollectionRefresh) onCollectionRefresh();
+    else if (leaving && onPreviewCollection) onPreviewCollection({});
+}
+
+void AssetManagerComponent::setCollectionRows(std::vector<CollectionRow> rows)
+{
+    const auto* selected = collectionAt(collectionList.getSelectedRow());
+    const auto selectedId = selected ? selected->id : juce::String{};
+    collectionRows = std::move(rows);
+    filterCollections(selectedId);
+}
+
+void AssetManagerComponent::filterCollections(const juce::String& selectedId)
+{
+    shownCollections.clear();
+    int restored = -1;
+    for (std::size_t i = 0; i < collectionRows.size(); ++i)
+    {
+        const auto& item = collectionRows[i];
+        if (collectionQuery.isNotEmpty() && !item.name.containsIgnoreCase(collectionQuery)
+            && !item.details.containsIgnoreCase(collectionQuery)) continue;
+        if (selectedId.isNotEmpty() && item.id == selectedId) restored = getNumRows();
+        shownCollections.push_back(i);
+    }
+    collectionList.updateContent();
+    if (restored >= 0) collectionList.selectRow(restored);
+    else collectionList.deselectAllRows();
+    selectedRowsChanged(restored);
+    repaint(collectionList.getBounds());
+}
+
+const AssetManagerComponent::CollectionRow* AssetManagerComponent::collectionAt(int row) const
+{
+    if (row < 0 || static_cast<std::size_t>(row) >= shownCollections.size()) return nullptr;
+    return &collectionRows[shownCollections[static_cast<std::size_t>(row)]];
+}
+
+void AssetManagerComponent::selectedRowsChanged(int row)
+{
+    placeSelection.setEnabled(collectionAt(row) != nullptr);
+    // The stop action remains reachable even if the search hides a playing item.
+    previewSelection.setEnabled(onPreviewCollection != nullptr);
+}
+
+void AssetManagerComponent::paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected)
+{
+    const auto* item = collectionAt(row);
+    if (!item) return;
+    const auto background = selected ? Palette::panel.overlaidWith(Palette::accent.withAlpha(0.32f)) : Palette::panel;
+    g.fillAll(background);
+    const auto textWidth = std::max(1, width - 16);
+    g.setColour(Palette::contrastingText(background));
+    g.setFont(14.0f);
+    g.drawText(item->name, 8, 2, textWidth, 22, juce::Justification::centredLeft, true);
+    g.setColour(Palette::contrastingText(background, true));
+    g.setFont(12.0f);
+    g.drawText(item->details, 8, 24, textWidth, height - 26, juce::Justification::centredLeft, true);
+}
+
+juce::String AssetManagerComponent::getTooltipForRow(int row)
+{
+    const auto* item = collectionAt(row);
+    return item ? item->name + "\n" + item->details : juce::String{};
+}
+
+void AssetManagerComponent::returnKeyPressed(int row)
+{
+    const auto* item = collectionAt(row);
+    if (!item || !onPlaceCollection) return;
+    const auto id = item->id;
+    onPlaceCollection(id);
+}
+
+void AssetManagerComponent::listBoxItemDoubleClicked(int row, const juce::MouseEvent& event)
+{
+    if (!event.mods.isPopupMenu()) returnKeyPressed(row);
+}
+
+void AssetManagerComponent::listBoxItemClicked(int row, const juce::MouseEvent& event)
+{
+    if (!event.mods.isPopupMenu() || !onRemoveCollection) return;
+    const auto* item = collectionAt(row);
+    if (!item) return;
+    juce::PopupMenu menu;
+    menu.addItem(1, strings.text("asset.collection.remove"));
+    menu.showMenuAsync(contextMenuOptions(event.getScreenPosition()),
+        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), id = item->id](int result)
+        {
+            if (result == 1 && safe != nullptr && safe->onRemoveCollection)
+                safe->onRemoveCollection(id);
+        });
+}
+
+juce::var AssetManagerComponent::getDragSourceDescription(const juce::SparseSet<int>& rows)
+{
+    const auto* item = rows.size() == 1 ? collectionAt(rows[0]) : nullptr;
+    if (!item || item->id.isEmpty()) return {};
+    auto* description = new juce::DynamicObject();
+    description->setProperty("type", "hachi-collection");
+    description->setProperty("id", item->id);
+    return juce::var(description);
+}
+
 void AssetManagerComponent::lookAndFeelChanged()
 {
-    searchEditor.setTextToShowWhenEmpty(strings.text("asset.search"), Palette::textMuted);
+    updateCollectionLabels();
     searchEditor.setColour(juce::TextEditor::backgroundColourId, Palette::base);
     const auto text = Palette::contrastingText(Palette::base);
     searchEditor.setColour(juce::TextEditor::textColourId, text);
@@ -1820,6 +2084,17 @@ void AssetManagerComponent::paint(juce::Graphics& g)
     g.fillAll(Palette::panel);
     g.setColour(Palette::border);
     g.drawHorizontalLine(toolbarHeight - 1, 0.0f, static_cast<float>(getWidth()));
+    if (collectionsVisible)
+    {
+        if (shownCollections.empty())
+        {
+            g.setFont(13.0f);
+            g.setColour(Palette::contrastingText(Palette::panel, true));
+            g.drawFittedText(strings.text(collectionQuery.isEmpty() ? "asset.collection.empty" : "asset.collection.noResults"),
+                             collectionList.getBounds().reduced(12), juce::Justification::centred, 5);
+        }
+        return;
+    }
     const auto pane = getLocalBounds().withTrimmedTop(toolbarHeight)
         .withTrimmedRight(treeScroll.isVisible() ? 12 : 0);
     g.reduceClipRegion(pane);
@@ -1832,7 +2107,7 @@ void AssetManagerComponent::paint(juce::Graphics& g)
             pane.reduced(16), juce::Justification::centred, 4);
         return;
     }
-    const auto selectedAudio = diagnosticSelectedAudio();
+    const auto selectedAudio = selectedMaterialAudio();
     const auto first = treeRowAt(toolbarHeight);
     if (first < 0) return;
     for (int index = first; index < static_cast<int>(treeRows.size()); ++index)
@@ -1918,8 +2193,17 @@ void AssetManagerComponent::resized()
     clearSearchButton.setBounds(search.removeFromRight(26));
     search.removeFromRight(4);
     searchEditor.setBounds(search);
+    collectionTab.setBounds(toolbar.removeFromRight(std::min(116, toolbar.getWidth() / 2)));
+    toolbar.removeFromRight(4);
     folderActionsButton.setBounds(toolbar);
+    saveSelection.setBounds(toolbar);
 
+    auto area = getLocalBounds().withTrimmedTop(toolbarHeight).reduced(5, 0);
+    auto actions = area.removeFromBottom(36).reduced(0, 4);
+    previewSelection.setBounds(actions.removeFromLeft(std::max(0, actions.getWidth() - 4) / 2));
+    actions.removeFromLeft(4);
+    placeSelection.setBounds(actions);
+    collectionList.setBounds(area);
 }
 
 // ---------------------------------------------------------------------------

@@ -22,6 +22,29 @@ inline bool MainComponent::diagnosticNormalDisplay(const juce::File& folder)
     TrackData backing;backing.id="backing";backing.accompaniment=true;backing.compose=false;backing.clips={make("backing",1,8)};
     data.tracks={track,other,backing};project.replace(data);project.dispatchPendingMessages();stopTimer();focusClip("left");
     const auto refresh=[&]{project.dispatchPendingMessages();stopTimer();pianoRoll.diagnosticRefresh();};
+    const auto equal=[](const juce::Image& a,const juce::Image& b)
+    {if(a.getBounds()!=b.getBounds())return false;for(int y=0;y<a.getHeight();++y)for(int x=0;x<a.getWidth();++x)
+        if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))return false;return true;};
+    // Compare the first paint of an actual note with the same note after using the View menu.
+    const auto checkEnvelopePaint = [&](const char* name)
+    {
+        const auto area = pianoRoll.diagnosticHitBounds(0).getSmallestIntegerContainer().expanded(2);
+        const auto paint = [&]{ return pianoRoll.createComponentSnapshot(area); };
+        const auto first = paint();
+        applyEditorViewChoice(2);
+        const auto toggled = paint();
+        applyEditorViewChoice(2);
+        check(name, pianoRoll.diagnosticHitCount() > 0 && !equal(first, toggled) && equal(first, paint()));
+    };
+    const bool originalEnvelope = viewOptions.envelope;
+    checkEnvelopePaint("envelope_initial_note_matches_menu");
+    if (!viewOptions.envelope) applyEditorViewChoice(2);
+    focusClip("other"); refresh();
+    checkEnvelopePaint("envelope_visible_after_track_switch");
+    applyEditorViewChoice(2);
+    focusClip("left"); refresh();
+    checkEnvelopePaint("envelope_hidden_after_track_switch");
+    if (viewOptions.envelope != originalEnvelope) applyEditorViewChoice(2);
     const auto menu=[&](const juce::String& id,bool on)
     {int value=-1;auto m=clipContextMenu(id,2);for(juce::PopupMenu::MenuItemIterator it(m);it.next();)
         if(it.getItem().itemID==4){if(it.getItem().text!=strings.text(on?"clip.stopNormalDisplay":"clip.startNormalDisplay"))return -2;value=it.getItem().isEnabled?1:0;}return value;};
@@ -67,12 +90,11 @@ inline bool MainComponent::diagnosticNormalDisplay(const juce::File& folder)
         &&project.snapshot().tracks[0].clips[0].notes.size()==2&&selectedClipId=="left");
     (void)project.undo();refresh();
 
-    const auto equal=[](const juce::Image& a,const juce::Image& b)
-    {if(a.getBounds()!=b.getBounds())return false;for(int y=0;y<a.getHeight();++y)for(int x=0;x<a.getWidth();++x)
-        if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))return false;return true;};
     for(int mode=0;mode<5;++mode)
     {
         auto source=enabled;source.tracks.resize(1);source.tracks[0].clips.resize(2);auto& t=source.tracks[0];
+        // The saved fixture has a UTAU track type even after changing its renderer.
+        t.trackType = mode == 0 ? TrackType::hachi : mode == 4 ? TrackType::diffSinger : TrackType::utau;
         if(mode==0)t.pitchAlgorithm=PitchAlgorithm::world;
         else t.utauMode=mode==1?UtauMode::classic:mode==2?UtauMode::jie:UtauMode::mou;
         if(mode==4){t.voicebankDirectory=folder.getChildFile("fixture-bank");t.voicebankDirectory.createDirectory();
@@ -129,6 +151,15 @@ inline bool MainComponent::diagnosticNormalDisplay(const juce::File& folder)
     for(auto tr:legacy)for(auto c:tr)if(c.hasType("Clip"))c.removeProperty("showNormalDisplay",nullptr);
     const auto oldFile=folder.getChildFile("legacy.hjpx");if(auto out=oldFile.createOutputStream()){out->setPosition(0);out->truncate();legacy.writeToStream(*out);}
     ProjectModel old;check("old_projects_default_normal_display_off",old.load(oldFile,error)&&!old.snapshot().tracks[0].clips[1].showNormalDisplay);
+    for (const bool visible : {true, false})
+    {
+        if (viewOptions.envelope != visible) applyEditorViewChoice(2);
+        focusClip("other");
+        check("open_project_for_envelope_display",loadProjectFile(file,false,false));
+        focusClip("left"); refresh();
+        checkEnvelopePaint(visible ? "envelope_visible_after_reopen" : "envelope_hidden_after_reopen");
+    }
+    if (viewOptions.envelope != originalEnvelope) applyEditorViewChoice(2);
     return ok;
 }
 }

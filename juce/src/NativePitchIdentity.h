@@ -36,4 +36,14 @@ inline bool nativePendingPitchIsNeutral(const NoteData& note)
         { return !point.hasManualTarget && point.voiced
             && point.relativeCents == 0.f && point.withoutVibratoCents == 0.f; });
 }
+
+// A timing annotation can supply boundaries before any F0 is measured.
+// Keep authored score pitches (including an explicitly chosen C4) visible.
+inline bool nativeTimingOnlyPitchPlaceholder(const NoteData& note)
+{
+    return !note.materialTargetPitchLocked && !note.nativePitchHandlesPlaced
+        && !note.nativeSparsePitchControls && !note.nativeIndependentPitch
+        && (note.materialRegionId.isNotEmpty() || !note.nativeSegments.empty())
+        && nativePendingPitchIsNeutral(note);
+}
 }

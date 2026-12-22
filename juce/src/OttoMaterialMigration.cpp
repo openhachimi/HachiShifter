@@ -155,7 +155,9 @@ bool rowFromOto(const VoicebankOtoEntry& entry, UtauMode mode, double duration,
         || fields.size() < 6)
         return fail(error, "Malformed OTO source row", entry.otoFile);
     for (int i = 1; i < 6; ++i)
-        if (!strictNumber(fields[i])) return fail(error, "Invalid OTO numeric text", entry.otoFile);
+        // Standard UTAU writers omit a zero timing value between commas.
+        // Nonempty fields still have to be completely valid finite numbers.
+        if (fields[i].trim().isNotEmpty() && !strictNumber(fields[i])) return fail(error, "Invalid OTO numeric text", entry.otoFile);
     const double values[]{entry.offsetMs, entry.consonantMs, entry.cutoffMs,
                           entry.preutteranceMs, entry.overlapMs};
     for (const auto value : values)

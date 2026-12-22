@@ -97,6 +97,30 @@ inline juce::var trackState(const TrackData& track,const ProjectData& project)
     {juce::Array<juce::var> a;a.add(note.id);a.add(note.ustSourceSectionIndex);a.add((juce::int64)std::llround(project.quarterPositionForSeconds(clip.startSeconds+note.startSeconds)*480));a.add((juce::int64)std::llround(project.quarterPositionForSeconds(clip.startSeconds+note.startSeconds+note.durationSeconds)*480));layout.add(a);}
     o->setProperty("_tempos",juce::JSON::toString(changes,true));o->setProperty("_layout",juce::JSON::toString(layout,true));return result;
 }
+// UST baselines retain the imported layout, including notes since deleted or
+// moved. Change only the identities of rows that are still in the copied track.
+inline void remapBaselineNotes(TrackData& track, const std::map<juce::String, juce::String>& ids)
+{
+    if (track.ustBaseline.isEmpty()) return;
+    auto baseline = juce::JSON::parse(track.ustBaseline);
+    auto layout = juce::JSON::parse(baseline.getProperty("_layout", {}).toString());
+    if (auto* rows = layout.getArray())
+    {
+        bool changed = false;
+        for (auto& row : *rows)
+            if (auto* fields = row.getArray(); fields && !fields->isEmpty())
+                if (const auto id = ids.find((*fields)[0].toString()); id != ids.end())
+                {
+                    fields->set(0, id->second);
+                    changed = true;
+                }
+        if (changed)
+        {
+            baseline.getDynamicObject()->setProperty("_layout", juce::JSON::toString(layout, true));
+            track.ustBaseline = juce::JSON::toString(baseline, true);
+        }
+    }
+}
 inline bool envelopeText(const NoteData& note,juce::String& value)
 {
     const auto& p=note.amplitudeEnvelope;if(p.empty()){value="0,0,0,100,100,100,100";return note.amplitudeEnvelopeBasePercent==100;}

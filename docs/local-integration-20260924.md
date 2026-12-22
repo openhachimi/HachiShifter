@@ -7,7 +7,7 @@
 - 本机基础：`31335bd04329b575018319a42105ae1aa5c51ace`。
 - GitHub `new` 固定版本：[24ccd963370029b1d719e7a1b16cc84e13bcbc42](https://github.com/openhachimi/HachiShifter/tree/24ccd963370029b1d719e7a1b16cc84e13bcbc42)，提交于北京时间 2026-09-24 00:28。
 - 两边 Git 历史没有共同祖先。用本机 `639f294` 与上游初始导入 `574afb6` 的内容相似性定位移植起点，再对完整上游树做三方内容整合。合并中的 `6b8ae0c` 是明确标记的合成移植提交，不代表真实上游祖先关系。
-- 整合源码位于 `E:/和声合成新UI/HachiShifter-integrated`，分支 `integration-20260924`。原 `HachiShifter-next` 和用户原 EXE 未覆盖。
+- 整合源码位于 `C:/work/HachiShifter-integrated`，分支 `integration-20260924`。原 `HachiShifter-next` 和用户原 EXE 未覆盖。
 - 原源码备份：工作区根目录 `HachiShifter-before-integration-31335bd-20260924.zip`；原完整运行包也仍在原位置。
 
 ## 合入的上游更新

@@ -234,7 +234,7 @@ public:
             safe->data.hamoodState=json;safe->state=hamoodstate::read(safe->data);safe->useChords.setToggleState((bool)safe->state["settings"].getProperty("use_chords",false),juce::dontSendNotification);safe->refresh(false);return true;
         });
         juce::DialogWindow::LaunchOptions dialog;dialog.dialogTitle=tr("HAMOOD — 工程资料");dialog.dialogBackgroundColour=Palette::panel;dialog.content.setOwned(content);dialog.componentToCentreAround=this;dialog.escapeKeyTriggersCloseButton=true;dialog.useNativeTitleBar=true;dialog.resizable=true;
-        if(auto* window=dialog.launchAsync())window->setResizeLimits(820,500,1400,1000);
+        if(auto* window=windowLayout::launchDialog(dialog))window->setResizeLimits(820,500,1400,1000);
     }
     void close(){if(auto* window=findParentComponentOfClass<juce::DialogWindow>())window->exitModalState(0);}
     ProjectData data;
@@ -284,7 +284,7 @@ void MainComponent::showHamood()
         },hamoodaudio::cacheFolder(currentProjectFile));
     juce::DialogWindow::LaunchOptions dialog;dialog.dialogTitle=tr("HAMOOD — 自动和声");dialog.dialogBackgroundColour=Palette::panel;
     dialog.content.setOwned(content);dialog.componentToCentreAround=this;dialog.escapeKeyTriggersCloseButton=true;dialog.useNativeTitleBar=true;dialog.resizable=true;
-    if(auto* window=dialog.launchAsync())window->setResizeLimits(840,800,1400,1100);
+    if(auto* window=windowLayout::launchDialog(dialog))window->setResizeLimits(840,800,1400,1100);
 }
 bool MainComponent::diagnosticHamood(const juce::File& directory)
 {

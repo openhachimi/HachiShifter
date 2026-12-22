@@ -56,9 +56,37 @@ inline bool MainComponent::diagnosticModelessOto(const juce::File& folder)
     const auto revision=project.revisionNumber();refreshAfterVoicebankChange();project.dispatchPendingMessages();stopTimer();
     check("saved_oto_refreshes_project_render_without_dirtying_project",waitRender()&&project.revisionNumber()==revision);
     // Direct region and per-note entrypoints must not reintroduce blocking.
-    showRegionEditorForNote("note");auto* direct=voicebankWindows.findVisible<OtoWaveformEditorComponent>();
-    check("direct_bank_oto_is_modeless",direct&&!direct->isCurrentlyModal()&&!pianoRoll.isCurrentlyBlockedByAnotherModalComponent());
-    if(direct){direct->closeButtonPressed();voicebankWindows.removeClosed();}
+    showRegionEditorForNote("note");
+    // The material editor resolves a note's recording on a worker and opens
+    // the resolved OTO window on the message thread.
+    const auto recording = bank.getChildFile("a.wav");
+    const auto directKey = "utau-source|" + bank.getFullPathName() + "|"
+        + juce::String(static_cast<int>(UtauMode::classic)) + "|" + recording.getFullPathName() + "|a";
+    auto* direct = noteOtoWindows.findVisible<OtoWaveformEditorComponent>(directKey);
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 5000;
+    while (!direct && juce::Time::getMillisecondCounterHiRes() < deadline)
+    {
+       #if JUCE_WINDOWS
+        MSG message{};
+        if (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+        {
+            if (message.message == WM_QUIT) { PostQuitMessage(static_cast<int>(message.wParam)); break; }
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        else juce::Thread::sleep(1);
+       #elif JUCE_MODAL_LOOPS_PERMITTED
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
+       #else
+        break;
+       #endif
+        direct = noteOtoWindows.findVisible<OtoWaveformEditorComponent>(directKey);
+    }
+    const auto* resolved = direct ? dynamic_cast<OtoWaveformEditorComponent*>(direct->getContentComponent()) : nullptr;
+    check("direct_bank_oto_is_modeless",resolved && resolved->originalEntry().audioFile == recording
+        && resolved->originalEntry().alias == "a" && std::abs(resolved->originalEntry().offsetMs - 10) < .001
+        && !direct->isCurrentlyModal() && !pianoRoll.isCurrentlyBlockedByAnotherModalComponent());
+    if(direct){direct->closeButtonPressed();noteOtoWindows.removeClosed();}
     showNoteOtoEditorForNote("note");auto* single=noteOtoWindows.findVisible<OtoWaveformEditorComponent>();
     check("single_note_oto_is_modeless",single&&!single->isCurrentlyModal()&&!pianoRoll.isCurrentlyBlockedByAnotherModalComponent());
     juce::Component::SafePointer<juce::DialogWindow> singleLife(single);liveMcpDocumentChanged();

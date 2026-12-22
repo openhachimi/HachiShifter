@@ -90,7 +90,9 @@ inline std::optional<NativeSourcePitchPoint> nativeReferencePitchAt(const ClipDa
     auto right=std::lower_bound(points.begin(),points.end(),source,[](const auto& p,double t){return p.sourceSeconds<t;});
     if(right==points.end())return points.back();
     if(right==points.begin()||std::abs(right->sourceSeconds-source)<1.e-8)return *right;
-    const auto& a=*std::prev(right);auto p=*right;
+    const auto& a=*std::prev(right);
+    if(std::abs(source-a.sourceSeconds)<1.e-8)return a;
+    auto p=*right;
     const auto u=static_cast<float>((source-a.sourceSeconds)/(p.sourceSeconds-a.sourceSeconds));
     p.midi=a.midi+(p.midi-a.midi)*u;p.withoutVibratoMidi=a.withoutVibratoMidi+(p.withoutVibratoMidi-a.withoutVibratoMidi)*u;
     p.voiced &= a.voiced;return p;
@@ -151,7 +153,9 @@ inline void writeNativeTrimReference(juce::ValueTree& tree,const ClipData& clip)
     }
     if(clip.nativeSourcePitchPending)tree.setProperty("nativeSourcePitchPending",true,nullptr);
     for(const auto& p:clip.nativeTrimClock)
-    {juce::ValueTree point("NativeTrimClockPoint");point.setProperty("target",p.targetSeconds,nullptr);point.setProperty("source",p.sourceSeconds,nullptr);tree.addChild(point,-1,nullptr);}
+    {juce::ValueTree point("NativeTrimClockPoint");point.setProperty("target",p.targetSeconds,nullptr);point.setProperty("source",p.sourceSeconds,nullptr);
+         if(p.userHandle)point.setProperty("timeHandle",true,nullptr);
+         tree.addChild(point,-1,nullptr);}
 }
 
 inline void readNativeTrimReference(const juce::ValueTree& tree,ClipData& clip)
@@ -162,7 +166,7 @@ inline void readNativeTrimReference(const juce::ValueTree& tree,ClipData& clip)
         if(child.hasType("NativeTrimClockPoint"))
         {
             const auto t=static_cast<double>(child.getProperty("target")),s=static_cast<double>(child.getProperty("source"));
-            if(std::isfinite(t)&&std::isfinite(s)&&s>=0)clip.nativeTrimClock.push_back({t,s});
+            if(std::isfinite(t)&&std::isfinite(s)&&s>=0)clip.nativeTrimClock.push_back({t,s,static_cast<bool>(child.getProperty("timeHandle",false))});
         }
         if(child.hasType("NativeSourcePitchReference"))
         {

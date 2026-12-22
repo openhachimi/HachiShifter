@@ -26,6 +26,8 @@ public:
     PronunciationCandidateBox(I18n&, std::vector<Candidate>,
         std::function<void(const Candidate&)> onChosen, std::function<void()> onCancelled);
     ~PronunciationCandidateBox() override;
+    // Shared row order for manual search and headless live selection.
+    static std::vector<std::size_t> rankedRows(const std::vector<Candidate>&, const juce::String& query);
     void setQuery(juce::String);
     bool keyPressed(const juce::KeyPress&) override;
     void paint(juce::Graphics&) override;
@@ -33,7 +35,14 @@ public:
     std::function<void(const Candidate&)> onPreview;
     juce::TextEditor& queryEditor() { return query; }
     juce::TextEditor& diagnosticQueryEditor() { return query; }
-    int diagnosticCandidateCount() const { return static_cast<int>(visible.size()); }
+    // Use the visible, ranked projection, including query changes made by the user.
+    int visibleCandidateCount() const { return static_cast<int>(visible.size()); }
+    const Candidate& visibleCandidate(int row) const
+    {
+        return candidates.at(visible.at(static_cast<std::size_t>(row)));
+    }
+    void highlightCandidate(int row) { list.selectRow(row); list.scrollToEnsureRowIsOnscreen(row); }
+    int diagnosticCandidateCount() const { return visibleCandidateCount(); }
     juce::String diagnosticSelectedId() const;
     void diagnosticCommit() { choose(list.getSelectedRow()); }
     void diagnosticSelect(int row) { list.selectRow(row); }

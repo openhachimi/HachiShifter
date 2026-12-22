@@ -17,6 +17,7 @@ struct NativeVirtualMember
     double from=0,to=0,middle=0;
     bool transition=false;
     double sourceFromSeconds=0,sourceToSeconds=0; // exact physical source support, not target adjacency
+    bool materialBridge=false;
 };
 struct NativeVirtualHandover
 {
@@ -72,6 +73,7 @@ inline bool resolveNativeVirtualMember(const TrackData& track,const juce::String
             origin+from,origin+to,0,note->pronunciationKind==PronunciationKind::transition};
         member.sourceFromSeconds=owner->sourceOffsetSeconds+nativeSourceTimeAt(clock,from);
         member.sourceToSeconds=owner->sourceOffsetSeconds+nativeSourceTimeAt(clock,to);
+        member.materialBridge=note->materialBridgeLeft.isNotEmpty();
         // This port retains the local editor's ordinary P/C semantics. A
         // transition label alone is not proof of a typed two-half bridge.
         juce::ignoreUnused(requireTransitionShape);

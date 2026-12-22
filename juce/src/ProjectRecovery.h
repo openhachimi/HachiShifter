@@ -37,8 +37,8 @@ public:
     bool capture(const ProjectModel& model, const juce::File& original)
     {
         if (pending.valid() || !lease->acquired) return false;
-        const auto data = model.snapshot();
-        const auto revision = model.revisionNumber();
+        std::uint64_t revision;
+        const auto data = model.persistenceSnapshot(revision);
         const auto destination = file;
         pending = std::async(std::launch::async, [data, revision, original, destination]
         {
@@ -47,7 +47,7 @@ public:
             {
                 const auto created=destination.getParentDirectory().createDirectory();
                 if (created.failed()) result.error=created.getErrorMessage();
-                else result.ok=ProjectModel::saveRecoverySnapshot(data,destination,original,result.error);
+                else result.ok=ProjectModel::saveRecoverySnapshot(*data,destination,original,result.error);
             }
             catch (const std::exception& e) { result.error=juce::String::fromUTF8(e.what()); }
             catch (...) { result.error="Automatic project save failed."; }
@@ -59,10 +59,16 @@ public:
                                     bool dirty, double nowMilliseconds)
     {
         auto result=poll();
+        // If undo reached the save point, retire this session's stale autosave
+        // after any writer completes. A separately claimed recovery stays intact.
+        if (!dirty && !pending.valid() && hasSaved && file.getParentDirectory()==root)
+        {
+            if (!file.existsAsFile() || file.deleteFile()) hasSaved=false;
+        }
         if (nowMilliseconds>=nextAttempt)
         {
             nextAttempt=nowMilliseconds+30000.0;
-            if (dirty && (!hasSaved || lastSaved!=model.revisionNumber())) capture(model,original);
+            if (dirty && (!hasSaved || lastSaved!=model.persistenceVersion())) capture(model,original);
         }
         return result;
     }
@@ -79,6 +85,20 @@ public:
     {
         auto result=std::make_unique<Lease>(file);
         return result->acquired ? std::move(result) : nullptr;
+    }
+    bool mayUseTtsStaging(const juce::String& id) const
+    {
+        // A second crash can leave several recoverable versions sharing the same WAVs.
+        // Include leases held by other windows, not just entries offered in the recovery UI.
+        if (root.exists() && (!root.isDirectory() || !root.hasReadAccess())) return true;
+        for (const auto& snapshot : root.findChildFiles(juce::File::findFiles, false, "*.hjpx"))
+        {
+            juce::MemoryBlock bytes;
+            if (!snapshot.loadFileAsData(bytes)) return true;
+            const auto tree = projectio::validatedTree(bytes);
+            if (!tree.isValid() || tree.getProperty("recoveryTtsStagingId").toString() == id) return true;
+        }
+        return false;
     }
     void adopt(const juce::File& source, std::unique_ptr<Lease> sourceLease)
     {

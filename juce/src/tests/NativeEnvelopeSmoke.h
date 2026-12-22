@@ -108,6 +108,65 @@ inline bool MainComponent::diagnosticNativeEnvelope(const juce::File& folder)
     if(laneLevels){juce::AudioBuffer<float> x(2,48000),yBuffer(2,48000);a->read(&x,0,48000,0,true,true);loudness->read(&yBuffer,0,48000,0,true,true);
         for(int i=480;i<47520;++i){const auto t=i/48000.;const auto expected=x.getSample(0,i)*(t<.5?1-t:t);const auto e=expected-yBuffer.getSample(0,i);diff+=e*e;energy+=expected*expected;}laneLevels=energy>1&&diff/energy<2.e-4;}
     check("native_loudness_lane_export_matches_points",laneLevels);engine.releaseResources();
+    {
+        auto testData=data;
+        auto& voice=testData.tracks.front();
+        voice.pitchAlgorithm=PitchAlgorithm::wcsK2;
+        auto& n=voice.clips.front().notes.front();
+        n.amplitudeEnvelope={{0,-12},{.5,0},{1,-6}};
+        n.nativeWcsCurveEnabled=true;
+        n.utauFlagCurves={{"g",{{0,-20},{1,24}}}};
+        project.resetDocument(testData);
+        project.dispatchPendingMessages();
+        diagnosticSelectTrack(voice.id);
+        focusClip(voice.clips.front().id);
+        setEnvelopeLane(EnvelopeLane::none);
+        const auto fingerprint=project.contentFingerprint();
+        const auto revision=project.revisionNumber();
+        auto button=[&](const char* id)->juce::Button&
+        { return *dynamic_cast<juce::Button*>(laneTabs.findChildWithID(id)); };
+        auto& loud=button("loudness-tab"); auto& flags=button("flag-tab");
+        auto& removeLoud=button("loudness-tab-close"); auto& removeFlag=button("flag-tab-close");
+        if(loud.isVisible()) removeLoud.onClick();
+        if(flags.isVisible()) removeFlag.onClick();
+        laneTabs.addTab(EnvelopeLane::amplitude);
+        laneTabs.addTab(EnvelopeLane::flagCurve);
+        check("adding_both_tabs_keeps_lane_collapsed",loud.isVisible()&&flags.isVisible()&&openEnvelopeLane()==EnvelopeLane::none);
+        loud.onClick();
+        check("tab_opens_real_amplitude_editor",loud.getToggleState()&&pianoRoll.currentTool()==PianoRollComponent::Tool::amplitude);
+        flags.onClick();
+        check("switch_tab_opens_real_flag_editor",!loud.getToggleState()&&flags.getToggleState()&&pianoRoll.currentTool()==PianoRollComponent::Tool::flagCurve);
+        removeLoud.onClick();
+        check("removing_inactive_tab_keeps_active_editor",!loud.isVisible()&&flags.getToggleState()&&!preferences->getBoolValue("ui.loudnessLaneTab",true));
+        flags.onClick();
+        check("click_active_tab_collapses_and_retains_it",flags.isVisible()&&!flags.getToggleState()&&pianoRoll.currentTool()==PianoRollComponent::Tool::note);
+        flags.onClick(); removeFlag.onClick();
+        check("remove_active_tab_closes_lane_and_forgets_tab",!flags.isVisible()&&!preferences->getBoolValue("ui.flagLaneTab",true)&&openEnvelopeLane()==EnvelopeLane::none);
+        laneTabs.addTab(EnvelopeLane::amplitude); loud.onClick();
+        const auto aboveBar=[&]{return laneTabs.getBottom()==pianoViewport.getHorizontalScrollBar().getY()
+            &&laneTabs.getComponentAt(removeLoud.getBounds().getCentre())==&removeLoud;};
+        const bool placed=aboveBar();
+        pianoViewport.setViewPosition(120,560);setSize(1120,780);resized();
+        check("tabs_stay_above_scrollbar_and_close_is_clickable",placed&&aboveBar());
+        check("tab_actions_preserve_curves_and_revision",project.contentFingerprint()==fingerprint&&project.revisionNumber()==revision);
+        {
+            juce::Viewport testViewport;
+            ParameterLaneTabs restored;
+            restored.attach(testViewport,*preferences);
+            check("added_tabs_restore_removed_tabs_stay_removed",
+                  restored.findChildWithID("loudness-tab")->isVisible()&&!restored.findChildWithID("flag-tab")->isVisible());
+        }
+        laneTabs.addTab(EnvelopeLane::flagCurve);
+        setSize(1440,900); resized();
+        if(auto out=folder.getChildFile("lane-tabs.png").createOutputStream())
+            juce::PNGImageFormat().writeImageToStream(createComponentSnapshot(pianoViewport.getBounds()),*out);
+        flags.onClick();
+        project.setTrackPitchAlgorithm(voice.id,PitchAlgorithm::world); project.dispatchPendingMessages();
+        check("unsupported_engine_closes_flag_view_retains_removable_tab",openEnvelopeLane()==EnvelopeLane::none
+              && flags.isVisible()&&!flags.isEnabled()&&removeFlag.isEnabled()&&pianoRoll.currentTool()==PianoRollComponent::Tool::note);
+        removeFlag.onClick();
+        removeLoud.onClick();
+    }
     auto* report=new juce::DynamicObject();report->setProperty("passed",ok);report->setProperty("checks",checks);folder.getChildFile("report.json").replaceWithText(juce::JSON::toString(juce::var(report),false));return ok;
 }
 }

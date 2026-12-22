@@ -1,6 +1,7 @@
 #pragma once
 #include "NativeSourceTimeMap.h"
 #include "backend/RenderService.h"
+#include "backend/Mld5PiecewisePitch.h"
 #include <array>
 #include <map>
 #include <numeric>
@@ -32,6 +33,7 @@ inline float control(const Request& r, std::size_t lane, double local)
     if (v.empty()) return lane == 3 ? 1.f : lane == 1 ? control(r, 0, local) : 0.f;
     const double x = std::clamp(local / (r.framePeriodMs * .001), 0., double(v.size() - 1));
     const auto a = std::size_t(x), b = std::min(a + 1, v.size() - 1);
+    if (lane == 6) return v[x - double(a) < .5 ? a : b]; // Note IDs are discrete.
     // Match Mld5Renderer's target-grid UV rule, never interpolate a fake F0.
     if ((lane < 2||lane>=7) && (v[a] <= 0 || v[b] <= 0)) return v[a];
     return v[a] + float(x - double(a)) * (v[b] - v[a]);
@@ -50,7 +52,8 @@ inline double sourceAt(const Request& r, double local)
 }
 inline bool optionsMatch(const Request& a, const Request& b)
 {
-    return a.pitchBackend == b.pitchBackend && a.mld5SpliceBeforePitch == b.mld5SpliceBeforePitch && a.stretchAlgorithm == b.stretchAlgorithm
+    return a.pitchBackend == b.pitchBackend && a.mld5UseNativeGrid == b.mld5UseNativeGrid
+        && a.mld5SpliceBeforePitch == b.mld5SpliceBeforePitch && a.stretchAlgorithm == b.stretchAlgorithm
         && a.framePeriodMs == b.framePeriodMs && a.sourceRate == b.sourceRate
         && a.sourceBuffer == b.sourceBuffer && a.sourceAssembly == b.sourceAssembly
         && a.normalizeVolume == b.normalizeVolume && a.nsfSmoothPitchTransitions == b.nsfSmoothPitchTransitions
@@ -66,6 +69,29 @@ inline void uniqueTimes(std::vector<double>& times)
 {
     std::sort(times.begin(), times.end());
     times.erase(std::unique(times.begin(), times.end(), [](double a, double b) { return std::abs(a-b) < 1.e-10; }), times.end());
+}
+inline const char* handoverIssue(const ClipData& a, const ClipData& b, double sourceAdvance,
+                                const std::map<juce::String, juce::String>& ownerKeys)
+{
+    const auto ownerOf = [&](const ClipData& clip) -> const juce::String&
+    {
+        const auto found = ownerKeys.find(clip.id);
+        return found == ownerKeys.end() ? clip.id : found->second;
+    };
+    const auto& owner = ownerOf(a);
+    const bool sameOwner = owner.isNotEmpty() && owner == ownerOf(b);
+    const bool sameUsage = a.materialSourceUsageGroupId.isNotEmpty()
+        && a.materialSourceUsageGroupId == b.materialSourceUsageGroupId;
+    if (!sameOwner && !sameUsage && !(a.glideConnectedToNext && b.glideConnectedFromPrevious))
+        return "No physical-owner/source-use/bidirectional-glide identity";
+    constexpr double epsilon = 1.e-9;
+    const auto end = a.startSeconds + a.durationSeconds;
+    if (b.startSeconds > end + epsilon) return "Target gap";
+    if (sourceAdvance <= epsilon)
+        return "Source offset does not advance to a new physical slice";
+    if (b.startSeconds + b.durationSeconds <= end + epsilon)
+        return "Contained or duplicated owner is a layer, not source continuation";
+    return nullptr;
 }
 }
 
@@ -103,7 +129,7 @@ inline void uniqueTimes(std::vector<double>& times)
             || std::abs(r.sourceOffsetSeconds - c.sourceOffsetSeconds) > epsilon
             || std::abs(r.sourceDurationSeconds - sourceDuration) > epsilon)
             return fail("Clip/request source or duration mismatch");
-        if (r.pitchBackend != backend::PitchRenderBackend::mld5 || r.sourceAssembly
+        if ((r.pitchBackend != backend::PitchRenderBackend::mld5 && r.pitchBackend != backend::PitchRenderBackend::psola) || r.sourceAssembly
             || !std::isfinite(r.framePeriodMs) || r.framePeriodMs <= 0
             || !std::isfinite(r.sourceRate) || r.sourceRate < 0 || !optionsMatch(requests[order.front()], r))
             return fail("Incompatible engine/options/frame periods");
@@ -148,11 +174,6 @@ inline void uniqueTimes(std::vector<double>& times)
         if (r.targetDurationSeconds / (r.framePeriodMs * .001) > 10000000.) return fail("Excessive control grid");
         result.clips.push_back(&c); result.requests.push_back(r);
     }
-    const auto physicalOwner = [&](const ClipData& c)
-    {
-        const auto found = ownerKeys.find(c.id);
-        return found == ownerKeys.end() ? c.id : found->second;
-    };
     result.startSeconds = result.clips.front()->startSeconds;
     result.endSeconds = result.startSeconds;
     double sourceBegin = result.requests.front().sourceOffsetSeconds, sourceEnd = sourceBegin;
@@ -162,15 +183,8 @@ inline void uniqueTimes(std::vector<double>& times)
         if (i)
         {
             const auto& previous = *result.clips[i-1];
-            const auto owner = physicalOwner(c), previousOwner = physicalOwner(previous);
-            const bool sameOwner = owner.isNotEmpty() && owner == previousOwner;
-            const bool sameUsage = c.materialSourceUsageGroupId.isNotEmpty()
-                && c.materialSourceUsageGroupId == previous.materialSourceUsageGroupId;
-            if (!sameOwner && !sameUsage && !(previous.glideConnectedToNext && c.glideConnectedFromPrevious))
-                return fail("No physical-owner/source-use/bidirectional-glide identity");
-            if (c.startSeconds > result.endSeconds + epsilon) return fail("Target gap");
-            if (r.sourceOffsetSeconds <= result.requests[i-1].sourceOffsetSeconds + epsilon) return fail("Source offset does not advance to a new physical slice");
-            if(c.startSeconds+c.durationSeconds<=result.endSeconds+epsilon)return fail("Contained or duplicated owner is a layer, not source continuation");
+            if (const auto* issue = handoverIssue(previous, c,
+                r.sourceOffsetSeconds - result.requests[i-1].sourceOffsetSeconds, ownerKeys)) return fail(issue);
         }
         for (std::size_t j = 0; j < i; ++j)
         {
@@ -217,7 +231,7 @@ inline void uniqueTimes(std::vector<double>& times)
     result.merged = result.requests.front(); auto& merged = result.merged;
     merged.sourceOffsetSeconds = sourceBegin; merged.sourceDurationSeconds = sourceEnd - sourceBegin;
     merged.targetDurationSeconds = result.endSeconds - result.startSeconds;
-    merged.pitchBackend = backend::PitchRenderBackend::mld5; merged.isGlideMerged = true;
+    merged.isGlideMerged = true; // Preserve the validated common backend from the first request.
     merged.preserveUneditedSource = std::all_of(result.requests.begin(),result.requests.end(),[](const auto& r){ return r.preserveUneditedSource; });
     merged.timeMap.clear();
     std::vector<double> times;
@@ -245,12 +259,33 @@ inline void uniqueTimes(std::vector<double>& times)
     const double frames = std::ceil(merged.targetDurationSeconds / step) + 1;
     if (!std::isfinite(frames) || frames > 10000000.) return fail("Excessive merged control grid");
     for (const auto member : curves) (merged.*member).clear();
+    std::vector<std::size_t> noteBases(result.clips.size(), 0);
+    for (std::size_t i = 1; i < result.clips.size(); ++i)
+        noteBases[i] = noteBases[i-1] + result.clips[i-1]->notes.size();
     for (std::size_t frame = 0; frame < std::size_t(frames); ++frame)
     {
         const double t = result.startSeconds + std::min(merged.targetDurationSeconds, double(frame)*step);
         const auto i = ownerAt(t);
         for (std::size_t lane = 0; lane < curves.size(); ++lane)
-            (merged.*curves[lane]).push_back(control(result.requests[i],lane,t-result.clips[i]->startSeconds));
+        {
+            auto value = control(result.requests[i], lane, t-result.clips[i]->startSeconds);
+            if (lane == 6 && value > 0.f) value += static_cast<float>(noteBases[i]);
+            (merged.*curves[lane]).push_back(value);
+        }
+    }
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TEST_PIECEWISE_PITCH",{})=="1"
+        && merged.mld5UseNativeGrid && merged.targetDurationSeconds<=10.)
+    {
+        auto exact=std::make_shared<backend::Mld5PiecewisePitch>();
+        const auto positive=[](const auto& lane){return !lane.empty()&&std::all_of(lane.begin(),lane.end(),[](float f){return f>0.f;});};
+        for(std::size_t i=0;i<result.clips.size();++i)
+        {
+            const auto& clip=*result.clips[i];const auto& request=result.requests[i];
+            if(!positive(request.sourceMidi)||!positive(request.targetMidi)){exact->sections.clear();break;}
+            exact->sections.push_back({clip.startSeconds-result.startSeconds,
+                clip.startSeconds+clip.durationSeconds-result.startSeconds,step,request.sourceMidi,request.targetMidi});
+        }
+        if(exact->valid())merged.diagnosticPiecewisePitch=std::move(exact);
     }
     if(result.sliceExpression){
         merged.noteGain.clear();

@@ -10,7 +10,8 @@ namespace hachi
 void MainComponent::showDiffSingerPronunciationEditor(const juce::String& noteId)
 {
     if (diffSingerBusy) return;
-    const auto data = project.snapshot();
+    const auto dataSnapshot = project.readSnapshot();
+    const auto& data = *dataSnapshot;
     const auto track = std::find_if(data.tracks.begin(), data.tracks.end(), [&](const auto& item)
     {
         if (noteId.isEmpty()) return item.id == selectedTrackId;
@@ -91,7 +92,8 @@ void MainComponent::loadDiffSingerVoicebank(const juce::String& trackId, const j
         statusLabel.setText(I18n::uiText("DiffSinger 任务进行中，请等待或在编辑菜单取消后再选择音源。"), juce::dontSendNotification);
         return;
     }
-    const auto data = project.snapshot();
+    const auto dataSnapshot = project.readSnapshot();
+    const auto& data = *dataSnapshot;
     const auto found = std::find_if(data.tracks.begin(), data.tracks.end(),
         [&](const auto& track) { return track.id == trackId; });
     if (found == data.tracks.end()) return;
@@ -118,7 +120,8 @@ void MainComponent::loadDiffSingerVoicebank(const juce::String& trackId, const j
                 return;
             }
             if (!(bool) result["ok"]) { safe->showError(result["error"].toString()); return; }
-            const auto current = safe->project.snapshot();
+            const auto currentSnapshot = safe->project.readSnapshot();
+            const auto& current = *currentSnapshot;
             if (std::none_of(current.tracks.begin(), current.tracks.end(),
                 [&](const auto& track) { return track.id == trackId; })) return;
             safe->diffSingerCapabilities[directory.getFullPathName()] = result["expressions"];
@@ -143,7 +146,8 @@ void MainComponent::loadDiffSingerVoicebank(const juce::String& trackId, const j
 
 bool MainComponent::refreshDiffSingerFlagContext()
 {
-    const auto data = project.snapshot();
+    const auto dataSnapshot = project.readSnapshot();
+    const auto& data = *dataSnapshot;
     const auto track = std::find_if(data.tracks.begin(), data.tracks.end(),
         [this](const auto& t) { return t.id == selectedTrackId; });
     const auto enabled = track != data.tracks.end() && trackIsDiffSinger(*track);
@@ -218,7 +222,7 @@ bool MainComponent::refreshDiffSingerFlagContext()
             {
                 safe->diffSingerParameterLanePendingBank.clear();
                 if ((bool)result["ok"] && safe->envelopeLane == EnvelopeLane::flagCurve)
-                    for (const auto& t : safe->project.snapshot().tracks)
+                    for (const auto view = safe->project.readSnapshot(); const auto& t : view->tracks)
                         if (t.id == safe->selectedTrackId && t.voicebankDirectory.getFullPathName() == key)
                         { safe->showDiffSingerParameterLane(); break; }
             }
@@ -233,7 +237,8 @@ bool MainComponent::refreshDiffSingerFlagContext()
 void MainComponent::showDiffSingerPhonemeEditor(const juce::String& trackId, const juce::String& noteId)
 {
     if (diffSingerBusy) return;
-    const auto data = project.snapshot();
+    const auto dataSnapshot = project.readSnapshot();
+    const auto& data = *dataSnapshot;
     const auto wanted = trackId.isEmpty() ? selectedTrackId : trackId;
     const auto track = std::find_if(data.tracks.begin(), data.tracks.end(),
         [&](const auto& item) { return item.id == wanted; });
@@ -331,7 +336,7 @@ void MainComponent::showDiffSingerPhonemeEditor(const juce::String& trackId, con
                     for (const auto& id : auditionIds) selected.push_back(id);
                     safe->pianoRoll.setSelectedNoteIds(selected);
                     safe->audio.stop();
-                    safe->syncAudio(safe->project.snapshot());
+                    safe->syncAudio(*safe->project.readSnapshot());
                     safe->togglePlayback();
                 }, focusId, visibleIds));
             if (auto* window = options.launchAsync()) window->setResizeLimits(820, 350, 2000, 700);
@@ -349,7 +354,8 @@ void MainComponent::rememberDiffSingerParameters()
     if (!waves || waves==rememberedParameterWaveforms) return;
     rememberedParameterWaveforms=waves;
     std::map<juce::String,std::vector<FlagCurve>> predictions;
-    const auto data=project.snapshot();
+    const auto dataSnapshot = project.readSnapshot();
+    const auto& data = *dataSnapshot;
     for (const auto& track:data.tracks) if (trackIsDiffSinger(track))
     for (const auto& clip:track.clips) for (const auto& note:clip.notes)
         for (const auto& wave:*waves) if (wave.noteId==note.id && !wave.diffSingerParameters.empty()
@@ -360,7 +366,7 @@ void MainComponent::rememberDiffSingerParameters()
 
 void MainComponent::showDiffSingerParameterLane()
 {
-    for (const auto& track : project.snapshot().tracks) if (track.id == selectedTrackId && trackIsDiffSinger(track))
+    for (const auto view = project.readSnapshot(); const auto& track : view->tracks) if (track.id == selectedTrackId && trackIsDiffSinger(track))
     {
         const auto key = track.voicebankDirectory.getFullPathName();
         if (diffSingerCapabilities.find(key) == diffSingerCapabilities.end() && diffSingerCapabilityPending.count(key))
@@ -390,7 +396,8 @@ void MainComponent::showDiffSingerParameterLane()
 void MainComponent::generateDiffSingerParameters(bool wholeTrack, const juce::String& noteId)
 {
     if(diffSingerBusy) return;
-    const auto data=project.snapshot();
+    const auto dataSnapshot = project.readSnapshot();
+    const auto& data = *dataSnapshot;
     const auto track=std::find_if(data.tracks.begin(),data.tracks.end(),[&](const auto& t){
         if(noteId.isEmpty())return t.id==selectedTrackId;
         for(const auto& clip:t.clips)for(const auto& note:clip.notes)if(note.id==noteId)return true;
@@ -533,7 +540,8 @@ void MainComponent::generateDiffSingerPitch(bool wholeTrack, const juce::String&
                     {
                         // Lock seam values to the pitch supplied to the model.
                         // Preserve selected notes' handles outside the retake span.
-                        const auto current = safe->project.snapshot();
+                        const auto currentSnapshot = safe->project.readSnapshot();
+                        const auto& current = *currentSnapshot;
                         const auto incoming = json["notes"][index];
                         std::vector<PitchCurveEditPoint> existing;
                         if (auto* values = incoming["pitch"].getArray()) for (const auto& p : *values)

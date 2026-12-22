@@ -46,7 +46,14 @@ inline bool runNativeAudioOverlapSmoke(const juce::File& folder)
     const auto image=[&](const char* name){const auto pic=roll.createComponentSnapshot({0,static_cast<int>(roll.diagnosticYForMidi(57))-145,1280,320});
         juce::PNGImageFormat png;auto stream=folder.getChildFile(name).createOutputStream();if(stream){stream->setPosition(0);stream->truncate();}
         return stream&&png.writeImageToStream(pic,*stream);};
-    juce::Thread::sleep(200);check("overlap_preview_image_written",image("overlap-enabled.png"));check("overlap_has_two_source_waveform_card",roll.diagnosticOverlapCardCount()>=2);
+    juce::Thread::sleep(200);
+    check("overlap_preview_image_written",image("overlap-enabled.png"));
+    check("overlap_selector_initially_closed",roll.diagnosticOverlapCardCount()==0);
+    roll.applyNoteMenuChoice("A-note", PianoRollComponent::materialSelectorNoteMenuItem, 0, {}, 1.8);
+    check("overlap_selector_image_written",image("overlap-selector.png"));
+    check("explicit_overlap_card_has_both_sources",roll.diagnosticOverlapCardCount()==1
+        && !roll.diagnosticOverlapSourceBounds("A-note").isEmpty()
+        && !roll.diagnosticOverlapSourceBounds("B-note").isEmpty());
     check("closing_overlap_crops_later_head",model.setNativeAudioOverlap("native",false));const auto cropped=model.snapshot();const auto a=get(cropped,"A"),b=get(cropped,"B");
     check("earlier_duration_source_and_end_unchanged",near(a.startSeconds,1)&&near(a.durationSeconds,1)&&near(a.sourceOffsetSeconds,0)&&near(a.sourceDurationSeconds,1));
     check("later_end_fixed_and_overlap_removed",near(b.startSeconds,2)&&near(b.durationSeconds,.6)&&near(b.startSeconds+b.durationSeconds,2.6)&&!overlaps(cropped.tracks[0]));

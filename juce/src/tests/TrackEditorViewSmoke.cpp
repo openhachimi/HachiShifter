@@ -27,7 +27,7 @@ bool MainComponent::diagnosticTrackEditorView(const juce::File& folder)
         t.clips.push_back(c);fixture.tracks.push_back(t);
     }
     project.resetDocument(fixture);project.dispatchPendingMessages();
-    currentProjectFile=juce::File{};savedProjectRevision=project.revisionNumber();
+    currentProjectFile=juce::File{};project.markSaved();
     const auto read=[&]{return TrackEditorView{zoomSlider.getValue(),vZoomSlider.getValue(),
         pianoRoll.viewSecondsAtPixel(pianoViewport.getViewPositionX()),pianoRoll.viewMidiAtPixel(pianoViewport.getViewPositionY())};};
     const auto same=[](const TrackEditorView& a,const TrackEditorView& b)
@@ -109,7 +109,7 @@ bool MainComponent::diagnosticTrackEditorView(const juce::File& folder)
     check("track_view_invalid_saved_state_ignored",fresh.load(legacyFile,error)&&fresh.snapshot().trackEditorViews.empty());
     check("track_view_legacy_gui_load",loadProjectFile(legacyFile,false,false));project.dispatchPendingMessages();
     check("track_view_legacy_keeps_valid_current_zoom",std::isfinite(zoomSlider.getValue())&&zoomSlider.getValue()>=40&&zoomSlider.getValue()<=8000);
-    savedProjectRevision=project.revisionNumber();newProject();project.dispatchPendingMessages();
+    project.markSaved();newProject();project.dispatchPendingMessages();
     check("track_view_new_document_clears_all_track_states",project.snapshot().trackEditorViews.empty());
     std::cout<<"track_editor_view="<<ok<<std::endl;return ok;
 }

@@ -52,8 +52,18 @@ struct UtauNoteWaveform
     // point pulled to silence would hide the very sound it silences.
     std::vector<float> unshapedMinima;
     std::vector<float> unshapedMaxima;
+
+    // Only a zero-length spelling prefix and its same-pitch vowel share
+    // these post-mix peaks. Per-note envelopes keep their own measurements.
+    struct PrefixMix
+    {
+        double from = 0, duration = 0; // relative to their shared beat
+        std::vector<float> minima, maxima;
+    };
+    std::shared_ptr<const PrefixMix> prefixMix;
 };
 
+struct NativeSeamTrace;
 class AudioEngine final : public juce::AudioSource, public juce::ChangeBroadcaster
 {
 public:
@@ -92,29 +102,25 @@ public:
     int selectEveryUtauNote(const ProjectData& project);
     bool selectAllRenderedUtauNotes(const ProjectData& project);
     void setHifiganModelDirectory(const juce::File& directory);
-    // Naming no resampler, or one that is not there, falls back to an engine
-    // shipped beside the application.  This lives here rather than in the
-    // window because the window is not the only thing that renders: the
-    // headless MCP server drives the same engine and had no way to find it.
+    // The bundled file remains available to explicit resampler tracks. Inherited
+    // tracks need a valid configured file or use HiFisampler.
+    [[nodiscard]] static juce::File configuredUtauResampler(const juce::String& path);
+    void applyUtauOutputPreferences(const juce::PropertySet& settings);
+    [[nodiscard]] bool utauResamplerDisappeared() const;
     void setUtauResamplerFile(const juce::File& executable);
     void setUtauOutputDefaults(UtauOutputEngine engine, const juce::File& wavtool);
     [[nodiscard]] UtauOutputEngine currentUtauOutputEngine() const { return defaultUtauOutputEngine; }
     [[nodiscard]] juce::File currentUtauWavtoolFile() const { return utauWavtoolFile; }
     [[nodiscard]] juce::String outputEngineDisplayName(const TrackData& track) const;
 
-    // What that falls back to: engines\WCSNDM.exe or WCSNDM.exe beside the
-    // running executable, and nothing if neither is there.  Pure, and public
-    // so a check reads the same rule the engine resolves by.
+    // Candidate for explicit external tracks with no per-track executable.
     [[nodiscard]] static juce::File bundledUtauResampler(
         const juce::File& executableDirectory);
     // Which of the two a caller's choice resolves to.
     [[nodiscard]] static juce::File resolveUtauResampler(
         const juce::String& configured, const juce::File& executableDirectory);
 
-    // Which engine this instance would actually drive.  The rule above is
-    // pure and testable on its own, but a rule nobody calls is worth nothing:
-    // this reports what the real constructor and the real setter settled on,
-    // for the running executable's own location.
+    // External candidate only. Check currentUtauOutputEngine for the active default.
     [[nodiscard]] juce::File diagnosticUtauResamplerFile() const
     {
         return utauResamplerFile;
@@ -193,6 +199,7 @@ public:
 
     // Fresh-engine wire-PIT ablation only; the score and sampled curve remain
     // intact. False removes continuous callbacks from queued voicebank notes.
+    void setDiagnosticNativeSeamTrace(NativeSeamTrace* trace) { seamTrace=trace; }
     void setDiagnosticUtauTimelinePitch(bool enabled) { diagnosticUtauTimelinePitch = enabled; }
     void setDiagnosticUtauOwnPitch(bool enabled) { diagnosticUtauOwnPitch = enabled; }
     void setDiagnosticUtauNominalBridge(bool enabled) { diagnosticUtauNominalBridge = enabled; }
@@ -218,6 +225,8 @@ public:
         double supportStartSeconds = 0.0, supportEndSeconds = 0.0; // absolute
         std::vector<backend::UtauPitchPoint> sampledLocalCents;
         std::function<float(double)> continuousLocalCents; // local seconds
+        std::optional<double> ustTakeoverSeconds; // absolute start of a later UST bend on this note
+        std::optional<std::pair<double,double>> implicitHandleSpan; // local, empty if covered by a neighbouring bend
     };
     [[nodiscard]] static std::vector<ProjectedNotePitch> projectTrackNotePitch(
         const TrackData&, const std::vector<NativeConnection>&);
@@ -242,7 +251,8 @@ public:
     void refreshUtauWaveforms();
     void refreshNativeWaveforms();
     [[nodiscard]] std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeClipWaveforms() const;
-    [[nodiscard]] static std::uint64_t nativeClipWaveformHash(const ClipData&, const TrackData&);
+    [[nodiscard]] static std::uint64_t nativeClipWaveformHash(const ClipData&, const TrackData&,
+                                                               const SharedPitchLines* preparedLines = nullptr);
 
     // The note as the render cache sees it, in one number: two notes with the
     // same value render the same audio.  Public because the roll asks it of a
@@ -270,6 +280,9 @@ public:
         UtauOutputEngine defaultEngine = UtauOutputEngine::resampler,
         const juce::File& resampler = {}, const juce::File& wavtool = {});
 
+    // An offline session owns its render queue, scope and engine settings.
+    // It never opens the output device or publishes to the preview transport.
+    [[nodiscard]] std::unique_ptr<AudioEngine> createExportSession() const;
     bool exportWav(const juce::File& file, juce::String& error,
                    const juce::String& trackId = {},
                    double fromSeconds = 0.0, double toSeconds = 0.0,
@@ -278,12 +291,19 @@ public:
     [[nodiscard]] bool isPlaying() const { return playing.load(); }
     [[nodiscard]] juce::AudioDeviceManager& devices() { return deviceManager; }
     bool ensureOutputDevice(juce::String& error);
+    // Message thread only. A device can remain open after its stream has died.
+    enum class OutputState { normal, reconnecting, failed };
+    [[nodiscard]] OutputState pollPlaybackOutput();
+    [[nodiscard]] bool outputReconnecting() const { return isPlaying() && outputWatch.attempts != 0; }
     void restoreDeviceState(juce::PropertiesFile& properties);
     void saveDeviceState(juce::PropertiesFile& properties) const;
 
 private:
+    NativeSeamTrace* seamTrace = nullptr; // Set before the isolated offline sync only.
     struct RenderedClip
     {
+        std::vector<unsigned char> periodicFrames;
+        double periodicFrameSeconds = 0., periodicOffsetSeconds = 0.;
         juce::AudioBuffer<float> buffer;
         double sampleRate = 0.0;
         double timelineOffsetSeconds = 0.0;
@@ -324,7 +344,30 @@ private:
         std::shared_ptr<const NativeRenderedPeaks> nativePeaks;
     };
 
-    struct VirtualBinding { std::shared_ptr<const NativeVirtualConnectionPlan> plan; std::size_t index=0; };
+    struct VirtualBinding { std::shared_ptr<const NativeVirtualConnectionPlan> plan; std::size_t index=0; bool processed=false; };
+    // Built alongside the playback plan. All smooth clips on the same track
+    // address one contiguous lane, with no string lookup in the mixer.
+    struct OverlapFrame { float sum = 0; unsigned short count = 0; };
+    struct OverlapLane
+    {
+        std::vector<OverlapFrame> frames;
+        bool active = false;
+    };
+    static constexpr int exportBlockSize = 2048;
+    int overlapBlockSize = exportBlockSize;
+    struct MixBuffers
+    {
+        std::vector<OverlapLane> lanes;
+        juce::AudioBuffer<float> scratch;
+    };
+    MixBuffers playbackBuffers;
+    struct OfflineMix
+    {
+        std::string trackFilter;
+        std::unordered_map<juce::AudioFormatReader*, std::unique_ptr<juce::AudioFormatReader>> readers;
+    };
+    bool mixBlock(const juce::AudioSourceChannelInfo&, juce::int64 start, int count, double rate,
+                  MixBuffers&, float& limiterGain, OfflineMix* offline);
     struct LoadedClip
     {
         std::vector<NativeCrossfade> nativeCrossfades;
@@ -335,7 +378,9 @@ private:
         ClipData clip;
         std::string trackId;
         std::uint64_t nativeWaveformHash = 0;
+        std::uint64_t phonemeMixContext = 0;
         bool smoothOverlaps = false;
+        std::size_t overlapLane = 0;
         bool diffSinger = false;
         bool accompaniment = false;
         float trackGain = 1.0f;
@@ -344,22 +389,30 @@ private:
         std::shared_ptr<RenderedClip> rendered;
         std::shared_ptr<RenderedClip> fallbackRendered;
         std::shared_ptr<juce::AudioFormatReader> reader;
-        juce::AudioBuffer<float> scratch;
+        juce::File readerFile;
     };
 
     static float fadeEnvelope(const ClipData& clip, double localSeconds);
     static bool virtualCovered(const LoadedClip& loaded,double absolute)
     {
         for(const auto& binding:loaded.virtualBindings)
-        {const auto& m=binding.plan->members[binding.index];if(absolute>=m.from&&absolute<m.to)return true;}
+        {if(binding.processed) continue; const auto& m=binding.plan->members[binding.index];if(absolute>=m.from&&absolute<m.to)return true;}
         return false;
     }
+    static float processedOwnerWeight(const LoadedClip& loaded,double absolute);
     juce::String virtualGroupWarning;
     std::vector<VirtualRenderTrace> virtualRenderTraces;
-    void rebuildLoadedClips(const ProjectData& project, bool forExport);
-    [[nodiscard]] bool pendingAudioInRange(double start, double end) const; // renderLock held
+    using ClipList = std::vector<std::unique_ptr<LoadedClip>>;
+    static void prepareMixBuffers(MixBuffers&, const ClipList&, int blockSize, double sampleRate);
+    using MeterMap = std::unordered_map<std::string, std::shared_ptr<std::atomic<float>>>;
+    void rebuildLoadedClips(const ProjectData& project, bool forExport, ClipList& nextClips, MeterMap& nextMeters);
+    [[nodiscard]] bool pendingAudioInRange(double start, double end) const; // playbackLock held
 
     juce::AudioFormatManager formatManager;
+    struct WcsRecoveries;
+    std::unique_ptr<WcsRecoveries> wcsRecoveries;
+    void prepareWcsRecoveries(const ProjectData&, bool forExport);
+    bool isolatedExport = false; // one-shot queue, never used for device playback
     backend::RenderService renderService;
     std::optional<bool> diagnosticNsfIncrementalRender;
     std::optional<bool> diagnosticLegacyUvCarrier;
@@ -369,9 +422,31 @@ private:
     std::optional<bool> diagnosticUtauNominalBridge;
     juce::AudioDeviceManager deviceManager;
     juce::AudioSourcePlayer sourcePlayer;
+    // Only these counts and the negotiated block period cross the callback boundary.
+    std::atomic<unsigned> outputPulls { 0 }, mediaWaits { 0 };
+    std::atomic<double> blockPeriodMs { 0.0 };
+    struct OutputWatch
+    {
+        unsigned pulls = 0, waits = 0;
+        juce::int64 sample = 0;
+        double lastPullMs = 0, lastAdvanceMs = 0;
+        int attempts = 0;
+    } outputWatch;
+    std::optional<juce::AudioDeviceManager::AudioDeviceSetup> lastOutputSetup;
+    juce::String lastOutputType;
+    bool hasOutputDevice() const;
+    bool reopenOutputDevice(juce::String& error);
+    void resetOutputWatch(int attempts);
+    friend bool playbackRecoverySmoke(const juce::File&, const juce::File&);
     mutable juce::ReadWriteLock renderLock;
-    std::vector<std::unique_ptr<LoadedClip>> loadedClips;
-    std::unordered_map<std::string, std::shared_ptr<std::atomic<float>>> trackMeters;
+    // Control readers use renderLock. The audio callback takes playbackLock
+    // only. Publication takes both, always in that order, and swaps ownership.
+    mutable juce::ReadWriteLock playbackLock;
+    ClipList loadedClips;
+    MeterMap trackMeters;
+    bool playbackWaiting = false;
+    WavExportComponent playbackComponent = WavExportComponent::full;
+    friend bool projectSharingSmoke(const juce::File&);
     std::unordered_map<std::string, std::shared_ptr<RenderedClip>> renderCache;
     std::unordered_map<std::string, std::shared_ptr<RenderedClip>> playbackFallbackByClip;
     struct DiffSingerPlaybackHistory
@@ -382,7 +457,6 @@ private:
     std::unordered_map<std::string, DiffSingerPlaybackHistory> diffSingerPlaybackHistory;
     bool renderedHistoryPlayback = false;
     std::shared_ptr<RenderedClip> diffSingerHistoryAudio(const std::string& clipId, double clipStart);
-    std::string exportTrackFilter;
     WavExportComponent renderComponent = WavExportComponent::full;
     juce::String componentExportError;
     std::unordered_set<std::string> utauRenderNoteSelection;
@@ -395,7 +469,8 @@ private:
     std::unordered_set<std::string> utauRenderedNoteHistory;
     juce::File hifiganModelDirectory;
     juce::File utauResamplerFile, utauWavtoolFile;
-    UtauOutputEngine defaultUtauOutputEngine = UtauOutputEngine::resampler;
+    UtauOutputEngine defaultUtauOutputEngine = UtauOutputEngine::pcNsfHifigan;
+    void configureUtauOutput(const juce::File& configured, UtauOutputEngine requested, const juce::File& wavtool);
     // Rebuilt whenever a UTAU render lands or the project is synced, and
     // handed out by pointer so a paint never walks a vector being rewritten.
     std::shared_ptr<const std::vector<UtauNoteWaveform>> utauWaveformSnapshot;
@@ -403,7 +478,8 @@ private:
     // The window asks thirty times a second whether the peaks have changed,
     // and rebuilding the snapshot copies every note's buckets.  Bumped when a
     // render lands or the clips are rebuilt; compared before doing the work.
-    std::atomic<std::uint64_t> utauWaveformGeneration { 0 };
+    std::shared_ptr<std::atomic<std::uint64_t>> utauWaveformGeneration
+        = std::make_shared<std::atomic<std::uint64_t>>(0);
     std::uint64_t utauWaveformSnapshotGeneration = 0;
     void refreshUtauWaveformSnapshot();
     std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeWaveformSnapshot;
@@ -427,6 +503,5 @@ private:
     std::atomic<double> outputSampleRate { 48'000.0 };
     std::atomic<double> projectDurationSeconds { 0.0 };
     std::atomic<float> masterLimiterGain { 1.0f };
-    std::atomic<bool> offlineRendering { false };
 };
 }

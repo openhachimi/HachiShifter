@@ -119,7 +119,10 @@ bool MainComponent::diagnosticEngineViewCapabilities(const juce::File& output)
     check("non_wcs_kernel_hidden",!wcsKernel.isVisible());
     pitchAlgorithm.setSelectedId(wcsModeItem,juce::sendNotificationSync);
     check("single_WCSNDM_mode_defaults_to_HF",pitchAlgorithm.getText()=="WCSNDM"
-        &&pitchAlgorithm.getNumItems()==8 && wcsKernel.isVisible() && wcsKernel.getNumItems()==4
+        &&pitchAlgorithm.getNumItems()==10
+        &&pitchAlgorithm.getItemText(pitchAlgorithm.indexOfItemId(MldVariantPicker::modeItem))=="MLD"
+        &&!mldVariant.isVisible() && pitchAlgorithm.indexOfItemId(psolaItem)>=0
+        &&wcsKernel.isVisible() && wcsKernel.getNumItems()==4
         &&project.snapshot().tracks[0].pitchAlgorithm==PitchAlgorithm::wcsHF);
     for(auto algorithm:{PitchAlgorithm::wcsK1,PitchAlgorithm::wcsK2,PitchAlgorithm::wcsHF,PitchAlgorithm::wcsK0}){
         wcsKernel.setSelectedId(static_cast<int>(algorithm),juce::sendNotificationSync);

@@ -19,6 +19,7 @@ inline void applyNativeVirtualPitchLines(const TrackData& track, SharedPitchLine
         bool reuse=true;
         for(const auto& m:plan->members)
         {
+            if(m.materialBridge)continue;
             const auto* member=result.memberFor(m.noteId);
             if(!member||!member->line||member->line->pieces.empty()){reuse=false;break;}
             if(!existing)existing=member->line;
@@ -33,6 +34,7 @@ inline void applyNativeVirtualPitchLines(const TrackData& track, SharedPitchLine
             {
                 const double start=parent.startSeconds+note.startSeconds;
                 voices->push_back({note,start});
+                if(note.materialBridgeLeft.isNotEmpty())continue;
                 auto own=replaced&&note.id==replacedId?*replaced:ownPitchPoints(note);
                 for(auto& p:own)p.timeSeconds+=start;
                 auto& target=result.byNote[note.id];
@@ -60,9 +62,19 @@ inline void applyNativeVirtualPitchLines(const TrackData& track, SharedPitchLine
         const auto modulation=[voices,plan=pitchPlan](double time)
         {
             float cents=0;
+            const auto centsAt=[&](std::size_t i){const auto& voice=(*voices)[i];
+                return vibratoCentsAt(voice.note,juce::jlimit(0.,voice.note.durationSeconds,time-voice.start));};
             for(std::size_t i=0;i<voices->size();++i)
-                cents+=float(nativeVirtualMemberContribution(*plan,i,time)*vibratoCentsAt((*voices)[i].note,
-                    juce::jlimit(0.,(*voices)[i].note.durationSeconds,time-(*voices)[i].start)));
+            {
+                auto modulation=centsAt(i);
+                if(plan->members[i].materialBridge && i>0 && i+1<voices->size())
+                {
+                    const auto& vc=plan->members[i];
+                    const auto u=juce::jlimit(0.,1.,(time-vc.from)/(vc.to-vc.from));
+                    modulation=(1.-u)*centsAt(i-1)+u*centsAt(i+1);
+                }
+                cents+=float(nativeVirtualMemberContribution(*plan,i,time)*modulation);
+            }
             return cents/100.f;
         };
         for(std::size_t i=0;i<plan->members.size();++i)

@@ -11,7 +11,7 @@ inline juce::Rectangle<float> TimelineComponent::envelopeArea(std::size_t index)
 }
 inline const ClipData* TimelineComponent::findEnvelopeClip(const juce::String& id) const
 {
-    for(const auto& track:snapshot.tracks)for(const auto& clip:track.clips)if(clip.id==id)return &clip;
+    for(const auto& track:snapshot->tracks)for(const auto& clip:track.clips)if(clip.id==id)return &clip;
     return nullptr;
 }
 inline const std::vector<TrackGainPoint>& TimelineComponent::displayedEnvelope(const ClipData& clip) const
@@ -24,7 +24,7 @@ inline double TimelineComponent::envelopeDisplayOrigin(const ClipData& clip) con
 inline std::optional<TimelineComponent::EnvelopeHit> TimelineComponent::envelopeHit(juce::Point<float> pos,bool includeLine) const
 {
     const auto row=static_cast<int>(std::floor((pos.y-rulerHeight)/rowHeight));
-    if(row<0 || row>=static_cast<int>(snapshot.tracks.size()))return std::nullopt;
+    if(row<0 || row>=static_cast<int>(snapshot->tracks.size()))return std::nullopt;
     const auto index=static_cast<std::size_t>(row);
     // Match the topmost region. No envelope exists in empty timeline space.
     for(auto hit=clipHits.rbegin();hit!=clipHits.rend();++hit)
@@ -83,7 +83,7 @@ inline void TimelineComponent::paintClipEnvelope(juce::Graphics& g,const ClipDat
         path.lineTo(timeToX(origin+point.timeSeconds),yFor(point.gainDb));
     path.lineTo(right,yFor(trackGainEnvelopeDbAt(points,last)));
     const auto light=Palette::background.getPerceivedBrightness()>.5f;
-    const auto rowSurface=std::find(selectedTracks.begin(),selectedTracks.end(),snapshot.tracks[index].id)!=selectedTracks.end()
+    const auto rowSurface=std::find(selectedTracks.begin(),selectedTracks.end(),snapshot->tracks[index].id)!=selectedTracks.end()
         ?Palette::base.overlaidWith(Palette::accent.withAlpha(.06f)):Palette::base;
     const auto clipSurface=rowSurface.overlaidWith(trackMuted||clip.muted
         ?Palette::clipBackground.withAlpha(.55f):Palette::clipBackground);
@@ -126,7 +126,9 @@ inline void TimelineComponent::clearEnvelopeDrag()
 }
 inline void TimelineComponent::editEnvelopePoint(const juce::String& clipId,double time,int action)
 {
-    const auto id=clipId;clearEnvelopeDrag();const auto data=model.snapshot();
+    const auto id=clipId;clearEnvelopeDrag();
+    const auto pinned = model.readSnapshot();
+    const auto& data = *pinned;
     for(const auto& track:data.tracks)for(const auto& clip:track.clips)if(clip.id==id)
     {
         auto points=clip.gainEnvelope;

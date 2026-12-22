@@ -18,16 +18,24 @@ using AnalysisOptionsPtr = std::unique_ptr<llsm_aoptions, decltype(&llsm_delete_
 using SynthesisOptionsPtr = std::unique_ptr<llsm_soptions, decltype(&llsm_delete_soptions)>;
 using OutputPtr = std::unique_ptr<llsm_output, decltype(&llsm_delete_output)>;
 
-float curveAt(const std::vector<float>& curve, double frame, float fallback = 0.0f)
+enum class CurveKind { continuous, pitch };
+
+float curveAt(const std::vector<float>& curve, double frame, CurveKind kind = CurveKind::continuous)
 {
-    if (curve.empty() || !std::isfinite(frame) || frame < 0.0) return fallback;
+    if (curve.empty() || !std::isfinite(frame) || frame < 0.0) return 0.0f;
     const auto left = static_cast<std::size_t>(std::floor(frame));
-    if (left >= curve.size()) return fallback;
+    if (left >= curve.size()) return 0.0f;
     const auto right = std::min(left + 1, curve.size() - 1);
     const auto amount = static_cast<float>(frame - static_cast<double>(left));
     const auto a = curve[left];
     const auto b = curve[right];
-    return std::isfinite(a) && std::isfinite(b) ? a + (b - a) * amount : fallback;
+    if (!std::isfinite(a) || !std::isfinite(b)) return 0.0f;
+    // Zero MIDI denotes an unvoiced frame. The inverse time map often
+    // lands between frames, even near an exact 5 ms grid point. Follow
+    // the nearest voicing state, just as when projecting layer 1 below.
+    if (kind == CurveKind::pitch && (a <= 0.f || b <= 0.f))
+        return amount < .5f ? a : b;
+    return a + (b - a) * amount;
 }
 
 float midiToHz(float midi)
@@ -205,14 +213,19 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
     double framePeriodMs, const std::vector<float>& sourceMidi,
     const std::vector<float>& targetMidi, const std::vector<float>& formantSemitones,
     const std::vector<float>& tension, const std::vector<TimeMapPoint>& timeMap,
-    juce::AudioBuffer<float>* noiseOutput)
+    juce::AudioBuffer<float>* noiseOutput, juce::String* error)
 {
-    juce::AudioBuffer<float> empty;
+    if (error) error->clear();
+    const auto fail = [&](const juce::String& reason)
+    {
+        if (error) *error = "LLSM2: " + reason;
+        return juce::AudioBuffer<float>{};
+    };
     if (noiseOutput != nullptr) noiseOutput->setSize(0, 0);
     if (source.getNumSamples() < 8 || targetSamples < 1
         || !std::isfinite(sampleRate) || sampleRate <= 0.0
         || !std::isfinite(framePeriodMs) || framePeriodMs < 1.0 || framePeriodMs > 100.0)
-        return empty;
+        return fail("Invalid audio or frame period");
 
     const auto hopSeconds = std::max(0.001, framePeriodMs / 1000.0);
     const auto sourceDuration = static_cast<double>(source.getNumSamples()) / sampleRate;
@@ -232,7 +245,8 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
     // No other backend may be substituted for the user's selection.
     constexpr auto maxLlsmFrames = 24'000;
     if (!std::isfinite(sourceFrameEstimate) || !std::isfinite(targetFrameEstimate)
-        || sourceFrameEstimate > maxLlsmFrames || targetFrameEstimate > maxLlsmFrames) return empty;
+        || sourceFrameEstimate > maxLlsmFrames || targetFrameEstimate > maxLlsmFrames)
+        return fail("Source or output exceeds 24000 frames. Split the recording into shorter clips.");
     const auto sourceFrames = std::max(2, static_cast<int>(sourceFrameEstimate));
     const auto targetFrames = std::max(2, static_cast<int>(targetFrameEstimate));
     const auto durationTolerance = 1.0 / sampleRate + 1.0e-9;
@@ -244,7 +258,7 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
             || point.targetSeconds < previousTarget || point.sourceSeconds < previousSource
             || point.targetSeconds < 0.0 || point.targetSeconds > targetDuration + durationTolerance
             || point.sourceSeconds < 0.0 || point.sourceSeconds > sourceDuration + durationTolerance)
-            return empty;
+            return fail("Invalid source time map");
         previousTarget = point.targetSeconds;
         previousSource = point.sourceSeconds;
     }
@@ -265,48 +279,51 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
         const auto sourceTime = std::min(sourceDuration, frame * hopSeconds);
         const auto targetTime = targetTimeAtSource(timeMap, sourceTime, sourceDuration, targetDuration);
         analysisF0[static_cast<std::size_t>(frame)] = midiToHz(
-            curveAt(sourceMidi, targetTime / hopSeconds));
-        if (!validF0(analysisF0[static_cast<std::size_t>(frame)], sampleRate)) return empty;
+            curveAt(sourceMidi, targetTime / hopSeconds, CurveKind::pitch));
+        if (!validF0(analysisF0[static_cast<std::size_t>(frame)], sampleRate))
+            return fail("Source F0 out of range at " + juce::String(sourceTime, 3) + " s");
     }
 
     std::vector<float> targetF0Curve(static_cast<std::size_t>(targetFrames), 0.0f);
     for (int frame = 0; frame < targetFrames; ++frame)
     {
-        const auto targetTime = std::min(targetDuration, frame * hopSeconds);
+        // Target controls are already on the output grid, including the
+        // final partial frame. Avoid a seconds-to-frame round trip.
         auto& targetF0 = targetF0Curve[static_cast<std::size_t>(frame)];
-        targetF0 = midiToHz(curveAt(targetMidi, targetTime / hopSeconds));
-        if (!validF0(targetF0, sampleRate)) return empty;
+        targetF0 = midiToHz(curveAt(targetMidi, frame, CurveKind::pitch));
+        if (!validF0(targetF0, sampleRate))
+            return fail("Target F0 out of range at " + juce::String(frame * hopSeconds, 3) + " s");
     }
 
     AnalysisOptionsPtr analysis(llsm_create_aoptions(), llsm_delete_aoptions);
     SynthesisOptionsPtr synthesis(llsm_create_soptions(static_cast<float>(sampleRate)),
                                   llsm_delete_soptions);
-    if (analysis == nullptr || synthesis == nullptr) return empty;
+    if (analysis == nullptr || synthesis == nullptr) return fail("Could not allocate analysis or synthesis state");
     analysis->thop = static_cast<float>(hopSeconds);
     analysis->f0_refine = 0;
     analysis->hm_method = LLSM_AOPTION_HMCZT;
     ChunkPtr analysed(llsm_analyze(analysis.get(), mono.data(), source.getNumSamples(),
                                    static_cast<float>(sampleRate), analysisF0.data(),
                                    sourceFrames, nullptr), llsm_delete_chunk);
-    if (analysed == nullptr) return empty;
+    if (analysed == nullptr) return fail("Source analysis failed");
     llsm_chunk_tolayer1(analysed.get(), 2048);
     for (int frame = 0; frame < sourceFrames; ++frame)
         if (analysed->frames[frame] == nullptr
-            || !llsm_frame_checklayer1(analysed->frames[frame])) return empty;
+            || !llsm_frame_checklayer1(analysed->frames[frame])) return fail("Incomplete source analysis");
     llsm_chunk_phasepropagate(analysed.get(), -1);
 
     auto* targetConfiguration = llsm_copy_container(analysed->conf);
-    if (targetConfiguration == nullptr) return empty;
+    if (targetConfiguration == nullptr) return fail("Could not allocate analysis or synthesis state");
     auto* frameCount = static_cast<int*>(llsm_container_get(targetConfiguration, LLSM_CONF_NFRM));
     if (frameCount == nullptr)
     {
         llsm_delete_container(targetConfiguration);
-        return empty;
+        return fail("Could not allocate analysis or synthesis state");
     }
     *frameCount = targetFrames;
     ChunkPtr transformed(llsm_create_chunk(targetConfiguration, 0), llsm_delete_chunk);
     llsm_delete_container(targetConfiguration);
-    if (transformed == nullptr) return empty;
+    if (transformed == nullptr) return fail("Could not allocate analysis or synthesis state");
 
     for (int frame = 0; frame < targetFrames; ++frame)
     {
@@ -325,7 +342,7 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
             && ((*leftF0 > 0.0f) == (*rightF0 > 0.0f));
         const auto sourceFrame = !sameVoicing && amount >= 0.5f ? right : left;
         transformed->frames[frame] = llsm_copy_container(analysed->frames[sourceFrame]);
-        if (transformed->frames[frame] == nullptr) return empty;
+        if (transformed->frames[frame] == nullptr) return fail("Could not allocate analysis or synthesis state");
         if (sameVoicing)
             interpolateLayer1(transformed->frames[frame], analysed->frames[right], amount);
 
@@ -334,7 +351,7 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
         const auto targetF0 = targetF0Curve[static_cast<std::size_t>(frame)];
         if (f0 != nullptr)
             *f0 = oldF0 > 0.0f && targetF0 > 0.0f ? std::max(20.0f, targetF0) : 0.0f;
-        if (!llsm_frame_checklayer1(transformed->frames[frame])) return empty;
+        if (!llsm_frame_checklayer1(transformed->frames[frame])) return fail("Incomplete synthesis frame");
         llsm_container_attach(transformed->frames[frame], LLSM_FRAME_HM, nullptr, nullptr, nullptr);
 
         auto* envelope = static_cast<float*>(
@@ -352,14 +369,14 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
     llsm_chunk_tolayer0(transformed.get());
     llsm_chunk_phasepropagate(transformed.get(), 1);
     OutputPtr output(llsm_synthesize(synthesis.get(), transformed.get()), llsm_delete_output);
-    if (output == nullptr || output->y == nullptr || output->ny < 1) return empty;
+    if (output == nullptr || output->y == nullptr || output->ny < 1) return fail("Synthesis returned no audio");
 
     juce::AudioBuffer<float> rendered(std::max(1, source.getNumChannels()), targetSamples);
     rendered.clear();
     const auto copySamples = std::min(targetSamples, output->ny);
     if (noiseOutput != nullptr)
     {
-        if (output->y_noise == nullptr) return empty;
+        if (output->y_noise == nullptr) return fail("Noise component unavailable");
         noiseOutput->setSize(rendered.getNumChannels(), targetSamples);
         noiseOutput->clear();
         for (int channel = 0; channel < rendered.getNumChannels(); ++channel)
@@ -368,7 +385,7 @@ juce::AudioBuffer<float> Llsm2Renderer::render(
     for (int channel = 0; channel < rendered.getNumChannels(); ++channel)
         std::copy_n(output->y, copySamples, rendered.getWritePointer(channel));
     for (int sample = 0; sample < copySamples; ++sample)
-        if (!std::isfinite(rendered.getSample(0, sample))) return empty;
+        if (!std::isfinite(rendered.getSample(0, sample))) return fail("Non-finite synthesis output");
     return rendered;
 }
 }

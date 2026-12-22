@@ -30,4 +30,4 @@
 
 实现：`AudioEngine.cpp::writeNativePitchContext/nativeClipWaveformHash`、`TimelineComponent.cpp::rebuildNativeWaveformHashes`。测试实现为 `juce/src/tests/NativeRenderedWaveformSmoke.cpp`，原 `.h` 仅保留兼容包含入口。
 
-本机详细日志、截图、音频和机器记录：`E:/和声合成新UI/review-026-dev-20261023/update259-verified/`。
+本机详细日志、截图、音频和机器记录：`C:/work/review-026-dev-20261023/update259-verified/`。

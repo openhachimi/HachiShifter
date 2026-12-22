@@ -102,6 +102,9 @@ inline bool runMld5ContinuousSourcePlanSmoke(const juce::File& out)
     f = fixture(false); f.b.sourceOffsetSeconds = f.y.sourceOffsetSeconds = .501;
     rejected("touch_requires_same_source_samplepoint",f);
     f = fixture(true); f.y.framePeriodMs = 10; rejected("different_frame_period_rejected",f);
+    f = fixture(true); f.y.mld5UseNativeGrid = true; rejected("different_source_rate_modes_rejected",f);
+    f.x.mld5UseNativeGrid = true;
+    check("continuous_plan_keeps_source_rate_mode", f.plan().ready && f.plan().merged.mld5UseNativeGrid);
     f = fixture(true); f.y.normalizeVolume = true; rejected("different_engine_options_rejected",f);
     f = fixture(true); f.y.pitchBackend = backend::PitchRenderBackend::world; rejected("different_engine_rejected",f);
     f = fixture(true); f.y.targetDurationSeconds += .001; rejected("clip_request_duration_mismatch_rejected",f);

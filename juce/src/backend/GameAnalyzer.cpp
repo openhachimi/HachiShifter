@@ -1,6 +1,9 @@
 #include "GameAnalyzer.h"
+#include "AnalysisModelIdentity.h"
+#include "GameRegionPitch.h"
 #include "AudioFileReader.h"
 #include "FcpeAnalyzer.h"
+#include "../NativeTrimSource.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
 #include <cctype>
@@ -21,7 +24,9 @@ namespace hachi::backend
 #if defined(HACHI_HAS_ONNX_ANALYSIS) && HACHI_HAS_ONNX_ANALYSIS
 namespace
 {
-constexpr std::size_t maxEncoderFrames = 5'000;
+// Encoder, segmenter and estimator use attention over the time axis. Limit
+// its quadratic working set for each invocation, including both context margins.
+constexpr std::size_t maxEncoderFrames = 1'600;
 
 struct GameConfig
 {
@@ -31,13 +36,7 @@ struct GameConfig
     std::size_t embeddingDimension = 256;
 };
 
-struct GameRegion
-{
-    double startSeconds = 0.0;
-    double endSeconds = 0.0;
-    float midi = 60.0f;
-    bool rest = false;
-};
+using GameRegion = gameAnalysis::Region;
 
 struct DecodedAudio
 {
@@ -283,13 +282,19 @@ struct Sessions
 
 std::vector<GameRegion> processChunk(Sessions& sessions,
                                      const std::vector<float>& waveform,
-                                     std::size_t start, std::size_t end)
+                                     std::size_t start, std::size_t end,
+                                     const NativeAnalyzer::Progress& progress)
 {
     const auto sampleCount = end - start;
     if (sampleCount == 0) return {};
     std::vector<float> samples(waveform.begin() + static_cast<std::ptrdiff_t>(start),
                                waveform.begin() + static_cast<std::ptrdiff_t>(end));
     auto duration = static_cast<float>(sampleCount) / sessions.config.sampleRate;
+    const int steps = sessions.config.loop ? 8 : 1;
+    const auto completed = [&](int stages)
+    {
+        if (progress) progress(static_cast<double>(stages) / (steps + 3));
+    };
     Names encoderNames;
     auto encoderOutput = runMapped(sessions.encoder, {
         { { "waveform", "audio", "input", "samples" }, [&]
@@ -297,6 +302,7 @@ std::vector<GameRegion> processChunk(Sessions& sessions,
         { { "duration", "length", "audio_duration" }, [&]
             { return tensor(&duration, 1, { 1 }); } }
     }, encoderNames, "GAME encoder");
+    completed(1);
     auto* xSegValue = findOutput(encoderOutput, encoderNames, { "x_seg", "xseg" });
     auto* xEstValue = findOutput(encoderOutput, encoderNames, { "x_est", "xest" });
     auto* maskTValue = findOutput(encoderOutput, encoderNames, { "maskT", "mask_t", "time_mask" });
@@ -319,7 +325,6 @@ std::vector<GameRegion> processChunk(Sessions& sessions,
     std::unique_ptr<bool[]> known(new bool[timeFrames]{});
     std::unique_ptr<bool[]> timeMask(new bool[timeFrames]{});
     for (std::size_t index = 0; index < timeFrames; ++index) timeMask[index] = maskT[index];
-    const auto steps = sessions.config.loop ? 8 : 1;
     auto segmentationThreshold = 0.30f;
     int64_t radius = 2;
     int64_t language = 0;
@@ -343,6 +348,7 @@ std::vector<GameRegion> processChunk(Sessions& sessions,
             { { "t", "time", "timestep" }, [&] { return tensor(&diffusionTime, 1, { 1 }); } },
             { { "language", "lang" }, [&] { return tensor(&language, 1, { 1 }); } }
         }, segmentNames, "GAME segmenter");
+        completed(2 + step);
         auto* boundaries = findOutput(output, segmentNames, { "boundaries", "boundary", "output" }, 0);
         if (boundaries == nullptr) throw std::runtime_error("GAME segmenter returned no boundary output");
         const auto type = boundaries->GetTensorTypeAndShapeInfo().GetElementType();
@@ -367,6 +373,7 @@ std::vector<GameRegion> processChunk(Sessions& sessions,
         { { "maskT", "mask_t", "time_mask" }, [&]
             { return tensor(timeMask.get(), timeFrames, { 1, static_cast<int64_t>(timeFrames) }); } }
     }, durationNames, "GAME boundary-to-duration");
+    completed(steps + 2);
     auto* durationsValue = findOutput(durationOutput, durationNames,
                                       { "durations", "duration", "output" }, 0);
     if (durationsValue == nullptr) throw std::runtime_error("GAME bd2dur returned no durations");
@@ -452,39 +459,31 @@ std::optional<std::pair<float, float>> pitchAt(const std::vector<NoteData>& note
     return std::nullopt;
 }
 
-std::optional<std::pair<float, float>> pitchAt(const std::vector<FcpeFrame>& frames,
-                                                double seconds)
+NativeSourcePitchReference fcpeReference(const std::vector<FcpeFrame>& frames)
 {
-    if (frames.empty()) return std::nullopt;
-    const auto right = std::lower_bound(frames.begin(), frames.end(), seconds,
-        [](const FcpeFrame& frame, double time) { return frame.timeSeconds < time; });
-    const auto rightIndex = right == frames.end() ? frames.size() - 1
-        : static_cast<std::size_t>(std::distance(frames.begin(), right));
-    const auto leftIndex = rightIndex > 0 && frames[rightIndex].timeSeconds > seconds
-        ? rightIndex - 1 : rightIndex;
-    const auto& left = frames[leftIndex];
-    const auto& next = frames[rightIndex];
-    if (!left.voiced || !next.voiced) return std::nullopt;
-    const auto amount = next.timeSeconds > left.timeSeconds
-        ? static_cast<float>(juce::jlimit(0.0, 1.0,
-            (seconds - left.timeSeconds) / (next.timeSeconds - left.timeSeconds))) : 0.0f;
-    const auto absoluteMidi = left.midi + (next.midi - left.midi) * amount;
-    auto smoothMidi = 0.0f;
-    auto smoothWeight = 0.0f;
-    const auto first = leftIndex > 5 ? leftIndex - 5 : 0;
-    const auto last = std::min(frames.size() - 1, rightIndex + 5);
-    for (auto index = first; index <= last; ++index)
-        if (frames[index].voiced)
+    if (frames.empty()) return {};
+    auto reference = std::make_shared<std::vector<NativeSourcePitchPoint>>();
+    reference->reserve(frames.size());
+    for (std::size_t i = 0; i < frames.size(); ++i)
+    {
+        const auto& frame = frames[i];
+        float smoothed = 0, totalWeight = 0;
+        if (frame.voiced)
         {
-            const auto distance = std::abs(static_cast<double>(index)
-                                            - 0.5 * (leftIndex + rightIndex));
-            const auto weight = static_cast<float>(1.0 / (1.0 + distance));
-            smoothMidi += frames[index].midi * weight;
-            smoothWeight += weight;
+            const auto first = i > 5 ? i - 5 : 0;
+            const auto last = std::min(frames.size() - 1, i + 5);
+            for (auto j = first; j <= last; ++j)
+                if (frames[j].voiced)
+                {
+                    const auto weight = 1.0f / (1.0f + float(j > i ? j - i : i - j));
+                    smoothed += frames[j].midi * weight;
+                    totalWeight += weight;
+                }
+            smoothed /= totalWeight;
         }
-    if (smoothWeight > 0.0f) smoothMidi /= smoothWeight;
-    else smoothMidi = absoluteMidi;
-    return std::pair { absoluteMidi * 100.0f, smoothMidi * 100.0f };
+        reference->push_back({frame.timeSeconds, frame.midi, smoothed, frame.voiced});
+    }
+    return reference;
 }
 
 float median(std::vector<float> values, float fallback)
@@ -495,14 +494,17 @@ float median(std::vector<float> values, float fallback)
     return *middle;
 }
 
-std::vector<NoteData> combineRegions(const std::vector<GameRegion>& regions,
+std::vector<NoteData> combineRegions(std::vector<GameRegion> regions,
                                      const std::vector<NoteData>& acoustic,
-                                     const std::vector<FcpeFrame>& fcpe)
+                                     const NativeSourcePitchReference& sourcePitch)
 {
+    std::erase_if(regions, [](const auto& region) { return region.rest || region.endSeconds <= region.startSeconds; });
+    ClipData reference;
+    reference.nativeSourcePitch = sourcePitch;
+    if (sourcePitch) gameAnalysis::coverVoicedEdges(regions, *sourcePitch);
     std::vector<NoteData> notes;
     for (const auto& region : regions)
     {
-        if (region.rest || region.endSeconds <= region.startSeconds) continue;
         NoteData note;
         note.id = "note_game_" + juce::Uuid().toString().removeCharacters("-");
         note.startSeconds = region.startSeconds;
@@ -515,8 +517,10 @@ std::vector<NoteData> combineRegions(const std::vector<GameRegion>& regions,
         {
             const auto absoluteTime = note.startSeconds
                 + std::min(local, note.durationSeconds);
-            auto pitch = fcpe.empty() ? pitchAt(acoustic, absoluteTime)
-                                      : pitchAt(fcpe, absoluteTime);
+            std::optional<std::pair<float, float>> pitch;
+            if (!sourcePitch) pitch = pitchAt(acoustic, absoluteTime);
+            else if (const auto p = nativeReferencePitchAt(reference, absoluteTime); p && p->voiced)
+                pitch.emplace(p->midi * 100.f, p->withoutVibratoMidi * 100.f);
             if (pitch) absolute.push_back(pitch->first);
             pitches.push_back(pitch);
         }
@@ -561,7 +565,7 @@ std::vector<NoteData> combineRegions(const std::vector<GameRegion>& regions,
 struct SessionCache
 {
     std::mutex mutex;
-    juce::String path;
+    juce::String modelHash;
     int threads = 0;
     InferenceBackend inference = InferenceBackend::automatic;
     int deviceIndex = -1;
@@ -595,16 +599,15 @@ GameAnalyzer::Result GameAnalyzer::analyse(const juce::File& audioFile,
 #if defined(HACHI_HAS_ONNX_ANALYSIS) && HACHI_HAS_ONNX_ANALYSIS
     Result result;
     juce::String acousticError;
-    auto acoustic = NativeAnalyzer::analyse(audioFile, acousticError, [&](double value)
+    result.notes = NativeAnalyzer::analyse(audioFile, acousticError, [&](double value)
     {
         if (progress) progress(value * 0.20);
     });
-    std::vector<FcpeFrame> fcpe;
     if (fcpeModelFile.existsAsFile())
     {
         juce::String fcpeError;
         juce::String fcpeInference;
-        fcpe = FcpeAnalyzer::analyse(audioFile, fcpeModelFile,
+        const auto fcpe = FcpeAnalyzer::analyse(audioFile, fcpeModelFile,
                                      { options.inference, options.deviceIndex,
                                        options.intraOpThreads }, fcpeError, [&](double value)
         {
@@ -612,7 +615,14 @@ GameAnalyzer::Result GameAnalyzer::analyse(const juce::File& audioFile,
         }, &fcpeInference);
         if (fcpeInference.isNotEmpty()) result.activeInference = fcpeInference;
         if (fcpe.empty()) result.warning = fcpeError;
-        else result.fcpeUsed = true;
+        else result.sourcePitch = fcpeReference(fcpe);
+    }
+    if (!modelDirectory.isDirectory())
+    {
+        error = result.notes.empty() && !result.sourcePitch ? acousticError :
+            juce::String("GAME model missing; using native note boundaries");
+        if (progress) progress(1.0);
+        return result;
     }
     auto decoded = decodeMono(audioFile, error);
     if (decoded.mono.empty()) return result;
@@ -620,14 +630,14 @@ GameAnalyzer::Result GameAnalyzer::analyse(const juce::File& audioFile,
     {
         auto& shared = cache();
         std::scoped_lock lock(shared.mutex);
-        const auto path = modelDirectory.getFullPathName();
-        if (shared.sessions == nullptr || shared.path != path
+        const auto modelHash = AnalysisModelIdentity::gameHash(modelDirectory);
+        if (shared.sessions == nullptr || modelHash.isEmpty() || shared.modelHash != modelHash
             || shared.threads != options.intraOpThreads
             || shared.inference != options.inference
             || shared.deviceIndex != options.deviceIndex)
         {
             shared.sessions = std::make_unique<Sessions>(modelDirectory, options);
-            shared.path = path;
+            shared.modelHash = modelHash;
             shared.threads = options.intraOpThreads;
             shared.inference = options.inference;
             shared.deviceIndex = options.deviceIndex;
@@ -643,8 +653,7 @@ GameAnalyzer::Result GameAnalyzer::analyse(const juce::File& audioFile,
             static_cast<std::size_t>(std::llround(
                 shared.sessions->config.sampleRate * 2.0)));
         const auto coreSamples = std::max<std::size_t>(samplesPerFrame,
-            maximumSamples > contextSamples * 2
-                ? maximumSamples - contextSamples * 2 : maximumSamples);
+            waveform.size() <= maximumSamples ? waveform.size() : maximumSamples - contextSamples * 2);
         std::vector<GameRegion> regions;
         for (std::size_t coreStart = 0; coreStart < waveform.size(); coreStart += coreSamples)
         {
@@ -652,30 +661,27 @@ GameAnalyzer::Result GameAnalyzer::analyse(const juce::File& audioFile,
             const auto inputStart = coreStart > contextSamples
                 ? coreStart - contextSamples : 0;
             const auto inputEnd = std::min(waveform.size(), coreEnd + contextSamples);
-            auto chunk = processChunk(*shared.sessions, waveform, inputStart, inputEnd);
-            const auto coreStartSeconds = static_cast<double>(coreStart)
-                / shared.sessions->config.sampleRate;
-            const auto coreEndSeconds = static_cast<double>(coreEnd)
-                / shared.sessions->config.sampleRate;
-            // Select by centre so a syllable crossing the core boundary is
-            // emitted once, with both sides inferred from the 2 s context.
-            for (auto& region : chunk)
+            const auto reportChunk = [&](double value)
             {
-                const auto centre = 0.5 * (region.startSeconds + region.endSeconds);
-                if (centre >= coreStartSeconds
-                    && (centre < coreEndSeconds || coreEnd == waveform.size()))
-                    regions.push_back(std::move(region));
-            }
-            if (progress) progress(0.55 + 0.40 * static_cast<double>(coreEnd)
-                / static_cast<double>(waveform.size()));
+                if (progress) progress(0.55 + 0.40 * (coreStart + value * (coreEnd - coreStart))
+                    / static_cast<double>(waveform.size()));
+            };
+            auto chunk = processChunk(*shared.sessions, waveform, inputStart, inputEnd, reportChunk);
+            const auto rate = static_cast<double>(shared.sessions->config.sampleRate);
+            if (coreStart == 0) regions = std::move(chunk);
+            else gameAnalysis::appendOverlappingChunk(regions, chunk, coreStart / rate,
+                contextSamples / rate, shared.sessions->config.timestep);
+            reportChunk(1.0);
         }
-        std::sort(regions.begin(), regions.end(), [](const auto& left, const auto& right)
+        auto measured = combineRegions(std::move(regions), result.notes, result.sourcePitch);
+        result.gameCompleted = true;
+        if (measured.empty()) error = "GAME produced no voiced syllable";
+        else
         {
-            return left.startSeconds < right.startSeconds;
-        });
-        result.notes = combineRegions(regions, acoustic, fcpe);
-        if (result.notes.empty()) error = "GAME produced no voiced syllable";
-        else error.clear();
+            result.notes = std::move(measured);
+            result.usedGameRegions = true;
+            error.clear();
+        }
         if (progress) progress(1.0);
         return result;
     }

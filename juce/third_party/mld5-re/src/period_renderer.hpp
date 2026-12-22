@@ -22,6 +22,9 @@ struct PeriodRendererParameters {
     bool clip_output = false; // native ordinary caller false; opt-in comparison
     float clip_limit = 1.0f;
     bool end_taper_active = false;
+    bool observe_overlap = false; // diagnostics only, never changes emitted samples
+    double diagnostic_fetch_anchor = -1.; // disabled unless scoped by the host
+    bool diagnostic_fetch_pair = false;
 };
 struct PeriodRendererEvent {
     std::size_t output_index = 0;
@@ -36,6 +39,8 @@ struct PeriodRendererEvent {
     int source_hops = 0;
     double source_position = 0;
     double read_position = 0;
+    std::size_t overlap_samples = 0;
+    double old_power = 0, new_power = 0, cross_power = 0;
 };
 struct PeriodRateControlEvent {
     std::size_t output_index = 0;
@@ -55,6 +60,8 @@ struct PeriodRendererResult {
     std::string error;
     std::vector<float> samples;
     std::vector<PeriodRendererEvent> events;
+    struct OverlapSample { std::size_t index; float fresh; float combined; };
+    std::vector<OverlapSample> overlap_trace;
     PeriodClockState final_state;
     bool processed_startup = false;
     std::vector<PeriodRateControlEvent> rate_controls; // cached path only

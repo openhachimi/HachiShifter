@@ -75,6 +75,7 @@ static juce::AudioBuffer<float> renderPrepared(const juce::AudioBuffer<float>& s
         ? formats.createReaderFor(request.sourceFile) : nullptr);
     juce::DynamicObject::Ptr asset = new juce::DynamicObject();
     asset->setProperty("file",request.sourceFile.getFullPathName());
+    if (request.recoveredWcsSource) asset->setProperty("recovered", true);
     asset->setProperty("samples",original ? original->lengthInSamples : juce::int64(source.getNumSamples()));
     asset->setProperty("rate",original ? original->sampleRate : sampleRate);
     if(!timeline.withFileExtension(".asset.json").replaceWithText(juce::JSON::toString(juce::var(asset.get()))))
@@ -123,7 +124,8 @@ static juce::AudioBuffer<float> renderPrepared(const juce::AudioBuffer<float>& s
         if(!reader||reader->lengthInSamples<1){error="WCSNDM returned no audio";return {};}
         if(reader->lengthInSamples < (juce::int64)std::ceil(targetSamples*reader->sampleRate/sampleRate)){error="WCSNDM returned truncated audio";return {};}
         juce::AudioBuffer<float> decoded(1,(int)reader->lengthInSamples+8);decoded.clear();
-        reader->read(&decoded,0,(int)reader->lengthInSamples,0,true,false);
+        if(!reader->read(&decoded,0,(int)reader->lengthInSamples,0,true,false))
+        {error="Could not decode WCSNDM output";return {};}
         for(int i=0;i<(int)reader->lengthInSamples;++i)if(!std::isfinite(decoded.getSample(0,i)))
         {error="WCSNDM returned non-finite audio";return {};}
         if(std::abs(reader->sampleRate-sampleRate)<.01)result.copyFrom(ch,0,decoded,0,0,targetSamples);

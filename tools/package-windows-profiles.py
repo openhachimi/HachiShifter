@@ -1,4 +1,4 @@
-"""Canonical 0.28+ portable packaging. Always reads packaging/profiles.json.
+"""Build portable Windows packages using the version source in packaging/profiles.json.
 
 python tools/package-windows-profiles.py --runtime PATH --output PATH [--dry-run]
 Default builds both full and light; source runtime is never modified.

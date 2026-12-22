@@ -81,7 +81,7 @@ inline bool MainComponent::diagnosticSingleEntryUi(const juce::File& output)
     const juce::String actionMatrix=
         "tool | left | drag | double click | right\n"
         "Arrow | select/move tool | note move or edge resize | native P-to-grid alignment | note context\n"
-        "Pencil | explicit pitch/notes action | freehand pitch OR explicit note-length draw | none | existing action/length menu\n"
+        "Pencil | note drawing by default | draw note length or explicitly choose freehand pitch | none | action/length menu\n"
         "Points | point tool | shared multi-point edit | add point | reset/delete/mode menu\n"
         "Line | line tool | two-endpoint pitch stroke | none | note context\n"
         "Wrench | precise native/OTO editor | none | modeless editor reused | none\n"
@@ -168,6 +168,61 @@ inline bool MainComponent::diagnosticSingleEntryUi(const juce::File& output)
         check("midi_scope_real_ui_screenshot",image&&juce::PNGImageFormat().writeImageToStream(
             scopeDialog->createComponentSnapshot(scopeDialog->getLocalBounds()),*image));
         scopeDialog->exitModalState(0);
+    }
+    if (preferences)
+    {
+        const bool hadAction = preferences->containsKey("ui.drawAction");
+        const auto previousAction = preferences->getValue("ui.drawAction");
+        preferences->removeValue("ui.drawAction");
+        applyPreferences();
+        for (const auto type : {TrackType::hachi, TrackType::utau, TrackType::diffSinger})
+        {
+            const auto name = type==TrackType::hachi ? juce::String("native") :
+                              type==TrackType::utau ? juce::String("utau") : juce::String("diffsinger");
+            addTrackFromMenu(type);
+            project.dispatchPendingMessages();
+            pianoRoll.diagnosticRefresh();
+            drawButton.onClick();
+            const auto before = project.snapshot();
+            const auto revision = project.revisionNumber();
+            check(name+"_new_track_pencil_default",pianoRoll.currentTool()==PianoRollComponent::Tool::draw
+                &&pianoRoll.drawAction()==PianoRollComponent::DrawAction::notes
+                &&before.tracks.back().id==selectedTrackId&&before.tracks.back().clips.empty());
+            // One second lies on the grid in this 120 BPM fixture.
+            const juce::Point<float> at(pianoRoll.diagnosticEdgeX(1.002),pianoRoll.diagnosticYForMidi(64));
+            const auto time=juce::Time::getCurrentTime();
+            const juce::MouseEvent down(juce::Desktop::getInstance().getMainMouseSource(),at,
+                juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,
+                &pianoRoll,&pianoRoll,time,at,time,1,false);
+            pianoRoll.mouseDown(down);
+            check(name+"_first_press_only_previews",pianoRoll.diagnosticDrawingNote()&&project.revisionNumber()==revision);
+            const auto duration=pianoRoll.diagnosticDrawnLength();
+            pianoRoll.mouseUp(down);
+            project.dispatchPendingMessages();
+            pianoRoll.diagnosticRefresh();
+            const auto after=project.snapshot();
+            const auto& clips=after.tracks.back().clips;
+            bool placed=false;
+            if (clips.size()==1&&clips.front().notes.size()==1)
+            {
+                const auto& inserted=clips.front().notes.front();
+                placed=inserted.midiNote==64&&std::abs(clips.front().startSeconds+inserted.startSeconds-1.0)<1.e-6
+                    &&duration>0&&std::abs(inserted.durationSeconds-duration)<1.e-6
+                    &&pianoRoll.selectedNoteIds()==std::vector<juce::String>{inserted.id};
+            }
+            check(name+"_first_click_places_selected_note",placed);
+            check(name+"_first_click_one_undo_restores_empty_track",placed&&project.undo()
+                &&project.snapshot().tracks.back().id==before.tracks.back().id
+                &&project.snapshot().tracks.back().clips.empty());
+            project.dispatchPendingMessages();
+        }
+        preferences->setValue("ui.drawAction","pitch-curve");
+        applyPreferences();
+        drawButton.onClick();
+        check("pencil_respects_saved_pitch_action",pianoRoll.drawAction()==PianoRollComponent::DrawAction::pitchCurve);
+        if (hadAction) preferences->setValue("ui.drawAction",previousAction);
+        else preferences->removeValue("ui.drawAction");
+        applyPreferences();
     }
     output.getChildFile("verification.txt").replaceWithText(log);
     std::cout<<log<<std::endl;return ok;

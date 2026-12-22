@@ -1,15 +1,33 @@
 #include "VoicebankSettingsComponent.h"
 #include <map>
+#include <set>
+#include <tuple>
 #include "backend/LegacyTextCodec.h"
 #include "OtoWaveformEditorComponent.h"
 #include "backend/UtauRenderer.h"
 #include <algorithm>
+#include <numeric>
 
 namespace hachi
 {
 namespace
 {
 juce::String utf8(const char* text) { return juce::String::fromUTF8(text); }
+
+// Keep cancellation first and never bind Enter to a write operation.
+template <typename Action>
+void confirmOtoChange(VoicebankSettingsComponent& owner, juce::AlertWindow* dialog,
+                      const char* confirmLabel, Action apply)
+{
+    dialog->addButton(I18n::uiText("取消"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+    dialog->addButton(I18n::uiText(confirmLabel), 1);
+    juce::Component::SafePointer<VoicebankSettingsComponent> safe(&owner);
+    dialog->enterModalState(true, juce::ModalCallbackFunction::create(
+        [safe, dialog, apply = std::move(apply)](int result)
+        {
+            if (result == 1 && safe != nullptr) apply(*safe, *dialog);
+        }), true);
+}
 
 constexpr std::array<const char*, 9> detailNames {
     "文件名", "别名", "偏移", "辅音", "截止", "先行声音", "重叠", "oto.ini",
@@ -38,19 +56,22 @@ VoicebankSettingsComponent::VoicebankSettingsComponent(juce::File voicebankRoot,
     addAndMakeVisible(searchEditor);
 
     table.setModel(this);
-    table.setMultipleSelectionEnabled(false);
+    table.setMultipleSelectionEnabled(true);
+    table.setTooltip(I18n::uiText("Ctrl 点击逐个选择，Shift 点击连续选择，Ctrl+A 选择当前列表。"));
     table.setColour(juce::ListBox::backgroundColourId, Palette::graphBackground);
     table.setColour(juce::ListBox::outlineColourId, Palette::border);
     table.setOutlineThickness(1);
     auto& header = table.getHeader();
-    header.addColumn(utf8("文件名"), 1, 145, 80, 260);
+    header.addColumn(utf8("文件名"), 1, 145, 80, 260,
+                     juce::TableHeaderComponent::defaultFlags | juce::TableHeaderComponent::sortedForwards);
     header.addColumn(utf8("别名"), 2, 120, 70, 240);
-    header.addColumn(utf8("偏移"), 3, 76, 55, 120);
-    header.addColumn(utf8("辅音"), 4, 76, 55, 120);
-    header.addColumn(utf8("截止"), 5, 76, 55, 120);
-    header.addColumn(utf8("先行声音"), 6, 92, 70, 130);
-    header.addColumn(utf8("重叠"), 7, 76, 55, 120);
-    if (jie) header.addColumn(utf8("界•OTO"), 8, 150, 100, 240);
+    constexpr int parameterFlags = juce::TableHeaderComponent::defaultFlags & ~juce::TableHeaderComponent::sortable;
+    header.addColumn(utf8("偏移"), 3, 76, 55, 120, parameterFlags);
+    header.addColumn(utf8("辅音"), 4, 76, 55, 120, parameterFlags);
+    header.addColumn(utf8("截止"), 5, 76, 55, 120, parameterFlags);
+    header.addColumn(utf8("先行声音"), 6, 92, 70, 130, parameterFlags);
+    header.addColumn(utf8("重叠"), 7, 76, 55, 120, parameterFlags);
+    if (jie) header.addColumn(utf8("界•OTO"), 8, 150, 100, 240, parameterFlags);
     addAndMakeVisible(table);
 
     detailsTitle.setText(utf8("所选条目"), juce::dontSendNotification);
@@ -67,17 +88,28 @@ VoicebankSettingsComponent::VoicebankSettingsComponent(juce::File voicebankRoot,
         addAndMakeVisible(detailEditors[index]);
     }
 
+    const auto setupGeneration = [this](juce::TextButton& button, const juce::String& message,
+                                        void (VoicebankSettingsComponent::*generate)())
+    {
+        button.onClick = [this, &button, message, generate]
+        {
+            if (table.getNumSelectedRows() > 1) return;
+            auto* dialog = new juce::AlertWindow(button.getButtonText() + utf8(" · ") + root.getFileName(),
+                message, juce::MessageBoxIconType::WarningIcon, this);
+            confirmOtoChange(*this, dialog, "确认生成",
+                [generate](VoicebankSettingsComponent& panel, juce::AlertWindow&) { (panel.*generate)(); });
+        };
+        addAndMakeVisible(button);
+    };
+    const auto fromOto = I18n::uiText("将按整个音源库的 oto.ini 更新 {target}，包括筛选隐藏的条目。独立时序可能同步更改。移除旧分区前会先备份。");
     if (jie && !mou)
     {
         createJieFromMouButton.setButtonText(utf8("根据谋 OTO 生成"));
         createJieFromMouButton.setTooltip(utf8("读取同一采样及起点对应的四段谋 OTO，更新完整界分区；"
             "跳过两段、三段及未匹配条目。更新前备份原有界分区。"));
-        createJieFromMouButton.onClick = [this]
-        {
-            juce::Component::SafePointer<VoicebankSettingsComponent> safe(this);
-            juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->createJieFromMou(); });
-        };
-        addAndMakeVisible(createJieFromMouButton);
+        setupGeneration(createJieFromMouButton,
+            I18n::uiText("将根据整个音源库中匹配的四段谋•OTO 更新界•OTO。跳过两段、三段和未匹配的条目，更新前备份已有界分区。"),
+            &VoicebankSettingsComponent::createJieFromMou);
     }
     if (mou)
     {
@@ -124,40 +156,29 @@ VoicebankSettingsComponent::VoicebankSettingsComponent(juce::File voicebankRoot,
     duplicateButton.onClick = [this] { duplicateSelectedEntry(); };
     duplicateButton.setEnabled(false);
     addAndMakeVisible(duplicateButton);
+    deleteButton.setButtonText(I18n::uiText("删除条目"));
+    deleteButton.onClick = [this] { requestDeleteEntries(); };
+    addAndMakeVisible(deleteButton);
     if (jie)
     {
         createJieButton.setButtonText(utf8("根据 OTO 生成"));
-        createJieButton.setTooltip(utf8("按 oto.ini 复制出一份界•OTO（oto4.ini）；"
-                                        "已有的条目不会被覆盖"));
-        createJieButton.onClick = [this]
-        {
-            juce::Component::SafePointer<VoicebankSettingsComponent> safe(this);
-            juce::MessageManager::callAsync([safe]
-            {
-                if (safe != nullptr) safe->createJieOto();
-            });
-        };
-        addAndMakeVisible(createJieButton);
+        createJieButton.setTooltip(utf8("按原 oto.ini 的条目顺序生成界•OTO，每个别名单独保留分区。"));
+        setupGeneration(createJieButton,
+            fromOto.replace("{target}", utf8("界•OTO (oto4.ini)")),
+            &VoicebankSettingsComponent::createJieOto);
     }
     if (mou)
     {
         createMouButton.setButtonText(utf8("生成谋•OTO"));
-        createMouButton.setTooltip(utf8("按界•OTO 复制出一份谋•OTO（otomou.ini），"
-                                        "每条先标成 CVVV；已有的条目不会被覆盖"));
-        createMouButton.onClick = [this]
-        {
-            juce::Component::SafePointer<VoicebankSettingsComponent> safe(this);
-            juce::MessageManager::callAsync([safe]
-            {
-                if (safe != nullptr) safe->createMouOto();
-            });
-        };
-        addAndMakeVisible(createMouButton);
+        createMouButton.setTooltip(utf8("按原 oto.ini 的条目顺序生成谋•OTO，每个别名单独保留分区与类别。"));
+        setupGeneration(createMouButton,
+            fromOto.replace("{target}", utf8("谋•OTO (otomou.ini)")),
+            &VoicebankSettingsComponent::createMouOto);
     }
     reloadButton.setButtonText(utf8("刷新列表"));
     reloadButton.setTooltip(utf8("重新扫描音源库文件夹："
         "重读全部 oto.ini，并让渲染丢弃已缓存的解析结果"));
-    reloadButton.onClick = [this] { refreshFromDisk(); };
+    reloadButton.onClick = [this] { if (table.getNumSelectedRows() <= 1) refreshFromDisk(); };
     addAndMakeVisible(reloadButton);
 
     encodingLabel.setText(utf8("目录读取编码"),juce::dontSendNotification);addAndMakeVisible(encodingLabel);
@@ -171,6 +192,7 @@ VoicebankSettingsComponent::VoicebankSettingsComponent(juce::File voicebankRoot,
     encodingFolder.onChange=[this]{refreshEncodingChoice();};
     encodingChoice.onChange=[this]
     {
+        if (table.getNumSelectedRows() > 1) return;
         const auto i=encodingFolder.getSelectedId()-1;if(i<0||i>=(int)encodingFolders.size())return;
         const auto dir=encodingFolders[(size_t)i];const auto cp=encodingChoice.getSelectedId();juce::String error;
         if(!backend::LegacyTextCodec::setDirectoryCodePage(dir,cp==1?0:cp,error))
@@ -208,6 +230,8 @@ void VoicebankSettingsComponent::resized()
     openEditorButton.setBounds(bottom.removeFromRight(112).reduced(0, 2));
     bottom.removeFromRight(8);
     duplicateButton.setBounds(bottom.removeFromRight(104).reduced(0, 2));
+    bottom.removeFromRight(8);
+    deleteButton.setBounds(bottom.removeFromRight(88).reduced(0, 2));
     if (jie)
     {
         bottom.removeFromRight(8);
@@ -232,16 +256,9 @@ void VoicebankSettingsComponent::resized()
     table.setBounds(area);
     detailsTitle.setBounds(details.removeFromTop(28));
     details.removeFromTop(4);
-    for (std::size_t index = 0; index < visibleDetailCount(); ++index)
-    {
-        auto row = details.removeFromTop(index == 7 ? 56 : 35);
-        detailLabels[index].setBounds(row.removeFromLeft(74));
-        detailEditors[index].setBounds(row.reduced(0, 3));
-    }
     if (mou)
     {
-        // Directly under the Jie oto row, so the boundaries and the number of
-        // regions they divide read as one thing.
+        // Keep the batch controls visible even at the minimum window height.
         auto row = details.removeFromTop(35);
         countLabel.setBounds(row.removeFromLeft(74));
         row = row.reduced(0, 3);
@@ -249,6 +266,14 @@ void VoicebankSettingsComponent::resized()
         for (int index = 0; index < 3; ++index)
             countButtons[static_cast<std::size_t>(index)].setBounds(
                 index < 2 ? row.removeFromLeft(cell) : row);
+    }
+    const auto rowHeight = std::min(35, details.getHeight() / static_cast<int>(visibleDetailCount()));
+    const auto pathHeight = std::min(56, details.getHeight() - (static_cast<int>(visibleDetailCount()) - 1) * rowHeight);
+    for (std::size_t index = 0; index < visibleDetailCount(); ++index)
+    {
+        auto row = details.removeFromTop(index == 7 ? pathHeight : rowHeight);
+        detailLabels[index].setBounds(row.removeFromLeft(74));
+        detailEditors[index].setBounds(row.reduced(0, 3));
     }
 }
 
@@ -287,23 +312,40 @@ void VoicebankSettingsComponent::paintCell(juce::Graphics& g, int rowNumber, int
     }
     g.setColour(rowIsSelected ? juce::Colours::white : Palette::text);
     g.setFont(13.0f);
-    g.drawText(text, 6, 0, width - 10, height, columnId <= 2
+    const bool unlisted = columnId == 1 && entry.lineIndex < 0;
+    g.drawText(text, 6, 0, width - (unlisted ? 23 : 10), height, columnId <= 2
         ? juce::Justification::centredLeft : juce::Justification::centredRight, true);
+    if (unlisted)
+    {
+        g.setColour(rowIsSelected ? juce::Colours::white : juce::Colour(0xffffbc62));
+        g.drawEllipse(static_cast<float>(width - 14), (height - 7) * 0.5f, 7.0f, 7.0f, 1.4f);
+    }
     g.setColour(Palette::border.withAlpha(0.45f));
     g.drawVerticalLine(width - 1, 0.0f, static_cast<float>(height));
 }
 
-void VoicebankSettingsComponent::selectedRowsChanged(int lastRowSelected)
+juce::String VoicebankSettingsComponent::getCellTooltip(int rowNumber, int columnId)
 {
-    refreshDetails(lastRowSelected);
+    if (columnId == 1 && juce::isPositiveAndBelow(rowNumber, getNumRows()))
+    {
+        const auto& entry = entries[static_cast<std::size_t>(filteredRows[static_cast<std::size_t>(rowNumber)])];
+        if (entry.lineIndex < 0)
+            return utf8("尚未写入 oto 的音频：") + entry.sourceName + "\n" + table.getTooltip();
+    }
+    return table.getTooltip();
+}
+
+void VoicebankSettingsComponent::selectedRowsChanged(int)
+{
+    refreshDetails();
 }
 
 void VoicebankSettingsComponent::cellDoubleClicked(int rowNumber, int,
-                                                    const juce::MouseEvent&)
+                                                    const juce::MouseEvent& event)
 {
-    if (juce::isPositiveAndBelow(rowNumber, static_cast<int>(filteredRows.size())))
+    if (table.getNumSelectedRows() == 1 && table.isRowSelected(rowNumber)
+        && !event.mods.isShiftDown() && !event.mods.isCommandDown())
     {
-        table.selectRow(rowNumber);
         juce::Component::SafePointer<VoicebankSettingsComponent> safe(this);
         juce::MessageManager::callAsync([safe]
         {
@@ -329,9 +371,9 @@ void VoicebankSettingsComponent::refreshFromDisk()
 
 void VoicebankSettingsComponent::reload(const juce::File& onlyOtoFile)
 {
-    const auto* selected = selectedEntry();
-    const auto preferred = selected ? std::optional<VoicebankOtoEntry>(*selected) : std::nullopt;
-    const auto scrollPosition = table.getViewport()->getViewPosition();
+    const auto preferred = selectedEntries();
+    const auto scrollPosition = entries.empty() ? std::nullopt
+                                                : std::optional(table.getViewport()->getViewPosition());
     if (onlyOtoFile != juce::File{})
     {
         juce::StringArray fileWarnings;
@@ -350,46 +392,69 @@ void VoicebankSettingsComponent::reload(const juce::File& onlyOtoFile)
         const auto position = static_cast<size_t>(insertAt-entries.begin());
         entries.erase(std::remove_if(entries.begin(),entries.end(),[&](const auto& e){return e.otoFile==onlyOtoFile;}),entries.end());
         entries.insert(entries.begin()+static_cast<std::ptrdiff_t>(std::min(position,entries.size())),refreshed.begin(),refreshed.end());
-        applyFilter(preferred,scrollPosition);
-        return;
     }
-    entries = SampleSettings::loadVoicebankOto(root, warnings, jie, mou);
-
-    // A sample dropped into the folder without an oto row cannot be listed as
-    // an entry -- there is nothing to edit or save.  Counting it is what turns
-    // "the refresh did nothing" into "this file still needs an oto row".
-    unregisteredAudio.clear();
-    if (root.isDirectory())
+    else
     {
-        juce::Array<juce::File> audioFiles;
-        root.findChildFiles(audioFiles, juce::File::findFiles, true,
-                            "*.wav;*.flac;*.aif;*.aiff");
-        juce::StringArray referenced;
-        for (const auto& entry : entries)
-            referenced.add(entry.audioFile.getFullPathName().toLowerCase());
-        for (const auto& file : audioFiles)
-            if (!referenced.contains(file.getFullPathName().toLowerCase()))
-                unregisteredAudio.add(file.getRelativePathFrom(root));
-        unregisteredAudio.sortNatural();
+        entries = SampleSettings::loadVoicebankOto(root, warnings, jie, mou);
     }
-    applyFilter(preferred,scrollPosition);
+
+    rebuildRowOrder();
+    unregisteredAudio.clear();
+    for (const auto& entry : entries)
+        if (entry.lineIndex < 0)
+            unregisteredAudio.add(entry.audioFile.getRelativePathFrom(root));
+    unregisteredAudio.sortNatural();
+    applyFilter(preferred, scrollPosition);
 }
 
-void VoicebankSettingsComponent::applyFilter(std::optional<VoicebankOtoEntry> preferred,
+void VoicebankSettingsComponent::sortOrderChanged(int, bool)
+{
+    // filteredRows still identifies the old selection until applyFilter remaps it.
+    rebuildRowOrder();
+    applyFilter(selectedEntries(), table.getViewport()->getViewPosition());
+}
+
+void VoicebankSettingsComponent::rebuildRowOrder()
+{
+    // Keep the loader's alias priority and OTO identities intact. Search only
+    // filters this permutation, so typing does not repeatedly sort the bank.
+    const auto& header = table.getHeader();
+    const int column = header.getSortColumnId();
+    const bool ascending = header.isSortedForwards();
+    orderedRows.resize(entries.size());
+    std::iota(orderedRows.begin(), orderedRows.end(), 0);
+    std::vector<juce::String> names;
+    names.reserve(entries.size());
+    for (const auto& entry : entries)
+        names.push_back(entry.audioFile.getFileName());
+
+    std::stable_sort(orderedRows.begin(), orderedRows.end(), [&](int left, int right)
+    {
+        const auto i = static_cast<std::size_t>(left), j = static_cast<std::size_t>(right);
+        const auto& a = entries[i];
+        const auto& b = entries[j];
+        int order = column == 2 ? a.alias.compareNatural(b.alias) : 0;
+        if (order == 0) order = names[i].compareNatural(names[j]);
+        if (order == 0) order = a.audioFile.getFullPathName().compareNatural(b.audioFile.getFullPathName());
+        if (order == 0 && column == 1) order = a.alias.compareNatural(b.alias);
+        return ascending ? order < 0 : order > 0;
+    });
+}
+
+void VoicebankSettingsComponent::applyFilter(const std::vector<VoicebankOtoEntry>& preferred,
                                             std::optional<juce::Point<int>> scrollPosition)
 {
-    if (!preferred) if (const auto* e=selectedEntry()) preferred=*e;
     const auto filter = searchEditor.getText().trim();
     filteredRows.clear();
     std::map<juce::String,juce::String> relativePaths;
-    for (std::size_t index = 0; index < entries.size(); ++index)
+    for (const int index : orderedRows)
     {
-        if (filter.isEmpty()) { filteredRows.push_back(static_cast<int>(index)); continue; }
-        const auto& entry = entries[index];
+        if (filter.isEmpty()) { filteredRows.push_back(index); continue; }
+        const auto& entry = entries[static_cast<std::size_t>(index)];
         auto [path,inserted]=relativePaths.try_emplace(entry.otoFile.getFullPathName());
         if(inserted)path->second=entry.otoFile.getRelativePathFrom(root);
         const auto searchable = entry.sourceName + "\n" + entry.alias + "\n" + path->second;
-        if (searchable.containsIgnoreCase(filter)) filteredRows.push_back(static_cast<int>(index));
+        if (searchable.containsIgnoreCase(filter)) filteredRows.push_back(index);
     }
     table.updateContent();
     table.repaint();
@@ -409,47 +474,78 @@ void VoicebankSettingsComponent::applyFilter(std::optional<VoicebankOtoEntry> pr
     statusLabel.setTooltip(tooltip.joinIntoString("\n"));
     if (filteredRows.empty())
     {
-        refreshDetails(-1);
+        table.setSelectedRows({}, juce::dontSendNotification);
+        refreshDetails();
         pendingAlias.clear();
         return;
     }
     auto row = 0;
     bool restored = false;
-    if (preferred)
+    if (preferred.size() > 1 && pendingAlias.isEmpty())
     {
+        const auto key = [](const VoicebankOtoEntry& e)
+        {
+            return std::make_tuple(e.otoFile.getFullPathName(), e.sourceName, e.alias, e.aliasOccurrence);
+        };
+        std::set<decltype(key(preferred.front()))> keys;
+        for (const auto& e : preferred) keys.insert(key(e));
+        juce::SparseSet<int> visibleSelection;
+        for (int i = 0; i < getNumRows(); ++i)
+        {
+            const auto index = filteredRows[static_cast<std::size_t>(i)];
+            if (keys.count(key(entries[static_cast<std::size_t>(index)])))
+                visibleSelection.addRange({ i, i + 1 });
+        }
+        table.setSelectedRows(visibleSelection, juce::dontSendNotification);
+        refreshDetails();
+        if (scrollPosition) table.getViewport()->setViewPosition(*scrollPosition);
+        return;
+    }
+    if (preferred.size() == 1)
+    {
+        const auto& previous = preferred.front();
         for (size_t i=0;i<filteredRows.size();++i)
         {
             const auto& e=entries[(size_t)filteredRows[i]];
-            if (e.otoFile!=preferred->otoFile || e.sourceName!=preferred->sourceName) continue;
-            if (e.alias==preferred->alias) {row=(int)i;restored=true;}
-            if (e.lineIndex>=0 && e.lineIndex==preferred->lineIndex) {row=(int)i;restored=true;break;}
+            if (e.otoFile!=previous.otoFile || e.sourceName!=previous.sourceName) continue;
+            if (e.alias==previous.alias && e.aliasOccurrence==previous.aliasOccurrence) {row=(int)i;restored=true;}
+            if (e.lineIndex>=0 && e.lineIndex==previous.lineIndex) {row=(int)i;restored=true;break;}
         }
     }
+    // A disk refresh can remove the selected row. Preserve the viewport
+    // independently of that row, without selecting the first remaining entry.
+    const bool keepPosition = scrollPosition && pendingAlias.isEmpty();
     if (pendingAlias.isNotEmpty())
     {
         const auto target = SampleSettings::findEntryForAlias(entries, pendingAlias);
         for (std::size_t index = 0; index < filteredRows.size(); ++index)
             if (filteredRows[index] == target) { row = static_cast<int>(index); break; }
         pendingAlias.clear();
-        restored = false;
     }
-    table.selectRow(row,true,true);
-    refreshDetails(row);
-    if (restored && scrollPosition) table.getViewport()->setViewPosition(*scrollPosition);
+    if (keepPosition && !restored) table.setSelectedRows({}, juce::dontSendNotification);
+    else table.selectRow(row, true, true);
+    refreshDetails();
+    if (keepPosition) table.getViewport()->setViewPosition(*scrollPosition);
     else table.scrollToEnsureRowIsOnscreen(row);
 }
 
-void VoicebankSettingsComponent::refreshDetails(int filteredRow)
+void VoicebankSettingsComponent::refreshDetails()
 {
     std::array<juce::String, 9> values;
-    const auto valid = juce::isPositiveAndBelow(filteredRow,
-                                                static_cast<int>(filteredRows.size()));
-    openEditorButton.setEnabled(valid);
-    duplicateButton.setEnabled(valid);
-    if (valid)
+    const auto rows = table.getSelectedRows();
+    const auto multiple = rows.size() > 1;
+    detailsTitle.setText(multiple ? I18n::uiText("已选 {n} 个条目").replace("{n}", juce::String(rows.size()))
+                                  : utf8("所选条目"), juce::dontSendNotification);
+    const auto* single = selectedEntry();
+    openEditorButton.setEnabled(single != nullptr);
+    duplicateButton.setEnabled(single != nullptr);
+    for (juce::Component* control : std::array<juce::Component*, 6>{
+             &reloadButton, &createJieButton, &createMouButton, &createJieFromMouButton,
+             &encodingFolder, &encodingChoice })
+        control->setEnabled(!multiple);
+    if (single != nullptr)
     {
-        const auto& entry = entries[static_cast<std::size_t>(
-            filteredRows[static_cast<std::size_t>(filteredRow)])];
+        const auto& entry = *single;
         for(size_t i=0;i<encodingFolders.size();++i)if(encodingFolders[i]==entry.otoFile.getParentDirectory())
         {encodingFolder.setSelectedId((int)i+1,juce::dontSendNotification);refreshEncodingChoice();break;}
         encodingFolder.setTooltip(utf8("此条目实际读取编码：")+entry.sourceEncoding);
@@ -466,8 +562,29 @@ void VoicebankSettingsComponent::refreshDetails(int filteredRow)
     {
         detailEditors[index].setText(values[index], false);
         detailEditors[index].setTooltip(values[index]);
+        detailEditors[index].setEnabled(!multiple);
     }
-    syncRegionButtons();
+    bool canDelete = false;
+    int commonCount = 0;
+    for (const auto range : rows.getRanges())
+    {
+        for (auto row = range.getStart(); row < range.getEnd(); ++row)
+        {
+            if (!juce::isPositiveAndBelow(row, getNumRows())) continue;
+            const auto& e = entries[static_cast<std::size_t>(filteredRows[static_cast<std::size_t>(row)])];
+            canDelete = canDelete || e.lineIndex >= 0;
+            const int count = SampleSettings::mouRegionCount(e.mouClasses);
+            if (commonCount == 0) commonCount = count;
+            else if (commonCount != count) commonCount = -1;
+        }
+    }
+    deleteButton.setEnabled(canDelete);
+    if (mou) for (int i = 0; i < 3; ++i)
+    {
+        auto& button = countButtons[static_cast<std::size_t>(i)];
+        button.setEnabled(!rows.isEmpty());
+        button.setToggleState(commonCount == i + 2, juce::dontSendNotification);
+    }
 }
 
 juce::String VoicebankSettingsComponent::diagnosticClasses() const
@@ -484,24 +601,23 @@ int VoicebankSettingsComponent::diagnosticToggledCount() const
     return 0;
 }
 
-void VoicebankSettingsComponent::syncRegionButtons()
+std::vector<VoicebankOtoEntry> VoicebankSettingsComponent::selectedEntries() const
 {
-    if (!mou) return;
-    const auto* entry = selectedEntry();
-    // Without an annotation an entry has the four regions an oto4 row has
-    // always had, so that is what the buttons show.
-    const auto count = entry != nullptr
-        ? SampleSettings::mouRegionCount(entry->mouClasses) : 0;
-    for (int index = 0; index < 3; ++index)
+    std::vector<VoicebankOtoEntry> selected;
+    const auto rows = table.getSelectedRows();
+    selected.reserve(static_cast<std::size_t>(rows.size()));
+    for (const auto range : rows.getRanges())
     {
-        auto& button = countButtons[static_cast<std::size_t>(index)];
-        button.setEnabled(entry != nullptr);
-        button.setToggleState(index + 2 == count, juce::dontSendNotification);
+        for (auto row = range.getStart(); row < range.getEnd(); ++row)
+            if (juce::isPositiveAndBelow(row, static_cast<int>(filteredRows.size())))
+                selected.push_back(entries[static_cast<std::size_t>(filteredRows[static_cast<std::size_t>(row)])]);
     }
+    return selected;
 }
 
 const VoicebankOtoEntry* VoicebankSettingsComponent::selectedEntry() const
 {
+    if (table.getNumSelectedRows() != 1) return nullptr;
     const auto selectedRow = table.getSelectedRow();
     if (!juce::isPositiveAndBelow(selectedRow, static_cast<int>(filteredRows.size())))
         return nullptr;
@@ -513,32 +629,57 @@ const VoicebankOtoEntry* VoicebankSettingsComponent::selectedEntry() const
 
 void VoicebankSettingsComponent::setSelectedRegionCount(int count)
 {
-    const auto* selected = selectedEntry();
-    if (!mou || selected == nullptr) return;
-    count = juce::jlimit(2, 4, count);
-    if (SampleSettings::mouRegionCount(selected->mouClasses) == count)
-    {
-        syncRegionButtons();
-        return;
-    }
-    const auto original = *selected;
-    auto edited = original;
-    edited.mouClasses = SampleSettings::mouClassesForCount(original.mouClasses, count);
+    if (!mou || count < 2 || count > 4) return;
+    auto selected = selectedEntries();
+    if (selected.empty()) return;
+    const auto revision = SampleSettings::voicebankFilesRevision();
     juce::String error;
-    if (!SampleSettings::updateMouOtoEntry(original, edited, error))
+    if (!SampleSettings::setMouRegionCount(selected, count, error))
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
             utf8("无法保存谋•OTO（otomou.ini）"), error);
-        syncRegionButtons();
+        refreshDetails();
         return;
     }
-    backend::UtauRenderer::invalidateVoicebankCache();
-    // The row order does not change, so the same row is still this entry.
-    // Selecting it again may not fire a change, so the details are refreshed
-    // by hand -- otherwise the buttons keep showing the count before the click.
-    reload(original.otoFile);
-    statusLabel.setText(original.sourceName + utf8(" 分区：") + edited.mouClasses,
-                        juce::dontSendNotification);
+    if (revision != SampleSettings::voicebankFilesRevision()) backend::UtauRenderer::invalidateVoicebankCache();
+    SampleSettings::mergeMouOto(selected);
+    const auto rows = table.getSelectedRows();
+    auto updated = selected.begin();
+    for (const auto range : rows.getRanges())
+        for (int row = range.getStart(); row < range.getEnd(); ++row)
+            entries[static_cast<std::size_t>(filteredRows[static_cast<std::size_t>(row)])] = std::move(*updated++);
+    table.repaint();
+    refreshDetails();
+    statusLabel.setText(I18n::uiText("已将 {n} 个条目设为 {count} 段")
+        .replace("{n}", juce::String(rows.size())).replace("{count}", juce::String(count)),
+        juce::dontSendNotification);
+}
+
+void VoicebankSettingsComponent::requestDeleteEntries()
+{
+    auto selected = selectedEntries();
+    selected.erase(std::remove_if(selected.begin(), selected.end(),
+                                  [](const auto& entry) { return entry.lineIndex < 0; }), selected.end());
+    if (selected.empty()) return;
+    const auto count = juce::String(static_cast<int>(selected.size()));
+    auto* dialog = new juce::AlertWindow(I18n::uiText("删除所选 OTO 条目？"),
+        I18n::uiText("将删除 {n} 个 OTO 条目，保留原始音频文件。").replace("{n}", count),
+        juce::MessageBoxIconType::WarningIcon, this);
+    confirmOtoChange(*this, dialog, "确认删除",
+        [selected = std::move(selected), count](VoicebankSettingsComponent& panel, juce::AlertWindow&)
+        {
+            juce::String error;
+            if (!SampleSettings::deleteVoicebankOtoEntries(selected, error))
+            {
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                    I18n::uiText("无法删除 OTO 条目"), error);
+                return;
+            }
+            panel.refreshFromDisk();
+            panel.table.deselectAllRows();
+            panel.statusLabel.setText(I18n::uiText("已删除 {n} 个 OTO 条目").replace("{n}", count),
+                                      juce::dontSendNotification);
+        });
 }
 
 juce::DialogWindow* VoicebankSettingsComponent::diagnosticEditorWindow() const
@@ -548,11 +689,9 @@ juce::DialogWindow* VoicebankSettingsComponent::diagnosticEditorWindow() const
 
 void VoicebankSettingsComponent::openSelectedEditor()
 {
-    const auto selectedRow = table.getSelectedRow();
-    if (!juce::isPositiveAndBelow(selectedRow, static_cast<int>(filteredRows.size()))) return;
-    const auto entryIndex = filteredRows[static_cast<std::size_t>(selectedRow)];
-    if (!juce::isPositiveAndBelow(entryIndex, static_cast<int>(entries.size()))) return;
-    const auto entry = entries[static_cast<std::size_t>(entryIndex)];
+    const auto* selected = selectedEntry();
+    if (selected == nullptr) return;
+    const auto entry = *selected;
     const auto windowKey=entry.otoFile.getFullPathName()+"|"+juce::String(entry.lineIndex)+"|"+entry.sourceName+"|"+entry.alias;
     if(editorWindows.showExisting(windowKey))return;
 
@@ -578,11 +717,9 @@ void VoicebankSettingsComponent::openSelectedEditor()
 
 void VoicebankSettingsComponent::duplicateSelectedEntry()
 {
-    const auto selectedRow = table.getSelectedRow();
-    if (!juce::isPositiveAndBelow(selectedRow, static_cast<int>(filteredRows.size()))) return;
-    const auto entryIndex = filteredRows[static_cast<std::size_t>(selectedRow)];
-    if (!juce::isPositiveAndBelow(entryIndex, static_cast<int>(entries.size()))) return;
-    const auto source = entries[static_cast<std::size_t>(entryIndex)];
+    const auto* selected = selectedEntry();
+    if (selected == nullptr) return;
+    const auto source = *selected;
 
     const auto aliasBase = source.alias.trim().isNotEmpty() ? source.alias.trim()
                                                              : source.sourceName;
@@ -597,43 +734,29 @@ void VoicebankSettingsComponent::duplicateSelectedEntry()
     for (auto suffix = 2; aliasExists(suggested); ++suffix)
         suggested = aliasBase + "_copy" + juce::String(suffix);
 
-    auto* dialog = new juce::AlertWindow(
-        utf8("复制 OTO 条目"),
-        utf8("只复制 OTO 参数并继续引用原音频文件。请输入新别名："),
-        juce::MessageBoxIconType::NoIcon);
-    dialog->addTextEditor("alias", suggested, utf8("新别名："));
+    auto* dialog = new juce::AlertWindow(I18n::uiText("复制 OTO 条目"),
+        source.sourceName + (source.alias.isEmpty() ? juce::String{} : utf8("  ·  ") + source.alias)
+            + "\n" + I18n::uiText("只复制 OTO 参数并继续引用原音频文件。请输入新别名："),
+        juce::MessageBoxIconType::NoIcon, this);
+    dialog->addTextEditor("alias", suggested, I18n::uiText("新别名："));
     if (auto* editor = dialog->getTextEditor("alias"))
         editor->setSelectAllWhenFocused(true);
-    dialog->addButton(utf8("复制"), 1);
-    dialog->addButton(utf8("取消"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
-    juce::Component::SafePointer<VoicebankSettingsComponent> safe(this);
-    dialog->enterModalState(true,
-        juce::ModalCallbackFunction::create(
-            [safe, dialog, source](int result)
+    confirmOtoChange(*this, dialog, "确认复制",
+        [source](VoicebankSettingsComponent& panel, juce::AlertWindow& prompt)
+        {
+            const auto alias = prompt.getTextEditorContents("alias").trim();
+            juce::String error;
+            if (!SampleSettings::duplicateVoicebankOtoEntry(source, alias, panel.jie, error))
             {
-                if (safe != nullptr && result == 1)
-                {
-                    const auto alias = dialog->getTextEditorContents("alias").trim();
-                    juce::String error;
-                    if (!SampleSettings::duplicateVoicebankOtoEntry(
-                            source, alias, safe->jie, error))
-                    {
-                        juce::AlertWindow::showMessageBoxAsync(
-                            juce::MessageBoxIconType::WarningIcon,
-                            utf8("无法复制 OTO"), error);
-                    }
-                    else
-                    {
-                        backend::UtauRenderer::invalidateVoicebankCache();
-                        safe->pendingAlias = alias;   // 跳到刚复制出来的条目
-                        safe->reload();
-                        safe->statusLabel.setText(
-                            utf8("已复制 OTO，新别名：") + alias,
-                            juce::dontSendNotification);
-                    }
-                }
-                delete dialog;
-            }), false);
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                    utf8("无法复制 OTO"), error);
+                return;
+            }
+            backend::UtauRenderer::invalidateVoicebankCache();
+            panel.pendingAlias = alias;
+            panel.reload();
+            panel.statusLabel.setText(utf8("已复制 OTO，新别名：") + alias, juce::dontSendNotification);
+        });
 }
 
 juce::String VoicebankSettingsComponent::formatMilliseconds(double value)
@@ -654,6 +777,7 @@ juce::String VoicebankSettingsComponent::jieSummary(const VoicebankOtoEntry& ent
 
 void VoicebankSettingsComponent::createMouOto()
 {
+    if (table.getNumSelectedRows() > 1) return;
     auto written = 0;
     auto kept = 0;
     auto merged = 0;
@@ -668,14 +792,14 @@ void VoicebankSettingsComponent::createMouOto()
     reload();
     statusLabel.setText(utf8("谋•OTO：新建 ") + juce::String(written)
         + utf8(" 条，保留已有 ") + juce::String(kept) + utf8(" 条")
-        + (merged > 0 ? utf8("，合并重复 ") + juce::String(merged)
+        + (merged > 0 ? utf8("，已备份并移除旧条目 ") + juce::String(merged)
                         + utf8(" 条") : juce::String()),
         juce::dontSendNotification);
 }
 
 void VoicebankSettingsComponent::createJieFromMou()
 {
-    if (!jie || mou) return;
+    if (!jie || mou || table.getNumSelectedRows() > 1) return;
     SampleSettings::JieFromMouResult result;
     juce::String error;
     if (!SampleSettings::createJieOtoFromMou(root, result, error))
@@ -694,6 +818,7 @@ void VoicebankSettingsComponent::createJieFromMou()
 
 void VoicebankSettingsComponent::createJieOto()
 {
+    if (table.getNumSelectedRows() > 1) return;
     auto written = 0;
     auto kept = 0;
     juce::String error;

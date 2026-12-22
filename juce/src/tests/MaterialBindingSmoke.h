@@ -39,7 +39,7 @@ inline bool runMaterialBindingSmoke(const juce::File& output)
     b.materialRegionId = "region-b"; b.connectedNextRegionId.clear(); b.alignmentSeconds = 1;
     const auto makeNote = [&](const SampleRegionSetting& row, const char* id)
     {
-        NoteData n; n.id = id; n.label = row.name;
+        NoteData n; n.id = id; n.label = n.materialBoundAlias = row.name;
         n.materialAudioId = row.materialAudioId; n.materialRegionId = row.materialRegionId;
         n.materialSourceStartSeconds = n.nativeSourceStartSeconds = row.regionStartSeconds;
         n.materialSourceEndSeconds = n.nativeSourceEndSeconds = row.regionEndSeconds;
@@ -69,7 +69,24 @@ inline bool runMaterialBindingSmoke(const juce::File& output)
     track.clips = {clip, repeat, local};
     ProjectData fixture; fixture.tracks = {track};
     fixture.nativeConnections.push_back({"connection", "a-one", "b-one", "pitch-and-amplitude", 2, {}, {}});
-    ProjectModel model; model.resetDocument(fixture);
+    // Older local overrides contain display text but no bound alias. They get
+    // one metadata repair, then publishing the same rows must be a true no-op.
+    auto legacyAliases = fixture;
+    for (auto& n : legacyAliases.tracks[0].clips[2].notes) n.materialBoundAlias.clear();
+    ProjectModel model; model.resetDocument(std::move(legacyAliases));
+    const auto beforeRepair = model.revisionNumber();
+    const auto repair = model.applySourceSettingsWithReport(source, {b, a});
+    const auto repaired = model.readSnapshot();
+    const auto& repairedNotes = repaired->tracks[0].clips[2].notes;
+    check("legacy_local_alias_repaired_once", !repair.rejected && repair.updatedNotes == 2
+        && repair.skippedLocalOverrides == 2 && model.revisionNumber() == beforeRepair + 1
+        && repairedNotes[0].materialBoundAlias == a.name && repairedNotes[1].materialBoundAlias == b.name
+        && repairedNotes[0].materialLocalOverride && repairedNotes[1].materialLocalOverride);
+    const auto repeated = model.applySourceSettingsWithReport(source, {a, b});
+    check("legacy_alias_repair_keeps_single_undo", !repeated.rejected && !repeated.changed()
+        && model.revisionNumber() == beforeRepair + 1 && model.undo() && !model.canUndo()
+        && model.readSnapshot()->tracks[0].clips[2].notes[0].materialBoundAlias.isEmpty());
+    model.resetDocument(fixture);
     const auto revision = model.revisionNumber();
     auto result = model.applySourceSettingsWithReport(source, {b, a});
     check("reordered_noop_no_revision_or_undo", !result.rejected && !result.changed()
@@ -79,9 +96,20 @@ inline bool runMaterialBindingSmoke(const juce::File& output)
     a.melodyneAmplitude = 3; a.relativePitchCents = 1200; a.amplitudeEnvelope = {{0, 0}, {1, 0}};
     result = model.applySourceSettingsWithReport(source, {b, a});
     auto data = model.snapshot();
-    check("all_repeated_ids_not_row_order", !result.rejected && result.updatedNotes == 4
-        && data.tracks[0].clips[0].notes[0].label == a.name
-        && data.tracks[0].clips[1].notes[1].label == b.name);
+    bool aliasesMatch = true;
+    for (const auto& placement : data.tracks[0].clips)
+    {
+        const auto& left = placement.notes[0];
+        const auto& right = placement.notes[1];
+        aliasesMatch &= left.materialRegionId == a.materialRegionId && left.label == a.name
+            && left.materialBoundAlias == a.name && left.materialAdditionalAliases == a.additionalAliases
+            && right.materialRegionId == b.materialRegionId && right.label == b.name
+            && right.materialBoundAlias == b.name && right.materialAdditionalAliases == b.additionalAliases;
+    }
+    check("all_repeated_ids_not_row_order", !result.rejected && result.updatedNotes == 6
+        && result.skippedLocalOverrides == 2 && aliasesMatch
+        && data.tracks[0].clips[0].notes[1].pronunciationKind == PronunciationKind::transition
+        && data.tracks[0].clips[1].notes[1].pronunciationKind == PronunciationKind::transition);
     const auto preserved = [&](const NoteData& n)
     {
         return n.midiNote == 65 && n.gain == .37f && n.pitchControlPoints.size() == 3
@@ -92,9 +120,19 @@ inline bool runMaterialBindingSmoke(const juce::File& output)
             && near(n.consonantSeconds, .09) && n.attackSpeed == 1.3f;
     };
     check("target_controls_preserved", preserved(data.tracks[0].clips[0].notes[0]));
-    check("local_overrides_untouched", result.skippedLocalOverrides == 2
-        && data.tracks[0].clips[2].notes[0].label == "a"
-        && data.tracks[0].clips[2].sourceTimeMap[2].sourceSeconds == 1);
+    const auto localTimingIntact = [&](const ClipData& placement)
+    {
+        const auto& left = placement.notes[0];
+        const auto& right = placement.notes[1];
+        return left.materialLocalOverride && right.materialLocalOverride && preserved(left) && preserved(right)
+            && right.pronunciationKind == local.notes[1].pronunciationKind
+            && near(left.materialSourceEndSeconds, 1) && near(right.materialSourceStartSeconds, 1)
+            && near(left.nativeSourceEndSeconds, 1) && near(right.nativeSourceStartSeconds, 1)
+            && near(nativeSourceTimeAt(nativeClipClock(placement), 1), 1)
+            && near(nativeSourceTimeAt(nativeClipClock(placement), .4), .2)
+            && near(nativeSourceTimeAt(nativeClipClock(placement), 1.6), 1.7);
+    };
+    check("local_overrides_untouched", localTimingIntact(data.tracks[0].clips[2]));
     model.resetDocument(data);
     a.regionEndSeconds = .8; b.regionStartSeconds = .8;
     const auto previewFingerprint = model.contentFingerprint();
@@ -110,6 +148,11 @@ inline bool runMaterialBindingSmoke(const juce::File& output)
         && near(nativeSourceTimeAt(nativeClipClock(warped), .4), .16)
         && near(nativeSourceTimeAt(nativeClipClock(warped), 1.6), 1.64)
         && warped.sourceTimeMap.size() >= clip.sourceTimeMap.size());
+    check("source_timing_respects_local_overrides", result.skippedLocalOverrides == 2
+        && localTimingIntact(data.tracks[0].clips[2])
+        && data.tracks[0].clips[2].notes[0].label == a.name
+        && near(data.tracks[0].clips[1].notes[0].nativeSourceEndSeconds, .8)
+        && near(data.tracks[0].clips[1].notes[1].nativeSourceStartSeconds, .8));
     check("timeline_connections_and_edits_preserved", near(warped.startSeconds, 1)
         && near(warped.durationSeconds, 2) && near(warped.notes[1].startSeconds, 1)
         && near(warped.notes[0].durationSeconds, 1) && preserved(warped.notes[0])
@@ -132,7 +175,10 @@ inline bool runMaterialBindingSmoke(const juce::File& output)
         && saved.materialRegionId == a.materialRegionId && near(saved.materialSourceEndSeconds, .8)
         && saved.materialAdditionalAliases == a.additionalAliases
         && saved.materialConnectedNextRegionId == a.connectedNextRegionId
-        && loadedData.tracks[0].clips[2].notes[0].materialLocalOverride);
+        && saved.materialBoundAlias == a.name && saved.label == a.name
+        && loadedData.tracks[0].clips[2].notes[0].materialBoundAlias == a.name
+        && loadedData.tracks[0].clips[2].notes[1].label == b.name
+        && localTimingIntact(loadedData.tracks[0].clips[2]));
     result = loaded.applySourceSettingsWithReport(source, {b});
     loadedData = loaded.snapshot();
     check("deleted_references_preserve_notes_and_snapshot", !result.rejected && result.unresolvedNotes == 2

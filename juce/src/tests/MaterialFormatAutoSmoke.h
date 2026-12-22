@@ -1,5 +1,6 @@
 #pragma once
 #include "../AssetManagerComponent.h"
+#include "../ProjectModel.h"
 #include "../MaterialAnnotationSession.h"
 #include "../OttoMaterialMigration.h"
 #include "../OttoMaterialIO.h"
@@ -30,8 +31,8 @@ inline bool runMaterialFormatAutoSmoke(const juce::File& output)
         if(failed)std::cerr<<log<<std::endl;
         return failed==0&&written;
     };
-    // Preserve the exact process-wide lookup roots, not just this test's empty
-    // PropertiesFile. Managers publish their root set while rebuilding members.
+    // Managers publish their roots while rebuilding members. Restore the
+    // process-wide lookup roots independently of the isolated preferences.
     struct RestoreRoots
     {
         juce::StringArray before=SampleSettings::materialRoots();
@@ -133,25 +134,50 @@ inline bool runMaterialFormatAutoSmoke(const juce::File& output)
     juce::PropertiesFile::Options options;options.applicationName="material-format-auto-smoke";
     options.storageFormat=juce::PropertiesFile::storeAsXML;
     juce::PropertiesFile properties(root.getChildFile("isolated-settings.xml"),options);
+    // Exercise a pre-existing global registry. The project must neither
+    // adopt it nor replace it when registering or reopening these roots.
+    error.clear();
+    const auto legacy=root.getChildFile("legacy-global");
+    properties.setValue("assets.materialFolders",legacy.getFullPathName());
+    juce::MemoryBlock prefBytes;
+    check("isolated_preferences_written",legacy.createDirectory().wasOk()&&properties.saveIfNeeded()
+        &&properties.getFile().loadFileAsData(prefBytes)&&prefBytes.getSize()>0);
+    const auto preferencesIntact=[&]
+    {
+        juce::MemoryBlock after;
+        return properties.getValue("assets.materialFolders")==legacy.getFullPathName()
+            &&properties.saveIfNeeded()&&properties.getFile().loadFileAsData(after)&&after==prefBytes;
+    };
     I18n strings;strings.setLanguage(I18n::Language::enUS);
+    ProjectModel project;
+    const auto projectFile=root.getChildFile("formats.hjpx");
+    const juce::StringArray expectedRoots{otoOnly.getFullPathName(),bare.getFullPathName(),
+                                           native.getFullPathName(),scoped.getFullPathName()};
     {
         AssetManagerComponent manager(strings,properties);manager.setSize(400,650);
+        manager.onBrowserStateChanged=[&](const juce::String& state,const juce::String& session)
+        {
+            if(project.readSnapshot()->materialBrowserSessionId==session)project.setMaterialBrowserState(state);
+        };
+        manager.setProjectVoicebanks(*project.readSnapshot());
+        check("new_project_ignores_legacy_global_registry",manager.diagnosticFolderCount()==0
+            &&project.readSnapshot()->materialBrowserState.isEmpty()&&preferencesIntact());
         check("register_oto_bank_does_not_convert",manager.diagnosticRegisterFolder(otoOnly)>=0&&!otoOnly.getChildFile("otto.ini").exists());
         check("register_bare_uses_existing_empty_manifest",manager.diagnosticRegisterFolder(bare)>=0
             &&bare.getChildFile("otto.ini").loadFileAsString()==emptyBytes);
         check("register_native_and_scoped_banks",manager.diagnosticRegisterFolder(native)>=0&&manager.diagnosticRegisterFolder(scoped)>=0);
         const auto count=manager.diagnosticFolderCount();
-        const auto savedPrefs=properties.getValue("assets.materialFolders");
-        check("isolated_preferences_written",properties.saveIfNeeded()&&properties.getFile().existsAsFile());
-        const auto prefBytes=properties.getFile().loadFileAsString();
+        const auto registered=project.readSnapshot()->materialBrowserState;
+        check("registration_updates_only_project_registry",count==4&&manager.materialRoots()==expectedRoots
+            &&registered.isNotEmpty()&&project.hasUnsavedChanges()&&preferencesIntact());
         check("failed_registration_does_not_add_folder_or_pref",manager.diagnosticRegisterFolder(corrupt)<0
-            &&manager.diagnosticFolderCount()==count&&properties.getValue("assets.materialFolders")==savedPrefs
-            &&properties.getFile().loadFileAsString()==prefBytes);
+            &&manager.diagnosticFolderCount()==count&&manager.materialRoots()==expectedRoots
+            &&project.readSnapshot()->materialBrowserState==registered&&preferencesIntact());
         check("auto_kind_oto_is_two",manager.otoImportKind(otoAudio)==2&&manager.otoImportKind(scopedAudio)==2);
         check("auto_kind_native_is_one",manager.otoImportKind(nativeAudio)==1&&manager.otoImportKind(missingAudio)==1&&manager.otoImportKind(bareAudio)==1);
         for(const int manual:{0,1,2,3,4}){manager.setOtoImportKind(otoOnly,manual);manager.setOtoImportKind(native,manual);}
         check("deprecated_reader_selection_is_noop",manager.otoImportKind(otoAudio)==2&&manager.otoImportKind(nativeAudio)==1
-            &&properties.getValue("assets.materialFolders")==savedPrefs&&properties.getFile().loadFileAsString()==prefBytes);
+            &&project.readSnapshot()->materialBrowserState==registered&&preferencesIntact());
         int manualSelectors=0;
         std::function<void(juce::Component&)> countSelectors=[&](juce::Component& component)
         {
@@ -162,12 +188,37 @@ inline bool runMaterialFormatAutoSmoke(const juce::File& output)
         check("manager_has_no_visible_manual_reader_selector",manualSelectors==0);
         check("oto_bank_still_unconverted_after_manager_queries",!otoOnly.getChildFile("otto.ini").exists());
     }
+    check("project_registry_written",project.save(projectFile,error)&&projectFile.existsAsFile()&&preferencesIntact());
+    ProjectModel loadedProject;
+    check("project_registry_reopened",loadedProject.load(projectFile,error)
+        &&loadedProject.readSnapshot()->materialBrowserState==project.readSnapshot()->materialBrowserState
+        &&loadedProject.readSnapshot()->materialBrowserSessionId!=project.readSnapshot()->materialBrowserSessionId);
+    {
+        AssetManagerComponent restored(strings,properties);
+        restored.setProjectVoicebanks(*loadedProject.readSnapshot());
+        check("cold_reopen_restores_four_project_roots",restored.diagnosticFolderCount()==4
+            &&restored.materialRoots()==expectedRoots);
+        check("cold_reopen_resolves_oto_and_native_formats",restored.otoImportKind(otoAudio)==2
+            &&restored.otoImportKind(scopedAudio)==2&&restored.otoImportKind(nativeAudio)==1
+            &&restored.otoImportKind(missingAudio)==1&&restored.otoImportKind(bareAudio)==1
+            &&!otoOnly.getChildFile("otto.ini").exists()&&!scoped.getChildFile("otto.ini").exists());
+        restored.setProjectVoicebanks(ProjectData{});
+        check("switch_to_blank_project_clears_material_roots",restored.diagnosticFolderCount()==0
+            &&restored.materialRoots().isEmpty()&&preferencesIntact());
+    }
     check("explicit_oto_session_save_publishes_native",imported&&imported->save(error)&&otoOnly.getChildFile("otto.ini").existsAsFile());
     auto reopened=MaterialAnnotationSession::open(otoAudio,otoOnly.getChildFile("otto.ini"),error);
     check("explicit_save_preserves_imported_pronunciation_ids",reopened&&identities(reopened->rows())==importedIds);
     rows.clear();
     check("native_read_after_conversion_preserves_import_ids",OttoMaterialMigration::readAudioAnnotations(otoAudio,otoOnly,UtauMode::classic,rows,error)
         &&identities(rows)==importedIds);
+    {
+        AssetManagerComponent converted(strings,properties);
+        converted.setProjectVoicebanks(*loadedProject.readSnapshot());
+        check("reopened_project_detects_explicit_conversion",converted.materialRoots()==expectedRoots
+            &&converted.otoImportKind(otoAudio)==1&&converted.otoImportKind(scopedAudio)==2);
+    }
+    check("global_registry_byte_identical_after_managers_close",preferencesIntact());
     bool unchanged=true;
     for(const auto& original:originals){juce::MemoryBlock after;unchanged&=original.file.loadFileAsData(after)&&after==original.bytes;}
     check("all_original_wav_and_oto_bytes_unchanged",unchanged);

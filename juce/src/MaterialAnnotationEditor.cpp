@@ -1,3 +1,4 @@
+#include "SourceWaveformPreview.h"
 #include "MaterialAnnotationEditor.h"
 #include "MaterialAnnotationSession.h"
 #include "Theme.h"
@@ -90,7 +91,7 @@ public:
             }
         }
         g.setColour(Palette::contrastingText(Palette::graphBackground, true));
-        owner.thumbnail.drawChannels(g, area, 0, duration, 1.0f);
+        drawSourceChannels(g, owner.thumbnail, owner.session->sourceAudio(), area, 0, duration, true);
         for (const auto& row : owner.session->rows())
         {
             const bool active = row.materialRegionId == owner.activeId;
@@ -304,7 +305,7 @@ MaterialAnnotationEditor::MaterialAnnotationEditor(std::shared_ptr<MaterialAnnot
     detailButton.onClick = [this] { openDetail(activeId); };
     if (session)
     {
-        thumbnail.setSource(new juce::FileInputSource(audio));
+        backend::setSourceThumbnail(thumbnail, formats, audio);
         refresh();
         status.setText(session->normalizationSummary().isNotEmpty() ? session->normalizationSummary()
             : tr("拖选范围创建别名；双击发音进入详细波形参数；取消别名不改原音频。",

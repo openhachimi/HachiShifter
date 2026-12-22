@@ -1,4 +1,5 @@
 #include "OtoWaveformEditorComponent.h"
+#include "backend/AudioFileReader.h"
 #include "MaterialAnnotationEditor.h"
 #include "MaterialAnnotationSession.h"
 #include "OttoMaterialMigration.h"
@@ -61,7 +62,7 @@ juce::AudioBuffer<float> readRecording(const juce::File& file, double& sampleRat
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    const auto reader = backend::createAudioReader(formats, file);
     if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0
         || reader->lengthInSamples > std::numeric_limits<int>::max())
         return {};
@@ -155,7 +156,9 @@ OtoWaveformEditorComponent::WaveformView::WaveformView(
     if (durationMs > 0.0)
     {
         analysisRequest = backend::OtoAudioAnalysis::request(entry.audioFile,
-            backend::OtoAudioAnalysis::editorConfig());
+            backend::OtoAudioAnalysis::editorConfig(), entry.otoFile.getFileName().equalsIgnoreCase("otto.ini")
+                && (entry.otoFile.existsAsFile() || entry.otoFile.getParentDirectory() != entry.audioFile.getParentDirectory())
+                ? entry.otoFile.getParentDirectory() : juce::File{});
         pollAnalysis();
         if (!analysisReady()) startTimer(80);
     }
@@ -737,8 +740,7 @@ void OtoWaveformEditorComponent::WaveformView::loadWaveform()
 {
     waveformPeaks.clear();
     if (!entry.audioFile.existsAsFile()) return;
-    auto reader = std::unique_ptr<juce::AudioFormatReader>(
-        formats.createReaderFor(entry.audioFile));
+    auto reader = backend::createAudioReader(formats, entry.audioFile);
     if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
         return;
 
@@ -1055,14 +1057,14 @@ std::unique_ptr<OtoWaveformEditorComponent> OtoWaveformEditorComponent::forVoice
         juce::StringArray warnings;
         // Match the renderer and voicebank editor: both regional modes use
         // independent classic timing, with mode-specific partition sidecars.
-        const auto rows = SampleSettings::loadVoicebankOto(root, warnings,
+        auto rows = SampleSettings::loadVoicebankOto(root, warnings,
             utauModeUsesRegions(mode), mode == UtauMode::mou);
-        for (const auto& row : rows)
+        std::erase_if(rows, [&](const auto& row)
         {
-            const auto alias = row.alias.trim().isNotEmpty() ? row.alias.trim() : row.audioFile.getFileNameWithoutExtension();
-            if (row.audioFile == sample.file && alias == sample.resolvedAlias)
-            { entry = row; break; }
-        }
+            return row.audioFile != sample.file || SampleSettings::entryLookupName(row) != sample.resolvedAlias;
+        });
+        const auto selected = SampleSettings::findEntryForAlias(rows, sample.resolvedAlias);
+        if (selected >= 0) entry = rows[static_cast<size_t>(selected)];
     }
     if (!entry || entry->audioFile != sample.file)
     { error = utf8("没有找到当前轨道模式对应的 OTO 条目，请检查音源分段文件。"); return {}; }
@@ -2591,6 +2593,21 @@ void OtoWaveformEditorComponent::save()
         if (onSaved) onSaved();
         closeWindow();
         return;
+    }
+    // A modeless editor may outlive a region-count change made in the list.
+    // The timing OTO's fingerprint covers deletions, but not the Mou sidecar.
+    if (mou && openedVoicebankRevision != SampleSettings::voicebankFilesRevision())
+    {
+        std::vector<VoicebankOtoEntry> current { original };
+        current.front().mouClasses.clear();
+        SampleSettings::mergeMouOto(current);
+        if (SampleSettings::mouRegionCount(current.front().mouClasses)
+                != SampleSettings::mouRegionCount(original.mouClasses))
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                utf8("无法保存谋•OTO（otomou.ini）"), I18n::uiText("此条目的分区已变更，请重新打开编辑器。"));
+            return;
+        }
     }
     const auto savedClassicTiming = jie
         ? SampleSettings::updateJieVoicebankOtoEntry(original, edited, error)

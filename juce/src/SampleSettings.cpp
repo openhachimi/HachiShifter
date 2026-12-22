@@ -1,6 +1,7 @@
 #include "backend/LegacyTextCodec.h"
 #include "backend/UstText.h"
 #include "SampleSettings.h"
+#include "PronunciationName.h"
 #include "NativeNoteTiming.h"
 #include "OttoMaterialIO.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -177,7 +178,8 @@ juce::String otoEntryText(const VoicebankOtoEntry& entry)
         + otoNumber(entry.overlapMs);
 }
 
-bool writeOtoTextPreservingEncoding(const juce::File& file,const juce::String& output,juce::String& error)
+bool writeOtoTextPreservingEncoding(const juce::File& file,const juce::String& output,juce::String& error,
+                                    const juce::String* expectedText = nullptr)
 {
     backend::LegacyTextDocument original;
     if(file.existsAsFile()){auto read=backend::LegacyTextCodec::read(file,error);if(!read)return false;original=*read;}
@@ -186,6 +188,11 @@ bool writeOtoTextPreservingEncoding(const juce::File& file,const juce::String& o
         original.codePage=backend::LegacyTextCodec::directoryCodePage(file.getParentDirectory());
         if(original.codePage==0){juce::String ignored;const auto parent=backend::LegacyTextCodec::read(file.getSiblingFile("oto.ini"),ignored);original.codePage=parent?parent->codePage:65001;}
         original.bom=original.codePage==65001;
+    }
+    if (expectedText && original.text != *expectedText)
+    {
+        error = "OTO changed during editing: " + file.getFullPathName();
+        return false;
     }
     return voicebankFileWritten(backend::LegacyTextCodec::write(file,output,original,error));
 }
@@ -898,6 +905,7 @@ std::vector<VoicebankOtoEntry> SampleSettings::loadVoicebankOto(
         juce::String codecError;const auto document=backend::LegacyTextCodec::read(sourceOto,codecError);
         if(!document){warnings.add(codecError);continue;}
         const auto otoLines = juce::StringArray::fromLines(document->text);
+        std::map<std::pair<juce::String, juce::String>, int> aliasCounts;
         for (int lineIndex = 0; lineIndex < otoLines.size(); ++lineIndex)
         {
             const auto& rawLine = otoLines[lineIndex];
@@ -926,6 +934,7 @@ std::vector<VoicebankOtoEntry> SampleSettings::loadVoicebankOto(
             entry.audioFile = originalOto.getParentDirectory().getChildFile(
                 wav.replaceCharacter('\\', '/'));
             entry.alias = fields[0].trim();
+            entry.aliasOccurrence = ++aliasCounts[{wav.toLowerCase(), entry.alias}];
             entry.offsetMs = fields[1].trim().getDoubleValue();
             entry.consonantMs = fields[2].trim().getDoubleValue();
             entry.cutoffMs = fields[3].trim().getDoubleValue();
@@ -1243,6 +1252,7 @@ bool SampleSettings::duplicateVoicebankOtoEntry(const VoicebankOtoEntry& source,
     auto copied = source;
     copied.otoFile = target;
     copied.alias = alias;
+    copied.aliasOccurrence = 1;
     lines.add(otoEntryText(copied));
     const auto lineEnding = decoded.contains("\r\n") ? juce::String("\r\n")
                                                         : juce::String("\n");
@@ -1328,8 +1338,9 @@ bool SampleSettings::importVoicebank(const juce::File& root, juce::StringArray& 
 // ---------------------------------------------------------------------------
 // Jie-oto (oto4.ini): the four-region companion to oto.ini
 //
-// One row per oto entry, keyed by wav name plus that entry's offset so a wav
-// carrying several aliases stays unambiguous:
+// A comment immediately before each generated row identifies the original
+// alias, including an empty alias or a repeated occurrence on the same WAV.
+// Untagged legacy rows are matched by WAV and offset.
 //
 //     <wav>=<oto_offset>,<b1>,<b2>,<b3>[,w1..w4][,mn1..mn4][,mx1..mx4]
 //
@@ -1345,55 +1356,90 @@ namespace
 {
 constexpr double jieOffsetTolerance = 0.5;   // ms
 
+constexpr auto aliasPrefix = ";@oto-alias ";
+
+juce::String aliasMarker(const VoicebankOtoEntry& entry)
+{
+    return juce::String(aliasPrefix) + juce::String(entry.aliasOccurrence) + "=" + entry.alias;
+}
+
 struct JieRow
 {
-    juce::String wav;
+    juce::String wav, alias, classes;
+    int occurrence = 0;  // zero denotes an old row shared by WAV and offset
     double offsetMs = 0.0;
-    juce::StringArray fields;   // oto offset, b1, b2, b3, then any extra policy
+    juce::StringArray fields;  // offset, boundaries and optional stretch policy
     int lineIndex = -1;
 };
 
 juce::String takeClassString(juce::StringArray& fields);
 
-std::vector<JieRow> readJieRows(const juce::File& file)
+struct RegionRows
 {
-    std::vector<JieRow> rows;
-    if (!file.existsAsFile()) return rows;
-    const auto lines = juce::StringArray::fromLines(decodeOtoText(file));
+    std::map<juce::String, std::vector<JieRow>> byRecording;
+
+    const JieRow* find(const VoicebankOtoEntry& entry, bool preferAnnotation = false) const
+    {
+        const auto bucket = byRecording.find(entry.sourceName.toLowerCase());
+        if (bucket == byRecording.end()) return nullptr;
+        const JieRow* best = nullptr;
+        double bestDistance = jieOffsetTolerance;
+        int bestRank = 0;
+        for (const auto& row : bucket->second)
+        {
+            if (row.occurrence && (row.alias != entry.alias || row.occurrence != entry.aliasOccurrence))
+                continue;
+            const auto distance = std::abs(row.offsetMs - entry.offsetMs);
+            if (!row.occurrence && distance > jieOffsetTolerance) continue;
+            // Explicit identities survive edits to the independent timing.
+            const int rank = row.occurrence ? 2 : 1;
+            if (rank < bestRank || (rank == bestRank && distance > bestDistance)) continue;
+            if (preferAnnotation && rank == bestRank && distance == bestDistance && best
+                && best->classes.isNotEmpty() && best->classes != "CVVV" && row.classes == "CVVV") continue;
+            best = &row;
+            bestDistance = distance;
+            bestRank = rank;
+        }
+        return best;
+    }
+};
+
+RegionRows parseRegionRows(const juce::StringArray& lines)
+{
+    RegionRows rows;
     for (int index = 0; index < lines.size(); ++index)
     {
-        auto line = lines[index].trim();
+        const auto line = lines[index].trim();
         if (line.isEmpty() || line.startsWithChar(';') || line.startsWithChar('#')) continue;
         const auto equals = line.indexOfChar('=');
         if (equals <= 0) continue;
-        auto fields = splitCsv(line.substring(equals + 1));
-        auto values = fields;
-        const auto classes = takeClassString(values);
-        // Compact Mou rows only need offset plus count-1 boundaries. In
-        // particular CV,offset,b1 has three fields, unlike an oto4 row.
-        if (fields.size() < (classes.isEmpty() ? 4 : classes.length() + 1)) continue;
         JieRow row;
         row.wav = line.substring(0, equals).trim();
-        row.offsetMs = fields[0].trim().getDoubleValue();
-        row.fields = std::move(fields);
+        row.fields = splitCsv(line.substring(equals + 1));
+        row.classes = takeClassString(row.fields);
+        if (row.fields.size() < (row.classes.isEmpty() ? 4 : row.classes.length())) continue;
+        row.offsetMs = row.fields[0].trim().getDoubleValue();
         row.lineIndex = index;
-        rows.push_back(std::move(row));
+        const auto marker = index > 0 ? lines[index - 1].trimStart() : juce::String{};
+        if (marker.startsWith(aliasPrefix))
+        {
+            const auto identity = marker.substring(juce::String(aliasPrefix).length());
+            const auto split = identity.indexOfChar('=');
+            const auto ordinal = identity.substring(0, split);
+            if (split > 0 && ordinal.containsOnly("0123456789") && ordinal.getIntValue() > 0)
+            {
+                row.occurrence = ordinal.getIntValue();
+                row.alias = identity.substring(split + 1);
+            }
+        }
+        rows.byRecording[row.wav.toLowerCase()].push_back(std::move(row));
     }
     return rows;
 }
 
-const JieRow* findJieRow(const std::vector<JieRow>& rows, const juce::String& wav,
-                         double offsetMs)
+RegionRows readJieRows(const juce::File& file)
 {
-    const JieRow* best = nullptr;
-    auto bestDistance = jieOffsetTolerance;
-    for (const auto& row : rows)
-    {
-        if (!row.wav.equalsIgnoreCase(wav)) continue;
-        const auto distance = std::abs(row.offsetMs - offsetMs);
-        if (distance <= bestDistance) { bestDistance = distance; best = &row; }
-    }
-    return best;
+    return file.existsAsFile() ? parseRegionRows(juce::StringArray::fromLines(decodeOtoText(file))) : RegionRows{};
 }
 
 juce::String jieNumber(double value)
@@ -1459,6 +1505,105 @@ double jieEntryEndMs(const VoicebankOtoEntry& entry, double durationMs)
                                 : durationMs - entry.cutoffMs;
 }
 
+// Original OTO rows determine which pronunciations exist. The independent
+// table may supply different timing for those same pronunciations.
+bool originalOtoGroups(const juce::File& root, bool ensureIndependent,
+                       std::map<juce::String, std::vector<VoicebankOtoEntry>>& groups,
+                       juce::String& error)
+{
+    groups.clear();
+    juce::Array<juce::File> files;
+    if (root.isDirectory())
+        root.findChildFiles(files, juce::File::findFiles, true, "oto.ini");
+    if (files.isEmpty())
+    {
+        error = "No oto.ini found under " + root.getFullPathName();
+        return false;
+    }
+    const auto readRows = [&](const juce::File& file, bool jie)
+    {
+        juce::StringArray warnings;
+        auto rows = SampleSettings::loadVoicebankOto(root, warnings, jie, false, file);
+        std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.lineIndex < b.lineIndex; });
+        return rows;
+    };
+    const auto identity = [](const VoicebankOtoEntry& row)
+    {
+        return std::make_tuple(row.sourceName.toLowerCase(), row.alias, row.aliasOccurrence);
+    };
+    for (const auto& original : files)
+    {
+        const auto source = backend::LegacyTextCodec::read(original, error);
+        if (!source) return false;
+        auto& rows = groups[original.getFullPathName()];
+        rows = readRows(original, false);
+        const auto independent = SampleSettings::jieClassicOtoFileFor(original);
+        if (!independent.existsAsFile())
+        {
+            if (!ensureIndependent) continue;
+            if (!voicebankFileWritten(backend::LegacyTextCodec::writeBytes(independent, source->bytes, {}, error)))
+                return false;
+            for (auto& row : rows) row.otoFile = independent;
+            continue;
+        }
+        auto existing = readRows(original, true);
+        if (rows.size() == existing.size()
+            && std::equal(rows.begin(), rows.end(), existing.begin(),
+                          [&](const auto& a, const auto& b) { return identity(a) == identity(b); }))
+        {
+            rows = std::move(existing);
+            continue;
+        }
+
+        const auto saved = backend::LegacyTextCodec::read(independent, error);
+        if (!saved) return false;
+        if (!existing.empty() && saved->fingerprint != existing.front().sourceFingerprint)
+        {
+            error = "Independent OTO was edited during conversion: " + independent.getFullPathName();
+            return false;
+        }
+        const auto savedLines = juce::StringArray::fromLines(saved->text);
+        const auto sourceLines = juce::StringArray::fromLines(source->text);
+        std::map<decltype(identity(VoicebankOtoEntry{})), int> lineByIdentity;
+        for (const auto& row : existing) lineByIdentity.emplace(identity(row), row.lineIndex);
+        juce::StringArray wanted;
+        for (const auto& row : rows)
+        {
+            if (row.sourceFingerprint != source->fingerprint)
+            {
+                error = "Original OTO was edited during conversion: " + original.getFullPathName();
+                return false;
+            }
+            const auto found = lineByIdentity.find(identity(row));
+            wanted.add(found == lineByIdentity.end() ? sourceLines[row.lineIndex] : savedLines[found->second]);
+        }
+        // Replace only the previous data slots. Keep comments, blank lines,
+        // unrecognised text and the original spelling of retained timing rows.
+        auto out = savedLines;
+        for (int i = static_cast<int>(existing.size()) - 1; i >= 0; --i)
+        {
+            const int line = existing[static_cast<size_t>(i)].lineIndex;
+            if (i < wanted.size()) out.set(line, wanted[i]);
+            else out.remove(line);
+        }
+        int at = existing.empty() ? out.size() : existing.back().lineIndex + 1;
+        if (existing.empty() && at > 0 && out[at - 1].isEmpty()) --at;
+        for (int i = static_cast<int>(existing.size()); i < wanted.size(); ++i)
+            out.insert(at++, wanted[i]);
+        const auto newline = saved->text.contains("\r\n") ? "\r\n" : saved->text.containsChar('\r') ? "\r" : "\n";
+        const auto backup = independent.getParentDirectory().getNonexistentChildFile("oto.jie.before-alias-sync", ".bak", false);
+        if (!independent.copyFileTo(backup))
+        {
+            error = "Could not back up " + independent.getFullPathName();
+            return false;
+        }
+        if (!voicebankFileWritten(backend::LegacyTextCodec::write(independent, out.joinIntoString(newline), *saved, error)))
+            return false;
+        rows = readRows(original, true);
+    }
+    return true;
+}
+
 juce::StringArray jieHeaderLines()
 {
     juce::StringArray header;
@@ -1520,186 +1665,118 @@ juce::String SampleSettings::mouClassesForCount(const juce::String& classes, int
     return next;
 }
 
-void SampleSettings::mergeMouOto(std::vector<VoicebankOtoEntry>& entries)
+namespace
 {
-    std::map<juce::String, std::vector<JieRow>> cache;
+void mergeRegions(std::vector<VoicebankOtoEntry>& entries, bool mou)
+{
+    std::map<juce::String, RegionRows> cache;
     for (auto& entry : entries)
     {
-        const auto mouFile = mouOtoFileFor(entry.otoFile);
-        const auto key = mouFile.getFullPathName();
-        if (cache.find(key) == cache.end())
-        {
-            // The class string sits where the oto offset does in an oto4 row,
-            // so it has to come off before the row can be matched by offset --
-            // read as it stands, "CVVC" is an offset of zero and the row is
-            // never found.  Stripped here, once, and the rest of the row is
-            // an ordinary oto4 row from then on.
-            auto rows = readJieRows(mouFile);
-            for (auto& raw : rows)
-            {
-                auto stripped = raw.fields;
-                const auto marked = takeClassString(stripped);
-                if (marked.isEmpty()) continue;
-                raw.fields = stripped;
-                raw.fields.insert(0, marked);          // keep it for the reader
-                raw.offsetMs = stripped[0].trim().getDoubleValue();
-            }
-            cache.emplace(key, std::move(rows));
-        }
-        const auto* row = findJieRow(cache[key], entry.sourceName, entry.offsetMs);
-        if (row == nullptr) continue;
-        auto fields = row->fields;
-        const auto classes = takeClassString(fields);
-        // One boundary fewer than there are regions, after the oto offset.  A
-        // row written here carries all three, but a hand-written one may stop
-        // at the count, so this is the least it can have.
-        if (classes.isEmpty() || fields.size() < classes.length()) continue;
-        // A 谋 row carries its own boundaries too, so a voicebank can annotate
-        // without having to keep oto4.ini in step.  A boundary the row does
-        // not reach reads as zero, which the renderer clamps up to the one
-        // before it -- the count decides how many are regions anyway.
-        const auto boundary = [&fields](int index)
-        {
-            return index < fields.size() ? fields[index].trim().getDoubleValue()
-                                         : 0.0;
-        };
+        const auto file = mou ? SampleSettings::mouOtoFileFor(entry.otoFile)
+                              : SampleSettings::jieOtoFileFor(entry.otoFile);
+        auto [it, inserted] = cache.try_emplace(file.getFullPathName());
+        if (inserted) it->second = readJieRows(file);
+        const auto* row = it->second.find(entry);
+        if (!row || (mou && row->classes.isEmpty())) continue;
         entry.hasJieOto = true;
-        entry.jieOnsetMs = boundary(1);
-        entry.jieGlideMs = boundary(2);
-        entry.jieNucleusMs = boundary(3);
-        entry.mouClasses = classes;
+        entry.jieOnsetMs = row->fields[1].getDoubleValue();
+        entry.jieGlideMs = row->fields[2].getDoubleValue();
+        entry.jieNucleusMs = row->fields[3].getDoubleValue();
+        if (mou) entry.mouClasses = row->classes;
+        entry.aliasRegionPolicy = row->occurrence ? std::optional(row->fields.joinIntoString(",", 4)) : std::nullopt;
     }
 }
-
-void SampleSettings::mergeJieOto(std::vector<VoicebankOtoEntry>& entries)
-{
-    std::map<juce::String, std::vector<JieRow>> cache;
-    for (auto& entry : entries)
-    {
-        const auto jieFile = jieOtoFileFor(entry.otoFile);
-        const auto key = jieFile.getFullPathName();
-        if (cache.find(key) == cache.end()) cache.emplace(key, readJieRows(jieFile));
-        const auto* row = findJieRow(cache[key], entry.sourceName, entry.offsetMs);
-        if (row == nullptr) continue;
-        entry.hasJieOto = true;
-        entry.jieOnsetMs = row->fields[1].trim().getDoubleValue();
-        entry.jieGlideMs = row->fields[2].trim().getDoubleValue();
-        entry.jieNucleusMs = row->fields[3].trim().getDoubleValue();
-    }
 }
 
-bool SampleSettings::createJieOto(const juce::File& root, int& written, int& kept,
-                                  juce::String& error)
-{
-    written = 0;
-    kept = 0;
-    juce::StringArray warnings;
-    // Seed from the Jie view: rendering in Jie mode sends oto.jie.ini's
-    // offsets to the engine, and the rows are keyed by that offset.
-    const auto entries = loadVoicebankOto(root, warnings, true);
-    if (entries.empty())
-    {
-        error = "No oto.ini entries found under " + root.getFullPathName();
-        return false;
-    }
-
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-    std::map<juce::String, std::vector<const VoicebankOtoEntry*>> byOto;
-    for (const auto& entry : entries)
-        byOto[entry.otoFile.getFullPathName()].push_back(&entry);
-
-    for (const auto& group : byOto)
-    {
-        const juce::File otoFile(group.first);
-        const auto independentOto = jieClassicOtoFileFor(otoFile);
-        const auto originalOto = otoFile.getParentDirectory().getChildFile("oto.ini");
-        if (!independentOto.existsAsFile()
-            && !voicebankFileWritten(originalOto.copyFileTo(independentOto)))
-        {
-            error = "Could not create independent Jie oto: "
-                + independentOto.getFullPathName();
-            return false;
-        }
-        const auto jieFile = jieOtoFileFor(otoFile);
-        const auto existing = readJieRows(jieFile);
-        auto lines = jieHeaderLines();
-        for (const auto* entry : group.second)
-        {
-            if (const auto* row = findJieRow(existing, entry->sourceName, entry->offsetMs))
-            {
-                // Never overwrite boundaries the user has already dragged.
-                lines.add(entry->sourceName + "=" + row->fields.joinIntoString(","));
-                ++kept;
-                continue;
-            }
-            auto seeded = *entry;
-            auto durationMs = 0.0;
-            if (auto reader = std::unique_ptr<juce::AudioFormatReader>(
-                    formats.createReaderFor(entry->audioFile)))
-                if (reader->sampleRate > 0.0)
-                    durationMs = 1000.0 * static_cast<double>(reader->lengthInSamples)
-                        / reader->sampleRate;
-            const auto span = std::max(0.0, jieEntryEndMs(*entry, durationMs) - entry->offsetMs);
-            // Seed with the classic two-region layout written as four regions:
-            // onset = the oto consonant, empty glide, empty coda.  That already
-            // renders, and the user pulls the two collapsed boundaries apart to
-            // describe the syllable.
-            seeded.jieOnsetMs = juce::jlimit(0.0, span, entry->consonantMs);
-            seeded.jieGlideMs = seeded.jieOnsetMs;
-            seeded.jieNucleusMs = span;
-            lines.add(jieRowText(seeded, {}));
-            ++written;
-        }
-        if (!writeOtoTextPreservingEncoding(jieFile,lines.joinIntoString("\n") + "\n",error))
-        {
-            if(error.isEmpty())error = "Could not write " + jieFile.getFullPathName();
-            return false;
-        }
-    }
-    return true;
-}
+void SampleSettings::mergeMouOto(std::vector<VoicebankOtoEntry>& entries) { mergeRegions(entries, true); }
+void SampleSettings::mergeJieOto(std::vector<VoicebankOtoEntry>& entries) { mergeRegions(entries, false); }
 
 namespace
 {
-// A 谋 row keyed by wav and offset, with the class string taken off first --
-// it sits where the offset does, so read as it stands "CVVC" is an offset of
-// zero and nothing is ever found.
-struct MouRows
+bool generateRegions(const juce::File& root, bool mou, int& written, int& kept, int& removed,
+                     juce::String& error)
 {
-    std::vector<JieRow> rows;
-    std::vector<juce::String> classes;
-};
-
-MouRows readMouRows(const juce::File& file)
-{
-    MouRows out;
-    out.rows = readJieRows(file);
-    out.classes.resize(out.rows.size());
-    for (std::size_t index = 0; index < out.rows.size(); ++index)
+    written = kept = removed = 0;
+    std::map<juce::String, std::vector<VoicebankOtoEntry>> groups;
+    if (!originalOtoGroups(root, !mou, groups, error)) return false;
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    for (const auto& [name, entries] : groups)
     {
-        auto stripped = out.rows[index].fields;
-        out.classes[index] = takeClassString(stripped);
-        if (out.classes[index].isEmpty() || stripped.isEmpty()) continue;
-        out.rows[index].fields = stripped;
-        out.rows[index].offsetMs = stripped[0].trim().getDoubleValue();
+        const juce::File timing(name);
+        const auto target = mou ? SampleSettings::mouOtoFileFor(timing) : SampleSettings::jieOtoFileFor(timing);
+        const auto old = decodeOtoText(target);
+        const auto oldLines = juce::StringArray::fromLines(old);
+        const auto existing = parseRegionRows(oldLines);
+        const auto eol = old.isEmpty() ? juce::String("\n") : backend::usttext::eol(old);
+        auto lines = target.existsAsFile() ? juce::StringArray{} : (mou ? mouHeaderLines() : jieHeaderLines());
+        std::set<int> dataLines, reusedLines;
+        for (const auto& [_, rows] : existing.byRecording)
+            for (const auto& row : rows) dataLines.insert(row.lineIndex);
+        if (target.existsAsFile())
+            for (int i = 0; i < oldLines.size(); ++i)
+            {
+                const auto line = oldLines[i].trim();
+                if (line.isEmpty() || line.startsWith(aliasPrefix) || dataLines.count(i)) continue;
+                if (!line.startsWithChar(';') && !line.startsWithChar('#') && line.containsChar('='))
+                    dataLines.insert(i);
+                else
+                    lines.add(oldLines[i]);
+            }
+        std::map<juce::String, double> durations;
+        for (auto entry : entries)
+        {
+            lines.add(aliasMarker(entry));
+            if (const auto* row = existing.find(entry, mou))
+            {
+                auto fields = row->fields;
+                fields.set(0, jieNumber(entry.offsetMs));
+                if (mou) fields.insert(0, row->classes.isEmpty() ? juce::String("CVVV") : row->classes);
+                lines.add(entry.sourceName + "=" + fields.joinIntoString(","));
+                reusedLines.insert(row->lineIndex);
+                ++kept;
+                continue;
+            }
+            if (!entry.hasJieOto)
+            {
+                auto [it, fresh] = durations.try_emplace(entry.audioFile.getFullPathName(), 0.0);
+                if (fresh)
+                    if (auto reader = std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(entry.audioFile)))
+                        if (reader->sampleRate > 0.0)
+                            it->second = 1000.0 * double(reader->lengthInSamples) / reader->sampleRate;
+                const auto span = std::max(0.0, jieEntryEndMs(entry, it->second) - entry.offsetMs);
+                entry.jieOnsetMs = juce::jlimit(0.0, span, entry.consonantMs);
+                entry.jieGlideMs = entry.jieOnsetMs;
+                entry.jieNucleusMs = span;
+            }
+            lines.add(mou ? mouRowText(entry, "CVVV", {}) : jieRowText(entry, {}));
+            ++written;
+        }
+        const auto output = lines.joinIntoString(eol) + eol;
+        if (old == output) continue;
+        const auto obsolete = int(dataLines.size() - reusedLines.size());
+        if (obsolete)
+        {
+            const auto backup = target.getParentDirectory()
+                .getNonexistentChildFile(target.getFileNameWithoutExtension() + ".before-aliases", ".bak", false);
+            if (!target.copyFileTo(backup))
+            {
+                error = "Could not back up " + target.getFullPathName();
+                return false;
+            }
+        }
+        if (!writeOtoTextPreservingEncoding(target, output, error, &old)) return false;
+        removed += obsolete;
     }
-    return out;
+    return true;
+}
 }
 
-// The same row the reader will take, by construction.  Picking it here by a
-// rule of its own -- the first within tolerance, where the reader takes the
-// nearest and, among equals, the last -- meant that on a voicebank with more
-// than one row for a sample the annotation was written to one row and read
-// from another, so saving a three-region entry appeared to do nothing at all.
-// Several oto aliases can share one wav and offset, and 谋 keys its rows the
-// way 界 does, so those rows are not rare.
-int findMouRow(const MouRows& rows, const juce::String& wav, double offsetMs)
+bool SampleSettings::createJieOto(const juce::File& root, int& written, int& kept, juce::String& error)
 {
-    const auto* row = findJieRow(rows.rows, wav, offsetMs);
-    return row == nullptr ? -1 : static_cast<int>(row - rows.rows.data());
+    int removed;
+    return generateRegions(root, false, written, kept, removed, error);
 }
-}  // namespace
 
 bool SampleSettings::createJieOtoFromMou(const juce::File& root,
                                          JieFromMouResult& result, juce::String& error)
@@ -1720,7 +1797,7 @@ bool SampleSettings::createJieOtoFromMou(const juce::File& root,
         const juce::File timingFile(group.first);
         const auto mouFile = mouOtoFileFor(timingFile);
         if (mouFile.existsAsFile() && !backend::LegacyTextCodec::read(mouFile, error)) return false;
-        const auto source = readMouRows(mouFile);
+        const auto source = readJieRows(mouFile);
         const auto target = jieOtoFileFor(timingFile);
         backend::LegacyTextDocument document;
         if (target.existsAsFile())
@@ -1744,16 +1821,22 @@ bool SampleSettings::createJieOtoFromMou(const juce::File& root,
         auto lines = backend::usttext::lines(document.text);
         const auto existing = readJieRows(target);
         std::set<juce::String> handled;
+        std::map<int, juce::StringArray> expanded;
+        std::set<int> stillShared;
         int changed = 0;
         for (const auto* entry : group.second)
         {
-            // Aliases sharing one sample and offset share one annotation row.
+            const auto* from = source.find(*entry);
+            const auto* row = existing.find(*entry);
+            const bool named = (from && from->occurrence) || (row && row->occurrence);
             const auto key = entry->sourceName.toLowerCase() + "\n" + juce::String(entry->offsetMs, 9);
-            if (!handled.insert(key).second) continue;
-            const auto index = findMouRow(source, entry->sourceName, entry->offsetMs);
-            if (index < 0 || source.classes[static_cast<std::size_t>(index)].length() != 4)
-                { ++result.skipped; continue; }
-            auto fields = source.rows[static_cast<std::size_t>(index)].fields;
+            if (!named && !handled.insert(key).second) continue;
+            const auto skipped = [&] {
+                if (row && !row->occurrence) stillShared.insert(row->lineIndex);
+                ++result.skipped;
+            };
+            if (!from || from->classes.length() != 4) { skipped(); continue; }
+            auto fields = from->fields;
             bool valid = fields.size() >= 4;
             double previous = 0.0;
             for (int i = 0; valid && i < 4; ++i)
@@ -1765,13 +1848,19 @@ bool SampleSettings::createJieOtoFromMou(const juce::File& root,
                     && std::isfinite(value) && value >= 0.0 && (i < 2 || value >= previous);
                 previous = value;
             }
-            if (!valid) { ++result.skipped; continue; }
+            if (!valid) { skipped(); continue; }
             fields.set(0, jieNumber(entry->offsetMs));
             const auto text = entry->sourceName + "=" + fields.joinIntoString(",");
-            const auto* row = findJieRow(existing, entry->sourceName, entry->offsetMs);
-            if (row && juce::isPositiveAndBelow(row->lineIndex, static_cast<int>(lines.size())))
+            if (named && row && !row->occurrence)
+            {
+                auto& replacement = expanded[row->lineIndex];
+                replacement.add(aliasMarker(*entry));
+                replacement.add(text);
+            }
+            else if (row && juce::isPositiveAndBelow(row->lineIndex, static_cast<int>(lines.size())))
             {
                 auto& line = lines[static_cast<std::size_t>(row->lineIndex)];
+                if (!named) stillShared.insert(row->lineIndex);
                 if (line.body.trim() == text) { ++result.unchanged; continue; }
                 line.body = text;
             }
@@ -1779,13 +1868,25 @@ bool SampleSettings::createJieOtoFromMou(const juce::File& root,
             {
                 const auto eol = backend::usttext::eol(document.text);
                 if (!lines.empty() && lines.back().ending.isEmpty()) lines.back().ending = eol;
+                if (named) lines.push_back({ aliasMarker(*entry), eol });
                 lines.push_back({ text, eol });
             }
             ++changed;
         }
         if (changed == 0) continue;
         juce::String output;
-        for (const auto& line : lines) output += line.body + line.ending;
+        const auto eol = backend::usttext::eol(document.text);
+        for (int i = 0; i < static_cast<int>(lines.size()); ++i)
+        {
+            const auto& line = lines[static_cast<size_t>(i)];
+            const auto next = expanded.find(i);
+            if (next == expanded.end()) output += line.body + line.ending;
+            else
+            {
+                if (stillShared.count(i)) output += line.body + eol;
+                output += next->second.joinIntoString(eol) + line.ending;
+            }
+        }
         // Keep a recoverable copy before replacing any existing Jie divisions.
         if (target.existsAsFile())
         {
@@ -1798,196 +1899,379 @@ bool SampleSettings::createJieOtoFromMou(const juce::File& root,
     return true;
 }
 
-bool SampleSettings::updateMouOtoEntry(const VoicebankOtoEntry& original,
-                                      const VoicebankOtoEntry& updated,
-                                      juce::String& error)
+namespace
 {
-    // otomou.ini is 谋's own file: it sits beside the entry's oto and owes
-    // nothing to it.  In 界 mode an entry points at oto.jie.ini whether or not
-    // that file has been seeded yet, so requiring it here made every save from
-    // the voicebank panel fail on a bank nobody had opened the editor on.
-    const auto mouFile = mouOtoFileFor(updated.otoFile);
-    if (!mouFile.getParentDirectory().isDirectory())
+bool saveRegionEntry(const VoicebankOtoEntry& original, const VoicebankOtoEntry& updated,
+                     bool mou, juce::String& error)
+{
+    const auto target = mou ? SampleSettings::mouOtoFileFor(updated.otoFile) : SampleSettings::jieOtoFileFor(updated.otoFile);
+    if (!target.getParentDirectory().isDirectory() || (!mou && !updated.otoFile.existsAsFile()))
     {
-        error = "Voicebank folder not found: "
-            + mouFile.getParentDirectory().getFullPathName();
+        error = "Voicebank timing file missing: " + updated.otoFile.getFullPathName();
         return false;
     }
-    auto lines = mouFile.existsAsFile()
-        ? juce::StringArray::fromLines(decodeOtoText(mouFile))
-        : mouHeaderLines();
-    while (lines.size() > 0 && lines[lines.size() - 1].trim().isEmpty())
-        lines.remove(lines.size() - 1);
-
-    // Located by the offset it had before the edit, or the row is orphaned
-    // and a duplicate appended -- the engine then finds two for one sample.
-    const auto rows = readMouRows(mouFile);
-    auto found = findMouRow(rows, original.sourceName, original.offsetMs);
-    if (found < 0) found = findMouRow(rows, updated.sourceName, updated.offsetMs);
-
-    juce::StringArray extras;
+    const auto old = decodeOtoText(target);
+    auto lines = target.existsAsFile() ? juce::StringArray::fromLines(old) : (mou ? mouHeaderLines() : jieHeaderLines());
+    while (!lines.isEmpty() && lines[lines.size()-1].trim().isEmpty()) lines.remove(lines.size()-1);
+    const auto rows = parseRegionRows(lines);
+    const auto* row = rows.find(original);
+    if (!row) row = rows.find(updated);
     auto classes = updated.mouClasses.trim().toUpperCase();
-    if (found >= 0)
+    juce::StringArray extras;
+    if (row)
     {
-        const auto& row = rows.rows[static_cast<std::size_t>(found)];
-        for (int index = 4; index < row.fields.size(); ++index)
-            extras.add(row.fields[index]);
-        // Moving a boundary must not throw the annotation away.
-        if (classes.isEmpty()) classes = rows.classes[static_cast<std::size_t>(found)];
+        if (classes.isEmpty()) classes = row->classes;
+        for (int i = 4; i < row->fields.size(); ++i) extras.add(row->fields[i]);
     }
     if (classes.isEmpty()) classes = "CVVV";
-
-    const auto text = mouRowText(updated, classes, extras);
-    if (found >= 0
-        && juce::isPositiveAndBelow(rows.rows[static_cast<std::size_t>(found)].lineIndex,
-                                    lines.size()))
-        lines.set(rows.rows[static_cast<std::size_t>(found)].lineIndex, text);
-    else
-        lines.add(text);
-
-    if (!writeOtoTextPreservingEncoding(mouFile,lines.joinIntoString("\n") + "\n",error))
+    const auto text = mou ? mouRowText(updated, classes, extras) : jieRowText(updated, extras);
+    if (row)
     {
-        if(error.isEmpty())error = "Could not write " + mouFile.getFullPathName();
-        return false;
+        lines.set(row->lineIndex, text);
+        if (row->occurrence) lines.set(row->lineIndex - 1, aliasMarker(updated));
     }
-    return true;
+    else
+    {
+        lines.add(aliasMarker(updated));
+        lines.add(text);
+    }
+    const auto eol = old.isEmpty() ? juce::String("\n") : backend::usttext::eol(old);
+    return writeOtoTextPreservingEncoding(target, lines.joinIntoString(eol) + eol, error, &old);
+}
 }
 
-bool SampleSettings::createMouOto(const juce::File& root, int& written, int& kept,
-                                  int& merged, juce::String& error)
+bool SampleSettings::updateMouOtoEntry(const VoicebankOtoEntry& original, const VoicebankOtoEntry& updated, juce::String& error)
 {
-    written = 0;
-    kept = 0;
-    merged = 0;
-    juce::StringArray warnings;
-    // The Jie view: a 谋 row is a Jie row with letters in front, keyed by the
-    // same offset, so the boundaries come across as they are.
-    const auto entries = loadVoicebankOto(root, warnings, true);
-    if (entries.empty())
-    {
-        error = "No oto.ini entries found under " + root.getFullPathName();
-        return false;
-    }
-    std::map<juce::String, std::vector<const VoicebankOtoEntry*>> byOto;
-    for (const auto& entry : entries)
-        byOto[entry.otoFile.getFullPathName()].push_back(&entry);
+    return saveRegionEntry(original, updated, true, error);
+}
 
-    for (const auto& group : byOto)
+bool SampleSettings::createMouOto(const juce::File& root, int& written, int& kept, int& merged, juce::String& error)
+{
+    return generateRegions(root, true, written, kept, merged, error);
+}
+
+bool SampleSettings::updateJieOtoEntry(const VoicebankOtoEntry& original, const VoicebankOtoEntry& updated, juce::String& error)
+{
+    return saveRegionEntry(original, updated, false, error);
+}
+
+namespace
+{
+using TimingSelection = std::vector<const VoicebankOtoEntry*>;
+using OtoLine = backend::usttext::Line;
+
+struct BatchFile
+{
+    juce::File file;
+    backend::LegacyTextDocument original;
+    std::optional<juce::String> replacement;
+    juce::MemoryBlock encoded;
+};
+
+class OtoBatch
+{
+public:
+    BatchFile* read(const juce::File& file, juce::String& error)
     {
-        const juce::File otoFile(group.first);
-        const auto mouFile = mouOtoFileFor(otoFile);
-        auto lines = mouFile.existsAsFile()
-            ? juce::StringArray::fromLines(decodeOtoText(mouFile))
-            : mouHeaderLines();
-        while (lines.size() > 0 && lines[lines.size() - 1].trim().isEmpty())
-            lines.remove(lines.size() - 1);
-        // More than one row for a wav and an offset is malformed: that pair is
-        // the key.  Collapse them first, keeping whichever carries an
-        // annotation, so a file written before seeding knew better is repaired
-        // rather than left for the reader and the writer to disagree over.
+        auto [it, fresh] = files.try_emplace(file.getFullPathName());
+        auto& state = it->second;
+        if (!fresh) return &state;
+        state.file = file;
+        if (file.existsAsFile())
         {
-            const auto before = readMouRows(mouFile);
-            std::map<juce::String, std::vector<std::size_t>> byKey;
-            for (std::size_t index = 0; index < before.rows.size(); ++index)
-                byKey[before.rows[index].wav.toLowerCase() + "|"
-                      + juce::String(juce::roundToInt(
-                            before.rows[index].offsetMs * 2.0))].push_back(index);
-            std::vector<int> drop;
-            for (const auto& sameKey : byKey)
-            {
-                if (sameKey.second.size() < 2) continue;
-                auto keep = sameKey.second.front();
-                for (const auto index : sameKey.second)
-                    if (before.classes[index] != "CVVV") { keep = index; break; }
-                for (const auto index : sameKey.second)
-                    if (index != keep) drop.push_back(before.rows[index].lineIndex);
-            }
-            std::sort(drop.begin(), drop.end(), std::greater<int>());
-            for (const auto line : drop)
-                if (juce::isPositiveAndBelow(line, lines.size()))
-                {
-                    lines.remove(line);
-                    ++merged;
-                }
+            auto doc = backend::LegacyTextCodec::read(file, error);
+            if (!doc) return nullptr;
+            state.original = std::move(*doc);
         }
-        const auto existing = readMouRows(mouFile);
-        // A 谋 row belongs to a wav and an offset, not to an alias, so the
-        // several aliases a voicebank often points at one sample region share
-        // one row.  Without remembering what this pass has already added, each
-        // of them appended its own copy -- and duplicates are exactly what the
-        // reader and the writer used to disagree about.
-        std::set<juce::String> addedHere;
-        for (const auto* entry : group.second)
+        else if (file.exists() || !file.getParentDirectory().isDirectory())
         {
-            const auto key = entry->sourceName.toLowerCase() + "|"
-                + juce::String(juce::roundToInt(entry->offsetMs * 2.0));
-            if (findMouRow(existing, entry->sourceName, entry->offsetMs) >= 0
-                || addedHere.count(key) > 0)
+            error = "Invalid OTO file: " + file.getFullPathName();
+            return nullptr;
+        }
+        return &state;
+    }
+
+    bool commit(juce::String& error)
+    {
+        std::vector<BatchFile*> writes;
+        for (auto& [_, state] : files)
+        {
+            const auto& doc = state.original;
+            juce::MemoryBlock now;
+            if (state.file.exists() != doc.existed
+                || (doc.existed && (!state.file.loadFileAsData(now) || now != doc.bytes)))
             {
-                ++kept;                       // never overwrite an annotation
+                error = juce::String::fromUTF8("音源文件已变更，请刷新后重试：") + state.file.getFullPathName();
+                return false;
+            }
+            if (!state.replacement || (doc.existed && *state.replacement == doc.text)) continue;
+            if (!backend::LegacyTextCodec::encode(*state.replacement, doc.codePage, doc.bom, state.encoded, error))
+                return false;
+            writes.push_back(&state);
+        }
+
+        for (size_t i = 0; i < writes.size(); ++i)
+        {
+            auto& next = *writes[i];
+            if (voicebankFileWritten(backend::LegacyTextCodec::writeBytes(next.file, next.encoded, next.original, error)))
                 continue;
+            // Restore precisely the bytes this batch replaced. An intervening
+            // external write is reported and never overwritten by rollback.
+            while (i > 0)
+            {
+                auto& previous = *writes[--i];
+                backend::LegacyTextDocument expected;
+                expected.existed = true;
+                expected.bytes = std::move(previous.encoded);
+                juce::String rollbackError;
+                bool restored = false;
+                if (previous.original.existed)
+                    restored = backend::LegacyTextCodec::writeBytes(previous.file, previous.original.bytes, expected, rollbackError);
+                else
+                {
+                    juce::MemoryBlock current;
+                    restored = previous.file.loadFileAsData(current) && current == expected.bytes && previous.file.deleteFile();
+                }
+                if (!voicebankFileWritten(restored))
+                    error += juce::String::fromUTF8("\n无法还原：") + previous.file.getFullPathName() + " " + rollbackError;
             }
-            lines.add(mouRowText(*entry, "CVVV", {}));
-            addedHere.insert(key);
-            ++written;
-        }
-        if (!writeOtoTextPreservingEncoding(mouFile,lines.joinIntoString("\n") + "\n",error))
-        {
-            if(error.isEmpty())error = "Could not write " + mouFile.getFullPathName();
             return false;
         }
+        return true;
     }
-    return true;
+private:
+    std::map<juce::String, BatchFile> files;
+};
+
+juce::String joinOtoLines(const std::vector<OtoLine>& lines)
+{
+    juce::String result;
+    for (const auto& line : lines) result << line.body << line.ending;
+    return result;
 }
 
-bool SampleSettings::updateJieOtoEntry(const VoicebankOtoEntry& original,
-                                       const VoicebankOtoEntry& updated,
-                                       juce::String& error)
+void appendOtoLine(std::vector<OtoLine>& lines, const juce::String& body, const juce::String& eol)
 {
-    if (!updated.otoFile.existsAsFile())
-    {
-        error = "oto.ini not found: " + updated.otoFile.getFullPathName();
-        return false;
-    }
-    const auto jieFile = jieOtoFileFor(updated.otoFile);
-    auto lines = jieFile.existsAsFile()
-        ? juce::StringArray::fromLines(decodeOtoText(jieFile))
-        : jieHeaderLines();
-    while (lines.size() > 0 && lines[lines.size() - 1].trim().isEmpty())
-        lines.remove(lines.size() - 1);
+    if (!lines.empty() && lines.back().ending.isEmpty()) lines.back().ending = eol;
+    lines.push_back({ body, eol });
+}
 
-    // Rows are keyed by the entry's offset, so an edit that moves the offset
-    // has to be located by the offset it had before.  Looking it up by the new
-    // one leaves the old row orphaned and appends a duplicate, and the engine
-    // then finds two rows for the same sample.
-    const auto rows = readJieRows(jieFile);
-    const auto* existing = findJieRow(rows, original.sourceName, original.offsetMs);
-    if (existing == nullptr)
-        existing = findJieRow(rows, updated.sourceName, updated.offsetMs);
-    juce::StringArray extras;
-    if (existing != nullptr)
-        for (int index = 4; index < existing->fields.size(); ++index)
-            extras.add(existing->fields[index]);
-    const auto text = jieRowText(updated, extras);
-    if (existing != nullptr && juce::isPositiveAndBelow(existing->lineIndex, lines.size()))
-        lines.set(existing->lineIndex, text);
-    else
-        lines.add(text);
+using AliasKey = std::pair<juce::String, juce::String>;
 
-    if (!writeOtoTextPreservingEncoding(jieFile,lines.joinIntoString("\n") + "\n",error))
+void removeRegionReferences(BatchFile& file, const TimingSelection& selection,
+                            const std::map<juce::String, std::vector<double>>& remainingOffsets)
+{
+    if (!file.original.existed) return;
+    std::map<AliasKey, std::vector<int>> removed;
+    std::map<juce::String, std::vector<double>> removedOffsets;
+    for (const auto* entry : selection)
     {
-        if(error.isEmpty())error = "Could not write " + jieFile.getFullPathName();
-        return false;
+        const auto wav = entry->sourceName.toLowerCase();
+        removed[{wav, entry->alias}].push_back(entry->aliasOccurrence);
+        removedOffsets[wav].push_back(entry->offsetMs);
     }
-    return true;
+    for (auto& [_, ordinals] : removed)
+    {
+        std::sort(ordinals.begin(), ordinals.end());
+        ordinals.erase(std::unique(ordinals.begin(), ordinals.end()), ordinals.end());
+    }
+    for (auto& [_, offsets] : removedOffsets) std::sort(offsets.begin(), offsets.end());
+    auto nearOffset = [](const auto& table, const auto& wav, double offset)
+    {
+        const auto it = table.find(wav);
+        if (it == table.end()) return false;
+        const auto found = std::lower_bound(it->second.begin(), it->second.end(), offset - jieOffsetTolerance);
+        return found != it->second.end() && *found <= offset + jieOffsetTolerance;
+    };
+
+    auto lines = backend::usttext::lines(file.original.text);
+    const auto regions = parseRegionRows(juce::StringArray::fromLines(file.original.text));
+    for (const auto& [wav, rows] : regions.byRecording)
+        for (const auto& row : rows)
+        {
+            if (!row.occurrence)
+            {
+                if (nearOffset(removedOffsets, wav, row.offsetMs) && !nearOffset(remainingOffsets, wav, row.offsetMs))
+                    lines[static_cast<size_t>(row.lineIndex)] = {};
+                continue;
+            }
+            const auto it = removed.find({wav, row.alias});
+            if (it == removed.end()) continue;
+            const auto& ordinals = it->second;
+            const auto first = std::lower_bound(ordinals.begin(), ordinals.end(), row.occurrence);
+            auto& marker = lines[static_cast<size_t>(row.lineIndex - 1)];
+            if (first != ordinals.end() && *first == row.occurrence)
+            {
+                marker = {};
+                lines[static_cast<size_t>(row.lineIndex)] = {};
+            }
+            else if (first != ordinals.begin())
+                marker.body = juce::String(aliasPrefix) + juce::String(row.occurrence - int(first - ordinals.begin())) + "=" + row.alias;
+        }
+    file.replacement = joinOtoLines(lines);
+}
+
+bool editTimingSelection(const std::vector<VoicebankOtoEntry>& entries, int count, juce::String& error)
+{
+    error.clear();
+    if (entries.empty()) { error = juce::String::fromUTF8("请先选择音源条目。"); return false; }
+    std::map<juce::String, TimingSelection> groups;
+    for (const auto& entry : entries)
+    {
+        if ((!entry.otoFile.getFileName().equalsIgnoreCase("oto.ini")
+             && !entry.otoFile.getFileName().equalsIgnoreCase("oto.jie.ini"))
+            || (!count && entry.lineIndex < 0))
+        {
+            error = juce::String::fromUTF8("只能删除已登记的 OTO 条目。");
+            return false;
+        }
+        groups[entry.otoFile.getFullPathName()].push_back(&entry);
+    }
+
+    OtoBatch batch;
+    for (const auto& [path, selected] : groups)
+    {
+        const juce::File timing(path);
+        auto* target = batch.read(timing, error);
+        if (!target) return false;
+        auto* source = target;
+        const bool independent = timing.getFileName().equalsIgnoreCase("oto.jie.ini");
+        if (independent && !target->original.existed)
+        {
+            source = batch.read(timing.getSiblingFile("oto.ini"), error);
+            if (!source) return false;
+            target->original.codePage = source->original.codePage;
+            target->original.bom = source->original.bom;
+        }
+        auto lines = backend::usttext::lines(source->original.text);
+        std::set<int> selectedLines;
+        std::set<juce::String> unregistered;
+        for (const auto* entry : selected)
+        {
+            if (entry->lineIndex < 0)
+            {
+                unregistered.insert(entry->sourceName.toLowerCase().replaceCharacter('\\', '/'));
+                continue;
+            }
+            if (entry->sourceFingerprint != source->original.fingerprint
+                || !juce::isPositiveAndBelow(entry->lineIndex, static_cast<int>(lines.size())))
+            {
+                error = juce::String::fromUTF8("OTO 条目已变更，请刷新后重试：") + timing.getFullPathName();
+                return false;
+            }
+            selectedLines.insert(entry->lineIndex);
+        }
+        if (!unregistered.empty())
+            for (const auto& line : lines)
+            {
+                const auto body = line.body.trim();
+                const auto eq = body.indexOfChar('=');
+                if (eq <= 0 || body.startsWithChar(';') || body.startsWithChar('#')) continue;
+                const auto name = body.substring(0, eq).trim().toLowerCase().replaceCharacter('\\', '/');
+                if (unregistered.count(name) && splitCsv(body.substring(eq + 1)).size() >= 6)
+                {
+                    error = juce::String::fromUTF8("录音已登记新的 OTO 条目，请刷新后重试：") + name;
+                    return false;
+                }
+            }
+
+        if (!count)
+        {
+            for (const auto i : selectedLines) lines[static_cast<size_t>(i)] = {};
+            target->replacement = joinOtoLines(lines);
+            // Both extended modes share the independent timing table (or fall
+            // back to classic while it does not exist) and its alias ordinals.
+            auto* jieTiming = independent ? target : batch.read(SampleSettings::jieClassicOtoFileFor(timing), error);
+            if (!jieTiming) return false;
+            if (!independent && jieTiming->original.existed) continue;
+            std::map<juce::String, std::vector<double>> remainingOffsets;
+            for (const auto& line : lines)
+            {
+                auto text = line.body.trim();
+                const auto eq = text.indexOfChar('=');
+                if (eq <= 0 || text.startsWithChar(';') || text.startsWithChar('#')) continue;
+                const auto fields = splitCsv(text.substring(eq + 1));
+                if (fields.size() >= 6)
+                    remainingOffsets[text.substring(0, eq).trim().toLowerCase()].push_back(fields[1].getDoubleValue());
+            }
+            for (auto& [_, offsets] : remainingOffsets) std::sort(offsets.begin(), offsets.end());
+            for (const auto& extension : { SampleSettings::jieOtoFileFor(timing), SampleSettings::mouOtoFileFor(timing) })
+            {
+                auto* sidecar = batch.read(extension, error);
+                if (!sidecar) return false;
+                removeRegionReferences(*sidecar, selected, remainingOffsets);
+            }
+            continue;
+        }
+
+        auto* sidecar = batch.read(SampleSettings::mouOtoFileFor(timing), error);
+        if (!sidecar) return false;
+        const auto& old = sidecar->original.text;
+        const auto regions = parseRegionRows(juce::StringArray::fromLines(old));
+        auto regionLines = backend::usttext::lines(old);
+        const auto eol = backend::usttext::eol(old);
+        if (!sidecar->original.existed)
+        {
+            const auto cp = backend::LegacyTextCodec::directoryCodePage(timing.getParentDirectory());
+            sidecar->original.codePage = cp ? cp : source->original.codePage;
+            sidecar->original.bom = sidecar->original.codePage == 65001;
+            for (const auto& line : mouHeaderLines()) appendOtoLine(regionLines, line, eol);
+        }
+        std::set<std::pair<juce::String, int>> seen;
+        for (const auto* entry : selected)
+        {
+            if (!seen.emplace(entry->sourceName, entry->lineIndex).second) continue;
+            const auto* row = regions.find(*entry);
+            const auto classes = row ? row->classes : entry->mouClasses;
+            if (SampleSettings::mouRegionCount(classes) == count) continue;
+            auto fields = row ? row->fields : juce::StringArray{};
+            if (!row) fields.add(jieNumber(entry->offsetMs));
+            const double boundaries[] = { entry->jieOnsetMs, entry->jieGlideMs, entry->jieNucleusMs };
+            while (fields.size() < 4) fields.add(jieNumber(boundaries[fields.size() - 1]));
+            fields.insert(0, SampleSettings::mouClassesForCount(classes, count));
+            const auto text = entry->sourceName + "=" + fields.joinIntoString(",");
+            if (row && row->occurrence)
+                regionLines[static_cast<size_t>(row->lineIndex)].body = text;
+            else
+            {
+                // Retain an untagged legacy row for every other alias sharing
+                // that source and offset. A tagged row wins on later reads.
+                appendOtoLine(regionLines, aliasMarker(*entry), eol);
+                appendOtoLine(regionLines, text, eol);
+            }
+            sidecar->replacement.emplace();
+        }
+        if (sidecar->replacement) sidecar->replacement = joinOtoLines(regionLines);
+    }
+    return batch.commit(error);
+}
+}
+
+bool SampleSettings::deleteVoicebankOtoEntries(const std::vector<VoicebankOtoEntry>& entries, juce::String& error)
+{
+    return editTimingSelection(entries, 0, error);
+}
+
+bool SampleSettings::setMouRegionCount(const std::vector<VoicebankOtoEntry>& entries, int count, juce::String& error)
+{
+    if (count < 2 || count > 4) { error = juce::String::fromUTF8("谋 OTO 支持 2、3 或 4 段。"); return false; }
+    return editTimingSelection(entries, count, error);
+}
+
+static juce::String otoRecordingStem(const VoicebankOtoEntry& entry)
+{
+    return entry.audioFile != juce::File{} ? entry.audioFile.getFileNameWithoutExtension()
+        : entry.sourceName.replaceCharacter('\\', '/').fromLastOccurrenceOf("/", false, false)
+              .upToLastOccurrenceOf(".", false, true);
 }
 
 juce::String SampleSettings::entryLookupName(const VoicebankOtoEntry& entry)
 {
     // An oto line may leave the alias empty, in which case UTAU addresses the
     // sample by its file stem.
-    return entry.alias.trim().isNotEmpty()
-        ? entry.alias.trim() : entry.sourceName.upToLastOccurrenceOf(".", false, true);
+    const auto alias = entry.alias.trim();
+    if (alias.isNotEmpty()) return alias;
+    return otoRecordingStem(entry);
 }
 
 int SampleSettings::findEntryForAlias(const std::vector<VoicebankOtoEntry>& entries,
@@ -1997,16 +2281,28 @@ int SampleSettings::findEntryForAlias(const std::vector<VoicebankOtoEntry>& entr
     const auto wanted = alias.trim();
     if (wanted.isEmpty()) return 0;
 
+    int best = -1;
+    int fileMatch = -1;
+    PronunciationNamePriority bestPriority = PronunciationNamePriority::fileName;
+    for (size_t i = 0; i < entries.size(); ++i)
+    {
+        const auto& entry = entries[i];
+        const auto stem = otoRecordingStem(entry);
+        const auto declared = entry.alias.trim();
+        if (fileMatch < 0 && stem.equalsIgnoreCase(wanted)) fileMatch = static_cast<int>(i);
+        if (!(declared.isEmpty() ? stem : declared).equalsIgnoreCase(wanted)) continue;
+        const auto priority = pronunciationNamePriority(declared, stem);
+        if (priority == PronunciationNamePriority::alias) return static_cast<int>(i);
+        if (best < 0 || priority > bestPriority) { best = static_cast<int>(i); bestPriority = priority; }
+    }
+    if (best >= 0) return best;
+    if (fileMatch >= 0) return fileMatch;
     std::vector<int> order(entries.size());
-    for (std::size_t index = 0; index < order.size(); ++index)
-        order[index] = static_cast<int>(index);
+    std::iota(order.begin(), order.end(), 0);
     const auto nameOf = [&entries](int index)
     {
         return entryLookupName(entries[static_cast<std::size_t>(index)]);
     };
-    for (const auto index : order)
-        if (nameOf(index).equalsIgnoreCase(wanted)) return index;
-
     // No such alias: fall back to the alphabetically nearest one.  Sort by
     // name, find where the wanted alias would go, and pick whichever of the two
     // neighbours shares the longer prefix with it.

@@ -1,11 +1,69 @@
 #include "SettingsComponent.h"
+#include "AudioEngine.h"
+#include "VoicebankFolderChooser.h"
 #include "backend/NsfHifiganRenderer.h"
 #include "backend/DiffSingerRenderer.h"
 #include "backend/AnalysisService.h"
+#include "backend/AnalysisModelIdentity.h"
+#include <algorithm>
 #include <cmath>
 
 namespace hachi
 {
+namespace
+{
+juce::String selectedGameVariant(int id)
+{
+    return id == 2 ? "small" : id == 1 ? "large" : "medium";
+}
+
+bool selectedGamePack(const backend::AnalysisConfig& config, const juce::File& pack)
+{
+    // Only the direct pack, its variant root or its models root is accepted.
+    // An ancestor such as the application folder also contains the bundled
+    // fallback, but it isn't the directory the service resolved it from.
+    const auto& root = config.gameModelDirectory;
+    if (root == juce::File{}) return false;
+    if (root == pack) return true;
+    const auto base = pack.getFileName().equalsIgnoreCase(config.gameModel)
+        ? pack.getParentDirectory() : pack;
+    return base == root || base == root.getChildFile("game");
+}
+
+// The settings page only checks the installation. Don't start an inference
+// session or read hundreds of MB of weights while the user is typing.
+bool readableOnnxFile(const juce::File& file)
+{
+    if (!file.hasFileExtension("onnx")) return false;
+    juce::FileInputStream input(file);
+    if (!input.openedOk()) return false;
+    // Reject empty/truncated files and plain-text Git LFS pointers. This
+    // deliberately does not assume a particular protobuf field order.
+    unsigned char header[32] {};
+    if (input.read(header, 32) != 32 || header[0] == 0) return false;
+    return std::any_of(std::begin(header), std::end(header),
+        [](unsigned char byte) { return byte < 32 || byte >= 128; });
+}
+
+juce::String invalidGameFile(const juce::File& directory)
+{
+    for (const auto* name : backend::AnalysisModelIdentity::gameFiles)
+    {
+        const auto file = directory.getChildFile(name);
+        if (file.hasFileExtension("onnx"))
+        {
+            if (!readableOnnxFile(file)) return name;
+            continue;
+        }
+        const auto json = juce::JSON::parse(file);
+        const auto rate = static_cast<int>(json.getProperty("samplerate", 0));
+        const auto step = static_cast<double>(json.getProperty("timestep", 0));
+        if (rate <= 0 || !std::isfinite(step) || step <= 0) return name;
+    }
+    return {};
+}
+}
+
 SettingsComponent::PathPicker::PathPicker()
 {
     addAndMakeVisible(editor);
@@ -41,11 +99,13 @@ void SettingsComponent::PathPicker::setBrowseTooltip(const juce::String& text)
     browseButton.setTooltip(text);
 }
 
-void SettingsComponent::FormPage::addRow(juce::Label& label, juce::Component& editor)
+void SettingsComponent::FormPage::addRow(juce::Label& label, juce::Component& editor,
+                                         juce::Component* detail)
 {
     addAndMakeVisible(label);
     addAndMakeVisible(editor);
-    rows.push_back({ &label, &editor, 30 });
+    if (detail != nullptr) addChildComponent(detail);
+    rows.push_back({ &label, &editor, 30, detail });
 }
 
 void SettingsComponent::FormPage::addWide(juce::Component& component, int height)
@@ -65,6 +125,21 @@ void SettingsComponent::FormPage::resized()
         {
             row.label->setBounds(line.removeFromLeft(210));
             line.removeFromLeft(10);
+        }
+        if (row.detail != nullptr && row.detail->isVisible())
+        {
+            const int width = row.detail->getWidth();
+            if (line.getWidth() >= width + 100)
+            {
+                row.detail->setTopLeftPosition(line.removeFromRight(width).getPosition());
+                line.removeFromRight(8);
+            }
+            else
+            {
+                auto next = area.removeFromTop(row.height);
+                row.detail->setTopLeftPosition(next.removeFromRight(width).getPosition());
+                area.removeFromTop(7);
+            }
         }
         row.editor->setBounds(line);
     }
@@ -162,13 +237,31 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
         const auto selected = inference.getSelectedId();
         inferenceDevice.setEnabled(selected == 3 || selected == 4);
     };
-    inference.onChange = refreshInferenceDevice;
+    inference.onChange = [this, refreshInferenceDevice]
+    {
+        refreshInferenceDevice();
+        refreshAnalysisStatus();
+    };
     algorithmPage.addRow(gamePathLabel, gamePath);
     algorithmPage.addRow(gameModelLabel, gameModel);
     algorithmPage.addRow(fcpePathLabel, fcpePath);
     algorithmPage.addRow(hifiganPathLabel, hifiganPath);
     algorithmPage.addRow(inferenceLabel, inference);
     algorithmPage.addRow(inferenceDeviceLabel, inferenceDevice);
+    const auto showCheck = juce::SystemStats::getEnvironmentVariable(
+        "HACHI_UI_SETTINGS_ANALYSIS_STATUS", {}).trim().toLowerCase();
+    if (showCheck != "0" && showCheck != "false" && showCheck != "off")
+    {
+        analysisStatus.setJustificationType(juce::Justification::centredLeft);
+        analysisStatus.setComponentID("settings-analysis-status");
+        recheckAnalysis.setComponentID("settings-analysis-recheck");
+        algorithmPage.addWide(analysisStatus, 34);
+        algorithmPage.addWide(recheckAnalysis, 26);
+        const auto check = [this] { refreshAnalysisStatus(); };
+        gamePath.onTextChange = fcpePath.onTextChange = check;
+        gameModel.onChange = inferenceDevice.onChange = check;
+        recheckAnalysis.onClick = check;
+    }
     algorithmPage.addRow(utauVoicebankLabel, utauVoicebankPath);
     utauOutputEngine.setComponentID("settings-utau-output-engine");
     utauOutputEngine.addItem("UTAU resampler / wavtool", 1);
@@ -179,6 +272,7 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     utauVoicebankPath.onBrowse = [this] { chooseUtauVoicebank(); };
     utauWavtoolPath.onBrowse = [this] { chooseUtauWavtool(); };
     utauResamplerPath.onBrowse = [this] { chooseUtauResampler(); };
+    utauResamplerPath.onEdit([this] { updateUtauResampler(); });
 
     shortcutPreset.addItem("HachiShifter", 1);
     shortcutPreset.addItem("Melodyne", 2);
@@ -196,21 +290,21 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     melodyneCompose.addItem("Audio only", 4);
     melodynePitchSource.addItem("Project data", 1);
     melodynePitchSource.addItem("GAME + FCPE / Native fallback", 2);
-    importedAlgorithm.addItem("MLD5", 1);
+    importedAlgorithm.setComponentID("settings.import.algorithm");
+    importedMld.setComponentID("settings.import.mld");
+    importedMld.setSize(330, 30);
+    importedAlgorithm.addItem("MLD", MldVariantPicker::modeItem);
+    importedAlgorithm.addItem("PSOLA", psolaItem);
     importedAlgorithm.addItem("nsf-hifigan", 2);
     importedAlgorithm.addItem("WORLD", 3);
     importedAlgorithm.addItem("llsm2", 6);
-    const auto configuredHifigan = juce::File(properties.getValue("algorithm.hifiganPath"));
-    const auto defaultImportedAlgorithm = backend::NsfHifiganRenderer::modelAvailable(
-        configuredHifigan) ? 2 : 6;
-    refreshImportedStretchItems(defaultImportedAlgorithm);
     importedAlgorithm.onChange = [this]
     {
-        refreshImportedStretchItems(importedStretchAlgorithm.getSelectedId());
+        refreshImportControls(importedStretchAlgorithm.getSelectedId());
     };
     importPage.addRow(melodyneComposeLabel, melodyneCompose);
     importPage.addRow(melodynePitchLabel, melodynePitchSource);
-    importPage.addRow(importedAlgorithmLabel, importedAlgorithm);
+    importPage.addRow(importedAlgorithmLabel, importedAlgorithm, &importedMld);
     importPage.addRow(importedStretchAlgorithmLabel, importedStretchAlgorithm);
     importPage.addWide(preserveProjectEdits);
     importPage.addWide(locateMediaRecursively);
@@ -281,7 +375,14 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
 
 SettingsComponent::~SettingsComponent()
 {
+    // Closing the window already saves the form. Keep a live project in sync
+    // even when the user closes it without first pressing Apply.
+    const auto priorEngine = properties.getValue("algorithm.utauOutputEngine", "resampler");
+    const auto priorPath = properties.getValue("algorithm.utauResampler");
     saveValues();
+    if (onApplied && (properties.getValue("algorithm.utauOutputEngine") != priorEngine
+                   || properties.getValue("algorithm.utauResampler") != priorPath))
+        onApplied();
 }
 
 juce::Colour SettingsComponent::colourFromText(const juce::String& value,
@@ -319,8 +420,10 @@ void SettingsComponent::loadValues()
     utauVoicebankPath.setText(properties.getValue("algorithm.utauVoicebank"));
     utauWavtoolPath.setText(properties.getValue("algorithm.utauWavtool"));
     utauResamplerPath.setText(properties.getValue("algorithm.utauResampler"));
+    observedResamplerPath = utauResamplerPath.getText().unquoted().trim();
     utauOutputEngine.setSelectedId(properties.getValue("algorithm.utauOutputEngine") == "pc-nsf-hifigan" ? 2 : 1,
                                   juce::dontSendNotification);
+    updateUtauResampler();
     shortcutPreset.setSelectedId(properties.getIntValue("operation.shortcutPreset", 1), juce::dontSendNotification);
     spacePlayback.setToggleState(properties.getBoolValue("operation.spacePlayback", true), juce::dontSendNotification);
     confirmDestructive.setToggleState(properties.getBoolValue("operation.confirmDestructive", true), juce::dontSendNotification);
@@ -330,11 +433,15 @@ void SettingsComponent::loadValues()
     const auto configuredHifigan = juce::File(properties.getValue("algorithm.hifiganPath"));
     const auto defaultImportedAlgorithm = backend::NsfHifiganRenderer::modelAvailable(
         configuredHifigan) ? 2 : 6;
-    const auto importedAlgorithmId = properties.getIntValue("import.algorithm",
-        defaultImportedAlgorithm);
+    auto importedAlgorithmId = properties.getIntValue("import.algorithm", defaultImportedAlgorithm);
+    if (MldVariantPicker::isMldItem(importedAlgorithmId))
+    {
+        importedMld.setItem(importedAlgorithmId);
+        importedAlgorithmId = MldVariantPicker::modeItem;
+    }
     importedAlgorithm.setSelectedId(importedAlgorithm.indexOfItemId(importedAlgorithmId) >= 0
         ? importedAlgorithmId : defaultImportedAlgorithm, juce::dontSendNotification);
-    refreshImportedStretchItems(properties.getIntValue("import.stretchAlgorithm", 1));
+    refreshImportControls(properties.getIntValue("import.stretchAlgorithm", 1));
     preserveProjectEdits.setToggleState(properties.getBoolValue("import.preserveEdits", true), juce::dontSendNotification);
     locateMediaRecursively.setToggleState(properties.getBoolValue("import.recursiveMedia", true), juce::dontSendNotification);
     const auto ds = backend::DiffSingerOptions::read(properties);
@@ -374,23 +481,25 @@ void SettingsComponent::saveValues()
     properties.setValue("ui.softwareRendering", softwareRendering.getToggleState());
     properties.setValue("ui.uiScale", uiScale.getValue());
     properties.setValue("algorithm.gamePath", gamePath.getText());
-    properties.setValue("algorithm.gameModel", gameModel.getSelectedId() == 2 ? "small"
-        : gameModel.getSelectedId() == 1 ? "large" : "medium");
+    properties.setValue("algorithm.gameModel", selectedGameVariant(gameModel.getSelectedId()));
     properties.setValue("algorithm.fcpePath", fcpePath.getText());
     properties.setValue("algorithm.hifiganPath", hifiganPath.getText());
     properties.setValue("algorithm.inference", inference.getSelectedId());
     properties.setValue("algorithm.device", inferenceDevice.getSelectedId());
     properties.setValue("algorithm.utauVoicebank", utauVoicebankPath.getText());
     properties.setValue("algorithm.utauWavtool", utauWavtoolPath.getText());
-    properties.setValue("algorithm.utauResampler", utauResamplerPath.getText());
+    updateUtauResampler(); // a paste can still have a queued TextEditor notification
+    properties.setValue("algorithm.utauResampler", observedResamplerPath);
     properties.setValue("algorithm.utauOutputEngine", utauOutputEngine.getSelectedId() == 2 ? "pc-nsf-hifigan" : "resampler");
     properties.setValue("operation.shortcutPreset", shortcutPreset.getSelectedId());
     properties.setValue("operation.spacePlayback", spacePlayback.getToggleState());
     properties.setValue("operation.confirmDestructive", confirmDestructive.getToggleState());
     properties.setValue("import.melodyneCompose", juce::jlimit(1, 4, melodyneCompose.getSelectedId()));
     properties.setValue("import.melodynePitchSource", melodynePitchSource.getSelectedId());
-    properties.setValue("import.algorithm", importedAlgorithm.getSelectedId() > 0
-        ? importedAlgorithm.getSelectedId() : 1);
+    // Keep the concrete algorithm ID used by existing import settings and projects.
+    const int algorithm = importedAlgorithm.getSelectedId();
+    properties.setValue("import.algorithm", algorithm == MldVariantPicker::modeItem
+        ? importedMld.selectedItem() : juce::jmax(1, algorithm));
     properties.setValue("import.stretchAlgorithm", importedStretchAlgorithm.getSelectedId());
     properties.setValue("import.preserveEdits", preserveProjectEdits.getToggleState());
     properties.setValue("import.recursiveMedia", locateMediaRecursively.getToggleState());
@@ -406,6 +515,66 @@ void SettingsComponent::saveValues()
         colourFromText(accent.getText(), juce::Colour(0xff7f69ca)),
         colourFromText(accentLight.getText(), juce::Colour(0xffcbcbfa)),
         colourFromText(noteColour.getText(), juce::Colour(0xfff4c000)));
+}
+
+void SettingsComponent::refreshAnalysisStatus()
+{
+    if (analysisStatus.getParentComponent() == nullptr) return;
+    backend::AnalysisConfig config;
+    const auto game = gamePath.getText().trim();
+    const auto fcpe = fcpePath.getText().trim();
+    if (juce::File::isAbsolutePath(game)) config.gameModelDirectory = juce::File(game);
+    if (juce::File::isAbsolutePath(fcpe)) config.fcpeModelPath = juce::File(fcpe);
+    config.gameModel = selectedGameVariant(gameModel.getSelectedId());
+    using Backend = backend::InferenceBackend;
+    switch (inference.getSelectedId())
+    {
+        case 2: config.inference = Backend::cpu; break;
+        case 3: config.inference = Backend::directML; break;
+        case 4: config.inference = Backend::cuda; break;
+        case 5: config.inference = Backend::coreML; break;
+        default: break;
+    }
+    config.deviceIndex = juce::jmax(-1, inferenceDevice.getSelectedId() - 2);
+
+    // The service can resolve a bundled model when the typed path is wrong,
+    // or CPU for an unsupported accelerator. Surface both kinds of fallback.
+    const auto status = backend::AnalysisService::status(config);
+    const auto& gameDir = status.gameModelDirectory;
+    const auto& fcpeFile = status.fcpeModelPath;
+    juce::StringArray missing, fallback;
+    const auto gameIssue = status.gameModelReady ? invalidGameFile(gameDir) : juce::String{};
+    if (!status.gameModelReady || gameIssue.isNotEmpty())
+        missing.add("GAME " + status.gameModel + (gameIssue.isEmpty() ? juce::String{} : " / " + gameIssue));
+    else if (config.gameModel != status.gameModel
+             || (game.isNotEmpty() && !selectedGamePack(config, gameDir)))
+        fallback.add("GAME " + config.gameModel);
+    if (!status.fcpeModelReady || !readableOnnxFile(fcpeFile))
+        missing.add("FCPE");
+    else if (fcpe.isNotEmpty() && config.fcpeModelPath != fcpeFile
+             && config.fcpeModelPath != fcpeFile.getParentDirectory())
+        fallback.add("FCPE");
+    if (!status.onnxRuntimeReady)
+        missing.add("ONNX Runtime");
+    else if (config.inference != Backend::automatic && status.requestedInference != status.activeInference)
+        fallback.add(status.requestedInference.toUpperCase());
+
+    auto active = status.activeInference;
+    if (active == "directml") active << " / GPU " << juce::jmax(0, config.deviceIndex);
+    analysisStatusReady = missing.isEmpty() && fallback.isEmpty();
+    const auto key = analysisStatusReady ? "settings.analysisReady"
+        : missing.isEmpty() ? "settings.analysisFallback" : "settings.analysisMissing";
+    missing.addArray(fallback);
+    analysisStatus.setText(strings.text(key).replace("{variant}", status.gameModel)
+        .replace("{inference}", active).replace("{items}", missing.joinIntoString(" / ")),
+        juce::dontSendNotification);
+    analysisStatus.setColour(juce::Label::textColourId, analysisStatusReady
+        ? Palette::contrastingText(Palette::panel) : Palette::warning);
+    analysisStatus.setFont(juce::FontOptions(13.0f, analysisStatusReady ? juce::Font::plain : juce::Font::bold));
+    analysisStatus.setTooltip(analysisStatus.getText() + "\nGAME: "
+        + (status.gameModelReady ? gameDir.getFullPathName() : game)
+        + "\nFCPE: " + (status.fcpeModelReady ? fcpeFile.getFullPathName() : fcpe)
+        + "\nONNX Runtime: " + (status.onnxRuntimeReady ? active : juce::String("-")));
 }
 
 void SettingsComponent::setTexts()
@@ -483,18 +652,23 @@ void SettingsComponent::setTexts()
     melodynePitchSource.changeItemText(1, strings.text("settings.pitchProject"));
     melodynePitchSource.changeItemText(2, strings.text("settings.pitchReanalyse"));
     importedAlgorithmLabel.setText(strings.text("settings.importAlgorithm"), juce::dontSendNotification);
+    importedMld.setLabels(strings);
     importedStretchAlgorithmLabel.setText(strings.text("settings.importStretchAlgorithm"),
                                            juce::dontSendNotification);
-    refreshImportedStretchItems(importedStretchAlgorithm.getSelectedId());
+    refreshImportControls(importedStretchAlgorithm.getSelectedId());
     preserveProjectEdits.setButtonText(strings.text("settings.preserveEdits"));
     locateMediaRecursively.setButtonText(strings.text("settings.recursiveMedia"));
     applyButton.setButtonText(strings.text("dialog.apply"));
     for (const auto& selected : selectedItems)
         if (selected.second > 0) selected.first->setSelectedId(selected.second, juce::dontSendNotification);
+    recheckAnalysis.setButtonText(strings.text("settings.analysisRecheck"));
+    refreshAnalysisStatus();
 }
 
-void SettingsComponent::refreshImportedStretchItems(int preferredId)
+void SettingsComponent::refreshImportControls(int preferredId)
 {
+    importedMld.setVisible(importedAlgorithm.getSelectedId() == MldVariantPicker::modeItem);
+    importPage.resized();
     const auto previous = preferredId > 0 ? preferredId
                                            : importedStretchAlgorithm.getSelectedId();
     importedStretchAlgorithm.clear(juce::dontSendNotification);
@@ -528,17 +702,10 @@ juce::File SettingsComponent::initialPathFor(const PathPicker& picker,
 
 void SettingsComponent::chooseUtauVoicebank()
 {
-    pathChooser = std::make_unique<juce::FileChooser>(
-        strings.text("settings.chooseUtauVoicebank"),
-        initialPathFor(utauVoicebankPath, true));
-    juce::Component::SafePointer<SettingsComponent> safe(this);
-    pathChooser->launchAsync(juce::FileBrowserComponent::openMode
-                                 | juce::FileBrowserComponent::canSelectDirectories,
-        [safe](const juce::FileChooser& chooser)
+    VoicebankFolderChooser::open(*this, pathChooser, properties, strings.text("settings.chooseUtauVoicebank"),
+        initialPathFor(utauVoicebankPath, true), [safe = juce::Component::SafePointer<SettingsComponent>(this)](const juce::File& bank)
         {
-            if (safe == nullptr) return;
-            const auto directory = chooser.getResult();
-            if (directory.isDirectory()) safe->utauVoicebankPath.setText(directory.getFullPathName());
+            if (safe != nullptr) safe->utauVoicebankPath.setText(bank.getFullPathName());
         });
 }
 
@@ -558,6 +725,27 @@ void SettingsComponent::chooseUtauWavtool()
         });
 }
 
+void SettingsComponent::updateUtauResampler(bool picked)
+{
+    const auto path = utauResamplerPath.getText().unquoted().trim();
+    const bool changed = picked || path != observedResamplerPath;
+    observedResamplerPath = path;
+    // Revalidate even an unchanged path: the executable can disappear while
+    // this window stays open. A valid path never overrides a manual HiFisampler
+    // choice unless the user changes or explicitly picks the path again.
+    const bool usable = AudioEngine::configuredUtauResampler(path) != juce::File{};
+    utauOutputEngine.setItemEnabled(1, usable);
+    if (!usable || changed)
+        utauOutputEngine.setSelectedId(usable ? 1 : 2, juce::dontSendNotification);
+}
+
+void SettingsComponent::resamplerPicked(const juce::File& file)
+{
+    if (!file.existsAsFile()) return;
+    utauResamplerPath.setText(file.getFullPathName());
+    updateUtauResampler(true);
+}
+
 void SettingsComponent::chooseUtauResampler()
 {
     pathChooser = std::make_unique<juce::FileChooser>(
@@ -570,7 +758,7 @@ void SettingsComponent::chooseUtauResampler()
         {
             if (safe == nullptr) return;
             const auto file = chooser.getResult();
-            if (file.existsAsFile()) safe->utauResamplerPath.setText(file.getFullPathName());
+            safe->resamplerPicked(file);
         });
 }
 

@@ -5,6 +5,24 @@
 
 namespace hachi
 {
+// Walk one level per label, as the File menu does when a submenu opens.
+inline const juce::PopupMenu::Item* wavExportMenuItem(const juce::PopupMenu& menu,
+                                                      std::initializer_list<juce::String> labels)
+{
+    const auto* level = &menu;
+    const juce::PopupMenu::Item* match = nullptr;
+    for (const auto& label : labels)
+    {
+        if (!level) return nullptr;
+        match = nullptr;
+        for (juce::PopupMenu::MenuItemIterator it(*level); it.next();)
+            if (it.getItem().text == label) { match = &it.getItem(); break; }
+        if (!match) return nullptr;
+        level = match->subMenu.get();
+    }
+    return match;
+}
+
 inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::function<void(bool)> done)
 {
     folder.createDirectory();
@@ -99,6 +117,17 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
             check("device_transport_restored_"+suffix,audio.playbackSampleRate()==deviceRate
                 && std::abs(audio.position()-previousPosition)<1e-7 && !audio.isPlaying());
         }
+    {
+        auto delayed=data;
+        delayed.tracks.front().clips.front().startSeconds=0.050;
+        audio.syncProject(delayed);
+        const auto delayedFile=folder.getChildFile("exact-start.wav");
+        check("export_delayed_raw_clip",audio.exportWav(delayedFile,error,{},0,0,{48000,2,32}));
+        auto result=read(delayedFile);
+        check("exact_sample_onset_after_block_boundary",result && result->lengthInSamples>4096
+            && samples(*result).getMagnitude(0,2400,1400)>0.05f);
+        audio.syncProject(data);
+    }
     const auto legacy=folder.getChildFile("legacy-default.wav");
     check("old_export_call_compatible",audio.exportWav(legacy,error));
     auto legacyReader=read(legacy);
@@ -126,6 +155,32 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
     auto overwritten=read(protectedFile);check("overwritten_wav_readable",overwritten && overwritten->bitsPerSample==16);
 
     componentExportChecks(folder,audio,check);
+
+    {
+        auto menuData = data;
+        menuData.tracks.front().name = "Recorded track";
+        auto empty = menuData.tracks.front();
+        empty.id = "empty-export-track";
+        empty.name.clear();
+        empty.clips.clear();
+        menuData.tracks.push_back(std::move(empty));
+        project.replace(std::move(menuData));
+        const auto fileMenu = getMenuForIndex(0, {});
+        const auto wav = strings.text("file.export");
+        const auto one = strings.text("export.oneTrack");
+        const auto* recent = wavExportMenuItem(fileMenu, {strings.text("file.recent")});
+        const auto* exportItem = wavExportMenuItem(fileMenu, {wav});
+        const auto* all = wavExportMenuItem(fileMenu, {wav, strings.text("export.allTracks")});
+        const auto* recorded = wavExportMenuItem(fileMenu, {wav, one, "Recorded track"});
+        const auto* unnamed = wavExportMenuItem(fileMenu, {wav, one, strings.text("export.untitledTrack")});
+        const auto* last = wavExportMenuItem(fileMenu, {strings.text("file.exportLastRender")});
+        check("file_menu_contains_recent_and_wav_submenus", recent && recent->subMenu
+            && exportItem && exportItem->isEnabled && exportItem->subMenu && !exportItem->action);
+        check("all_and_recorded_track_are_nested_export_actions", all && all->isEnabled && all->action
+            && recorded && recorded->isEnabled && recorded->action);
+        check("empty_unnamed_track_disabled_inside_track_submenu", unnamed && !unnamed->isEnabled);
+        check("last_render_disabled_before_selection_render", last && !last->isEnabled && !last->subMenu);
+    }
 
     // Exercise confirmed options through the shared renderer without a native file picker.
     data.tracks.front().pan=0;project.replace(data);project.dispatchPendingMessages();stopTimer();
@@ -159,14 +214,20 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
         juce::PNGImageFormat().writeImageToStream(dialog->createComponentSnapshot(dialog->getLocalBounds()),*stream);
     }
     dialog->exitModalState(1);
-    await([this]{return exportWaitingForRender;},[this,folder,check,finish,read,uiFile,await]
+    await([this]{return exportWaitingForRender;},[this,folder,check,finish,read,uiFile,await,trackId,samples]
     {
         check("confirmed_options_frozen_before_render",exportWaitingForRender && pendingExportOptions.channels==1
             && pendingExportOptions.bitDepth==32 && pendingExportOptions.sampleRate==96000);
         check("preferences_saved_to_disk",preferences->getIntValue("export.wav.channels")==1
             && preferences->getIntValue("export.wav.sampleRate")==96000 && !preferences->needsToBeSaved());
         preferences->setValue("export.wav.sampleRate",44100);
-        finishExport();auto reader=read(uiFile);
+        project.setTrackVolume(trackId,0.0f);
+        syncAudio(*project.readSnapshot());
+        beginExportWrite();finishExport();auto reader=read(uiFile);
+        check("ui_export_keeps_pre_edit_mix",reader && reader->lengthInSamples==96000
+            && samples(*reader).getMagnitude(0,0,96000)>0.05f);
+        project.setTrackVolume(trackId,1.0f);
+        syncAudio(*project.readSnapshot());
         check("track_export_uses_frozen_settings",reader && reader->numChannels==1 && reader->bitsPerSample==32 && reader->sampleRate==96000);
         const auto lastFile=folder.getChildFile("ui-last-render.wav");
         showWavExportOptions([this,lastFile](WavExportOptions options){startExport({{{},{},lastFile}},{"marquee-note"},{0.25,0.75},options);});
@@ -179,7 +240,7 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
         next->exitModalState(1);
         await([this]{return exportWaitingForRender;},[this,folder,check,finish,read,lastFile,await]
         {
-            finishExport();auto reader=read(lastFile);
+            beginExportWrite();finishExport();auto reader=read(lastFile);
             check("last_render_range_uses_settings",reader && reader->numChannels==2 && reader->bitsPerSample==16
                 && reader->sampleRate==44100 && reader->lengthInSamples==22050);
             const auto cancelledFile=folder.getChildFile("cancelled.wav");cancelledFile.replaceWithText("keep");
@@ -195,7 +256,11 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
                 check("cancel_no_render_write_or_project_edit",!exportWaitingForRender && pendingExport.empty()
                     && cancelledFile.loadFileAsString()=="keep" && project.revisionNumber()==revision);
                 check("cancel_keeps_last_confirmed_settings",preferences->getIntValue("export.wav.sampleRate")==44100);
-                requestTrackExport(project.snapshot().tracks.front().id);
+                const auto fileMenu = getMenuForIndex(0, {});
+                auto trackName = project.snapshot().tracks.front().name.trim();
+                if (trackName.isEmpty()) trackName = strings.text("export.untitledTrack");
+                const auto* target = wavExportMenuItem(fileMenu, {strings.text("file.export"), strings.text("export.oneTrack"), trackName});
+                if (target && target->isEnabled && target->action) target->action();
                 auto* settings=dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
                 check("track_choice_opens_format_before_file_picker",settings && chooser==nullptr && !exportWaitingForRender && pendingExport.empty());
                 if(!settings){finish();return;}
@@ -207,13 +272,18 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
                 settings->exitModalState(0);
                 await([settingsDialog]{return settingsDialog==nullptr;},[this,folder,check,finish,revision,await] {
                     check("format_cancel_never_opens_file_picker",chooser==nullptr && !exportWaitingForRender && project.revisionNumber()==revision);
-                    requestTrackExport({});
+                    const auto fileMenu = getMenuForIndex(0, {});
+                    const auto* target = wavExportMenuItem(fileMenu, {strings.text("file.export"), strings.text("export.allTracks")});
+                    if (target && target->isEnabled && target->action) target->action();
                     auto* all=dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
                     check("all_tracks_choice_also_opens_format_first",all && chooser==nullptr && !exportWaitingForRender);
                     if(!all){finish();return;}
                     juce::Component::SafePointer<juce::AlertWindow> allDialog(all);all->exitModalState(0);
                     await([allDialog]{return allDialog==nullptr;},[this,folder,check,finish,await] {
-                        lastRenderedNoteIds={"marquee-note"};lastRenderedSpan={0.25,0.75};exportLastRender();
+                        lastRenderedNoteIds={"marquee-note"};lastRenderedSpan={0.25,0.75};
+                        const auto fileMenu = getMenuForIndex(0, {});
+                        const auto* target = wavExportMenuItem(fileMenu, {strings.text("file.exportLastRender")});
+                        if (target && target->isEnabled && !target->subMenu) menuItemSelected(target->itemID, 0);
                         auto* last=dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
                         check("last_render_export_also_opens_format_first",last && chooser==nullptr && !exportWaitingForRender);
                         if(!last){finish();return;}
@@ -258,18 +328,29 @@ inline void MainComponent::diagnosticWavExport(const juce::File& folder, std::fu
                             header->onClick();
                             check("collapsed_retains_visible_selection_summary",header->getButtonText().contains(breath->getButtonText()));
                             supported->exitModalState(1);
-                            await([this,selected]{return selected->has_value() && !audio.renderProgress();},[this,check,finish,await,selected,advancedFile]{
+                            await([this,selected]{return selected->has_value() && exportSession && !exportSession->renderProgress();},[this,check,finish,await,selected,advancedFile]{
                                 check("advanced_selection_passed_to_export",selected->value().component==WavExportComponent::breath);
-                                check("ui_prepares_component_for_single_track",exportWaitingForRender && audio.activeRenderBackends().contains("+breath"));
-                                const auto revision=project.revisionNumber();finishExport();
+                                check("ui_prepares_component_for_single_track",exportWaitingForRender && exportSession && exportSession->activeRenderBackends().contains("+breath") && !audio.activeRenderBackends().contains("+breath"));
+                                const auto revision=project.revisionNumber();beginExportWrite();finishExport();
                                 check("ui_component_export_writes_and_restores",advancedFile.getSize()>44 && !exportWaitingForRender
                                     && pendingExportOptions.component==WavExportComponent::full && project.revisionNumber()==revision);
-                                showWavExportOptions([](WavExportOptions){});
+                                // Both rows have the same name. The open menu's first action belongs to
+                                // the voice even if another track now occupies its original position.
+                                auto reordered = project.snapshot();
+                                const auto name = reordered.tracks.front().name.trim();
+                                const auto fileMenu = getMenuForIndex(0, {});
+                                const auto* first = wavExportMenuItem(fileMenu, {strings.text("file.export"), strings.text("export.oneTrack"),
+                                    name.isEmpty() ? strings.text("export.untitledTrack") : name});
+                                std::swap(reordered.tracks.front(), reordered.tracks.back());
+                                project.replace(std::move(reordered));
+                                if (first && first->isEnabled && first->action) first->action();
                                 auto* again=dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
                                 if(!again){check("next_export_dialog_exists",false);finish();return;}
                                 auto* panel=again->getCustomComponent(0);
                                 auto* breath=dynamic_cast<juce::ToggleButton*>(panel->findChildWithID("export-breath"));
                                 auto* harmonic=dynamic_cast<juce::ToggleButton*>(panel->findChildWithID("export-non-breath"));
+                                check("reordered_tracks_export_original_voice_id", breath && breath->isEnabled()
+                                    && harmonic && harmonic->isEnabled());
                                 check("new_export_defaults_to_full_voice",!breath->getToggleState() && !harmonic->getToggleState() && !breath->isVisible());
                                 juce::Component::SafePointer<juce::AlertWindow> ref(again);again->exitModalState(0);
                                 await([ref]{return ref==nullptr;},finish);

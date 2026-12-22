@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # Public version changes require an explicit user request; small updates use docs/updates.md.
-project(HachiShifterNext VERSION 0.28 LANGUAGES C CXX)
+project(HachiShifterNext VERSION 0.31 LANGUAGES C CXX)
 
 option(HACHI_ENABLE_ASAN "Enable AddressSanitizer for native crash diagnosis" OFF)
 
@@ -237,6 +237,22 @@ target_link_libraries(HachiShifterNext PRIVATE NoteDanceAssets)
 
 target_sources(HachiShifterNext PRIVATE
     src/Main.cpp
+    src/cli/CommandLine.h
+    src/cli/CommandLine.cpp
+    src/tests/SmokeCommand.h
+    src/cli/ApplicationCommands.cpp
+    src/tests/LibraryCommands.cpp
+    src/tests/EditorCommands.cpp
+    src/tests/SynthesisCommands.cpp
+    src/tests/NativeCommands.cpp
+    src/tests/OtoCommands.cpp
+    src/tests/EnvelopeCommands.cpp
+    src/tests/NoteCommands.cpp
+    src/tests/AudioCommands.cpp
+    src/tests/PitchCommands.cpp
+    src/tests/VoicebankCommands.cpp
+    src/tests/InterchangeCommands.cpp
+    src/tests/TimelineCommands.cpp
     src/MainJapaneseAutoAnnotation.cpp
     src/JapaneseAutoAnnotation.cpp
     src/JapaneseAnnotationBatch.cpp
@@ -252,6 +268,8 @@ target_sources(HachiShifterNext PRIVATE
     src/Hamood.cpp
     src/MainComponentHamood.cpp
     src/MainComponentMcp.cpp
+    src/MainComponentAi.cpp
+    src/backend/CodexChatTransport.cpp
     src/backend/LiveMcpBridge.cpp
     src/MainComponentDiffSinger.cpp
     src/MainTrackEditorView.cpp
@@ -259,6 +277,7 @@ target_sources(HachiShifterNext PRIVATE
     src/MainComponent.h
     src/tests/NativeRenderedWaveformSmoke.cpp
     src/tests/TtsPluginSmoke.cpp
+    src/tests/MaterialSourceAnalysisCacheSmoke.cpp
     src/tests/WcsNativeSmoke.cpp
     src/tests/NativeVirtualGroupSmoke.cpp
     src/NativeVirtualConnectionPlan.h
@@ -285,6 +304,7 @@ target_sources(HachiShifterNext PRIVATE
     src/Pinyin.h
     src/PinyinTable.inc
     src/SettingsComponent.cpp
+    src/VoicebankFolderChooser.cpp
     src/SettingsComponent.h
     src/SampleSettings.cpp
     src/PronunciationTiming.cpp
@@ -294,6 +314,7 @@ target_sources(HachiShifterNext PRIVATE
     src/OttoMaterialMigration.cpp
     src/OttoMaterialMigration.h
     src/MaterialPronunciationCatalog.cpp
+    src/MaterialSourceAnalysisCache.cpp
     src/MaterialPronunciationCatalog.h
     src/CommunityDatasetIO.cpp
     src/CommunityDatasetIO.h
@@ -323,6 +344,8 @@ target_sources(HachiShifterNext PRIVATE
     src/backend/Mld5Renderer.h
     src/backend/Mld3Renderer.cpp
     src/backend/Mld3Renderer.h
+    src/backend/PsolaRenderer.cpp
+    src/backend/PsolaRenderer.h
     src/backend/MelodyneImporter.cpp
     src/backend/MelodyneProvider.cpp
     src/backend/UstImporter.cpp
@@ -350,6 +373,7 @@ target_sources(HachiShifterNext PRIVATE
     src/backend/OtoAudioAnalysis.cpp
     src/backend/AnalysisService.h
     src/backend/GameAnalyzer.cpp
+    src/backend/AnalysisModelIdentity.cpp
     src/backend/GameAnalyzer.h
     src/backend/FcpeAnalyzer.cpp
     src/backend/FcpeAnalyzer.h

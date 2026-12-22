@@ -58,6 +58,10 @@ inline bool playbackRenderSmoke(const juce::File& folder, const juce::File& prob
         queue.endUpdate({});check("obsolete_pending_removed",discarded==1 && done==6);
         queue.add(std::make_unique<Job>([&](Job&){++done;}));
         check("standalone_untimed_job_runs",wait([&]{return done==7;}));queue.cancelAll();
+        check("ordinary_cancel_is_not_failure",!queue.hasUnhandledFailure());
+        queue.add(std::make_unique<Job>([](Job&){ throw std::runtime_error("render failure"); }));
+        check("thrown_job_reports_failure",wait([&]{return queue.hasUnhandledFailure();}));
+        queue.cancelAll();
     }
     {
         PlaybackRenderQueue queue(2);std::atomic<bool> started{false},other{false},release{false},second{false};

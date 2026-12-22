@@ -19,7 +19,10 @@ public:
     struct Result
     {
         std::vector<NoteData> notes;
-        bool fcpeUsed = false;
+        // Full source-clock FCPE frames, independent of GAME note boundaries.
+        NativeSourcePitchReference sourcePitch;
+        bool usedGameRegions = false;
+        bool gameCompleted = false;
         juce::String activeInference { "cpu" };
         juce::String warning;
     };

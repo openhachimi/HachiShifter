@@ -160,6 +160,22 @@ void unknown(const YAML::Node& n, std::initializer_list<const char*> known,
 void preserved(juce::StringArray& warnings, const std::string& path)
 { warn(warnings, str(path + ": retained as source data; rendering equivalence is not guaranteed")); }
 
+std::optional<double> velocityDefault(const YAML::Node& descriptor, const std::string& path, bool trackOverride)
+{
+    if (!descriptor || descriptor.IsNull()) return {};
+    map(descriptor, path);
+    const auto type = text(descriptor["type"], path + ".type", "Numerical");
+    if ((type != "Numerical" && type != "0") || text(descriptor["abbr"], path + ".abbr", "vel") != "vel")
+        fail(path + ": expected a Numerical vel descriptor");
+    const auto minimum = numOr(descriptor["min"], path + ".min", 0, -1.e9, 1.e9);
+    const auto maximum = numOr(descriptor["max"], path + ".max", 200, -1.e9, 1.e9);
+    const auto base = numOr(descriptor["default_value"], path + ".default_value", 100, minimum, maximum);
+    if (base < minimum || base > maximum) fail(path + ": default velocity outside its declared range");
+    const auto custom = descriptor["_custom_default_value"];
+    if (custom && !custom.IsNull()) return number(custom, path + "._custom_default_value", minimum, maximum);
+    return trackOverride || base != 100 ? std::optional<double>(base) : std::nullopt;
+}
+
 struct NativeNote
 {
     UstNote note;
@@ -203,7 +219,9 @@ NativeNote parseNote(const YAML::Node& n, int partPosition, const std::string& p
             if (i == 0) { note.pitchStartMs = x; note.pitchStartTenths = y; }
             else
             {
-                if (x <= previousX) fail(path + ".pitch.data x values must strictly increase");
+                // Equal timestamps form a right-continuous corner. Keeping both source
+                // values yields a zero-width segment in the editor's pitch curve.
+                if (x < previousX) fail(path + ".pitch.data x values must not decrease");
                 note.widthsMs.push_back(x - previousX);
                 note.pitchTenths.push_back(y);
             }
@@ -241,16 +259,27 @@ NativeNote parseNote(const YAML::Node& n, int partPosition, const std::string& p
         unknown(vibrato, {"length", "period", "depth", "in", "out", "shift", "drift", "vol_link"}, path + ".vibrato", warnings);
     }
     const auto expressions = sequence(n["phoneme_expressions"], path + ".phoneme_expressions", 10000);
+    std::set<int> velocityIndices;
+    bool otherExpressions = false;
     for (const auto& e : expressions)
     {
         map(e, path + ".phoneme_expressions[]");
-        if (e["index"] && !e["index"].IsNull()) integer(e["index"], path + ".expression.index", 0, 100000);
-        scalar(e["abbr"], path + ".expression.abbr");
-        number(e["value"], path + ".expression.value");
+        const auto index = intOr(e["index"], path + ".expression.index", 0, -100000, 100000);
+        const auto abbr = scalar(e["abbr"], path + ".expression.abbr");
+        const auto value = number(e["value"], path + ".expression.value");
+        if (abbr != "vel") { otherExpressions = true; continue; }
+        if (!velocityIndices.insert(index).second) fail(path + ": duplicate velocity for one phoneme index");
+        if (std::abs(value) > 1.e9) fail(path + ": vel exceeds the supported velocity range");
+        if (note.ustxVelocity && *note.ustxVelocity != value) note.ambiguousUstxVelocity = true;
+        note.ustxVelocity = value;
     }
-    // Expressions are per phoneme, not per score note. Never collapse differing
-    // indices into one velocity/volume, nor infer flags from an abbreviation.
-    if (expressions.size() != 0) preserved(warnings, path + ".phoneme_expressions (per-phoneme values)");
+    if (note.ustxVelocity && !velocityIndices.count(0)) note.ambiguousUstxVelocity = true;
+    if (note.ambiguousUstxVelocity)
+    {
+        note.ustxVelocity.reset();
+        warn(warnings, str(path + ".phoneme_expressions: individual consonant velocities retained in source; select a note velocity to override"));
+    }
+    if (otherExpressions) preserved(warnings, path + ".phoneme_expressions (unsupported expressions)");
     const auto overrides = sequence(n["phoneme_overrides"], path + ".phoneme_overrides", 10000);
     for (const auto& o : overrides)
     {
@@ -323,7 +352,7 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
         project.sourceEncoding = "UTF-8";
         project.sourceBom = utf8.size() >= 3 && utf8.substr(0, 3) == "\xef\xbb\xbf";
         project.sourceText = str(source); // includes BOM/comments/unknown data, exactly once
-        project.name = text(root["name"], "name", "USTX");
+        project.ustxProjectName = text(root["name"], "name", "USTX");
         project.tempo = numOr(root["bpm"], "bpm", 120, 1, 1000);
         project.numerator = intOr(root["beat_per_bar"], "beat_per_bar", 4, 1, 1024);
         project.denominator = intOr(root["beat_unit"], "beat_unit", 4, 1, 1024);
@@ -338,6 +367,9 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
         }
         std::stable_sort(project.tempoChanges.begin(), project.tempoChanges.end(),
             [](const auto& a, const auto& b) { return a.quarterPosition < b.quarterPosition; });
+        project.tempoChanges.erase(std::unique(project.tempoChanges.begin(), project.tempoChanges.end(),
+            [](const auto& a, const auto& b) { return a.quarterPosition == b.quarterPosition && a.bpm == b.bpm; }),
+            project.tempoChanges.end());
         for (size_t i = 0; i < project.tempoChanges.size(); ++i)
         {
             const auto& t = project.tempoChanges[i];
@@ -375,13 +407,15 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
                     if (descriptor.second[key] && !descriptor.second[key].IsNull())
                         number(descriptor.second[key], "expressions." + descriptor.first.Scalar() + "." + key);
             }
-            if (descriptors.size() != 0) preserved(localWarnings, "expressions descriptors/defaults/flag mappings");
+            if (descriptors.size() > 1 || (descriptors.size() == 1 && !descriptors["vel"]))
+                preserved(localWarnings, "expressions descriptors/defaults/flag mappings");
         }
 
         const auto tracks = sequence(root["tracks"], "tracks", 256);
         if (tracks.size() == 0) fail("USTX must define at least one track");
         std::vector<UstPart> parsedTracks(tracks.size());
-        std::vector<bool> voiceTrack(tracks.size(), false);
+        const auto projectVelocity = descriptors && !descriptors.IsNull()
+            ? velocityDefault(descriptors["vel"], "expressions.vel", false) : std::nullopt;
         for (size_t t = 0; t < tracks.size(); ++t)
         {
             const auto track = tracks[t]; map(track, "tracks[]");
@@ -392,11 +426,20 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
             // Keep it in raw text, rather than binding a path or inferring type.
             if (track["singer"] && !track["singer"].IsNull()) preserved(localWarnings, path + ".singer (not bound to a host bank)");
             if (track["phonemizer"] && !track["phonemizer"].IsNull()) preserved(localWarnings, path + ".phonemizer");
-            numOr(track["volume"], path + ".volume", 0, -1000, 1000);
-            numOr(track["pan"], path + ".pan", 0, -1000, 1000);
-            boolean(track["mute"], path + ".mute", false);
-            boolean(track["solo"], path + ".solo", false);
-            unknown(track, {"track_name", "singer", "phonemizer"}, path, localWarnings);
+            out.volumeDb = numOr(track["volume"], path + ".volume", 0, -120, 120);
+            out.panPercent = numOr(track["pan"], path + ".pan", 0, -100, 100);
+            out.muted = boolean(track["mute"], path + ".mute", false);
+            out.solo = boolean(track["solo"], path + ".solo", false);
+            for (const auto& descriptor : sequence(track["track_expressions"], path + ".track_expressions", 10000))
+            {
+                map(descriptor, path + ".track_expressions[]");
+                if (text(descriptor["abbr"], path + ".track_expressions.abbr", "") != "vel")
+                { preserved(localWarnings, path + ".track_expressions (non-velocity descriptor)"); continue; }
+                if (out.defaultVelocity) fail(path + ": duplicate track velocity descriptor");
+                out.defaultVelocity = velocityDefault(descriptor, path + ".track_expressions.vel", true);
+            }
+            if (!out.defaultVelocity) out.defaultVelocity = projectVelocity;
+            unknown(track, {"track_name", "singer", "phonemizer", "volume", "pan", "mute", "solo", "track_expressions"}, path, localWarnings);
         }
         const auto parts = sequence(root["voice_parts"], "voice_parts", 10000);
         size_t totalNotes = 0;
@@ -408,7 +451,6 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
             const auto position = intOr(part["position"], path + ".position", 0, -maxTick, maxTick);
             const auto duration = intOr(part["duration"], path + ".duration", 0, 0, maxTick);
             if (static_cast<int64_t>(position) + duration > maxTick) fail(path + " endpoint exceeds tick limit");
-            voiceTrack[static_cast<size_t>(trackNo)] = true;
             const auto notes = sequence(part["notes"], path + ".notes", 100000);
             totalNotes += notes.size();
             if (totalNotes > 100000) fail("USTX exceeds 100,000 notes");
@@ -442,26 +484,15 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
         }
         // Merge only the source UI grouping, NEVER sequentialize notes. Empty
         // gaps and overlaps survive as independent absolute quarter positions.
-        bool first = true;
+        // Empty lanes still have independently authored mixer controls.
         for (size_t i = 0; i < parsedTracks.size(); ++i)
         {
-            if (!voiceTrack[i])
-            {
-                if (parts.size() != 0) preserved(localWarnings, "tracks[" + std::to_string(i) + "] without voice parts (not created as a score track)");
-                continue;
-            }
             auto& track = parsedTracks[i];
             std::stable_sort(track.notes.begin(), track.notes.end(), [](const auto& a, const auto& b)
                 { return *a.positionQuarterNotes < *b.positionQuarterNotes; });
-            if (first)
-            {
-                project.name = track.name;
-                project.notes = std::move(track.notes);
-                first = false;
-            }
+            if (i == 0) static_cast<UstPart&>(project) = std::move(track);
             else project.additionalTracks.push_back(std::move(track));
         }
-        if (first) project.name = parsedTracks.front().name;
         const auto waves = sequence(root["wave_parts"], "wave_parts", 10000);
         if (waves.size() + parts.size() > 10000) fail("USTX exceeds 10,000 combined voice/wave parts");
         if (waves.size() != 0)

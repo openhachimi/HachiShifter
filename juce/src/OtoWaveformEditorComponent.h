@@ -530,6 +530,7 @@ private:
     void materialSourceSaved(const std::vector<SampleRegionSetting>& rows);
     juce::String materialText(const char* zh, const char* en) const;
     VoicebankOtoEntry original;
+    const std::uint64_t openedVoicebankRevision = SampleSettings::voicebankFilesRevision();
     VoicebankOtoEntry edited;
     std::function<void()> onSaved;
     // Set for 单独OTO编辑, where the entry belongs to one note.

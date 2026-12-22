@@ -1,4 +1,5 @@
 #include "AccompanimentTempo.h"
+#include "backend/AudioFileReader.h"
 #include "ClipParts.h"
 #include <cmath>
 
@@ -73,7 +74,7 @@ juce::var AccompanimentTempoTask::analyse()
             return failure("invalid_audio");
         const auto begin = std::max(0.0, start), end = std::min(clip.durationSeconds, start + part->audioLength());
         if (end <= begin) continue;
-        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(part->sourceFile));
+        auto reader = backend::createAudioReader(formats, part->sourceFile);
         if (!reader || reader->sampleRate <= 0 || reader->numChannels == 0) return failure("invalid_audio", part->sourceFile.getFileName());
         const auto sourceBegin = part->sourceOffsetSeconds + begin - start;
         const auto first = static_cast<juce::int64>(std::llround(sourceBegin * reader->sampleRate));

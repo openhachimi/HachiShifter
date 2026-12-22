@@ -1,6 +1,7 @@
 #pragma once
 #include "../backend/ChineseCvvcPhonemizer.h"
 #include "CvvcEnvelopeSmoke.h"
+#include "../AdvancedEnvelopePanel.h"
 
 namespace hachi
 {
@@ -90,9 +91,16 @@ inline bool MainComponent::diagnosticChineseCvvc(const juce::File& folder, const
     bank.getChildFile("prefix.map").replaceWithText("C4\tlow_\t\nD4\thigh_\t\n");
     UtauRenderer::invalidateVoicebankCache();
     changed=request; changed.notes[1].midiNote=62;
+    changed.notes[0].timelinePitchCents=[](double t){return static_cast<float>(t*100);};
     const auto mappedPlan=planChineseCvvc(changed);
     check("vc_maps_previous_pitch_cv_maps_current_pitch",aliases(mappedPlan)=="a|low_a b|high_ba|a R");
-    check("vc_pitch_cents_adjust_to_previous_key",near(mappedPlan.request.notes[1].timelinePitchCents(0),192));
+    // At 720 ms the preceding note is 420 ms in. Both pieces must sing
+    // that same pitch even though their mapped reference keys differ.
+    const auto& vc=mappedPlan.request.notes[1];
+    const auto& cv=mappedPlan.request.notes[2];
+    check("vc_pitch_cents_adjust_to_previous_key",vc.midiNote==60 && cv.midiNote==62
+        && near(vc.timelinePitchCents(0),42) && near(cv.timelinePitchCents(-.08),-158)
+        && near(vc.timelinePitchCents(.1),202) && near(cv.timelinePitchCents(.02),2));
     const auto exact=UtauRenderer::resolveVoiceSample(bank,"low_a b",60,100,false,false,0,false,0,false,0,nullptr,true);
     check("mapped_alias_is_not_prefixed_twice",exact.found&&near(exact.preutteranceSeconds,.04));
     // Restore fixture without deleting unrelated paths.
@@ -219,16 +227,18 @@ inline bool MainComponent::diagnosticChineseCvvc(const juce::File& folder, const
     project.resetDocument(data);project.dispatchPendingMessages();
     diagnosticSelectTrack(track.id);
     setSize(1280,800);refreshProjectControls();
-    check("phonemizer_button_below_stretch",phonemizerButton.isVisible()
-        && phonemizerButton.getX()==stretchAlgorithm.getX()
-        && phonemizerButton.getY()>stretchAlgorithm.getBottom()
-        && !phonemizerButton.getBounds().intersects(autoCrossfadeButton.getBounds()));
+    const auto phonemizerAccessible=[&] {
+        const auto bounds=phonemizerButton.getBounds();
+        return phonemizerButton.isVisible() && phonemizerButton.isEnabled()
+            && !bounds.isEmpty() && getLocalBounds().contains(bounds)
+            && bounds.getY()>=stretchAlgorithm.getBottom()
+            && !bounds.intersects(autoCrossfadeButton.getBounds())
+            && (!pianoPreviewButton.isVisible() || !bounds.intersects(pianoPreviewButton.getBounds()));
+    };
+    check("phonemizer_button_below_stretch",phonemizerAccessible());
     check("editor_display_options_reachable_in_view_menu",diagnosticHasEditorViewItems());
     setSize(900,600);
-    check("phonemizer_button_minimum_window",phonemizerButton.isVisible()
-        && !phonemizerButton.getBounds().isEmpty()
-        && getLocalBounds().contains(phonemizerButton.getBounds())
-        && !phonemizerButton.getBounds().intersects(autoCrossfadeButton.getBounds()));
+    check("phonemizer_button_minimum_window",phonemizerAccessible());
     check("crossfade_button_minimum_window",autoCrossfadeButton.isVisible()
         && getLocalBounds().contains(autoCrossfadeButton.getBounds())
         && !autoCrossfadeButton.getBounds().intersects(advancedEnvelopeButton.getBounds())

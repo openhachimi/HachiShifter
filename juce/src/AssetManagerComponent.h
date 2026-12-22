@@ -23,13 +23,17 @@ class OtoWaveformEditorComponent;
 // Folder actions live in one menu; precise editing reuses the old OTO editor.
 class AssetManagerComponent final : public juce::Component,
                                     public juce::FileDragAndDropTarget,
-                                    private juce::ScrollBar::Listener
+                                    private juce::ScrollBar::Listener,
+                                    private juce::ListBoxModel
 {
 public:
     AssetManagerComponent(I18n& stringsToUse, juce::PropertiesFile& propertiesToUse);
+    ~AssetManagerComponent() override;
     // Project references are views of the original banks, not global imports.
     // Returns false when the folder set is unchanged (no member rescan).
     bool setProjectVoicebanks(const ProjectData& project);
+    std::function<juce::File(const juce::String& owningSession)> getTtsMaterialFolder;
+    static juce::File pendingTtsFolder(const juce::File& settingsFile, const juce::String& session);
     std::function<void(const juce::String& state, const juce::String& session)> onBrowserStateChanged;
     // Production registration shares the folder action's authority/cache writer.
     // Registration/removal memory is published to the owning project.
@@ -44,6 +48,13 @@ public:
         juce::StringArray regionIds;
     };
     std::function<void(const MaterialSelection&)> onLoadMaterialSelection;
+    struct CollectionRow { juce::String id, name, details; };
+    std::function<void(MaterialSelection, bool managed)> onCollectRecording;
+    std::function<void()> onCollectionRefresh, onCollectSelection;
+    std::function<void(const juce::String&)> onPlaceCollection, onPreviewCollection, onRemoveCollection;
+    juce::ListBox& diagnosticCollectionList() { return collectionList; }
+    void showCollections(bool show);
+    void setCollectionRows(std::vector<CollectionRow> rows);
     std::function<void(const juce::File&)> onLoadAudio;
     std::function<void(const juce::File&, const juce::StringArray&)> onLoadPronunciations;
     std::function<void(const juce::File&, const juce::File&)> onJapaneseAutoAnnotation;
@@ -59,6 +70,7 @@ public:
     [[nodiscard]] int otoImportKind(const juce::File& audioOrFolder = {}) const;
     // Compatibility seam only: format selection is automatic, never persisted.
     void setOtoImportKind(const juce::File& folder, int kind);
+    [[nodiscard]] juce::File analysisRootForAudio(const juce::File& file) const;
     [[nodiscard]] juce::File rootForAudio(const juce::File& file) const;
     [[nodiscard]] juce::var audioDragDescription(const juce::File& file,
                                                        const juce::String& audioVariantId = {}) const;
@@ -95,7 +107,8 @@ public:
     [[nodiscard]] juce::StringArray diagnosticMembersOf(int folderIndex) const;
     [[nodiscard]] juce::StringArray diagnosticProjectVoicebanks() const;
     [[nodiscard]] int diagnosticTreeRowCount() const { return static_cast<int>(treeRows.size()); }
-    [[nodiscard]] juce::File diagnosticSelectedAudio() const;
+    [[nodiscard]] juce::File selectedMaterialAudio() const;
+    [[nodiscard]] juce::File diagnosticSelectedAudio() const { return selectedMaterialAudio(); }
     juce::TextEditor& diagnosticSearchEditor() { return searchEditor; }
     [[nodiscard]] bool diagnosticSearchPending() const { return searchScanPending; }
     [[nodiscard]] juce::StringArray diagnosticSearchLabels() const;
@@ -131,8 +144,8 @@ public:
     [[nodiscard]] juce::File diagnosticAssembleLyrics(int sourceFolderIndex,
         const juce::String& lyrics, const juce::String& newFolderName,
         int& matched, int& missing, juce::String& error);
-    juce::File importGeneratedAudio(const juce::File& audio, const juce::File& target,
-                                    const juce::String& owningSession, juce::String& error);
+    juce::File importGeneratedAudio(const juce::File& audio, const juce::String& owningSession,
+                                    juce::String& error);
     // Test seam: export the registered folder at this index as one oto.ini.
     int diagnosticExportFolderAsOto(int folderIndex, const juce::File& otoFile,
                                     juce::String& error);
@@ -199,7 +212,9 @@ private:
     std::vector<juce::File> projectAudioSources;
     bool projectAudioDirty = false;
     void save();
-    int registerFolder(const juce::File& folder, const juce::String& displayName = {});
+    int registerFolder(const juce::File& folder, const juce::String& displayName = {}, bool prepareFolder = true);
+    void prepareMaterialAnalysis(const juce::File&, std::vector<juce::File>);
+    juce::ThreadPool analysisPreparation { 1 };
     void createFolderDialog();
     juce::String registrationError;
     void importAudioFolderDialog();
@@ -244,6 +259,23 @@ private:
     juce::String browserState, browserSession;
     std::uint64_t browserGeneration = 0;
     juce::TextButton folderActionsButton;
+    juce::TextButton collectionTab, saveSelection, placeSelection, previewSelection;
+    std::vector<CollectionRow> collectionRows;
+    std::vector<std::size_t> shownCollections;
+    juce::ListBox collectionList { "Material collections", this };
+    juce::String collectionQuery;
+    bool collectionsVisible = false;
+    int getNumRows() override { return static_cast<int>(shownCollections.size()); }
+    void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
+    void listBoxItemClicked(int, const juce::MouseEvent&) override;
+    void listBoxItemDoubleClicked(int, const juce::MouseEvent&) override;
+    juce::String getTooltipForRow(int) override;
+    void returnKeyPressed(int) override;
+    void selectedRowsChanged(int) override;
+    juce::var getDragSourceDescription(const juce::SparseSet<int>&) override;
+    const CollectionRow* collectionAt(int row) const;
+    void updateCollectionLabels();
+    void filterCollections(const juce::String& selectedId);
     std::vector<MaterialFolder> folders;
     std::vector<juce::File> members;
     std::set<juce::String> draggedOnce;

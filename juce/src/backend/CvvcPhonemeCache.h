@@ -27,7 +27,7 @@ inline juce::String cvvcPhonemeCacheText(const CvvcPhonemeCache& cache)
             row->setProperty("rate",mix.sampleRate);row->setProperty("mixStart",mix.startSeconds);row->setProperty("samples",mix.samples);
             row->setProperty("standardEnvelope",mix.replacesStandardEnvelope);
             juce::Array<juce::var> ramps;
-            for(const auto& r:mix.ramps)ramps.add(juce::var(juce::Array<juce::var>{r.start,r.length,r.rising,r.equalPower,r.phaseOffset,r.activeSamples,r.crossfade,r.smoothCurve}));
+            for(const auto& r:mix.ramps)ramps.add(juce::var(juce::Array<juce::var>{r.start,r.length,r.rising,r.equalPower,r.phaseOffset,r.activeSamples,r.crossfade,r.smoothCurve,r.coveredByEnvelope}));
             row->setProperty("ramps",ramps);
         }
         rows.add(row.release());
@@ -59,9 +59,10 @@ inline CvvcPhonemeCache readCvvcPhonemeCache(const juce::String& text)
             if(ramps->size()>128)return {};
             for(const auto& r:*ramps)
             {
-                if(!r.isArray()||(r.size()!=7&&r.size()!=8))return {};
+                if(!r.isArray()||(r.size()<7||r.size()>9))return {};
                 UtauMixRamp ramp {(int)r[0],(int)r[1],(bool)r[2],(bool)r[3],(double)r[4],(int)r[5],(bool)r[6]};
-                if(r.size()==8)ramp.smoothCurve=(bool)r[7];
+                if(r.size()>=8)ramp.smoothCurve=(bool)r[7];
+                if(r.size()>=9)ramp.coveredByEnvelope=(bool)r[8];
                 if(ramp.length<1||ramp.activeSamples< -1||!std::isfinite(ramp.phaseOffset))return {};
                 mix.ramps.push_back(ramp);
             }

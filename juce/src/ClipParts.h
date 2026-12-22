@@ -79,21 +79,28 @@ inline std::vector<ClipData> expandedClipParts(const ClipData& parent, bool forV
     return result;
 }
 
+// Only expanded views carry the grouping marker. Destructive edits that
+// use expandedClipParts directly must not retain a stale group identity.
+inline std::vector<ClipData> projectClipParts(const ClipData& clip, bool forView)
+{
+    auto parts = expandedClipParts(clip, forView);
+    if (!clip.parts.empty())
+        for (std::size_t i = 0; i < parts.size(); ++i)
+            parts[i].nativePitchGroupId = clip.nativeAudioLinked ? clip.id : clip.id + ":" + clip.parts[i].id;
+    return parts;
+}
+
 inline void expandProjectClipParts(ProjectData& data, bool forView = false)
 {
     for (auto& track : data.tracks)
     {
         if(std::none_of(track.clips.begin(),track.clips.end(),[](const auto& c){return !c.parts.empty();}))continue;
         std::vector<ClipData> expanded;
-        for (const auto& clip : track.clips)
+        expanded.reserve(track.clips.size());
+        for (auto& clip : track.clips)
         {
-            auto parts = expandedClipParts(clip, forView);
-            // Only the read-only expanded project carries this metadata.
-            // Material assembled through expandedClipParts during real edits
-            // must not retain a stale group after disconnecting or copying.
-            if (!clip.parts.empty())
-                for (std::size_t i = 0; i < parts.size(); ++i)
-                    parts[i].nativePitchGroupId = clip.nativeAudioLinked ? clip.id : clip.id + ":" + clip.parts[i].id;
+            if (clip.parts.empty()) { expanded.push_back(std::move(clip)); continue; }
+            auto parts = projectClipParts(clip, forView);
             expanded.insert(expanded.end(), std::make_move_iterator(parts.begin()), std::make_move_iterator(parts.end()));
         }
         track.clips = std::move(expanded);
@@ -145,7 +152,7 @@ inline std::vector<ClipData> slicedClipParts(const std::vector<ClipData>& parts,
             part.sourceTimeMap.push_back({part.audioStartSeconds,0});
             for(const auto& point:original.sourceTimeMap)
                 if(point.targetSeconds>first-original.startSeconds && point.targetSeconds<last-original.startSeconds)
-                    part.sourceTimeMap.push_back({point.targetSeconds+original.startSeconds-first,point.sourceSeconds-sourceA});
+                    part.sourceTimeMap.push_back({point.targetSeconds+original.startSeconds-first,point.sourceSeconds-sourceA,point.userHandle});
             part.sourceTimeMap.push_back({part.audioStartSeconds+part.audioLength(),sourceB-sourceA});
         }
         if(cutA>0){part.fadeInSeconds=part.crossfadeInSeconds=0;part.glideConnectedFromPrevious=false;}

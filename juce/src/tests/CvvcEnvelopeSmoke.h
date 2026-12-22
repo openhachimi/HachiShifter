@@ -413,6 +413,35 @@ void verifyCvvcEnvelopes(const juce::File& folder,const backend::UtauRenderReque
     for(int i=0;i<std::min(crossAudio.buffer.getNumSamples(),defaultAudio.buffer.getNumSamples());++i)
         difference+=std::abs(crossAudio.buffer.getSample(0,i)-defaultAudio.buffer.getSample(0,i));
     check("auto_crossfade_changes_rendered_pcm",difference>1.e-5);
+#if JUCE_WINDOWS
+    {
+        ProjectModel changing;
+        changing.resetDocument(crossfaded);
+        changing.setNoteUtauTimingOverrides("1",true,.085,.045);
+        PianoRollComponent waiting(changing,labels);
+        waiting.setReadsVoicebankInBackground(true);
+        waiting.setFocusedTrack(track.id);
+        waiting.setSelectedNoteIds({"1"});
+        int completed = -1;
+        waiting.onCrossfadeTimingResolved = [&](int seams){completed=seams;};
+        const auto firstClick = waiting.crossfadeSelectedNotes();
+        waiting.setTool(PianoRollComponent::Tool::points);
+        const auto deadline = juce::Time::getMillisecondCounterHiRes()+5000.;
+        while (firstClick < 0 && completed < 0 && juce::Time::getMillisecondCounterHiRes()<deadline)
+        {
+            MSG msg{};
+            for (int i=0;i<64 && PeekMessageW(&msg,nullptr,0,0,PM_REMOVE);++i)
+            {
+                if (msg.message==WM_QUIT) { PostQuitMessage(static_cast<int>(msg.wParam)); break; }
+                TranslateMessage(&msg); DispatchMessageW(&msg);
+            }
+            juce::Thread::sleep(2);
+        }
+        check("one_click_waits_for_current_cvvc_timing",firstClick<0 && completed>0);
+        check("deferred_crossfade_preserves_tool_chosen_while_waiting",
+              waiting.currentTool()==PianoRollComponent::Tool::points);
+    }
+#endif
     check("auto_crossfade_cvvc_single_undo",model.undo()&&model.contentFingerprint()==beforeCrossfade);
     refresh();roll.setPixelsPerSecond(700);roll.setTool(PianoRollComponent::Tool::amplitude);refresh();
     viewport.setViewPosition(viewBefore);

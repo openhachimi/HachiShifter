@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "Theme.h"
+#include "WindowLayout.h"
 #include <algorithm>
 #include <memory>
 #include <vector>
@@ -21,7 +22,7 @@ public:
     juce::DialogWindow* show(juce::DialogWindow::LaunchOptions& options,const juce::String& key)
     {
         options.dialogBackgroundColour = Palette::panel;
-        auto window=std::unique_ptr<juce::DialogWindow>(options.create());
+        auto window=std::unique_ptr<juce::DialogWindow>(windowLayout::createDialog(options));
         auto* result=window.get();
         result->addComponentListener(this);
         windows.push_back({key,std::move(window)});

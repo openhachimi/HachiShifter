@@ -33,7 +33,7 @@ public:
     int diagnosticSelectedRow() const { return table.getSelectedRow(); }
     juce::Point<int> diagnosticScrollPosition() const { return table.getViewport()->getViewPosition(); }
     void diagnosticScrollTo(int x,int y) { table.getViewport()->setViewPosition(x,y); }
-    void diagnosticFilter(const juce::String& text) { searchEditor.setText(text);applyFilter(); }
+    void diagnosticFilter(const juce::String& text) { searchEditor.setText(text, false);applyFilter(); }
     std::optional<VoicebankOtoEntry> diagnosticSelectedEntry() const {const auto* e=selectedEntry();return e?std::optional<VoicebankOtoEntry>(*e):std::nullopt;}
     void diagnosticReloadFile(const juce::File& file) { reload(file); }
     void diagnosticCreateJieFromMou() { createJieFromMou(); }
@@ -54,18 +54,25 @@ private:
                             bool rowIsSelected) override;
     void paintCell(juce::Graphics&, int rowNumber, int columnId, int width, int height,
                    bool rowIsSelected) override;
+    void sortOrderChanged(int columnId, bool isForwards) override;
     void selectedRowsChanged(int lastRowSelected) override;
+    void deleteKeyPressed(int) override { requestDeleteEntries(); }
+    juce::String getCellTooltip(int rowNumber, int columnId) override;
     void cellDoubleClicked(int rowNumber, int columnId,
                            const juce::MouseEvent& event) override;
 
     void reload(const juce::File& onlyOtoFile = {});
+    void rebuildRowOrder();
     void refreshEncodingChoice();
     juce::Label encodingLabel;
     juce::ComboBox encodingFolder, encodingChoice;
     std::vector<juce::File> encodingFolders;
-    void applyFilter(std::optional<VoicebankOtoEntry> preferred = {},
+    std::vector<VoicebankOtoEntry> selectedEntries() const;
+    void applyFilter() { applyFilter(selectedEntries()); }
+    void applyFilter(const std::vector<VoicebankOtoEntry>& preferred,
                      std::optional<juce::Point<int>> scrollPosition = {});
-    void refreshDetails(int filteredRow);
+    void refreshDetails();
+    void requestDeleteEntries();
     void openSelectedEditor();
     void duplicateSelectedEntry();
     void createJieOto();
@@ -74,8 +81,7 @@ private:
     // panel has no save button, so this writes otomou.ini as it is clicked --
     // the same edit the waveform editor makes, without opening it.
     void setSelectedRegionCount(int count);
-    void syncRegionButtons();
-    // The entry behind the selected row, or nullptr when nothing is selected.
+    // Single-entry actions use this guard even when invoked asynchronously.
     const VoicebankOtoEntry* selectedEntry() const;
     // Re-reads the folder and lets the renderer forget what it parsed.
     void refreshFromDisk();
@@ -95,7 +101,7 @@ private:
     juce::String pendingAlias;
     juce::File root;
     std::vector<VoicebankOtoEntry> entries;
-    std::vector<int> filteredRows;
+    std::vector<int> orderedRows, filteredRows;
     juce::StringArray warnings;
     // Audio in the folder that no oto row mentions -- typically a sample
     // dropped in since the voicebank was last written.
@@ -110,6 +116,7 @@ private:
     juce::Label statusLabel;
     juce::TextButton openEditorButton;
     juce::TextButton duplicateButton;
+    juce::TextButton deleteButton;
     juce::TextButton createJieButton;
     juce::TextButton createJieFromMouButton;
     juce::TextButton reloadButton;

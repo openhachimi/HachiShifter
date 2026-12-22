@@ -1,6 +1,7 @@
 #pragma once
 
 #include "I18n.h"
+#include "MldVariantPicker.h"
 #include "Theme.h"
 #include "backend/DiffSingerOptions.h"
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -20,6 +21,9 @@ public:
                       juce::PropertiesFile& propertiesToUse, Applied appliedToUse);
     ~SettingsComponent() override;
     void resized() override;
+    void updateUtauResampler(bool picked = false);
+    static bool diagnosticResamplerSelection(const juce::File& resampler);
+    static bool diagnosticModelSelfCheck();
     void selectPage(int page) { tabs.setCurrentTabIndex(page, false); }
     [[nodiscard]] int diagnosticTabCount() const { return tabs.getNumTabs(); }
     [[nodiscard]] int diagnosticInferenceDeviceCount() const
@@ -42,6 +46,7 @@ private:
         void setText(const juce::String& text);
         [[nodiscard]] juce::String getText() const;
         void setBrowseTooltip(const juce::String& text);
+        void onEdit(std::function<void()> callback) { editor.onTextChange = std::move(callback); }
         std::function<void()> onBrowse;
 
     private:
@@ -52,26 +57,35 @@ private:
     class FormPage final : public juce::Component
     {
     public:
-        void addRow(juce::Label& label, juce::Component& editor);
+        void addRow(juce::Label& label, juce::Component& editor, juce::Component* detail = nullptr);
         void addWide(juce::Component& component, int height = 28);
         void resized() override;
     private:
-        struct Row { juce::Label* label = nullptr; juce::Component* editor = nullptr; int height = 28; };
+        struct Row
+        {
+            juce::Label* label;
+            juce::Component* editor;
+            int height;
+            juce::Component* detail = nullptr;
+        };
         std::vector<Row> rows;
     };
 
     static juce::Colour colourFromText(const juce::String& text, juce::Colour fallback);
     void loadValues();
     void saveValues();
+    void refreshAnalysisStatus();
     void refreshDiffSingerControls();
     void setTexts();
     void refreshAudioValues();
     void applyAudioValues();
     void openAdvancedAudioPanel();
-    void refreshImportedStretchItems(int preferredId = 0);
+    void refreshImportControls(int preferredId);
     void chooseUtauVoicebank();
     void chooseUtauWavtool();
     void chooseUtauResampler();
+    void resamplerPicked(const juce::File& file);
+    juce::String observedResamplerPath;
     [[nodiscard]] juce::File initialPathFor(const PathPicker& picker,
                                              bool directory) const;
 
@@ -110,6 +124,9 @@ private:
     juce::TextEditor gamePath, fcpePath, hifiganPath;
     PathPicker utauVoicebankPath, utauWavtoolPath, utauResamplerPath;
     juce::ComboBox gameModel, inference, inferenceDevice, utauOutputEngine;
+    juce::Label analysisStatus;
+    juce::TextButton recheckAnalysis;
+    bool analysisStatusReady = false;
     juce::Label utauOutputEngineLabel;
     std::unique_ptr<juce::FileChooser> pathChooser;
 
@@ -121,6 +138,7 @@ private:
                 importedStretchAlgorithmLabel;
     juce::ComboBox melodyneCompose, melodynePitchSource, importedAlgorithm,
                    importedStretchAlgorithm;
+    MldVariantPicker importedMld;
     juce::ToggleButton preserveProjectEdits, locateMediaRecursively;
 
     juce::TextButton applyButton;

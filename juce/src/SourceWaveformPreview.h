@@ -1,5 +1,6 @@
 #pragma once
 #include "NativeSourceTimeMap.h"
+#include "backend/AudioFileReader.h"
 #include "RenderedWaveformPeaks.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -8,6 +9,29 @@ namespace hachi
 // 32 source samples per cached peak, eight times finer than the old preview.
 // JUCE loads these peaks off the UI thread; the source recording stays shared.
 inline constexpr int nativeWaveformSamplesPerPeak = 32;
+
+// At high zoom JUCE switches from cached peaks to direct PCM reads. Restrict
+// that path to published data; thumbnail notifications fill in the rest.
+inline void drawSourceChannels(juce::Graphics& g, juce::AudioThumbnail& thumbnail,
+                               const juce::File& file, juce::Rectangle<int> area,
+                               double from, double to, bool allChannels = false)
+{
+    if (to <= from || area.isEmpty()) return;
+    if (!thumbnail.isFullyLoaded() && backend::useSequentialPcm(file))
+    {
+        const auto available = thumbnail.getProportionComplete() * thumbnail.getTotalLength();
+        if (available <= from) return;
+        if (available < to)
+        {
+            const auto width = static_cast<int>(area.getWidth() * ((available - from) / (to - from)));
+            if (width < 1) return;
+            to = from + (to - from) * width / area.getWidth();
+            area.setWidth(width);
+        }
+    }
+    if (allChannels) thumbnail.drawChannels(g, area, from, to, 1.f);
+    else thumbnail.drawChannel(g, area, from, to, 0, 1.f);
+}
 
 // Draw loudness around the written pitch rather than signed sample oscillation.
 // Half-pixel, antialiased paths keep stretched onsets readable; every column
@@ -23,7 +47,7 @@ inline void drawNativePeakShape(juce::Graphics& g, double durationSeconds, PeakA
     if (visible.isEmpty()) return;
     const auto first = std::max(bounds.getX(), std::floor(visible.getX()) - 1.0f);
     const auto last = std::min(bounds.getRight(), std::ceil(visible.getRight()) + 1.0f);
-    const auto targetAt = [&](float x)
+    const auto targetAt = [&](double x)
     {
         return juce::jlimit(0.0, durationSeconds,
             (x - bounds.getX()) / bounds.getWidth() * durationSeconds);
@@ -70,9 +94,12 @@ inline void drawNativePeakShape(juce::Graphics& g, double durationSeconds, PeakA
             juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         outline.clear();peakHeight=0.0f;
     };
-    for (auto x=first; x<last; x+=0.5f)
+    // A half-pixel increment in float stops advancing beyond 2^23 pixels.
+    // Wide, zoomed-in projects can reach that position within the visible area.
+    for (double column=first; column<last; column+=0.5)
     {
-        const auto amplitude=peakAt(targetAt(x),targetAt(std::min(x+0.5f,last)));
+        const auto x = static_cast<float>(column);
+        const auto amplitude=peakAt(targetAt(column),targetAt(std::min(column+0.5,static_cast<double>(last))));
         if(amplitude<=1.0e-6f)
         {
             if(!outline.empty()) {outline.emplace_back(x,centre);flush();}
@@ -85,21 +112,28 @@ inline void drawNativePeakShape(juce::Graphics& g, double durationSeconds, PeakA
     flush();
 }
 inline void drawNativeSourceWaveform(juce::Graphics& g,juce::AudioThumbnail& thumbnail,
-    const ClipData& audioClip,const std::vector<SourceTimePoint>& map,
+    double duration, double sourceOffset, const std::vector<SourceTimePoint>& map,
     juce::Rectangle<float> bounds,float opacity=0.94f,bool selected=false)
 {
     if(thumbnail.getTotalLength()<=0.0)return;
     const auto peakAt=[&](double from,double to)
     {
-        auto begin=audioClip.sourceOffsetSeconds+nativeSourceTimeAt(map,from);
-        auto end=audioClip.sourceOffsetSeconds+nativeSourceTimeAt(map,to);
+        auto begin=sourceOffset+nativeSourceTimeAt(map,from);
+        auto end=sourceOffset+nativeSourceTimeAt(map,to);
         float low=0.0f,high=0.0f;
         if(end>0.0&&begin<thumbnail.getTotalLength()&&end>begin)
             thumbnail.getApproximateMinMax(std::max(0.0,begin),std::min(thumbnail.getTotalLength(),end),0,low,high);
         const auto amplitude=std::max(std::abs(low),std::abs(high));
         return amplitude<=1.0f/128.0f ? 0.0f : amplitude;
     };
-    drawNativePeakShape(g,audioClip.durationSeconds,peakAt,bounds,opacity,selected,NativeWaveformTint::warm);
+    drawNativePeakShape(g,duration,peakAt,bounds,opacity,selected,NativeWaveformTint::warm);
+}
+inline void drawNativeSourceWaveform(juce::Graphics& g,juce::AudioThumbnail& thumbnail,
+    const ClipData& audioClip,const std::vector<SourceTimePoint>& map,
+    juce::Rectangle<float> bounds,float opacity=0.94f,bool selected=false)
+{
+    drawNativeSourceWaveform(g,thumbnail,audioClip.durationSeconds,audioClip.sourceOffsetSeconds,
+        map,bounds,opacity,selected);
 }
 inline void drawNativeRenderedWaveform(juce::Graphics& g,const NativeRenderedPeaks& peaks,
     double durationSeconds,juce::Rectangle<float> bounds,float opacity=0.94f,bool selected=false)

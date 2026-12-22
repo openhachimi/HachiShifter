@@ -121,6 +121,105 @@ inline bool mouToJieSmoke(const juce::File& folder)
     const auto generated = read(fresh.getChildFile("oto4.ini"));
     check("original_oto_generation_remains_repeatable", SampleSettings::createJieOto(fresh, written, kept, error)
         && written == 0 && kept == 1 && generated == read(fresh.getChildFile("oto4.ini")));
+
+    // The engine reads the numeric row, while the preceding comment ties it
+    // to one original OTO entry (even if the WAV, alias and offset repeat).
+    const auto taggedRows = [](const juce::String& text)
+    {
+        const auto lines = juce::StringArray::fromLines(text);
+        juce::StringArray tags;
+        for (int i = 0; i < lines.size(); ++i)
+        {
+            const auto line = lines[i].trim();
+            if (line.isEmpty() || line.startsWithChar(';') || line.startsWithChar('#')) continue;
+            tags.add(i > 0 && lines[i - 1].startsWith(";@oto-alias ")
+                     ? lines[i - 1].substring(12) : "<missing alias>");
+        }
+        return tags;
+    };
+    for (const bool mou : {false, true})
+    {
+        const auto prefix = juce::String(mou ? "mou_" : "jie_");
+        const auto checkMode = [&](const char* name, bool pass)
+        {
+            check((prefix + name).toRawUTF8(), pass);
+        };
+        const auto root = folder.getChildFile(mou ? "classic-to-mou" : "classic-to-jie");
+        const auto nested = root.getChildFile("C5");
+        nested.createDirectory();
+        const auto oto = root.getChildFile("oto.ini");
+        const auto extension = juce::String(mou ? "otomou.ini" : "oto4.ini");
+        const auto localDivisions = root.getChildFile(extension);
+        const auto source = juce::String::fromUTF8(
+            "; original alias order\r\n"
+            "shared.wav=ka,10,20,-500,30,-5\r\n"
+            "shared.wav=か,10,20,-500,30,-5\r\n"
+            "shared.wav=,10,20,-500,30,-5\r\n"
+            "shared.wav=dup,10,20,-500,30,-5\r\n"
+            "shared.wav=dup,10,20,-500,30,-5\r\n"
+            "shared.wav=Ka,10,20,-500,30,-5\r\n"
+            "shared.wav=ka,100,20,-500,30,-5\r\n");
+        write(oto, source);
+        write(nested.getChildFile("oto.ini"), "shared.wav=ka,10,20,-500,30,-5\r\n");
+        root.getChildFile("unlisted.wav").create();
+        const auto before = hash(oto);
+        const juce::StringArray tags {"1=ka", juce::String::fromUTF8("1=か"), "1=", "1=dup", "2=dup", "1=Ka", "2=ka"};
+        int merged = 0;
+        const auto seed = [&] {
+            return mou ? SampleSettings::createMouOto(root, written, kept, merged, error)
+                       : SampleSettings::createJieOto(root, written, kept, error);
+        };
+        checkMode("convert_classic_entries", seed());
+        checkMode("alias_order_and_count_match_oto", taggedRows(read(localDivisions)) == tags);
+        checkMode("nested_alias_counter_is_local", taggedRows(read(nested.getChildFile(extension))) == juce::StringArray{"1=ka"});
+        const auto loadLocal = [&] { return SampleSettings::loadVoicebankOto(root, warnings, true, mou, oto); };
+        const auto loaded = loadLocal();
+        bool saved = loaded.size() == static_cast<std::size_t>(tags.size());
+        for (const auto& row : loaded)
+        {
+            auto edited = row;
+            edited.jieOnsetMs = 40 + row.lineIndex;
+            edited.jieGlideMs = 80 + row.lineIndex;
+            edited.jieNucleusMs = 300 + row.lineIndex;
+            if (mou) edited.mouClasses = row.lineIndex % 2 ? "VVCC" : "CVVC";
+            const bool okWrite = mou ? SampleSettings::updateMouOtoEntry(row, edited, error)
+                                     : SampleSettings::updateJieOtoEntry(row, edited, error);
+            saved = saved && okWrite;
+        }
+        checkMode("all_aliases_saved_individually", saved);
+        const auto afterEdits = hash(localDivisions);
+        checkMode("regenerating_preserves_each_edited_row", seed() && written == 0
+            && hash(localDivisions) == afterEdits && taggedRows(read(localDivisions)) == tags);
+        const auto reloaded = loadLocal();
+        bool independent = reloaded.size() == loaded.size() && !reloaded.empty();
+        for (const auto& row : reloaded)
+            independent = independent && row.hasJieOto && row.jieOnsetMs == 40 + row.lineIndex
+                && row.jieGlideMs == 80 + row.lineIndex && row.jieNucleusMs == 300 + row.lineIndex
+                && (!mou || row.mouClasses == (row.lineIndex % 2 ? "VVCC" : "CVVC"));
+        checkMode("duplicate_empty_and_case_sensitive_aliases_reopen_independently", independent);
+        if (mou)
+        {
+            bool transferred = SampleSettings::createJieOto(root, written, kept, error)
+                && SampleSettings::createJieOtoFromMou(root, result, error)
+                && taggedRows(read(root.getChildFile("oto4.ini"))) == tags;
+            const auto jieRows = SampleSettings::loadVoicebankOto(root, warnings, true, false, oto);
+            transferred = transferred && jieRows.size() == loaded.size();
+            for (const auto& row : jieRows)
+                transferred = transferred && row.hasJieOto && row.jieGlideMs == 80 + row.lineIndex;
+            checkMode("tagged_four_region_entries_transfer_individually_to_jie", transferred);
+        }
+        checkMode("original_oto_bytes_intact", hash(oto) == before);
+        // Re-run an older conversion after its classic OTO has been updated.
+        // oto.jie.ini still describes the previous set of aliases at this point.
+        write(oto, source.replace("shared.wav=Ka,", "shared.wav=added,")
+            + "shared.wav=dup,10,20,-500,30,-5\r\n");
+        auto updatedTags = tags;
+        updatedTags.set(5, "1=added");
+        updatedTags.add("3=dup");
+        const auto updatedHash = hash(oto);
+        checkMode("regeneration_uses_current_original_oto", seed()
+            && taggedRows(read(localDivisions)) == updatedTags && hash(oto) == updatedHash);
+    }
     auto* report = new juce::DynamicObject(); report->setProperty("ok", ok); report->setProperty("checks", checks);
     folder.getChildFile("mou-to-jie-validation.json").replaceWithText(juce::JSON::toString(juce::var(report), true));
     return ok;

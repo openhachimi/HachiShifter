@@ -1,4 +1,5 @@
 #pragma once
+#include "../VoicebankFolderChooser.h"
 
 namespace hachi
 {
@@ -14,6 +15,28 @@ inline bool MainComponent::diagnosticVoicebankSelection(const juce::File& output
         report.add(juce::String(name) + "=" + (pass ? "1" : "0"));
         ok &= pass;
     };
+    const auto library = output.getChildFile(juce::String::fromUTF8("音源库"));
+    const auto singer = library.getChildFile("Singer A");
+    const auto songs = output.getChildFile("songs");
+    singer.createDirectory(); songs.createDirectory();
+    juce::PropertiesFile::Options opts;
+    opts.applicationName = "VoicebankHistorySmoke";
+    const auto historyFile = output.getChildFile("history-" + juce::Uuid().toString() + ".settings");
+    {
+        juce::PropertiesFile settings(historyFile, opts);
+        check("first_open_uses_current_bank", VoicebankFolderChooser::initialDirectory(settings, bank) == bank);
+        VoicebankFolderChooser::rememberChoice(settings, singer);
+        settings.setValue("files.recentProjects", songs.getChildFile("song.hjpx").getFullPathName());
+        VoicebankFolderChooser::rememberChoice(settings, {});
+        check("cancel_keeps_voice_library", VoicebankFolderChooser::initialDirectory(settings, songs) == library);
+        check("project_history_is_separate", settings.getValue("files.recentProjects") == songs.getChildFile("song.hjpx").getFullPathName());
+    }
+    {
+        juce::PropertiesFile restored(historyFile, opts);
+        check("last_library_reopens_after_restart", VoicebankFolderChooser::initialDirectory(restored, bank) == library);
+        restored.setValue("files.voicebankBrowserDirectory", output.getChildFile("missing").getFullPathName());
+        check("missing_library_falls_back_to_current_bank", VoicebankFolderChooser::initialDirectory(restored, bank) == bank);
+    }
     const auto selected = project.addTrack("CVVC selection", true);
     const auto other = project.addTrack("Unchanged track", true);
     project.setTrackPitchAlgorithm(selected, PitchAlgorithm::utau);

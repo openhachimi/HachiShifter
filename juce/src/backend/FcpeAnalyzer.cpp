@@ -1,5 +1,6 @@
 #include "SourceVoicing.h"
 #include "FcpeAnalyzer.h"
+#include "AnalysisModelIdentity.h"
 #include "AudioFileReader.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
@@ -216,7 +217,7 @@ Ort::Env& environment()
 struct Cache
 {
     std::mutex mutex;
-    juce::String path;
+    juce::String modelHash;
     int threads = 0;
     InferenceBackend inference = InferenceBackend::automatic;
     int deviceIndex = -1;
@@ -238,8 +239,8 @@ std::vector<FcpeFrame> run(const juce::File& modelFile,
 {
     auto& shared = cache();
     std::scoped_lock lock(shared.mutex);
-    const auto path = modelFile.getFullPathName();
-    if (shared.session == nullptr || shared.path != path
+    const auto modelHash = AnalysisModelIdentity::fileHash(modelFile);
+    if (shared.session == nullptr || modelHash.isEmpty() || shared.modelHash != modelHash
         || shared.threads != execution.intraOpThreads
         || shared.inference != execution.requested
         || shared.deviceIndex != execution.deviceIndex)
@@ -247,7 +248,7 @@ std::vector<FcpeFrame> run(const juce::File& modelFile,
         auto options = makeOrtSessionOptions(execution, shared.activeInference);
         shared.session = std::make_unique<Ort::Session>(environment(),
             ortPath(modelFile).c_str(), options);
-        shared.path = path;
+        shared.modelHash = modelHash;
         shared.threads = execution.intraOpThreads;
         shared.inference = execution.requested;
         shared.deviceIndex = execution.deviceIndex;

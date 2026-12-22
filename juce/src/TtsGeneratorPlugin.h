@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <functional>
+#include <map>
 #include <memory>
 
 namespace hachi
@@ -11,6 +12,7 @@ class TtsGeneratorPlugin final : private juce::Timer
 {
 public:
     using ImportAudio = std::function<juce::File(const juce::File&, juce::String&)>;
+    TtsGeneratorPlugin();
     ~TtsGeneratorPlugin() override;
     bool open(const juce::File& manifest, const juce::File& sessionParent,
               const juce::String& projectSession, const juce::String& destinationLabel,
@@ -25,9 +27,12 @@ private:
     void timerCallback() override { poll(); }
     void retire();
     bool writeState(bool active);
+    juce::var receive(const juce::File& packet);
     juce::File directory;
     juce::String session, label;
     ImportAudio importAudio;
-    juce::ChildProcess process;
+    std::map<juce::String, juce::var> unpublishedReceipts;
+    struct Workbenches;
+    std::unique_ptr<Workbenches> workbenches;
 };
 }

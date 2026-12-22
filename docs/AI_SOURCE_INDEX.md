@@ -1,5 +1,204 @@
 # HachiShifter 逐文件索引与命令入口
 
+### 更新 375 · 原生录音时间锚点
+
+[工具切换](../juce/src/MainComponent.cpp) → [命中与绘制](../juce/src/PianoRollTimeHandles.h) → [范围与时钟](../juce/src/NativeSourceTimeMap.h) → [原子提交](../juce/src/NativeTimeHandles.inc)。[测试入口](../juce/src/tests/NativeCommands.cpp) 使用 `--smoke-native-time-handles <输出目录>`，覆盖交互、持久化、时间映射、波形失效与 PSOLA 合成。`--smoke-render-order` 检查 NSF 相邻旧片段的映射。
+
+### 更新 374 · 高缩放笔记本窗口适配
+
+[主窗口及显示器变化](../juce/src/Main.cpp)、[工作区和工具窗布局](../juce/src/WindowLayout.h)、[非模态工具窗](../juce/src/ModelessWindows.h)、[工具栏和布局回归](../juce/src/MainComponent.cpp) 和[检查方法](AI_CODE_GUIDE.md#window374)。
+
+### 更新 373 · 音源库写入确认
+
+[确认窗口](../juce/src/VoicebankSettingsComponent.cpp)、[临时库回归](../juce/src/tests/VoicebankMultiselectSmoke.h) 和[使用说明](AI_CODE_GUIDE.md#otoconfirm373)。
+
+### 更新 371–372 · 音源库设置仅按文件名或别名排序
+
+[表头回调与行序](../juce/src/VoicebankSettingsComponent.cpp)、[组件声明](../juce/src/VoicebankSettingsComponent.h)、[排序与选区回归](../juce/src/tests/VoicebankMultiselectSmoke.h)。见[维护指南](AI_CODE_GUIDE.md#otosort371)。
+
+### 更新 370 · MLD 统一入口
+
+[互斥勾选组件](../juce/src/MldVariantPicker.h)、[轨道工具栏](../juce/src/MainComponent.cpp)、[导入偏好](../juce/src/SettingsComponent.cpp)、[接缝诊断](../juce/src/NativeSeamPanel.h)、[按钮与存档回归](../juce/src/tests/Mld5PickerSmoke.h)。详见[维护说明](AI_CODE_GUIDE.md#mld370)。
+
+### 更新 369 · UTAU 相邻音高线
+
+[相邻控制点与隐式端点](../juce/src/UtauPointCurve.h)、[轨道投影与音频缓存](../juce/src/AudioEngine.cpp)、[单侧拖动和音高请求回归](../juce/src/tests/PointFirstPitchSmoke.h)。详见[维护说明](AI_CODE_GUIDE.md#utau369)。
+
+### 更新 368 · 本对话允许所有操作
+
+[勾选与确认卡](../juce/src/AiChatPanel.h)、[授权和执行](../juce/src/MainComponentAi.cpp)、[界面与跨轮测试](../juce/src/tests/AiSidebarSmoke.h)、[使用说明](mcp-live.md#allow-all)。
+
+### 更新 367 · PSOLA
+
+[脉冲定位与合成](../juce/src/backend/PsolaRenderer.cpp)、[统一渲染和分量](../juce/src/backend/RenderService.cpp)、[同源连续区间](../juce/src/Mld5ContinuousSource.h)、[引擎切换预览](../juce/src/McpNativeTuning.inc)、[播放导出测试及诊断](../juce/src/tests/PsolaSmoke.h)。菜单和项目存取沿用 MainComponent 与 ProjectModel。
+
+### 更新 366 · 关联指定对话
+
+[选择与历史展示](../juce/src/AiChatPanel.h)、[桌面对话读取和刷新](../juce/src/AiChatLink.inc)、[公开消息筛选](../juce/src/backend/LinkedChatHistory.h)、[分会话存储](../juce/src/backend/SharedChatLog.h)、[侧栏调音](../juce/src/MainComponentAi.cpp)、[桌面读取脚本](../tools/HachiAI.ps1)、[验证入口](../juce/src/tests/AiSidebarSmoke.h)。
+
+### 更新 365 · 对话侧栏
+
+[UI](../juce/src/AiChatPanel.h)、[窗口交互和工具授权](../juce/src/MainComponentAi.cpp)、[进程通信](../juce/src/backend/CodexChatTransport.cpp)、[侧栏测试](../juce/src/tests/AiSidebarSmoke.h)、[后台代理](../juce/src/backend/LiveMcpBridge.cpp) 和 [使用说明](mcp-live.md)。新增命令 --smoke-ai-sidebar、--mcp-live-background。
+
+### 更新 364 · AI 实时操作
+
+[客户端](../tools/HachiAI.ps1)、[接入说明](mcp-live.md)、[参数](mcp-live-tools.json)、[协议分发](../juce/src/MainComponentMcp.cpp)、[工具注册](../juce/src/McpLiveToolSchemas.inc)、[轨道和参考谱](../juce/src/McpNativeWorkflow.inc)、[调音与试听](../juce/src/McpNativeTuning.inc)、[选材](../juce/src/McpMaterialPicker.inc)、[录音、标注和收藏](../juce/src/McpMaterial.inc)。参见[验证命令和数据归属](AI_CODE_GUIDE.md#liveai364)。
+
+### 更新 363 · 原生轨音高重测、素材收藏和模型自检
+
+[重测入口与回写](../juce/src/MainSourcePitch.inc)、[源音高分析](../juce/src/backend/AnalysisService.cpp)、[收藏界面](../juce/src/AssetManagerComponent.cpp)、[收藏交互与后台队列](../juce/src/MainMaterialCollection.inc)、[录音校验和试听](../juce/src/MaterialCollection.h)、[收藏读写](../juce/src/TuningFragmentStore.h)、[选区保存与放置](../juce/src/ProjectMaterialCollection.inc)、[模型自检](../juce/src/SettingsComponent.cpp)。[使用说明及回归入口](AI_CODE_GUIDE.md#nativeextras363)。
+
+### 更新 362 · 音源列表删除定位
+
+[重读音源、恢复视口和清空选择](../juce/src/VoicebankSettingsComponent.cpp)、[删除与筛选回归](../juce/src/tests/VoicebankMultiselectSmoke.h)、[编辑保存定位](../juce/src/tests/OtoContinuitySmoke.h)。参见[删除音源条目后保留列表位置](AI_CODE_GUIDE.md#voicelist362)。
+
+### 更新 361 · 拼字合并
+
+[合并入口及工程读写](../juce/src/ProjectModel.cpp)、[UTAU 控制点、自动衔接](../juce/src/UtauPointCurve.h)、[播放与显示共用的音高计算](../juce/src/AudioEngine.cpp)、[合并测试](../juce/src/tests/PrefixVelocitySmoke.h)。见[拼字合并保留音高线](AI_CODE_GUIDE.md#prefixmerge361)。
+
+### 更新 360 · 音源轨分段虚影
+
+[音符内分段绘制](../juce/src/PianoRollComponent.cpp)、[提示及分段对照](../juce/src/tests/NoteHintsSmoke.h)、[远端视口截图](../juce/src/tests/TimelineCommands.cpp)、[按轨道类型复查可见范围](../juce/src/tests/ClipEditorScopeSmoke.h)、[可拖动的 OTO 分界](../juce/src/tests/EnvelopeCommands.cpp)。回归方法见[卷帘分段与音符对齐](AI_CODE_GUIDE.md#segments360)。
+
+### 更新 359 · UTAU 拼字角标
+
+[角标布局、绘制及歌词编辑](../juce/src/PianoRollComponent.cpp)、[命中表与测试入口](../juce/src/PianoRollComponent.h)、[鼠标按下优先级](../juce/src/PianoRollPointGroup.h)、[三种 UTAU 模式回归](../juce/src/tests/PrefixVelocitySmoke.h)、[多语言角标与操作提示](../juce/resources/lang/translations.tsv)。维护说明见[拼字音符上角标](AI_CODE_GUIDE.md#prefix359)。
+
+### 更新 358 · 输出断连和光标停滞
+
+[设备与播放监测](../juce/src/AudioEngine.cpp)、[定时检查与提示](../juce/src/MainComponent.cpp)、[实时会话状态](../juce/src/MainComponentMcp.cpp)、[输出恢复测试](../juce/src/tests/PlaybackRecoverySmoke.h)。命令 `--smoke-playback-recovery` 的夹具与观察条件见[更新 358](AI_CODE_GUIDE.md#output358)。
+
+### 更新 357 · 拼字自动交叉淡化
+
+[交叉区判定](../juce/src/backend/UtauRenderer.h)、[混音增益](../juce/src/backend/UtauMixEnvelope.h)、[HiFisampler](../juce/src/backend/NsfHifiganRenderer.cpp)、[峰值采集](../juce/src/AudioEngine.cpp)、[波形显示](../juce/src/PianoRollComponent.cpp) 和[双音工程回归](../juce/src/tests/AudioCommands.cpp)。命令 `--smoke-prefix-waveform` 及对照方法见[更新 357](AI_CODE_GUIDE.md#utau357)。
+
+### 更新 356 · UTAU 句首与跨音曲线
+
+[手工曲线](../juce/src/UtauPointCurve.h)、[音高投影](../juce/src/AudioEngine.cpp)、[单点编辑](../juce/src/PianoRollComponent.cpp)、[框选编辑](../juce/src/PianoRollPointGroup.h) 与[三模式回归](../juce/src/tests/PointFirstPitchSmoke.h)。维护和测试见[更新 356](AI_CODE_GUIDE.md#utau356)。
+
+### 更新 355 · 原生合成路径核对
+
+[音频路由](../juce/src/AudioEngine.cpp)、[连续片段](../juce/src/Mld5ContinuousSource.h)、[响度](../juce/src/backend/RenderService.cpp)、[WORLD](../juce/src/backend/WorldRenderer.cpp)、[NSF](../juce/src/backend/NsfHifiganRenderer.cpp)、[WCSNDM](../juce/src/backend/WcsNativeRenderer.cpp) 及测试参数见[维护指南](AI_CODE_GUIDE.md#native355)。[静音导出](../juce/src/tests/NativeCommands.cpp)、[清音开关](../juce/src/tests/NativeNoiseOptionSmoke.h)和[噪声频谱](../juce/src/backend/NativeNoiseSmoke.inc)复用现有命令。
+
+### 更新 354 · LLSM2
+
+[合成器](../juce/src/backend/Llsm2Renderer.cpp) 与 [渲染调度](../juce/src/backend/RenderService.cpp) 的清浊边界、直接合成、缓存和错误处理见 [维护指南](AI_CODE_GUIDE.md#llsm354)。[音频回归](../juce/src/tests/AudioCommands.cpp) 使用 `--smoke-llsm2-length` 检查变时、实测基频、分量和资源上限。[原生共享端点](../juce/src/tests/NativeReferencePitchSmoke.h) 使用 `--smoke-native-reference-pitch OUT` 检查移调和显式目标。
+
+### 更新 353 · MLD 变时
+
+[原声周期复核](../juce/src/backend/Mld5SourcePitchRecovery.h) 和 [清音拉伸](../juce/src/backend/MldUnvoicedStretch.h) 由 MLD3 与 MLD5 共用。[渲染入口与回归](AI_CODE_GUIDE.md#mld353) 包括 [MLD3 测试](../juce/src/tests/Mld3MelodicSmoke.h) 和 [MLD5 测试](../juce/src/tests/Mld5RecoveredSmoke.h)。
+
+### 更新 352 · 原声取样
+
+[共享读取和缓存策略](AI_CODE_GUIDE.md#pcm352) 的回归入口为 [CompressedSourceSmoke.h](../juce/src/tests/CompressedSourceSmoke.h)，在 AudioCommands.cpp 登记 `--smoke-compressed-source`。
+
+### 更新 350 · 查找编辑命令
+
+使用[命令行入口](#命令行入口)定位功能和测试。修改 GUI、快捷键和 MCP 共享的编辑规则先看[编辑入口与回归](AI_CODE_GUIDE.md#maintenance350)。
+
+### 更新 349 · 导出与历史
+
+| 文件 | 跟踪入口 |
+| --- | --- |
+| [AudioEngine.cpp](../juce/src/AudioEngine.cpp) | `createExportSession`、`mixBlock` 与 `exportWav`。设备回调和离线混音分别保存运行状态。 |
+| [MainComponent.cpp](../juce/src/MainComponent.cpp) | `startExport`、`beginExportWrite`、`finishExport`，以及工程切换前的 `hasUnsavedProject`。 |
+| [ProjectModel.cpp](../juce/src/ProjectModel.cpp) | `recordUndoLocked`、`transferHistory`、`finishImportLocked`、`saveWithPendingTts`、`persistenceSnapshot`。 |
+| [回归](../juce/src/tests/) | `--smoke-project-sharing` 含同值编辑与连续播放，`--smoke-wav-export-options` 检查格式和快照，`--smoke-project-safety` 与 `--smoke-unsaved-project` 检查保存、恢复和关闭。 |
+
+### 更新 348 · 长工程
+
+| 文件 | 入口和用途 |
+| --- | --- |
+| [AudioEngine.cpp](../juce/src/AudioEngine.cpp) | `syncProject` 构建与切换播放数据，`getNextAudioBlock` 只从已发布数据混音。`VoicebankScoreRuns` 与 `prepareVoicebankPitch` 分别管理缓存依赖和投影。 |
+| [PianoRollComponent.cpp](../juce/src/PianoRollComponent.cpp)、[ClipParts.h](../juce/src/ClipParts.h) | `prepareTimePreview`、`TimePreview::exchange`、`projectClipParts` 处理临时显示片段以及原声分组。 |
+| [ProjectModel.cpp](../juce/src/ProjectModel.cpp)、[TtsMaterialMove.h](../juce/src/TtsMaterialMove.h) | `transferHistory` 统一撤销重做，`visitCurveTargets` 处理曲线编辑范围，`saveWithPendingTts` 更新临时文件引用。 |
+| [ProjectSharingSmoke.h](../juce/src/tests/ProjectSharingSmoke.h) | `--smoke-project-sharing <新目录>` 覆盖混合历史、跨轨布局、编辑范围、播放重建和缓存失效。长音频性能测试用 `--smoke-native-import-performance <一次性 WAV 副本> <models 目录>`。 |
+
+### 更新 347 · 共享工程读取与回归
+
+| 入口 | 职责 |
+| --- | --- |
+| [ProjectModel](../juce/src/ProjectModel.cpp) | `readSnapshot`、`snapshot`、`recordUndoLocked`、`transferHistory` 处理读视图、草稿和混合历史。 |
+| [TimelineComponent](../juce/src/TimelineComponent.cpp)、[TrackListComponent](../juce/src/TrackListComponent.cpp)、[MainComponent](../juce/src/MainComponent.cpp) | 保持共享读取句柄，避免刷新时反复拷贝同一工程。 |
+| [AudioEngine](../juce/src/AudioEngine.cpp) | `overlapLanes` 复用混音缓冲。`VoicebankKeyContext` 在单次同步内复用依赖摘要。 |
+| [EditorCommands.cpp](../juce/src/tests/EditorCommands.cpp) → [ProjectSharingSmoke.h](../juce/src/tests/ProjectSharingSmoke.h) | `--smoke-project-sharing <新输出目录>` 覆盖只读隔离、混合撤销与重做、分析更新、邻音缓存和读取计时，生成三轨重叠混音对照工程。 |
+
+更新 346 的 [默认输出判定](../juce/src/AudioEngine.cpp) 由 `applyUtauOutputPreferences` 读取设置，`configureUtauOutput` 一次应用。运行中文件失效由 [主界面](../juce/src/MainComponent.cpp) 和 `syncProject` 复核。`--smoke-utau-resampler-settings <重采样器绝对路径>` 覆盖清空、重选、旧设置和运行中删除临时文件。`--smoke-active-resampler` 在含 WCSNDM 的安装目录验证默认后端，`--smoke-bundled-resampler` 单独验证外部候选查找。
+
+更新 345 的 [重采样器设置](../juce/src/SettingsComponent.cpp) 在浏览、输入和保存待处理文本时检查新路径。[界面回归](../juce/src/tests/UtauResamplerSettingsSmoke.h) 使用 `--smoke-utau-resampler-settings <重采样器绝对路径>`，临时设置独立于用户配置。实际合成用 `--render-project 工程副本 输出.wav`，不要附加命令行重采样器覆盖参数。
+
+更新 344 的 [接缝窗口](../juce/src/NativeSeamPanel.h) 从编辑菜单或卷帘右键进入。[界面回归](../juce/src/tests/NativeSeamUiSmoke.h) 使用 `--smoke-native-seam-ui connected.hjpx OUT`，输入取自 `--smoke-mld3-melodic`，需设置隔离的 HACHI_TEST_SETTINGS_DIR。原始证据由 [Mld5OriginalAnalysis.h](../juce/src/Mld5OriginalAnalysis.h) 编解码。VC 试验的 [候选检查](../juce/src/backend/Mld5VcCandidateGuard.h) 由 `--smoke-mld5-false-uv-audio OUT` 覆盖。[自动选材](../juce/src/NativeAutomaticMaterial.inc) 的整轨大样本检查见 `--smoke-native-auto-material OUT`。
+
+更新 343 的 [MLD3 适配](../juce/src/backend/Mld3Renderer.cpp) 使用 third_party/mld3-melodic 的 Case 5 与 Case 6。[回归](../juce/src/tests/Mld3MelodicSmoke.h) 用 `--smoke-mld3-melodic OUT`。选择器与 MCP 分别用 `--smoke-mld5-picker OUT` 和 `--smoke-mld5-recovered OUT`。
+
+[接缝诊断](../juce/src/NativeSeamDiagnostics.inc) 与 [采样结构](../juce/src/NativeSeamDiagnostics.h) 由 AudioEngine.cpp 编译，命令为 `--render-native-seam PROJECT FROM TO OUT off mld5`。[MPD 连接记录](../juce/src/backend/MelodyneImporter.cpp) 用 `--inspect-mpd-joins MPD OUT.json`。[实验控制和输出](mld3-melodic-integration.md) 涉及 Mld5PiecewisePitch.h、Mld5SourceCycleEvidence.h、Mld5SourcePitchRecovery.h、Mld5OverlapPhase.h、NativeMld5HandoverSupport.h 和 MldSourceAssemblyTrial.h。
+
+更新 342 的 [UST 音高检查](../juce/src/tests/InterchangeCommands.cpp) 用 `--smoke-ust-pitch [文件.ust ...]` 明确导入 UTAU 轨，核对跨片段试听、辅音速度、保存重开和实际合成请求。[三模式重叠音高检查](../juce/src/tests/UtauOverlapPitchSmoke.h) 用 `--smoke-utau-overlap-pitch 输出目录 重采样器 K2` 检查 PIT、HiFisampler 音高和后台 WAV。[中文 CVVC 检查](../juce/src/tests/ChineseCvvcSmoke.h) 用 `--smoke-chinese-cvvc 输出目录 [NSF模型目录]` 检查换调精度、共享音高及工具栏布局。
+
+更新 341 的线性 FLAG 采样见 [FlagCurveSampling.h](../juce/src/backend/FlagCurveSampling.h) 与 `--smoke-continuous-flag <输出目录>`。分轨去重见 `MainComponent::exportTargets`、`--smoke-export-targets` 和 `--smoke-wav-export-options <输出目录>`。WCSNDM 独立源码的 `src/flag_curves.h` 处理外部曲线，`src/wcs_cs.py` 管理整段内容身份。用 `python -B src/test-native-cache-identity.py --engine-dir <引擎目录>` 验证缓存。
+
+更新 340 的 WAV 级联菜单位于 `MainComponent::getMenuForIndex` 和 `makeWavExportMenu`。叶子选项进入 `requestTrackExport`。用 `--smoke-wav-export-options <输出目录>` 检查菜单和 WAV 设置，用 `--smoke-export-targets` 检查导出轨道及文件名。
+
+更新 339 的原生多音符缩放由 `NativeNoteTiming.h` 的 `nativeSelectionScale` 计算公共比例，`ProjectModel::scaleNativeNotes` 提交整组编辑。`--smoke-native-boundary-stretch <输出目录>` 检查从选中音符右端拖动时的行为。
+
+更新 338 的音符菜单命中在 `PianoRollComponent::mouseDownSingle`，音头坐标与绘制共用 `soundingNoteBounds`。用 `--smoke-prefix-note <输出目录>` 检查普通、界、谋三种模式下的实际右键菜单归属和多选。
+
+更新 337 的交叉淡化提交与后台补算共用 `PianoRollCvvcEnvelope.h` 的 `crossfadeSelectedNotes`。回归入口为 `--smoke-advanced-envelope`、`--smoke-auto-crossfade` 和 `--smoke-chinese-cvvc`，均接输出目录。
+
+更新 336 通过 `juce/src/VoicebankFolderChooser.cpp` 管理音源目录起点和 Windows 对话框历史。运行 `--smoke-voicebank-selection <输出目录> <UTAU音源目录>` 检查目录记忆及原有绑定。
+
+更新 335 的布局和分隔线拖动由 MainComponent 处理。在同一隔离设置目录依次运行两次编辑器，先用 `--smoke-pane-split set`，再用 `--smoke-pane-split restore` 检查退出后的比例恢复。
+
+更新 334 的上下分界拖动由 PianoRollComponent::beginJieSplitAt 处理，使用 --smoke-advanced-envelope 验证上下拖动、实时预览、撤销及交叉淡化后的面板状态。
+
+更新 333 的底部标签栏位于 `juce/src/ParameterLaneTabs.h`。运行 `--smoke-native-envelope <目录>` 检查添加、切换、关闭、移除、滚动定位及曲线数据。
+
+更新 331 在 `MainComponent::refreshTrackEditingInterface` 修复包络可见性。`--smoke-normal-display <目录>` 对比首次显示、切轨、重新打开工程时音符包络的实际画面。
+
+更新 330 在 `PianoRollCvvcEnvelope.h` 解析当前接缝，在 `ProjectModel::crossfadeNotes` 更新包络。`--smoke-auto-crossfade <目录>` 检查改先行与重叠后重新生成、实际提交给引擎的包络、撤销重开及在响度工具中双击歌词。
+
+更新 329 的单音符 Enter 歌词快捷键在 `PianoRollComponent::keyPressed`。用 `--smoke-lyric-gate` 验证适用的选择与编辑模式，用 `--smoke-lyric-tab` 验证输入框键盘操作。
+
+更新 328 的 MIDI 时钟转换与 BPM 编辑在 `juce/src/ProjectModel.cpp`，UTAU 合成缓存的曲速信息在 `juce/src/AudioEngine.cpp`。运行 `--smoke-midi-track-import [输出目录]` 检查空轨导入、二次导入、跨变速标记的音长、撤销与重开。指定目录时会留下变速前后的测试工程。
+
+更新 327 的拼字音符辅音速度由 `ProjectModel::insertPrefixNote` 统一继承。可运行 `--smoke-prefix-note [输出目录]` 检查三种 UTAU 模式下菜单插入、修改歌词、保存重开和合成请求的速度。指定目录时会保留测试工程。
+
+更新 326 的选区试听由 `MainComponent`、`PianoRollComponent::selectedNotesTimeSpan` 和 `AudioEngine::getNextAudioBlock` 配合完成。将 `juce/tests/priority_resampler_probe.cs` 编译为测试引擎，用 `--smoke-utau-selection-playback <输出目录> <测试引擎EXE>` 检查普通、界、谋三种 UTAU 的选区播放、音源先行及收尾。
+
+更新 325 的轨道复制入口在 `MainComponent` 和 `ProjectModel::duplicateTrack`。`--smoke-duplicate-track <输出目录> [工程文件]` 检查菜单、持久化设置、编辑隔离、撤销重做、UST 导出和伴奏波形，可读取指定工程在测试目录中验证复制与重开。
+
+更新 324 的音源库多选在 `VoicebankSettingsComponent` 与 `SampleSettings`。`--smoke-voicebank-multiselect <临时目录> [音源配置目录]` 检查多选操作、筛选后的目标条目，以及从磁盘重读的批量修改与删除结果。
+
+更新 323 的 `--smoke-oto-provenance <目录>` 检查普通、界、谋模式的同名别名、原名及音阶映射。原生自动与手动选材的同名候选由 `NativeAutomaticMaterial.inc`、`MaterialPronunciationCatalog` 与 `PronunciationCandidateBox` 处理。
+
+更新 322 的界、谋别名生成和读写在 `SampleSettings.cpp`。`--smoke-mou-to-jie <临时目录>` 验证多别名、重复行、独立编辑和再次生成。`juce/tests/oto_alias_render_smoke.py` 对照同录音、同偏移的不同别名在 WCSNDM 的渲染。
+
+更新 321 的 `--recover-source <源录音路径> <新 WAV> [整段时长秒]` 用于检查缺源恢复。WCSNDM 源码的 `test-llsm-source.py` 检查声音来源优先级。编辑器端入口为 `backend/WcsSourceRecovery.h`、`RenderService` 与 `UtauRenderer`。
+
+更新 320：`--smoke-mld5-recovered <输出目录> [实际工程]` 对照多采样率和原样回放，`--smoke-mld5-continuous-audio <输出目录>` 与 `--smoke-mld5-render-order-ui <输出目录>` 覆盖连续音频与轨道设置。`--smoke-native-note-separation <输出目录>` 验证模型，`--smoke-native-separation-ui <WAV>` 验证 F6、双击、拖动取消与峰谷分割入口。`--smoke-manual-material-join <输出目录>` 使用真实 WAV 和 OTTO 发音行检查换材、两侧过渡、存读和撤销。
+
+更新 319：`--smoke-material-source-cache <输出目录>` 检查模型身份、分析数据读写和损坏处理。`--smoke-material-library-flow <输出目录> <人声 WAV>` 经过真实素材登记和预览，用同一输出目录再启动一次可检查跨进程复用。`--smoke-ustx-importer <输出目录>` 检查 YAML 解析、轨道混音、辅音速度、工程重开及原生换源后的时间映射。
+
+更新 318：无中生有清单的查找与旧绑定迁移使用 `TtsPluginLocation`（实现在 `TtsGeneratorPlugin.cpp`）。目录改名、安装迁移及 WAV 回传回归入口是 `tools/tts-plugin/test-workbench-location.py`。
+
+更新 316 的 `NativeAutomaticMaterial.h`、`NativeAutomaticMaterial.inc` 和 `NativeAutoMaterialPanel.h` 实现原生选材预览和提交。用 `--smoke-native-auto-material <输出目录> [真实音源目录]` 验证匹配和撤销，用 `--smoke-native-auto-material-ui <输出目录>` 验证菜单和面板。`--smoke-native-reference-pitch <输出目录>` 验证 A4 对话框、工程读写、原生渲染请求和导出 WAV 的频率。界面测试使用独立的 `HACHI_TEST_SETTINGS_DIR`。
+
+更新 315：`--smoke-native-import-display <输出目录> <WAV>` 经文件拖放入口检查新录音分析前的波形与分析后的音高，使用独立的 `HACHI_TEST_SETTINGS_DIR`。
+
+更新 314：`--smoke-roll-timing <工程> 4 1 --pan` 在 1280×500 视口中分位置测横移耗时，`--smoke-roll-cull` 对照裁切绘制。`--smoke-timeline-notes` 和 `--smoke-timeline-selection` 检查上方轨道概览与选择，`--smoke-native-waveform-preview` 含高倍率长时间轴的远端波形取样。
+
+更新 313：`--inspect-audio <WAV> --progress` 报告整数进度、FCPE 帧数与有声帧数，用于复查长素材。可通过 `--smoke-native-pitch-visibility` 检查原始线的显示。
+
+更新 311：原始 FCPE 帧由 `backend/GameAnalyzer.cpp` 转为不可变源参考，`backend/GameRegionPitch.h` 处理音符边缘，`backend/AnalysisService.cpp` 将参考映射到编辑时间。`--smoke-full-source-fcpe <素材导入测试工程> <fcpe.onnx> <输出目录>` 对照重新打开的工程与独立 FCPE 输出。
+
+更新 310：`TtsGeneratorPlugin.cpp` 管理 Windows 工作台的进程归属与工程传输会话。生命周期和传输验证见[插件说明](tts-generator-plugin.md)。
+
+更新 309：空轨首笔由 `PianoRollComponent::beginDrawingNote` 和 `ProjectModel::addNoteToEmptyTrack` 处理。检查入口为 `--smoke-single-entry-ui`、`--smoke-unified-draw-action` 和 `--smoke-new-track-draw`。
+
+更新 308：`TtsMaterialExport.h` 提供暂存 WAV 检测和整份素材文件夹的导出。选择目录与放弃确认位于 `MainComponent.cpp`，对应回归为 `--smoke-unsaved-project` 和 `--smoke-project-safety`。
+
+更新 307：发送与回执重试见 `TtsGeneratorPlugin.cpp` 和 `tools/tts-plugin/test-transfer-worker.py`。主动放弃未保存工程的清理在 `MainComponent::discardUnsavedDocument`，恢复快照引用检查在 `ProjectRecovery::mayUseTtsStaging`。回归入口为 `--smoke-tts-plugin`、`--smoke-unsaved-project` 和 `--smoke-project-safety`。
+
 更新 299：音源重叠通过 `backend/UtauRenderer.cpp` 的 `adjustedOverlap` 应用音头有效速度。音符收尾、声源解析和时间轴共用此计算。回归入口 `--smoke-utau-overlap`。
 
 更新 297：历史音色的“管理音色”菜单支持重命名、确认删除、导入及导出单个 `.voice.zip` 音色包。文件操作复用 `voice_presets.py`，导入分配新身份避免覆盖；导出剔除原始本机路径，只包含清单、参考音频和 safetensors 特征。新增按模型内容计算的便携兼容指纹，不受盘符及修改时间影响；兼容旧 296 预设并在原环境导出时升级。 `test-voice-transfer.py` 覆盖管理菜单、导入导出和不同目录/时间的兼容检查；真实合成回归仍使用 `test-voice-presets.py`，在保存和重开之间增加导出再导入。
@@ -245,7 +444,7 @@
 | 当前音符局部参数 | [MaterialAnnotationSession.h](../juce/src/MaterialAnnotationSession.h) 的 `EditScope`／`NoteScopeBinding` 与 [ProjectModel.h](../juce/src/ProjectModel.h) 的 `getNoteMaterialLocalBinding`／`applyNoteMaterialLocalRow`／`restoreNoteMaterialLocalRow`。源发布和项目局部应用分离；完整两个 GUI 入口仍待验收。 |
 | 重叠线与选择器 | [PianoRollComponent.h](../juce/src/PianoRollComponent.h) 的 `setShowOverlap` 默认关闭；现有 View 菜单 613／`ui.showOverlap` 只控制音符内黄色交叠线，不改工程。素材选择器仍只能右键显式打开一个，与此显示开关独立。 |
 
-新增命令以 [Main.cpp](../juce/src/Main.cpp) 实际分支为准：
+命令以当前构建的 `--list-commands` 和[注册表索引](AI_API_REFERENCE.md#命令行入口)为准。
 
 - 各取一个输出目录：`--smoke-track-types`、`--smoke-track-editing-interfaces-ui`、`--smoke-voicebank-family`、`--smoke-ustx-importer`、`--smoke-material-variants`、`--smoke-main-material-variants`、`--smoke-project-material-registration`、`--smoke-project-material-registration-model`、`--smoke-registration-facts`、`--smoke-note-material-local-override`、`--smoke-local-material-scope`、`--smoke-connection-pitch-ui`、`--smoke-overlap-selector`。
 - `--smoke-community-dataset <输出目录> [公开数据集目录]` 验证解析、规划与写入；可选公开数据集须符合测试指定的文件结构。
@@ -376,7 +575,7 @@
 
 更新 147：素材管理器改为全宽可折叠文件列表；音源左侧箭头展开／收起，双击文件夹名称也可切换。展开后列出包含子目录在内的音频文件，显示文件名和相对路径；单击选中、拖拽使用素材、双击编辑参数。多个文件夹可同时展开，滚轮与纵向滚动条浏览长音源库。`AssetManagerComponent` 缓存已展开成员，绘制只遍历可见行；工程更新保留现存文件夹展开状态，换工程清除失效引用。扩展 `tests/ProjectVoicebankAssetsSmoke.h` 验证窄面板点击、展开／收起、子目录、滚动末尾和工程切换。
 
-更新 146：`AssetManagerComponent.*` 新增工程音源文件夹同步、去重、工程标记和手动登记分离；`MainComponent.cpp` 的 `showAssetManager`／`changeListenerCallback` 调用同步。`tests/ProjectVoicebankAssetsSmoke.h` 由 `Main.cpp` 接入，命令 `--smoke-project-voicebank-assets 输出目录`，检查工程切换、保存重开、共用音源、合成类型过滤、全局登记隔离及缺失引用；输出实际面板截图。既有 `--smoke-asset-manager` 继续覆盖素材导入、参数及 OTO 导出。
+更新 146：`AssetManagerComponent.*` 新增工程音源文件夹同步、去重、工程标记和手动登记分离；`MainComponent.cpp` 的 `showAssetManager`／`changeListenerCallback` 调用同步。`tests/ProjectVoicebankAssetsSmoke.h` 由 `LibraryCommands.cpp` 接入，命令 `--smoke-project-voicebank-assets 输出目录`，检查工程切换、保存重开、共用音源、合成类型过滤、全局登记隔离及缺失引用；输出实际面板截图。既有 `--smoke-asset-manager` 继续覆盖素材导入、参数及 OTO 导出。
 
 更新 145：`AccompanimentTempo.*` / `AccompanimentTempoPanel.h` 和 `tools/hamood_audio/tempo_worker.py` 提供伴奏音频右键“识别曲速”。只运行已有 Beat This! small0，后台读取裁剪／合并片段，显示 BPM，不写工程；取消及析构回收进程和临时文件。新增 `tests/AccompanimentTempoSmoke.h`，命令 `--smoke-accompaniment-tempo 输出目录 [真实伴奏]`。
 
@@ -417,7 +616,7 @@
 | [HamoodProject.h](../juce/src/HamoodProject.h) | 工程内和声信息和持久化辅助 |
 | [HamoodTimelinePanel.h](../juce/src/HamoodTimelinePanel.h) | 和声调性时间轴面板 |
 | [I18n.cpp](../juce/src/I18n.cpp) / [I18n.h](../juce/src/I18n.h) | 多语言界面文本 |
-| [Main.cpp](../juce/src/Main.cpp) | 程序启动、窗口生命周期、CLI 分支和内联诊断 |
+| [Main.cpp](../juce/src/Main.cpp) | 程序启动、窗口生命周期和命令分派调用 |
 | [MainComponent.cpp](../juce/src/MainComponent.cpp) / [MainComponent.h](../juce/src/MainComponent.h) | 主窗口布局、菜单工具栏、选择同步、设置与工程操作 |
 | [MainComponentDiffSinger.cpp](../juce/src/MainComponentDiffSinger.cpp) | 主界面 DS 推理任务、发音和参数操作 |
 | [MainComponentHamood.cpp](../juce/src/MainComponentHamood.cpp) | 主界面和声配置、分析与生成 |
@@ -470,7 +669,7 @@
 | [AdvancedEnvelope.h](../juce/src/backend/AdvancedEnvelope.h) | 高级包络曲线和效果求值 |
 | [AmplitudeEnvelopeCurve.h](../juce/src/backend/AmplitudeEnvelopeCurve.h) | 响度包络求值和时长适配 |
 | [AnalysisService.cpp](../juce/src/backend/AnalysisService.cpp) / [AnalysisService.h](../juce/src/backend/AnalysisService.h) | GAME、FCPE、native-hq 统一分析和源 F0 附着 |
-| [AudioFileReader.cpp](../juce/src/backend/AudioFileReader.cpp) / [AudioFileReader.h](../juce/src/backend/AudioFileReader.h) | 音频读取与转码缓存 |
+| [AudioFileReader.cpp](../juce/src/backend/AudioFileReader.cpp) / [AudioFileReader.h](../juce/src/backend/AudioFileReader.h) | [压缩源顺序解码、按采样点读取和转码缓存](AI_CODE_GUIDE.md#pcm352) |
 | [DiffSingerOptions.h](../juce/src/backend/DiffSingerOptions.h) | DS 设备和预览导出质量配置 |
 | [DiffSingerProjectCache.h](../juce/src/backend/DiffSingerProjectCache.h) | DS 工程缓存 |
 | [DiffSingerRenderer.cpp](../juce/src/backend/DiffSingerRenderer.cpp) / [DiffSingerRenderer.h](../juce/src/backend/DiffSingerRenderer.h) | DS C++ 请求、后台进程和合成桥 |
@@ -528,7 +727,7 @@
 
 ## 原生测试文件
 
-检查项摘录仅用于定位，不表示已执行通过。完整运行参数在 Main.cpp 中确认。
+检查项摘录仅用于定位，不表示已执行通过。完整运行参数在各命令的处理函数中确认。
 
 | 文件 | 检查项摘录 |
 | --- | --- |
@@ -537,7 +736,7 @@
 | [AccompanimentTempoSmoke.h](../juce/src/tests/AccompanimentTempoSmoke.h) | 实际右键入口与非模态窗口、已有节拍模型、裁剪／合并、任务取消、缺资源及工程快照不变 |
 | [AdvancedEnvelopePanelSmoke.h](../juce/src/tests/AdvancedEnvelopePanelSmoke.h) | `settings_validate`；`reversed_range_rejected`；`nonfinite_level_rejected` |
 | [AdvancedEnvelopeSmoke.h](../juce/src/tests/AdvancedEnvelopeSmoke.h) | `voice_fixture_written`；`oto_fixture_loaded`；`oto_regions_written` |
-| [ClassicFlagUiSmoke.h](../juce/src/tests/ClassicFlagUiSmoke.h) | 查看文件的 run／diagnostic 实现和 Main.cpp 调用 |
+| [ClassicFlagUiSmoke.h](../juce/src/tests/ClassicFlagUiSmoke.h) | 查看 run／diagnostic 实现及对应命令登记 |
 | [ClipEditorScopeSmoke.h](../juce/src/tests/ClipEditorScopeSmoke.h) | `split_created_two_regions`；`left_click_focuses_only_left_notes`；`select_all_is_region_local` |
 | [ClipGainKnobSmoke.h](../juce/src/tests/ClipGainKnobSmoke.h) | `source_written`；`export_succeeded`；`export_length_unchanged` |
 | [ClipMergeSmoke.h](../juce/src/tests/ClipMergeSmoke.h) | `source_written`；`export_succeeded`；`export_length_unchanged` |
@@ -549,7 +748,7 @@
 | [DiffSingerCacheSmoke.h](../juce/src/tests/DiffSingerCacheSmoke.h) | `project_saved`；`real_render_ok`；`expected_disk_hit` |
 | [DiffSingerConsonantSmoke.h](../juce/src/tests/DiffSingerConsonantSmoke.h) | `user_project_render`；`user_project_export`；`real_zhang_wang_render` |
 | [DiffSingerExpressionsSmoke.h](../juce/src/tests/DiffSingerExpressionsSmoke.h) | `ordinary_U_DF_eligible`；`ordinary_UTAU_WCSNDM_eligible`；`DF_namespace_rejected_in_WCSNDM` |
-| [DiffSingerInferenceSmoke.h](../juce/src/tests/DiffSingerInferenceSmoke.h) | 查看文件的 run／diagnostic 实现和 Main.cpp 调用 |
+| [DiffSingerInferenceSmoke.h](../juce/src/tests/DiffSingerInferenceSmoke.h) | 查看 run／diagnostic 实现及对应命令登记 |
 | [DiffSingerParameterRetakeSmoke.h](../juce/src/tests/DiffSingerParameterRetakeSmoke.h) | `retake_completed`；`DS_button_named_FLAG`；`FLAG_click_opens_actual_without_enabling_offsets` |
 | [DiffSingerParametersSmoke.h](../juce/src/tests/DiffSingerParametersSmoke.h) | `accept_prediction`；`stale_prediction_rejected`；`only_selected_note` |
 | [DiffSingerPitchHandlesSmoke.h](../juce/src/tests/DiffSingerPitchHandlesSmoke.h) | `generation_applied`；`full_prediction_and_reference_preserved`；`generation_has_2_to_16_key_handles` |
@@ -557,15 +756,15 @@
 | [DiffSingerPitchPersistenceSmoke.h](../juce/src/tests/DiffSingerPitchPersistenceSmoke.h) | `fresh_process_keeps_loaded_reference`；`fresh_process_keeps_reference_provenance`；`fresh_process_keeps_manual_curve_separate` |
 | [DiffSingerPitchReferenceSmoke.h](../juce/src/tests/DiffSingerPitchReferenceSmoke.h) | `generation_applied`；`one_undo_for_generation_and_reference`；`reference_matches_prediction` |
 | [DiffSingerPitchRestoreSmoke.h](../juce/src/tests/DiffSingerPitchRestoreSmoke.h) | `DS_reference_enables_mode`；`restore_mode_enabled`；`anchor_context_menu_also_offers_restore` |
-| [DiffSingerSmoke.h](../juce/src/tests/DiffSingerSmoke.h) | 查看文件的 run／diagnostic 实现和 Main.cpp 调用 |
+| [DiffSingerSmoke.h](../juce/src/tests/DiffSingerSmoke.h) | 查看 run／diagnostic 实现及对应命令登记 |
 | [DiffSingerTimingSmoke.h](../juce/src/tests/DiffSingerTimingSmoke.h) | `legacy_DS_migrated_to_mou`；`DS_stays_in_mou`；`real_duration_prediction` |
-| [DiffSingerUiSmoke.h](../juce/src/tests/DiffSingerUiSmoke.h) | 查看文件的 run／diagnostic 实现和 Main.cpp 调用 |
+| [DiffSingerUiSmoke.h](../juce/src/tests/DiffSingerUiSmoke.h) | 查看 run／diagnostic 实现及对应命令登记 |
 | [EmptyTuningClipSmoke.h](../juce/src/tests/EmptyTuningClipSmoke.h) | `non_backing_menu_enabled`；`backing_menu_disabled`；`outside_lanes_has_no_entry` |
 | [GameDefaultsSmoke.h](../juce/src/tests/GameDefaultsSmoke.h) | `default_medium`；`portable_game_and_fcpe_ready`；`portable_runtime_ready` |
 | [HamoodPersistenceSmoke.h](../juce/src/tests/HamoodPersistenceSmoke.h) | `opening_hamood_does_not_dirty_project`；`manual_key_is_stored_without_generating_harmony`；`closing_and_reopening_retains_manual_keys` |
 | [HamoodUtauSmoke.h](../juce/src/tests/HamoodUtauSmoke.h) | `real source sample copied into isolated bank` |
 | [IndependentZoomSmoke.h](../juce/src/tests/IndependentZoomSmoke.h) | `upper_wheel_leaves_lower_scale_and_position_unchanged`；`upper_wheel_changes_upper_scale`；`lower_wheel_leaves_upper_scale_and_position_unchanged` |
-| [IntegratedSmoke.h](../juce/src/tests/IntegratedSmoke.h) | 查看文件的 run／diagnostic 实现和 Main.cpp 调用 |
+| [IntegratedSmoke.h](../juce/src/tests/IntegratedSmoke.h) | 查看 run／diagnostic 实现及对应命令登记 |
 | [ModelessOtoSmoke.h](../juce/src/tests/ModelessOtoSmoke.h) | `modeless_audio_fixture`；`bank_window_is_modeless`；`main_transport_and_roll_are_not_blocked` |
 | [MouToJieSmoke.h](../juce/src/tests/MouToJieSmoke.h) | `fixture_cp932_written`；`conversion_succeeds`；`all_four_region_rows_converted_once` |
 | [NativeUnpitchedRegionsSmoke.h](../juce/src/tests/NativeUnpitchedRegionsSmoke.h) | 自动／手动补齐、实际 PCM 删除、撤销、非线性时钟、保存、响度、裁剪与剪贴板 |
@@ -587,7 +786,7 @@
 | [NativeSourcePitchSmoke.h](../juce/src/tests/NativeSourcePitchSmoke.h) | `fixture_written`；`fixture_written`；`real_analysis_models_available` |
 | [NativeWaveformPreviewSmoke.h](../juce/src/tests/NativeWaveformPreviewSmoke.h) | `fixture_written`；`fixture_written`；`background_source_peaks_loaded` |
 | [NormalDisplaySmoke.h](../juce/src/tests/NormalDisplaySmoke.h) | `normal_display_starts_disabled`；`empty_tuning_region_can_enable`；`backing_region_cannot_enable` |
-| [NoteDancePreview.h](../juce/src/tests/NoteDancePreview.h) | 查看文件的 run／diagnostic 实现和 Main.cpp 调用 |
+| [NoteDancePreview.h](../juce/src/tests/NoteDancePreview.h) | 查看 run／diagnostic 实现及对应命令登记 |
 | [NoteHintsSmoke.h](../juce/src/tests/NoteHintsSmoke.h) | `start_hint_menu_on_note_region`；`backing_and_empty_regions_disabled`；`menu_enables_only_target_region` |
 | [NsfPickerSmoke.h](../juce/src/tests/NsfPickerSmoke.h) | `--smoke-nsf-picker`：空轨算法往返、响应时间、默认音源无整库转换、原生／旧版 NSF 区分、撤销重做与保存重开 |
 | [NsfProjectNoteSmoke.h](../juce/src/tests/NsfProjectNoteSmoke.h) | `actual_project_native_render_succeeds`；`saved_short_envelope_reproduces_reported_silence`；`fitted_envelope_preserves_actual_shang_latter_half` |
@@ -599,241 +798,31 @@
 | [PlaybackRenderSmoke.h](../juce/src/tests/PlaybackRenderSmoke.h) | `sounding_before_future`；`future_before_past`；`nearest_past_first` |
 | [ProjectSafetySmoke.h](../juce/src/tests/ProjectSafetySmoke.h) | `ordinary_edit_remains_undoable`；`ordinary_edit_redo`；`new_document_clears_undo_and_redo` |
 | [ScrollZoomSmoke.h](../juce/src/tests/ScrollZoomSmoke.h) | `custom_scrollbar_installed`；`endpoint_changes_zoom_in_correct_direction`；`opposite_endpoint_stays_anchored` |
-| [TempoChangeSmoke.h](../juce/src/tests/TempoChangeSmoke.h) | 查看文件的 run／diagnostic 实现和 Main.cpp 调用 |
+| [TempoChangeSmoke.h](../juce/src/tests/TempoChangeSmoke.h) | 查看 run／diagnostic 实现及对应命令登记 |
 | [TimelineNotePreviewSmoke.h](../juce/src/tests/TimelineNotePreviewSmoke.h) | `preview_written`；`notes_visible_without_source_or_render`；`note_start_and_duration_align_with_timeline` |
-| [TimelinePitchSmoke.h](../juce/src/tests/TimelinePitchSmoke.h) | 查看文件的 run／diagnostic 实现和 Main.cpp 调用 |
+| [TimelinePitchSmoke.h](../juce/src/tests/TimelinePitchSmoke.h) | 查看 run／diagnostic 实现及对应命令登记 |
 | [TimelineSelectionSmoke.h](../juce/src/tests/TimelineSelectionSmoke.h) | `cross_track_marquee_selects_only_intersections`；`marquee_does_not_seek_or_change_project`；`marquee_preview_written` |
 | [TrackGainEnvelopeSmoke.h](../juce/src/tests/TrackGainEnvelopeSmoke.h) | `source_written`；`preview_written`；`empty_gap_does_not_create_points` |
 | [UstFidelitySmoke.h](../juce/src/tests/UstFidelitySmoke.h) | `ust_`；`ust_`；`ust_` |
 | [WavExportSmoke.h](../juce/src/tests/WavExportSmoke.h) | `modal_callback_completed`；`fixture_stereo_tones_written`；`write_stereo_` |
 
-## Main.cpp 命令行入口
+## 命令行入口
 
-以下扫描实际 `arguments[0] == ...` 分支，参数数量含命令本身。行号可能随代码移动，可按命令字符串重新搜索。执行前阅读完整分支；有的需要模型、音源、WAV 或探针 EXE，有的会启动窗口或写出文件，不要批量执行全部命令。
+[自动生成的命令索引](AI_API_REFERENCE.md#命令行入口)列出每个命令的参数数量和源文件位置。运行 `--list-commands` 查询已编译程序。两者都不计算命令本身。具体输入、输出参见对应处理函数，涉及音源、模型、探针和写文件的命令按需选择。
 
-| 命令 | 参数数量条件 | 分支位置 |
-| --- | --- | --- |
-| `--audit-hamood-keys` | `size >= 3` | [Main.cpp L108](../juce/src/Main.cpp#L108) |
-| `--smoke-hamood-utau` | `size >= 4` | [Main.cpp L127](../juce/src/Main.cpp#L127) |
-| `--smoke-hamood` | `size >= 2` | [Main.cpp L133](../juce/src/Main.cpp#L133) |
-| `--smoke-diffsinger-pitch-offset` | `size >= 2` | [Main.cpp L140](../juce/src/Main.cpp#L140) |
-| `--smoke-accompaniment` | `size >= 2` | [Main.cpp L147](../juce/src/Main.cpp#L147) |
-| `--smoke-wav-export-options` | `size >= 2` | [Main.cpp L154](../juce/src/Main.cpp#L154) |
-| `--smoke-diffsinger-pitch-persistence` | `size >= 3` | [Main.cpp L164](../juce/src/Main.cpp#L164) |
-| `--smoke-diffsinger-pitch-handles` | `size >= 2` | [Main.cpp L172](../juce/src/Main.cpp#L172) |
-| `--smoke-diffsinger-pitch-restore` | `size >= 2` | [Main.cpp L178](../juce/src/Main.cpp#L178) |
-| `--smoke-diffsinger-pitch-reference` | `size >= 2` | [Main.cpp L185](../juce/src/Main.cpp#L185) |
-| `--smoke-continuous-flag` | `size >= 2` | [Main.cpp L191](../juce/src/Main.cpp#L191) |
-| `--smoke-classic-flag-ui` | `查看分支` | [Main.cpp L198](../juce/src/Main.cpp#L198) |
-| `--smoke-diffsinger-inference` | `size >= 3` | [Main.cpp L207](../juce/src/Main.cpp#L207) |
-| `--smoke-diffsinger-parameter-retake` | `size >= 3` | [Main.cpp L213](../juce/src/Main.cpp#L213) |
-| `--smoke-diffsinger-cache` | `size >= 4` | [Main.cpp L220](../juce/src/Main.cpp#L220) |
-| `--smoke-diffsinger-parameters` | `size >= 2` | [Main.cpp L225](../juce/src/Main.cpp#L225) |
-| `--smoke-diffsinger-expressions` | `查看分支` | [Main.cpp L230](../juce/src/Main.cpp#L230) |
-| `--smoke-diffsinger-consonants` | `size >= 3` | [Main.cpp L237](../juce/src/Main.cpp#L237) |
-| `--smoke-diffsinger-timing` | `size >= 3` | [Main.cpp L243](../juce/src/Main.cpp#L243) |
-| `--smoke-diffsinger-ui` | `size >= 3` | [Main.cpp L250](../juce/src/Main.cpp#L250) |
-| `--smoke-diffsinger` | `size >= 3` | [Main.cpp L259](../juce/src/Main.cpp#L259) |
-| `--smoke-chinese-cvvc` | `size >= 2`，可选模型目录 | [Main.cpp L266](../juce/src/Main.cpp#L266) |
-| `--smoke-output-engine` | `size >= 4` | [Main.cpp L274](../juce/src/Main.cpp#L274) |
-| `--smoke-native-incremental` | 输出目录、NSF 模型目录 | [Main.cpp](../juce/src/Main.cpp) |
-| `--smoke-native-noise-option` | 输出目录、NSF 模型目录 | [Main.cpp](../juce/src/Main.cpp) |
-| `--smoke-native-shutdown` | `size >= 3` | [Main.cpp](../juce/src/Main.cpp) |
-| `--smoke-hifisampler` | `size >= 3` | [Main.cpp L291](../juce/src/Main.cpp#L291) |
-| `--smoke-nsf-regions` | `size >= 3` | [Main.cpp L298](../juce/src/Main.cpp#L298) |
-| `--smoke-nsf-picker` | `查看分支` | [Main.cpp L306](../juce/src/Main.cpp#L306) |
-| `--smoke-cross-region-editing` | `size >= 2` | [Main.cpp L315](../juce/src/Main.cpp#L315) |
-| `--smoke-hamood-persistence` | `size >= 2` | [Main.cpp L315](../juce/src/Main.cpp#L315) |
-| `--smoke-mou-to-jie` | `size >= 2` | [Main.cpp L322](../juce/src/Main.cpp#L322) |
-| `--smoke-oto-overlap` | `size >= 2` | [Main.cpp L328](../juce/src/Main.cpp#L328) |
-| `--smoke-modeless-oto` | `size >= 2` | [Main.cpp L334](../juce/src/Main.cpp#L334) |
-| `--smoke-oto-continuity` | `size >= 2` | [Main.cpp L339](../juce/src/Main.cpp#L339) |
-| `--smoke-advanced-envelope` | `size >= 2` | [Main.cpp L344](../juce/src/Main.cpp#L344) |
-| `--smoke-advanced-envelope-panel` | `size >= 2` | [Main.cpp L344](../juce/src/Main.cpp#L344) |
-| `--smoke-playback-priority` | `size >= 3` | [Main.cpp L349](../juce/src/Main.cpp#L349) |
-| `--smoke-ust-fidelity` | `size >= 2` | [Main.cpp L350](../juce/src/Main.cpp#L350) |
-| `--smoke-project-safety` | `size >= 2` | [Main.cpp L351](../juce/src/Main.cpp#L351) |
-| `--smoke-normal-display` | `size >= 2` | [Main.cpp L359](../juce/src/Main.cpp#L359) |
-| `--smoke-note-hints` | `size >= 2` | [Main.cpp L367](../juce/src/Main.cpp#L367) |
-| `--smoke-clip-editor-scope` | `size >= 2` | [Main.cpp L375](../juce/src/Main.cpp#L375) |
-| `--smoke-empty-tuning-clip` | `size >= 2` | [Main.cpp L383](../juce/src/Main.cpp#L383) |
-| `--smoke-track-gain-envelope` | `size >= 2` | [Main.cpp L391](../juce/src/Main.cpp#L391) |
-| `--smoke-native-rendered-waveform` | `size >= 2` | [Main.cpp L399](../juce/src/Main.cpp#L399) |
-| `--smoke-native-note-move` | `size >= 2` | [Main.cpp L406](../juce/src/Main.cpp#L406) |
-| `--smoke-native-source-pitch-restore` | `size >= 2` | [Main.cpp L412](../juce/src/Main.cpp#L412) |
-| `--smoke-native-audio-overlap-focus` | `size >= 2` | [Main.cpp L418](../juce/src/Main.cpp#L418) |
-| `--smoke-native-audio-overlap` | `size >= 2` | [Main.cpp L424](../juce/src/Main.cpp#L424) |
-| `--smoke-native-audio-link` | `size >= 2` | [Main.cpp L430](../juce/src/Main.cpp#L430) |
-| `--smoke-native-audio-trim` | `size >= 2` | [Main.cpp L436](../juce/src/Main.cpp#L436) |
-| `--smoke-native-audio-disconnect` | `size >= 2` | [Main.cpp L442](../juce/src/Main.cpp#L442) |
-| `--smoke-native-note-copy-paste` | `size >= 2` | [Main.cpp L448](../juce/src/Main.cpp#L448) |
-| `--smoke-native-source-pitch` | `size >= 3` | [Main.cpp L455](../juce/src/Main.cpp#L455) |
-| `--smoke-native-waveform-preview` | `size >= 2` | [Main.cpp L463](../juce/src/Main.cpp#L463) |
-| `--smoke-timeline-notes` | `size >= 2` | [Main.cpp L471](../juce/src/Main.cpp#L471) |
-| `--smoke-clip-gain-knob` | `size >= 2` | [Main.cpp L479](../juce/src/Main.cpp#L479) |
-| `--smoke-clip-merge` | `size >= 2` | [Main.cpp L487](../juce/src/Main.cpp#L487) |
-| `--smoke-timeline-selection` | `size >= 2` | [Main.cpp L495](../juce/src/Main.cpp#L495) |
-| `--smoke-clip-trim` | `size >= 2` | [Main.cpp L503](../juce/src/Main.cpp#L503) |
-| `--smoke-clip-split` | `size >= 2` | [Main.cpp L512](../juce/src/Main.cpp#L512) |
-| `--smoke-independent-zoom` | `查看分支` | [Main.cpp L521](../juce/src/Main.cpp#L521) |
-| `--smoke-scroll-zoom` | `size >= 2` | [Main.cpp L530](../juce/src/Main.cpp#L530) |
-| `--preview-note-dance` | `size >= 2` | [Main.cpp L539](../juce/src/Main.cpp#L539) |
-| `--smoke-tempo-change` | `查看分支` | [Main.cpp L547](../juce/src/Main.cpp#L547) |
-| `--smoke-timeline-pit` | `size > 1` | [Main.cpp L556](../juce/src/Main.cpp#L556) |
-| `--mcp-live` | `查看分支` | [Main.cpp L562](../juce/src/Main.cpp#L562) |
-| `--smoke-native-envelope` | `输出目录` | [Main.cpp](../juce/src/Main.cpp) |
-| `--mcp-list-sessions` | `查看分支` | [Main.cpp L562](../juce/src/Main.cpp#L562) |
-| `--smoke-nsf-project-note` | `size >= 5` | [Main.cpp L570](../juce/src/Main.cpp#L570) |
-| `--mcp` | `查看分支` | [Main.cpp L576](../juce/src/Main.cpp#L576) |
-| `--smoke-oto-playback` | `size >= 1` | [Main.cpp L590](../juce/src/Main.cpp#L590) |
-| `--smoke-oto-editor` | `size >= 3` | [Main.cpp L790](../juce/src/Main.cpp#L790) |
-| `--smoke-splice-envelope` | `size >= 2` | [Main.cpp L913](../juce/src/Main.cpp#L913) |
-| `--smoke-dialog-enter` | `查看分支` | [Main.cpp L1023](../juce/src/Main.cpp#L1023) |
-| `--smoke-source-edit-view` | `size >= 2` | [Main.cpp L1081](../juce/src/Main.cpp#L1081) |
-| `--smoke-consonant-hold` | `size >= 1` | [Main.cpp L1143](../juce/src/Main.cpp#L1143) |
-| `--smoke-mou-panel-counts` | `size >= 2` | [Main.cpp L1363](../juce/src/Main.cpp#L1363) |
-| `--smoke-mou-consonant-ticks` | `size >= 3` | [Main.cpp L1454](../juce/src/Main.cpp#L1454) |
-| `--smoke-mou-boundary-drag` | `size >= 3` | [Main.cpp L1607](../juce/src/Main.cpp#L1607) |
-| `--smoke-prefix-map` | `size >= 3` | [Main.cpp L1696](../juce/src/Main.cpp#L1696) |
-| `--repair-mou-oto` | `size >= 2` | [Main.cpp L1737](../juce/src/Main.cpp#L1737) |
-| `--smoke-mou-oto-file` | `size >= 2` | [Main.cpp L1758](../juce/src/Main.cpp#L1758) |
-| `--smoke-utau-mode` | `size >= 2` | [Main.cpp L1957](../juce/src/Main.cpp#L1957) |
-| `--smoke-lane-marquee` | `size >= 2` | [Main.cpp L2097](../juce/src/Main.cpp#L2097) |
-| `--smoke-flag-lane` | `size >= 3` | [Main.cpp L2198](../juce/src/Main.cpp#L2198) |
-| `--smoke-keyboard-labels` | `size >= 2` | [Main.cpp L3059](../juce/src/Main.cpp#L3059) |
-| `--smoke-lane-labels` | `查看分支` | [Main.cpp L3113](../juce/src/Main.cpp#L3113) |
-| `--smoke-export-targets` | `查看分支` | [Main.cpp L3141](../juce/src/Main.cpp#L3141) |
-| `--smoke-audition-position` | `size >= 2` | [Main.cpp L3247](../juce/src/Main.cpp#L3247) |
-| `--smoke-lyric-envelope` | `size >= 4` | [Main.cpp L3289](../juce/src/Main.cpp#L3289) |
-| `--smoke-lyric-timing` | `size >= 5` | [Main.cpp L3361](../juce/src/Main.cpp#L3361) |
-| `--smoke-vibrato-bake` | `size >= 2` | [Main.cpp L3460](../juce/src/Main.cpp#L3460) |
-| `--smoke-mou-note-regions` | `size >= 4` | [Main.cpp L3573](../juce/src/Main.cpp#L3573) |
-| `--smoke-region-guides` | `size >= 2` | [Main.cpp L3859](../juce/src/Main.cpp#L3859) |
-| `--smoke-rest-playback` | `size >= 4` | [Main.cpp L3933](../juce/src/Main.cpp#L3933) |
-| `--smoke-rest-lyric` | `size >= 3` | [Main.cpp L4029](../juce/src/Main.cpp#L4029) |
-| `--smoke-missing-alias-piano` | `size >= 1` | [Main.cpp L4192](../juce/src/Main.cpp#L4192) |
-| `--smoke-flag-curve-mode` | `size >= 1` | [Main.cpp L4319](../juce/src/Main.cpp#L4319) |
-| `--smoke-flag-point-value` | `size >= 2` | [Main.cpp L4504](../juce/src/Main.cpp#L4504) |
-| `--smoke-flag-overlap` | `size >= 3` | [Main.cpp L4594](../juce/src/Main.cpp#L4594) |
-| `--smoke-load-timing` | `size >= 2` | [Main.cpp L4709](../juce/src/Main.cpp#L4709) |
-| `--smoke-flatten-pitch-line` | `size >= 1` | [Main.cpp L4822](../juce/src/Main.cpp#L4822) |
-| `--smoke-note-across-tracks` | `size >= 1` | [Main.cpp L4958](../juce/src/Main.cpp#L4958) |
-| `--smoke-clip-across-tracks` | `size >= 1` | [Main.cpp L5114](../juce/src/Main.cpp#L5114) |
-| `--smoke-reference-track` | `size >= 1` | [Main.cpp L5263](../juce/src/Main.cpp#L5263) |
-| `--smoke-native-pitch-seam` | `size >= 1` | [Main.cpp L5411](../juce/src/Main.cpp#L5411) |
-| `--smoke-native-pitch-points` | `size >= 1` | [Main.cpp L5483](../juce/src/Main.cpp#L5483) |
-| `--smoke-paste-at-pointer` | `size >= 1` | [Main.cpp L5707](../juce/src/Main.cpp#L5707) |
-| `--smoke-note-menu-split` | `size >= 1` | [Main.cpp L5850](../juce/src/Main.cpp#L5850) |
-| `--smoke-lyric-gate` | `size >= 1` | [Main.cpp L6032](../juce/src/Main.cpp#L6032) |
-| `--smoke-lyric-tab` | `size >= 1` | [Main.cpp L6129](../juce/src/Main.cpp#L6129) |
-| `--smoke-syllable-cuts` | `size >= 1` | [Main.cpp L6329](../juce/src/Main.cpp#L6329) |
-| `--smoke-single-syllable` | `size >= 1` | [Main.cpp L6511](../juce/src/Main.cpp#L6511) |
-| `--smoke-deleted-notes-silent` | `size >= 1` | [Main.cpp L6618](../juce/src/Main.cpp#L6618) |
-| `--smoke-delete-clip` | `size >= 1` | [Main.cpp L6765](../juce/src/Main.cpp#L6765) |
-| `--smoke-draw-unit` | `size >= 1` | [Main.cpp L6862](../juce/src/Main.cpp#L6862) |
-| `--smoke-new-track-draw` | `size >= 1` | [Main.cpp L6955](../juce/src/Main.cpp#L6955) |
-| `--smoke-draw-drag` | `size >= 1` | [Main.cpp L7062](../juce/src/Main.cpp#L7062) |
-| `--smoke-draw-overlap` | `size >= 1` | [Main.cpp L7233](../juce/src/Main.cpp#L7233) |
-| `--smoke-dropdown-arrow` | `size >= 1` | [Main.cpp L7417](../juce/src/Main.cpp#L7417) |
-| `--smoke-pitch-line` | `size >= 1` | [Main.cpp L7508](../juce/src/Main.cpp#L7508) |
-| `--smoke-native-unpitched-regions` | 输出目录；可选真实录音与 GAME／FCPE 模型根目录 | [Main.cpp](../juce/src/Main.cpp) |
-| `--smoke-source-breathiness` | `size >= 2`；输出目录，可选真实录音 | [Main.cpp](../juce/src/Main.cpp#L507) |
-| `--smoke-native-consonant-display` | `size >= 2`；输出目录，可选真实录音 | [Main.cpp](../juce/src/Main.cpp) |
-| `--smoke-view-menu` | `size >= 1` | [Main.cpp L7799](../juce/src/Main.cpp#L7799) |
-| `--inspect-melodyne-tracks` | `size >= 2` | [Main.cpp L7898](../juce/src/Main.cpp#L7898) |
-| `--smoke-melodyne-provider` | `size >= 1` | [Main.cpp L7909](../juce/src/Main.cpp#L7909) |
-| `--probe-melodyne-vst3-instance` | `size >= 1` | [Main.cpp L7934](../juce/src/Main.cpp#L7934) |
-| `--smoke-native-timing` | `size >= 1` | [Main.cpp L7946](../juce/src/Main.cpp#L7946) |
-| `--smoke-integrated-ui` | `size >= 2` | [Main.cpp L8003](../juce/src/Main.cpp#L8003) |
-| `--smoke-integrated` | `查看分支` | [Main.cpp L8012](../juce/src/Main.cpp#L8012) |
-| `--smoke-native-hjm` | `size >= 1` | [Main.cpp L8018](../juce/src/Main.cpp#L8018) |
-| `--smoke-batch-lyrics` | `size >= 1` | [Main.cpp L8085](../juce/src/Main.cpp#L8085) |
-| `--smoke-envelope-lanes` | `size >= 1` | [Main.cpp L8177](../juce/src/Main.cpp#L8177) |
-| `--smoke-wheel` | `size >= 1` | [Main.cpp L8236](../juce/src/Main.cpp#L8236) |
-| `--smoke-waveform-toggle` | `size >= 1` | [Main.cpp L8277](../juce/src/Main.cpp#L8277) |
-| `--smoke-envelope-base` | `size >= 1` | [Main.cpp L8387](../juce/src/Main.cpp#L8387) |
-| `--smoke-amplitude-waveform` | `size >= 1` | [Main.cpp L8708](../juce/src/Main.cpp#L8708) |
-| `--smoke-vibrato-end` | `size >= 1` | [Main.cpp L9166](../juce/src/Main.cpp#L9166) |
-| `--smoke-hanzi-pinyin` | `size >= 1` | [Main.cpp L9426](../juce/src/Main.cpp#L9426) |
-| `--smoke-shared-pitch-line` | `size >= 1` | [Main.cpp L9565](../juce/src/Main.cpp#L9565) |
-| `--smoke-waveform-alignment` | `size >= 3` | [Main.cpp L10223](../juce/src/Main.cpp#L10223) |
-| `--smoke-note-waveform` | `size >= 3` | [Main.cpp L10422](../juce/src/Main.cpp#L10422) |
-| `--smoke-utau-waveform` | `size >= 3` | [Main.cpp L10728](../juce/src/Main.cpp#L10728) |
-| `--smoke-voicebank-index` | `size >= 1` | [Main.cpp L10902](../juce/src/Main.cpp#L10902) |
-| `--smoke-ust-pitch` | `size >= 1` | [Main.cpp L11368](../juce/src/Main.cpp#L11368) |
-| `--smoke-hf-daemon-owner` | `size >= 3` | [Main.cpp L11792](../juce/src/Main.cpp#L11792) |
-| `--smoke-hf-prewarm` | `size >= 2` | [Main.cpp L11805](../juce/src/Main.cpp#L11805) |
-| `--smoke-ust-vibrato` | `size >= 1` | [Main.cpp L11938](../juce/src/Main.cpp#L11938) |
-| `--smoke-mcp-roots` | `size >= 1` | [Main.cpp L12183](../juce/src/Main.cpp#L12183) |
-| `--smoke-mcp-schema` | `size >= 1` | [Main.cpp L12290](../juce/src/Main.cpp#L12290) |
-| `--smoke-dragged-transition` | `size >= 1` | [Main.cpp L12455](../juce/src/Main.cpp#L12455) |
-| `--smoke-forward-bend` | `size >= 1` | [Main.cpp L12678](../juce/src/Main.cpp#L12678) |
-| `--smoke-midi-track-import` | `size >= 1` | [Main.cpp L12850](../juce/src/Main.cpp#L12850) |
-| `--smoke-midi-export` | `size >= 1` | [Main.cpp L13179](../juce/src/Main.cpp#L13179) |
-| `--smoke-ust-import` | `size >= 1` | [Main.cpp L13472](../juce/src/Main.cpp#L13472) |
-| `--smoke-ust-encoding` | `size >= 2` | [Main.cpp L13613](../juce/src/Main.cpp#L13613) |
-| `--smoke-ust` | `size >= 2` | [Main.cpp L13765](../juce/src/Main.cpp#L13765) |
-| `--smoke-active-resampler` | `size >= 1` | [Main.cpp L13970](../juce/src/Main.cpp#L13970) |
-| `--smoke-bundled-resampler` | `size >= 1` | [Main.cpp L14015](../juce/src/Main.cpp#L14015) |
-| `--smoke-anchor-frequency` | `size >= 1` | [Main.cpp L14073](../juce/src/Main.cpp#L14073) |
-| `--smoke-note-oto` | `size >= 1` | [Main.cpp L14259](../juce/src/Main.cpp#L14259) |
-| `--smoke-prefix-jie` | `size >= 1` | [Main.cpp L14689](../juce/src/Main.cpp#L14689) |
-| `--smoke-prefix-note` | `size >= 1` | [Main.cpp L14843](../juce/src/Main.cpp#L14843) |
-| `--smoke-utau-overlap` | `size >= 1` | [Main.cpp L15200](../juce/src/Main.cpp#L15200) |
-| `--smoke-note-stp` | `size >= 1` | [Main.cpp L15515](../juce/src/Main.cpp#L15515) |
-| `--smoke-track-toggle-tips` | `size >= 1` | [Main.cpp L15754](../juce/src/Main.cpp#L15754) |
-| `--smoke-track-area-menu` | `size >= 1` | [Main.cpp L16001](../juce/src/Main.cpp#L16001) |
-| `--smoke-stretch-items` | `size >= 1` | [Main.cpp L16102](../juce/src/Main.cpp#L16102) |
-| `--smoke-render-order` | `size >= 1` | [Main.cpp L16154](../juce/src/Main.cpp#L16154) |
-| `--smoke-llsm2-length` | `size >= 1` | [Main.cpp L16286](../juce/src/Main.cpp#L16286) |
-| `--smoke-glide-seam` | `size >= 1` | [Main.cpp L16338](../juce/src/Main.cpp#L16338) |
-| `--smoke-native-envelope-base` | `查看分支` | [Main.cpp L16402](../juce/src/Main.cpp#L16402) |
-| `--smoke-nsf-utau-phrase` | `查看分支` | [Main.cpp L16486](../juce/src/Main.cpp#L16486) |
-| `--smoke-nsf-utau-synth` | `查看分支` | [Main.cpp L16518](../juce/src/Main.cpp#L16518) |
-| `--smoke-nsf-utau-f0` | `查看分支` | [Main.cpp L16566](../juce/src/Main.cpp#L16566) |
-| `--smoke-nsf-utau-mix` | `查看分支` | [Main.cpp L16611](../juce/src/Main.cpp#L16611) |
-| `--smoke-nsf-utau-plan` | `查看分支` | [Main.cpp L16676](../juce/src/Main.cpp#L16676) |
-| `--smoke-render-capability` | `查看分支` | [Main.cpp L16733](../juce/src/Main.cpp#L16733) |
-| `--smoke-oto-hjm-discipline` | `size >= 2` | [Main.cpp L16784](../juce/src/Main.cpp#L16784) |
-| `--smoke-asset-register-dir` | `size >= 2` | [Main.cpp L16854](../juce/src/Main.cpp#L16854) |
-| `--smoke-asset-manager` | `查看分支` | [Main.cpp L16898](../juce/src/Main.cpp#L16898) |
-| `--smoke-gap-menu` | `size >= 2` | [Main.cpp L17018](../juce/src/Main.cpp#L17018) |
-| `--smoke-insert-gap` | `size >= 2` | [Main.cpp L17137](../juce/src/Main.cpp#L17137) |
-| `--smoke-ripple-delete` | `size >= 2` | [Main.cpp L17253](../juce/src/Main.cpp#L17253) |
-| `--smoke-paste-notes` | `size >= 2` | [Main.cpp L17342](../juce/src/Main.cpp#L17342) |
-| `--smoke-consonant-edge` | `size >= 2` | [Main.cpp L17518](../juce/src/Main.cpp#L17518) |
-| `--smoke-consonant-reset` | `size >= 2` | [Main.cpp L17674](../juce/src/Main.cpp#L17674) |
-| `--smoke-region-split` | `size >= 3` | [Main.cpp L17781](../juce/src/Main.cpp#L17781) |
-| `--smoke-vibrato-presets` | `查看分支` | [Main.cpp L17873](../juce/src/Main.cpp#L17873) |
-| `--smoke-follow-rule` | `查看分支` | [Main.cpp L17943](../juce/src/Main.cpp#L17943) |
-| `--smoke-play-until` | `size >= 2` | [Main.cpp L18015](../juce/src/Main.cpp#L18015) |
-| `--smoke-flags-field` | `size >= 3` | [Main.cpp L18074](../juce/src/Main.cpp#L18074) |
-| `--smoke-vertical-drag` | `size >= 2` | [Main.cpp L18139](../juce/src/Main.cpp#L18139) |
-| `--smoke-scroll-sync` | `size >= 2` | [Main.cpp L18232](../juce/src/Main.cpp#L18232) |
-| `--smoke-edit-follow` | `size >= 2` | [Main.cpp L18313](../juce/src/Main.cpp#L18313) |
-| `--smoke-note-drag-threshold` | `size >= 2` | [Main.cpp L18413](../juce/src/Main.cpp#L18413) |
-| `--smoke-roll-drag` | `size >= 2` | [Main.cpp L18488](../juce/src/Main.cpp#L18488) |
-| `--smoke-playhead-band` | `size >= 2` | [Main.cpp L18619](../juce/src/Main.cpp#L18619) |
-| `--smoke-roll-cull` | `size >= 2` | [Main.cpp L18672](../juce/src/Main.cpp#L18672) |
-| `--smoke-roll-timing` | `size >= 2` | [Main.cpp L18745](../juce/src/Main.cpp#L18745) |
-| `--smoke-envelope-shapes` | `size >= 1` | [Main.cpp L18791](../juce/src/Main.cpp#L18791) |
-| `--smoke-envelope-presets` | `size >= 2` | [Main.cpp L19114](../juce/src/Main.cpp#L19114) |
-| `--smoke-piano-roll` | `size >= 2` | [Main.cpp L19152](../juce/src/Main.cpp#L19152) |
-| `--render-project` | `size >= 3` | [Main.cpp L19200](../juce/src/Main.cpp#L19200) |
-| `--inspect-project` | `size >= 2` | [Main.cpp L19277](../juce/src/Main.cpp#L19277) |
-| `--inspect-settings` | `查看分支` | [Main.cpp L19313](../juce/src/Main.cpp#L19313) |
-| `--smoke-oto-spectrum` | `size >= 2` | [Main.cpp L19340](../juce/src/Main.cpp#L19340) |
-| `--smoke-game-defaults` | `size >= 2` | [Main.cpp L19347](../juce/src/Main.cpp#L19347) |
-| `--inspect-analysis` | `查看分支` | [Main.cpp L19353](../juce/src/Main.cpp#L19353) |
-| `--inspect-fcpe` | `size >= 3` | [Main.cpp L19375](../juce/src/Main.cpp#L19375) |
-| `--smoke-export` | `size >= 3` | [Main.cpp L19401](../juce/src/Main.cpp#L19401) |
-| `--smoke-mld5` | `size >= 4` | [Main.cpp L19431](../juce/src/Main.cpp#L19431) |
-| `--smoke-utau-selection` | `size >= 2` | [Main.cpp L19524](../juce/src/Main.cpp#L19524) |
-| `--smoke-utau-voicebank` | `size >= 2` | [Main.cpp L19638](../juce/src/Main.cpp#L19638) |
-| `--smoke-utau` | `查看分支` | [Main.cpp L19721](../juce/src/Main.cpp#L19721) |
-| `--inspect-midi` | `size >= 2` | [Main.cpp L19807](../juce/src/Main.cpp#L19807) |
-| `--inspect-audio` | `size >= 2` | [Main.cpp L19830](../juce/src/Main.cpp#L19830) |
-| `--inspect-mpd` | `size >= 2` | [Main.cpp L19865](../juce/src/Main.cpp#L19865) |
+| 模块 | 负责范围 |
+| --- | --- |
+| [cli/CommandLine.cpp](../juce/src/cli/CommandLine.cpp) | 命令查找、参数数量、退出和运行时清单 |
+| [cli/ApplicationCommands.cpp](../juce/src/cli/ApplicationCommands.cpp) | 工程渲染、导入诊断、迁移、MCP、设置检查 |
+| [tests/SmokeCommand.h](../juce/src/tests/SmokeCommand.h) | 文件参数与同步检查的返回值转换 |
+| [Editor](../juce/src/tests/EditorCommands.cpp) / [Library](../juce/src/tests/LibraryCommands.cpp) | 编辑、工程、素材、TTS 和标注 |
+| [Native](../juce/src/tests/NativeCommands.cpp) / [Synthesis](../juce/src/tests/SynthesisCommands.cpp) | 原生调音和合成引擎 |
+| [Oto](../juce/src/tests/OtoCommands.cpp) / [Voicebank](../juce/src/tests/VoicebankCommands.cpp) | 音源配置、发音与 UTAU |
+| [Note](../juce/src/tests/NoteCommands.cpp) / [Pitch](../juce/src/tests/PitchCommands.cpp) | 输入歌词、音符编辑、音高、颤音 |
+| [Envelope](../juce/src/tests/EnvelopeCommands.cpp) / [Audio](../juce/src/tests/AudioCommands.cpp) | 包络、FLAG、音频输出和波形 |
+| [Timeline](../juce/src/tests/TimelineCommands.cpp) / [Interchange](../juce/src/tests/InterchangeCommands.cpp) | 时间轴、交互、工程交换与协议 |
+
+回归用 [run-editor-smoke.py](../tools/run-editor-smoke.py)。`--smoke-native-incremental` 与 `--smoke-native-noise-option` 接收输出目录和 NSF 模型目录。`--smoke-native-envelope` 接收输出目录。`--smoke-native-unpitched-regions` 可另传真实录音及 GAME、FCPE 模型根目录。`--smoke-source-breathiness` 和 `--smoke-native-consonant-display` 的输出目录后可另传真实录音。
 
 ## Python 集成测试
 
@@ -1029,3 +1018,4 @@
 更新 135：`NativePitchVoicingDisplay.*` 负责可选清辅音显示的后台源分析、缓存、非线性源时钟和曲线虚线分区；`tests/NativeConsonantDisplaySmoke.h` 由 `--smoke-native-consonant-display <输出目录> [真实录音]` 调用，覆盖旧工程 F0、气声元音、普通／标点视图、缺失 F0 断线（更新 142）、显示恢复、UTAU 隔离、工程不变、裁剪／拉伸及真实录音缓存。`--smoke-view-menu` 验证菜单第 8 项和 `ui.consonantPitchDashed` 设置的往返与默认关闭。
 
 更新 285：素材管理器的「选择原始语言 → 日语」调用 MainJapaneseAutoAnnotation.cpp 的 registerJapaneseMaterialLanguage，按素材版本与物理音符边界识别，借用既有日语 ASR 与 OTTO 原子保存。导入流程不调用识别。回归入口为 --smoke-material-japanese-language。
+

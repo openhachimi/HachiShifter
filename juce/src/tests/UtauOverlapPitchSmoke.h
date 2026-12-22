@@ -44,9 +44,15 @@ inline bool utauOverlapPitchSmoke(const juce::File& output,const juce::File& res
         }
         track.clips={clip};original.tracks={track};const auto modeTag="mode"+juce::String(static_cast<int>(mode))+"_";
         juce::String initialTiming,initialPackets;std::vector<float> initialAudio;
-        for(int pass=0;pass<3;++pass)
+        for(int pass=0;pass<4;++pass)
         {
             auto data=original;if(pass==1)for(auto& p:data.tracks[0].clips[0].notes[0].pitchControlPoints)p.targetMidi+=1.5f;
+            if(pass==3)
+            {
+                auto& next=data.tracks[0].clips[0].notes[1];
+                next.ustSourceSection="[#0001]\r\nPBS=-30;-21.2\r\nPBW=60\r\n";
+                next.pitchControlPoints={{-.030,61.88f,PitchCurveShape::linear},{.030,64.f,PitchCurveShape::linear},{.5,64.f}};
+            }
             auto request=UtauRenderRequest{};request.voicebankDirectory=bank;request.resamplerExecutable=resampler;request.requireExternalResampler=true;
             request.fourRegion=mode!=UtauMode::classic;request.consonantClasses=mode==UtauMode::mou;request.bpm=120;request.targetDurationSeconds=2.2;
             request.notes=AudioEngine::utauRequestNotesForClip(data,"clip");for(auto& n:request.notes)n.flags=flags;
@@ -67,6 +73,12 @@ inline bool utauOverlapPitchSmoke(const juce::File& output,const juce::File& res
                 for(size_t i=0;i<f0.size();++i)if(const auto expected=desired(n.startSeconds+i*.005-.18))nsfMaximum=std::max(nsfMaximum,std::abs(double(f0[i]*100-*expected)));
             }
             const auto tag=modeTag+"pass"+juce::String(pass)+"_";
+            if(pass==3)
+            {
+                const auto target=evaluatePitchCurve(data.tracks[0].clips[0].notes[1].pitchControlPoints,-.01);
+                check(tag+"ust_lead_in_both_requests",std::abs(60+sample(request.notes[0],.49)/100.f-target)<.001f
+                    &&std::abs(64+sample(request.notes[1],-.01)/100.f-target)<.001f);
+            }
             std::cout<<tag<<"pitch_error_cents="<<maximum<<" wire_error="<<wireMaximum<<" samples="<<count<<std::endl;
             check(tag+"overlaps_follow_timeline",count>1000&&maximum<.02);
             check(tag+"engine_packet_follows_timeline",wireMaximum<.51);
@@ -92,7 +104,7 @@ inline bool utauOverlapPitchSmoke(const juce::File& output,const juce::File& res
                 else if(initialAudio.size()==static_cast<size_t>(audio.buffer.getNumSamples()))
                 {const auto equal=std::equal(initialAudio.begin(),initialAudio.end(),audio.buffer.getReadPointer(0));check(tag+"pcm_changes_and_restores",equal==(pass==2));}
             }
-            if(pass==1)
+            if(pass==1||pass==3)
             {
                 // Exercise the real background worker too: discarding the
                 // continuous evaluator here used to undo a correct DTO.
@@ -122,6 +134,13 @@ inline bool utauOverlapPitchSmoke(const juce::File& output,const juce::File& res
         n.pitchControlPoints={{0,60,PitchCurveShape::linear},{.021,60,PitchCurveShape::linear},{.022,61,PitchCurveShape::linear},{.023,60,PitchCurveShape::linear},{.5,60,PitchCurveShape::linear}};
         const auto narrowRequest=AudioEngine::utauRequestNotesForClip(narrow,"clip");
         check(modeTag+"sub_5ms_pitch_corner_is_preserved",std::abs(sample(narrowRequest[0],.022)-100)<.1);
+        auto step=original;
+        auto& zero=step.tracks.front().clips.front().notes.front();
+        zero.pitchControlPoints={{0,60},{.28,60},{.349,55.86f},{.349,60}};
+        const auto stepped=AudioEngine::utauRequestNotesForClip(step,"clip");
+        check(modeTag+"zero_width_return_keeps_both_limits",!stepped.empty()
+            && std::abs(sample(stepped[0],.349-1.e-8)+414)<.1
+            && std::abs(sample(stepped[0],.349+1.e-8))<.1);
         ProjectModel model;model.resetDocument(narrow);I18n strings;PianoRollComponent roll(model,strings);roll.setSize(1200,700);roll.setFocusedTrack("track");roll.setFocusedClip("clip");
         const auto shown=roll.diagnosticPitchLineAt("n0",10.522);
         check(modeTag+"display_recognizes_short_pitch_corner",shown&&std::abs(*shown-61)<.001);

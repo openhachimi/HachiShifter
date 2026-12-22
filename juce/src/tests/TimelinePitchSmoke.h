@@ -117,14 +117,21 @@ inline bool timelinePitchSmoke()
     };
     expect("actual_PIT_long_head_tail", verifyEncoding(longSent[1], false));
     expect("actual_PIT_preutterance_override", verifyEncoding(longSent[1], true));
-    const auto line = sharedPitchLines(longLine.tracks[0]).memberFor("b")->line;
-    expect("far_head_reads_timeline", std::abs(midiAt(longSent[1], -.9) - line->midiAt(3.1)) < .001f);
-    expect("far_tail_reads_timeline", std::abs(midiAt(longSent[1], 1.4) - line->midiAt(5.4)) < .001f);
+    // The old takeover evaluator dropped A's last point at 4.0 as soon as
+    // B's head moved to 2.9. Use the six actual handles in chronological
+    // order as the independent reference, including that crossed endpoint.
+    const std::vector<PitchCurveEditPoint> expectedLine {
+        point(2.,58),point(2.9,60),point(4.,62),point(4.5,64),point(4.6,64),point(5.8,66)
+    };
+    const auto expectedAt = [&](double time){ return evaluatePitchCurve(expectedLine,time); };
+    expect("far_head_reads_timeline", std::abs(midiAt(longSent[1], -.9) - expectedAt(3.1)) < .001f);
+    expect("far_tail_reads_timeline", std::abs(midiAt(longSent[1], 1.4) - expectedAt(5.4)) < .001f);
+    expect("crossed_endpoint_survives", std::abs(midiAt(longSent[1],0.) - 62.f) < .001f);
     auto moved = longLine;
     moved.tracks[0].clips[0].notes[1].pitchControlPoints[0].targetMidi -= 3;
     const auto nextSent = AudioEngine::diagnosticUtauRequestNotes(moved, "clip");
     expect("snapshot_stays_immutable", std::abs(midiAt(longSent[0], 1.0) - midiAt(nextSent[0], 1.0)) > .1f
-        && std::abs(midiAt(longSent[0], 1.0) - line->midiAt(3.0)) < .001f);
+        && std::abs(midiAt(longSent[0], 1.0) - expectedAt(3.0)) < .001f);
 
     // Put the two notes in different clips. A selected clip still depends on
     // edits in the neighbour, without dragging that neighbour into selection.

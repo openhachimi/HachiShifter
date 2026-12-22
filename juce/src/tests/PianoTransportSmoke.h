@@ -23,7 +23,7 @@ inline bool MainComponent::diagnosticPianoTransport(const juce::File& folder, co
         timerCallback(); stopTimer();
         check("render_completed", !audio.renderProgress());
     };
-    const auto read = [&](double at)
+    const auto read = [&](double at, int channel = 0)
     {
         // Do not call audio.play(): the production button/timer must start it.
         audio.setPosition(at);
@@ -33,7 +33,7 @@ inline bool MainComponent::diagnosticPianoTransport(const juce::File& folder, co
             juce::AudioSourceChannelInfo block(&samples, offset, std::min(512, samples.getNumSamples()-offset));
             audio.getNextAudioBlock(block);
         }
-        return samples.getRMSLevel(0, 0, samples.getNumSamples());
+        return samples.getRMSLevel(channel, 0, samples.getNumSamples());
     };
     const auto load = [&](const ProjectData& data, const juce::String& clip)
     {
@@ -135,15 +135,21 @@ inline bool MainComponent::diagnosticPianoTransport(const juce::File& folder, co
     // A failed, explicitly DiffSinger region must stay failed, while another
     // track's piano remains playable through the same button and timer.
     auto mixed=project.snapshot();
+    for (auto& lane : mixed.tracks) lane.pan=-1;
     auto ds=mixed.tracks.front(); ds.id="ds"; ds.trackType=TrackType::diffSinger;
     ds.voicebankDirectory={}; ds.clips[0].id="ds-clip";
     ds.clips[0].notes.resize(1); ds.clips[0].notes[0].id="ds-note";
+    ds.pan=1;
+    ds.clips[0].notes[0].startSeconds=.9;
+    ds.clips[0].notes[0].durationSeconds=.25;
     mixed.tracks.push_back(ds); load(mixed,mixed.tracks.front().clips.front().id);
     audio.setUtauRenderNoteSelection({"ds-note"}); syncAudio(mixed); wait();
     check("diffsinger_error_retained",audio.activeRenderWarnings().contains("dsconfig.yaml"));
     audio.setPosition(.25); playButton.onClick(); wait();
     check("other_track_piano_plays_despite_ds_error",audio.isPlaying()&&read(.3)>.003f);
-    check("diffsinger_never_becomes_piano",audio.activeRenderWarnings().contains("piano fallback is disabled"));
+    // Switching to history can clear a failed selection's warning. Listen to
+    // the DS channel alone, excluding other instruments' release tails.
+    check("diffsinger_never_becomes_piano",audio.isPlaying() && read(.9,1)==0);
     audio.stop();
     if (sourceProject.existsAsFile())
     {

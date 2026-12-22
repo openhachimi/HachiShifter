@@ -35,6 +35,6 @@ class OtoAudioAnalysis final
 public:
     static AnalysisConfig editorConfig();
     static std::shared_ptr<OtoAudioAnalysisRequest> request(
-        const juce::File& audio, const AnalysisConfig& config);
+        const juce::File& audio, const AnalysisConfig& config, const juce::File& libraryRoot = {});
 };
 }

@@ -188,7 +188,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "HachiShifte
 
 `project_snapshot` 回来的 JSON 里有 `track_id`、`clip_id`、`note_id`，后面的调用都靠它们指认对象。
 
-渲染和导出音频要注意：UTAU 轨的渲染是**按选中的音符**走的，所以脚本里先 `utau_render_selection`（不传参数就是全选），再 `render_prepare` 或 `export_wav`。`export_wav` 自己会先全选再渲染。
+渲染和导出音频要注意：UTAU 轨的渲染是**按选中的音符**走的，所以脚本里先 `utau_render_selection`（不传参数就是全选），再 `render_prepare` 或 `export_wav`。`export_wav` 在独立的导出会话中全选并渲染，保留原有试听选区与播放准备状态。
 
 ## 维护
 

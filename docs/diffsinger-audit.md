@@ -6,7 +6,7 @@
 
 结论：现有版本能完成受支持音源的 MIDI/歌词输入、预测音高、手动修音、多参数曲线、播放和 WAV 导出。要作为日常完整的 DS 编辑器使用，应先补兼容性和发音编辑，再完善模型复用、局部重生成和工程交换。
 
-本机 OpenUtau 位于 `F:/OpenUtau/OpenUtau.exe`，文件版本为 `0.1.565+a60ca5830b9064556157245d4bf8f5920d93e5f8`。其用户目录为 `C:/Users/Asuna/Documents/OpenUtau`；检查时 Singers 目录为空，额外音源目录为空。设置中的声学/variance/pitch 步数分别为 20/20/10，tensor cache 已启用，OnnxRunner 为空。此次读取安装信息和设置，并对照官方教程、公开源码；未在 OpenUtau 内进行同曲目声音对比。上游 master 中的新功能不能视为本机 0.1.565 已有功能。
+本机 OpenUtau 位于 `F:/OpenUtau/OpenUtau.exe`，文件版本为 `0.1.565+a60ca5830b9064556157245d4bf8f5920d93e5f8`。其用户目录为 `%USERPROFILE%/Documents/OpenUtau`；检查时 Singers 目录为空，额外音源目录为空。设置中的声学/variance/pitch 步数分别为 20/20/10，tensor cache 已启用，OnnxRunner 为空。此次读取安装信息和设置，并对照官方教程、公开源码；未在 OpenUtau 内进行同曲目声音对比。上游 master 中的新功能不能视为本机 0.1.565 已有功能。
 
 ## 已有能力和验证范围
 

@@ -130,16 +130,29 @@ def generate():
                 commands[name] = dict(file=rel, line=line, description=desc)
     for name, row in commands.items():
         out.append(f"| `{name}` | {link(row['file'],row['line'])} | {esc(row['description'])} |")
-    out += ['', '## 启动参数字面量', '',
-            '仅来自 Main.cpp 的 `--…` 字符串去重；包括诊断、启动选项和帮助文字，'
-            '不代表全是用户功能，也不等同于测试已执行。参数说明见原有 [命令索引](AI_SOURCE_INDEX.md)。', '',
-            '| 参数 | 首次出现位置 |', '| --- | --- |']
-    main = (SRC/'Main.cpp').read_text(encoding='utf-8-sig')
+    out += ['', '## 命令行入口', '',
+            '按实际命令表整理，参数数量不计命令本身。运行编辑器的 `--list-commands` 可查询二进制提供的入口。'
+            '登记信息不代表测试已经运行。测试输入示例见[命令索引](AI_SOURCE_INDEX.md)。', '',
+            '| 命令 | 参数数量 | 注册位置 |', '| --- | --- | --- |']
+    commands_by_name = {}
+    registration = re.compile(r'^\s*\{\s*"(--[a-z0-9-]+)",\s*(\d+),\s*(.+?)\s*\},\s*$')
+    for path in sorted([*(SRC/'cli').glob('*Commands.cpp'), *(SRC/'tests').glob('*Commands.cpp')]):
+        for line, text in enumerate(path.read_text(encoding='utf-8-sig').splitlines(), 1):
+            match = registration.fullmatch(text)
+            if not match:
+                if re.match(r'^\s*\{\s*"--', text):
+                    raise ValueError(f'Unrecognised command row in {path}:{line}')
+                continue
+            name, minimum, handler = match.groups()
+            if name in commands_by_name:
+                raise ValueError(f'Duplicate command {name}')
+            commands_by_name[name] = dict(file=path.relative_to(SRC).as_posix(), line=line,
+                                           min_args=int(minimum), exact=handler.endswith(', true'))
     flags = {}
-    for m in re.finditer(r'--[a-z][a-z0-9-]*', main):
-        flags.setdefault(m[0], main.count('\n',0,m.start())+1)
-    for flag, line in flags.items():
-        out.append(f'| `{flag}` | {link("Main.cpp",line)} |')
+    for flag, entry in sorted(commands_by_name.items()):
+        flags[flag] = entry['line']
+        count = ('恰好 ' if entry['exact'] else '至少 ') + str(entry['min_args'])
+        out.append(f"| `{flag}` | {count} | {link(entry['file'], entry['line'])} |")
     files = sorted(p for p in SRC.rglob('*') if p.suffix in {'.h','.cpp','.inc'} and 'tests' not in p.relative_to(SRC).parts and 'Smoke' not in p.name)
     metrics = []
     for p in files:
@@ -154,7 +167,7 @@ def generate():
     out += ['', '完整扫描指纹及接口条目：[interface-audit-inventory.json](interface-audit-inventory.json)。'
             '行数用于导航和识别职责集中，不是性能或质量评分。', '']
     (ROOT/'docs/AI_API_REFERENCE.md').write_text('\n'.join(out), encoding='utf-8')
-    data = dict(date=today, scope='source-navigation-not-runtime-benchmark', interfaces=inventory, mcp=commands, main_flags=flags, source_files=metrics)
+    data = dict(date=today, scope='source-navigation-not-runtime-benchmark', interfaces=inventory, mcp=commands, main_flags=flags, application_commands=commands_by_name, source_files=metrics)
     (ROOT/'docs/interface-audit-inventory.json').write_text(json.dumps(data, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
     print(json.dumps(dict(classes=len(inventory), declarations=sum(map(len,inventory.values())), project_model=len(inventory['ProjectModel']), mcp=len(commands), main_flags=len(flags), source_files=len(metrics), source_lines=sum(r['lines'] for r in metrics))))
 

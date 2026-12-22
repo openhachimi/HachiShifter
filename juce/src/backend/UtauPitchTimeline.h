@@ -23,28 +23,30 @@ struct UtauPitchTimeline
     };
     std::vector<Entry> entries;
 
-    float midiAt(double absolute) const
+    // Keep the small cent offset intact when changing the reference key of
+    // a CV/VC piece. Adding it to a float MIDI value first loses precision.
+    double midiAt(double absolute) const
     {
         auto it=std::upper_bound(entries.begin(),entries.end(),absolute,
             [](double t,const Entry& e){return t<e.start;});
         if(it!=entries.begin())--it;
         const auto local=absolute-it->start;
-        if(it->evaluate)return it->midi+it->evaluate(local)/100.f;
+        if(it->evaluate)return it->midi+it->evaluate(local)/100.0;
         if(it->points.empty())return it->midi;
         const auto right=std::lower_bound(it->points.begin(),it->points.end(),local,
             [](const auto& p,double t){return p.timeSeconds<t;});
-        if(right==it->points.begin())return it->midi+right->cents/100.f;
-        if(right==it->points.end())return it->midi+it->points.back().cents/100.f;
+        if(right==it->points.begin())return it->midi+right->cents/100.0;
+        if(right==it->points.end())return it->midi+it->points.back().cents/100.0;
         const auto& left=*std::prev(right);
-        const auto u=static_cast<float>((local-left.timeSeconds)/(right->timeSeconds-left.timeSeconds));
-        return it->midi+(left.cents+(right->cents-left.cents)*u)/100.f;
+        const auto u=(local-left.timeSeconds)/(right->timeSeconds-left.timeSeconds);
+        return it->midi+(left.cents+(right->cents-left.cents)*u)/100.0;
     }
 
     void bind(UtauNoteRenderSpec& note,double absoluteStart,
               const std::shared_ptr<const UtauPitchTimeline>& self) const
     {
         note.timelinePitchCents=[self,absoluteStart,midi=note.midiNote](double t)
-        {return (self->midiAt(absoluteStart+t)-midi)*100.f;};
+        {return static_cast<float>((self->midiAt(absoluteStart+t)-midi)*100.0);};
     }
 
     void apply(UtauNoteRenderSpec& piece,double lead,
@@ -71,7 +73,7 @@ struct UtauPitchTimeline
         }
         std::sort(times.begin(),times.end());times.erase(std::unique(times.begin(),times.end()),times.end());
         piece.pitchCurve.clear();piece.pitchCurve.reserve(times.size());
-        for(const auto t:times)piece.pitchCurve.push_back({t-piece.startSeconds,(midiAt(t)-piece.midiNote)*100.f});
+        for(const auto t:times)piece.pitchCurve.push_back({t-piece.startSeconds,static_cast<float>((midiAt(t)-piece.midiNote)*100.0)});
     }
 };
 

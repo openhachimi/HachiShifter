@@ -35,7 +35,16 @@ class HachiBridge:
         return cls(sys.argv[index + 1])
 
     def read_state(self):
-        state = json.loads((self.directory / "session.json").read_text(encoding="utf-8-sig"))
+        path = self.directory / "session.json"
+        for attempt in range(4):
+            try:
+                state = json.loads(path.read_text(encoding="utf-8-sig"))
+                break
+            except PermissionError:
+                # Windows can briefly lock the heartbeat while the editor replaces it.
+                if attempt == 3:
+                    raise
+                time.sleep(.025)
         if (state.get("schema") != 1 or not state.get("active")
                 or not isinstance(state.get("project_session"), str)
                 or not state["project_session"]

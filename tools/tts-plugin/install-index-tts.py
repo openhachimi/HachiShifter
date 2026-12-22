@@ -16,6 +16,40 @@ def replace_once(text, before, after):
     return text.replace(before, after, 1)
 
 
+def upgrade_sentence_planner(text):
+    if "from candidate_sentences import prepare_contexts" in text:
+        return text
+    text = replace_once(text, "def plan(cfg,pinyin,singles,contexts,head,tail,hz):",
+                        "def plan(cfg,pinyin,singles,contexts,head,tail,hz,choose_sentences=None):")
+    text = replace_once(text, "    name=time.strftime", '''    from candidate_sentences import prepare_contexts
+    sentences = prepare_contexts(pinyin, char, reading, contexts, make_sentence, choose_sentences)
+    if sentences is None:
+        return []
+    name=time.strftime''')
+    text = replace_once(text,
+        '        text,pos=(char+"。",0) if direct else make_sentence(char,i-singles)',
+        '''        if direct:
+            text, pos, spoken = char + "。", 0, reading
+        else:
+            text, pos, spoken = sentences[i-singles]
+        target = text[pos]''')
+    text = replace_once(text, 'f"<{char}|{reading.upper()}>"', 'f"<{target}|{spoken.upper()}>"')
+    return replace_once(text, "input_pinyin=pinyin,reading=reading,char=char,",
+                        "input_pinyin=pinyin,reading=spoken,char=target,")
+
+
+def upgrade_sentence_panel(text):
+    if "from candidate_sentences import edit_contexts" in text:
+        return text
+    return replace_once(text,
+        '            jobs=plan(cfg,*(self.v[k].get() for k in ("pinyin","singles","contexts","head","tail","hz")))',
+        '''            from candidate_sentences import edit_contexts
+            jobs = plan(cfg, *(self.v[k].get() for k in ("pinyin","singles","contexts","head","tail","hz")),
+                        choose_sentences=lambda defaults: edit_contexts(self.win, self.v["pinyin"].get(), defaults))
+            if not jobs:
+                return''')
+
+
 def install(root):
     root = Path(root).resolve()
     studio = (root / "studio.py").read_text(encoding="utf-8")
@@ -72,29 +106,59 @@ def install(root):
     titles = {
         "studio.py": [('"IndexTTS 2.5 · 语音合成工作台"', f'"{DISPLAY_NAME}"'),
                       ('"IndexTTS 2.5   /   语音合成"', f'"{DISPLAY_NAME}"')],
-        "candidate_panel.py": [('"IndexTTS 2.5 · 拼音单字候选"', f'"{DISPLAY_NAME} · 拼音单字候选"'),
+        "candidate_panel.py": [('"发送裁剪到素材"', '"发送单音节 WAV 到素材管理器"'),
+                               ('"IndexTTS 2.5 · 拼音单字候选"', f'"{DISPLAY_NAME} · 拼音单字候选"'),
                                ('text="拼音单字候选",style="Title.TLabel"',
                                 f'text="{DISPLAY_NAME} · 拼音单字候选",style="Title.TLabel"')],
+        "studio_candidates.py": [],
     }
+    updates = {}
     for name, replacements in titles.items():
         path = root / name
         current = path.read_text(encoding="utf-8")
-        fixed = upgrade_export(upgrade(current)) if name == "candidate_panel.py" else current
+        fixed = current
+        if name == "candidate_panel.py":
+            fixed = upgrade_sentence_panel(upgrade_export(upgrade(current)))
+        elif name == "studio_candidates.py":
+            fixed = upgrade_sentence_planner(current)
+        elif name == "studio.py":
+            icon_setup = '        win.iconbitmap(default=str(ROOT / "wuzhongshengyou.ico"))'
+            if icon_setup not in fixed:
+                fixed = replace_once(fixed, "        self.win=win\n", "        self.win=win\n" + icon_setup + "\n")
         for old, new in replacements:
             fixed = fixed.replace(old, new)
         if fixed != current:
             compile(fixed, str(path), "exec")
-            backup = root / "plugin-backups" / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-ui")
-            backup.mkdir(parents=True)
+            updates[path] = fixed
+    support = Path(__file__).with_name("candidate_sentences.py")
+    helper = root / support.name
+    helper_text = support.read_text(encoding="utf-8")
+    compile(helper_text, str(helper), "exec")
+    backup = root / "plugin-backups" / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-ui")
+    if not helper.is_file() or helper.read_bytes() != support.read_bytes():
+        if helper.is_file():
+            backup.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(helper, backup / helper.name)
+        shutil.copy2(support, helper)
+    for name in ("wuzhongshengyou.ico", "wuzhongshengyou.png"):
+        source_icon = Path(__file__).with_name(name)
+        target_icon = root / name
+        if not target_icon.exists() or target_icon.read_bytes() != source_icon.read_bytes():
+            shutil.copy2(source_icon, target_icon)
+    # Install the planner before enabling its new argument in the panel.
+    for name in ("studio.py", "studio_candidates.py", "candidate_panel.py"):
+        path = root / name
+        if path in updates:
+            backup.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, backup / name)
-            path.write_text(fixed, encoding="utf-8")
+            path.write_text(updates[path], encoding="utf-8")
     from voice_preset_install import install as install_voices
     install_voices(root)
     shutil.copy2(Path(__file__).with_name("hachi_bridge.py"), root / "hachi_bridge.py")
     manifest = root / "hachi-tts-plugin.json"
     manifest.write_text(json.dumps({"schema": 1, "name": DISPLAY_NAME,
-        "protocol": "hachi-tts-files-v1", "executable": str(executable),
-        "script": str(root / "studio.py")}, ensure_ascii=False, indent=2), encoding="utf-8")
+        "protocol": "hachi-tts-files-v1", "executable": executable.relative_to(root).as_posix(),
+        "script": "studio.py"}, ensure_ascii=False, indent=2), encoding="utf-8")
     print(manifest)
     return manifest
 

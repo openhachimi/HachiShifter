@@ -1,5 +1,7 @@
 #include "FcpeAnalyzer.h"
+#include "AudioFileReader.h"
 #include "SourceVoicing.h"
+#include "MldUnvoicedStretch.h"
 #include "NsfHifiganRenderer.h"
 #include "NativeExpression.h"
 #include "NsfRenderChunkCache.h"
@@ -1147,11 +1149,9 @@ std::vector<float> infer(Ort::Session& model, const Config& config,
             const auto count = info.GetElementCount();
             const auto* values = rendered[0].GetTensorData<float>();
             const auto available = count > crop ? std::min(wanted, count - crop) : 0;
-            // A short tensor would otherwise leave a zero-filled hole while still
-            // claiming that the neural backend succeeded.  Treat an incompatible
-            // model/output shape as a render failure so the established fallback
-            // remains audible for the complete clip.
-            if (available != wanted) return {};
+            // Never publish or cache a partial or non-finite model response as silence.
+            if (available != wanted || !std::all_of(values + crop, values + crop + wanted,
+                    [](float value) { return std::isfinite(value); })) return {};
             decoded = std::make_shared<const std::vector<float>>(values + crop, values + crop + wanted);
             checkNsfCancellation();
             if (nativeChunks != nullptr) nativeChunks->put(chunkKey, decoded);
@@ -1404,9 +1404,9 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
         if (assembling)
         {
             mel.frames = targetFrames;
-            // Same amplitude-domain exp/sum/log operation as the existing
-            // variable-hop seam splice, with the author's actual contribution.
-            // Group routing is always splice-first, independent of track order.
+            // Mix relative timbres in amplitude space. Apply the common level
+            // after the nonlinear decoder, so a quarter gain stays a quarter.
+            std::vector<double> level(targetFrames, 0.);
             std::vector<double> amplitude(static_cast<std::size_t>(config->melBands) * targetFrames, 0.0);
             for (const auto& item : prepared)
             {
@@ -1416,7 +1416,8 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
                     std::vector<float> partFormant(targetFrames, 0.f);
                     for (std::size_t frame=0;frame<targetFrames;++frame)
                         partFormant[frame]=item.part->formantAt((double(frame)+.5)*double(config->hop)/config->sampleRate);
-                    shiftMelFormants(partMel,*config,partFormant,framePeriodMs);
+                    // partFormant already has one value per Mel frame, not per editor control frame.
+                    shiftMelFormants(partMel,*config,partFormant,1000.0 * config->hop / config->sampleRate);
                 }
                 if (partMel.frames != targetFrames) throw std::runtime_error("Virtual part Mel extraction failed");
                 for (std::size_t frame=0; frame<targetFrames; ++frame)
@@ -1424,6 +1425,7 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
                     const auto seconds = (double(frame)+0.5) * double(config->hop)/config->sampleRate;
                     const auto gain = partGain(*item.part, seconds) * (1.f-partDry(item, seconds));
                     if (gain <= 0) continue;
+                    level[frame] += gain;
                     for (int band=0; band<config->melBands; ++band)
                     {
                         const auto index = std::size_t(band)*targetFrames+frame;
@@ -1433,7 +1435,7 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
             }
             mel.values.resize(amplitude.size());
             for (std::size_t i=0; i<amplitude.size(); ++i)
-                mel.values[i] = float(std::log(std::max(1.e-9, amplitude[i])));
+                mel.values[i] = float(std::log(std::max(1.e-9, amplitude[i] / std::max(1.e-9, level[i % targetFrames]))));
         }
         if (mel.frames == 0)
         {
@@ -1541,42 +1543,93 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
             // Applying it after the mix would also filter natural frication.
             if (protectNativeNoise)
                 conditionNeuralBoundary(destination,targetSamples,sampleRate,0,0);
-            if (assembling)
-                for (int sample=0; sample<targetSamples; ++sample)
+        }
+
+        // The time map chooses the position of a consonant, not its playback
+        // rate. Use the same phase-aligned grains as MLD on each source clock.
+        if (assembling || protectNativeNoise)
+        {
+            for (int i = 0; i < targetSamples; ++i)
+            {
+                if ((i & 1023) == 0) checkNsfCancellation();
+                const auto t = double(i) / sampleRate;
+                float level = 0.f;
+                if (assembling)
                 {
-                    if ((sample & 1023)==0) checkNsfCancellation();
-                    const auto seconds=double(sample)/sampleRate;
-                    float residual=0; bool voiced=false;
-                    for (const auto& item:prepared)
+                    for (const auto& item : prepared)
+                        level += partGain(*item.part, t) * (1.f - partDry(item, t));
+                }
+                else level = 1.f - voicing.at(sourceAt(t));
+                for (int ch = 0; ch < channels; ++ch)
+                    result.buffer.getWritePointer(ch)[i] *= level;
+            }
+
+            const auto addResidual = [&](const juce::AudioBuffer<float>& pcm, double rate,
+                std::vector<float>& noise, const auto& map, const auto& at, const auto& dry,
+                const auto& gain, double from, double to)
+            {
+                // A cut with two source positions at the same time is a hard
+                // boundary. Do not correlate a grain across the skipped audio.
+                const auto indexAt = [&](double t) {
+                    return int(std::clamp(std::ceil(t * sampleRate), 0., double(targetSamples)));
+                };
+                int begin = indexAt(from);
+                const auto addSpan = [&](int end, double sourceEnd)
+                {
+                    const int count = end - begin;
+                    if (count <= 0) return;
+                    const auto mapped = [&](double local) {
+                        return local * sampleRate >= count - .5 ? sourceEnd : at(begin / sampleRate + local);
+                    };
+                    const auto add = [&](const juce::AudioBuffer<float>& input, double inputRate, bool isNoise)
                     {
-                        const auto gain=partGain(*item.part,seconds); if (gain<=0) continue;
-                        const auto dry=partDry(item,seconds);
-                        const auto sourceSeconds=partSourceAt(*item.part,seconds);
-                        if (dry<.999f) voiced=true;
-                        const auto& pcm=*item.part->source;
-                        const auto ch=std::min(channel,pcm.getNumChannels()-1);
-                        residual += gain * (dry*sampleAt(pcm.getReadPointer(ch),std::size_t(pcm.getNumSamples()),sourceSeconds*item.part->sampleRate)
-                            + (1.f-dry)*sampleAt(item.noise.data(),item.noise.size(),sourceSeconds*config->sampleRate));
+                        const auto wetAt = [&](int i) {
+                            if ((i & 1023) == 0) checkNsfCancellation();
+                            const float amount = dry(double(begin+i) / sampleRate);
+                            return isNoise ? amount : 1.f - amount;
+                        };
+                        const auto read = [&](int ch, double position) {
+                            return sampleAt(input.getReadPointer(ch), std::size_t(input.getNumSamples()), position);
+                        };
+                        const auto mix = [&](int ch, int i, float value, float wet) {
+                            const float scaled = value * (1.f - wet) * gain(double(begin+i) / sampleRate);
+                            const int stop = ch + 1 == input.getNumChannels() ? channels : std::min(ch + 1, channels);
+                            for (int out = ch; out < stop; ++out) result.buffer.addSample(out, begin+i, scaled);
+                        };
+                        mixMldUnvoiced(input, inputRate, sampleRate, count, mapped, wetAt, read, mix);
+                    };
+                    add(pcm, rate, false);
+                    if (!noise.empty())
+                    {
+                        float* monoNoise = noise.data();
+                        juce::AudioBuffer<float> view(&monoNoise, 1, int(noise.size()));
+                        add(view, config->sampleRate, true);
                     }
-                    // The single decoder owns only the assembled harmonic Mel;
-                    // unvoiced sources retain their own PCM/noise and weights.
-                    destination[sample]=(voiced?destination[sample]:0.f)+residual;
-                }
-            else if (protectNativeNoise)
-                for (int sample=0;sample<targetSamples;++sample)
+                    begin = end;
+                };
+                for (std::size_t k = 1; k < map.size(); ++k)
+                    if (map[k].targetSeconds > from && map[k].targetSeconds <= to
+                        && map[k].targetSeconds == map[k-1].targetSeconds)
+                        addSpan(indexAt(map[k].targetSeconds), map[k-1].sourceSeconds);
+                addSpan(indexAt(to), at(to));
+            };
+            if (assembling)
+                for (auto& item : prepared)
                 {
-                    if ((sample & 1023)==0) checkNsfCancellation();
-                    const auto sourceSeconds=sourceAt(double(sample)/sampleRate);
-                    if (!sourceNoise.empty())
-                        destination[sample]+=sampleAt(sourceNoise.data(),sourceNoise.size(),sourceSeconds*config->sampleRate);
-                    // For confidently unvoiced material, retain the original
-                    // consonant itself (not its neural reconstruction), with
-                    // a 10 ms mask transition into the pitched harmonic path.
-                    const auto dry=voicing.at(sourceSeconds);
-                    if(dry>0)
-                        destination[sample] = destination[sample]*(1-dry)
-                            + sampleAt(source.getReadPointer(channel),std::size_t(sourceSamples),sourceSeconds*sampleRate)*dry;
+                    const auto& part = *item.part;
+                    addResidual(*part.source, part.sampleRate, item.noise, part.timeMap,
+                        [&](double t) { return partSourceAt(part, t); },
+                        [&](double t) { return partDry(item, t); },
+                        [&](double t) { return partGain(part, t); }, part.supportFrom, part.supportTo);
                 }
+            else
+                addResidual(source, sampleRate, sourceNoise, timeMap, sourceAt,
+                    [&](double t) { return voicing.at(sourceAt(t)); },
+                    [](double) { return 1.f; }, 0., targetSamples / sampleRate);
+        }
+        for (int channel = 0; channel < channels; ++channel)
+        {
+            auto* destination = result.buffer.getWritePointer(channel);
             if (protectNativeNoise)
                 applyNeuralEdgeGuard(destination,targetSamples,sampleRate,
                     edgeGuard.startSeconds,edgeGuard.endSeconds);
@@ -1832,6 +1885,7 @@ juce::AudioBuffer<float> mixNsfUtauNotes(const std::vector<NsfUtauMixNote>& note
         auto& envelope=envelopes[i];if(!envelope.available())continue;
         const auto& note=notes[i];
         if(note.standardEnvelopeSeconds>0)useStandardUtauEnvelope(envelope,note.standardEnvelopeSeconds);
+        else applyUtauAutoFadeCoverage(envelope, note.autoFadeCoverage);
         const auto start=static_cast<int>(std::lround(envelope.startSeconds*sampleRate));
         for(int sample=0;sample<note.audio.getNumSamples();++sample)
         {
@@ -1892,8 +1946,7 @@ NsfUtauSynthResult synthesizeNsfUtauNote(const juce::File& sampleFile,
 
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    auto reader = std::unique_ptr<juce::AudioFormatReader>(
-        formats.createReaderFor(sampleFile));
+    auto reader = createAudioReader(formats, sampleFile);
     if (reader == nullptr || reader->sampleRate <= 0.0)
     {
         result.error = "could not read " + sampleFile.getFileName();
@@ -1918,12 +1971,14 @@ NsfUtauSynthResult synthesizeNsfUtauNote(const juce::File& sampleFile,
     const auto sourceSamples = static_cast<int>(reader->lengthInSamples);
     juce::AudioBuffer<float> source(channels, sourceSamples);
     source.clear();
-    reader->read(&source, 0, sourceSamples, 0, true, channels > 1);
+    if (!reader->read(&source, 0, sourceSamples, 0, true, channels > 1))
+    { result.error = "could not decode " + sampleFile.getFileName(); return result; }
     const auto& timeMap = plan.timeMap;
 #else
     juce::AudioBuffer<float> source(channels, regionSamples);
     source.clear();
-    reader->read(&source, 0, regionSamples, regionStart, true, channels > 1);
+    if (!reader->read(&source, 0, regionSamples, regionStart, true, channels > 1))
+    { result.error = "could not decode " + sampleFile.getFileName(); return result; }
 
     std::vector<NsfHifiganTimeMapPoint> timeMap;
     timeMap.reserve(plan.timeMap.size());
@@ -2100,11 +2155,14 @@ UtauRenderResult renderNsfUtauPhrase(const UtauRenderRequest& request,
             ++missing;
             continue;
         }
-        // Resizing leaves the editing envelope's release at its original time.
-        // Fit it to the actual OTO/neighbor overlap span before applying gain,
-        // exactly as the traditional UTAU mixer does (including notePiece).
-        const auto fittedEnvelope = note.preserveEnvelopeTiming ? note.amplitudeEnvelope : UtauRenderer::fitAmplitudeEnvelope(note.amplitudeEnvelope,
-            -plan.soundStartOffsetSeconds, plan.soundStartOffsetSeconds + plan.outputSeconds);
+        // An automatic release ends at the actual crossing. The synthesis
+        // buffer can extend past it when preutterance exceeds overlap.
+        const bool autoTail = !note.preserveEnvelopeTiming && !note.amplitudeEnvelope.empty()
+            && note.amplitudeEnvelope.back().autoFade == AutoFadeSide::tail;
+        const auto envelopeEnd = autoTail ? soundEnd - note.startSeconds
+                                          : plan.soundStartOffsetSeconds + plan.outputSeconds;
+        const auto fittedEnvelope = note.preserveEnvelopeTiming ? note.amplitudeEnvelope
+            : UtauRenderer::fitAmplitudeEnvelope(note.amplitudeEnvelope, -plan.soundStartOffsetSeconds, envelopeEnd);
         const auto baseGainAt = [&fittedEnvelope](double time) {
             const auto& points = fittedEnvelope;
             if (points.empty()) return 1.0f;
@@ -2121,7 +2179,6 @@ UtauRenderResult renderNsfUtauPhrase(const UtauRenderRequest& request,
         };
         auto headEnd = std::min(note.durationSeconds, resolved.consonantSeconds);
         auto tailStart = headEnd;
-        const auto envelopeEnd = plan.soundStartOffsetSeconds + plan.outputSeconds;
         if (plan.usesRegions) {
             headEnd = plan.soundStartOffsetSeconds + plan.outputRegionSeconds[0];
             tailStart = envelopeEnd - plan.outputRegionSeconds[static_cast<std::size_t>(plan.regionCount - 1)];
@@ -2162,7 +2219,8 @@ UtauRenderResult renderNsfUtauPhrase(const UtauRenderRequest& request,
                              note.startSeconds + plan.soundStartOffsetSeconds,
                              resolved.overlapSeconds, false,
                              note.cvvcStandardEnvelope ? fittedEnvelope.back().timeSeconds-fittedEnvelope.front().timeSeconds : 0.0,
-                             request.cvvcPhonemes ? (request.cvvcCurveCrossfade?1:0) : -1 });
+                             request.cvvcPhonemes ? (request.cvvcCurveCrossfade?1:0) : -1,
+                             utauAutoFadeCoverage(fittedEnvelope, plan.soundStartOffsetSeconds) });
         mixOwners.push_back(noteIndex);
         ++synthesised;
     }

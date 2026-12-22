@@ -29,6 +29,8 @@ struct UstNote
     std::optional<double> preutteranceMs;
     std::optional<double> overlapMs;
     std::optional<int> velocity;
+    std::optional<double> ustxVelocity;
+    bool ambiguousUstxVelocity = false;
     std::optional<int> intensity;
 
     // Mode-2 pitch bend.  PBS is the first point: an offset in milliseconds
@@ -94,24 +96,20 @@ struct UstPart
 {
     juce::String name, voiceDirectory, globalFlags;
     std::vector<UstNote> notes;
+    double volumeDb = 0.0, panPercent = 0.0;
+    bool muted = false, solo = false;
+    std::optional<double> defaultVelocity;
 };
 
-struct UstProject
+struct UstProject : UstPart
 {
     juce::String sourceText, sourceEncoding, sourceBytes;
     bool sourceBom = false, mode2 = true;
     double tempo = 120.0;
-    juce::String name;
-    // As written, usually "%VOICE%<folder>".  The application cannot resolve
-    // it -- %VOICE% is wherever that UTAU install keeps its voicebanks -- so
-    // it is carried out for the person to act on rather than guessed at.
-    juce::String voiceDirectory;
-    juce::String globalFlags;
-    std::vector<UstNote> notes;
-    // Root notes represent the first voice track. Flattened additional tracks
+    // The inherited part holds the first track. Flattened additional tracks
     // retain absolute musical time; raw document/warnings preserve unsupported
     // source UI grouping instead of silently losing its semantics.
-    juce::String sourceFormat = "ust";
+    juce::String sourceFormat = "ust", ustxProjectName;
     std::vector<UstTempoChange> tempoChanges;
     int numerator = 4, denominator = 4;
     std::vector<UstPart> additionalTracks;

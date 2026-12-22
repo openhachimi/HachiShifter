@@ -1,5 +1,6 @@
 #pragma once
 #include "SampleSettings.h"
+#include "PronunciationName.h"
 #include <functional>
 
 namespace hachi
@@ -19,6 +20,7 @@ public:
         Format format = Format::otto;
         UtauMode otoMode = UtauMode::classic;
         juce::String sourceFingerprint; // classic source-byte fingerprint
+        PronunciationNamePriority namePriority = PronunciationNamePriority::alias;
     };
     struct Result
     {
@@ -33,6 +35,7 @@ public:
     // Order is normalized root/audio path, variant ID, row ID, alias (case sensitive).
     // Existing OTTO governs the whole root, even absent/empty audio sections.
     static Result index(const std::vector<Root>& roots, Cancel cancel = {});
+    static Result index(const std::vector<Root>& roots, Cancel cancel, bool includeOtoFilenameAliases);
     // Required immediately before insertion/replacement, on the caller worker.
     // Reload via readAudioAnnotations, validating physical bounds and source IDs.
     // A stale classic fingerprint/row ID rejects; never substitutes by row index
