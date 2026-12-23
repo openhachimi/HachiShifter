@@ -31,8 +31,8 @@ public:
     void visibilityChanged()
     {
         if (paused) return;
-        if (view.isVisible() && linked() && !view.linkPageVisible()) begin(Task::refresh,id);
-        else if (!view.isVisible()) closeReader();
+        if (view.isShowing() && linked() && !view.linkPageVisible()) begin(Task::refresh,id);
+        else if (!view.isShowing()) closeReader();
     }
     void documentReset()
     {
@@ -52,7 +52,7 @@ public:
     {
         if (task==Task::sending || task==Task::lookup) closeReader();
         paused = false;
-        if (linked() && view.isVisible()) startTimer(refreshInterval);
+        if (linked() && view.isShowing()) startTimer(refreshInterval);
     }
     void remember(const S& role,const S& text)
     {
@@ -127,7 +127,7 @@ private:
             ready = false;
             reader = std::make_unique<Pipe>();
             reader->send(object({{"id",1},{"method","initialize"},{"params",object({
-                {"clientInfo",object({{"name","hachishifter_reader"},{"title","HachiShifter"},{"version","0.31"}})},
+                {"clientInfo",object({{"name","hachishifter_reader"},{"title","HachiShifter"},{"version","dev"}})},
                 {"capabilities",object({{"experimentalApi",true},{"explicitGatewayOauth",true}})}})}}));
         }
         else if (ready) metadata();
@@ -144,7 +144,7 @@ private:
     void idle()
     {
         task = Task::idle;
-        if (paused || !view.isVisible() || !linked()) closeReader();
+        if (paused || !view.isShowing() || !linked()) closeReader();
         else startTimer(refreshInterval);
     }
     void error(const S& reason)
@@ -231,7 +231,7 @@ private:
     {
         if (task==Task::idle)
         {
-            if (!paused && linked() && view.isVisible() && !view.linkPageVisible()) begin(Task::refresh,id);
+            if (!paused && linked() && view.isShowing() && !view.linkPageVisible()) begin(Task::refresh,id);
             else closeReader();
             return;
         }

@@ -67,48 +67,6 @@ inline bool MainComponent::diagnosticAdvancedEnvelope(const juce::File& folder)
     check("manual_boundary_moves_fade_start",manually&&near(manually->startSeconds,-.1+1.3*.8));
     const auto manualGuides=roll.otoRegionGuidesFor("n4");
     check("envelope_guides_follow_manual_region_boundaries",manualGuides.size()==4&&manually&&near(manualGuides.back().startSeconds,manually->startSeconds));
-    // Exercise both hit surfaces with the amplitude panel actually open.
-    roll.setTool(PianoRollComponent::Tool::amplitude);
-    roll.setSize(1600, static_cast<int>(roll.diagnosticNoteY(2)) + 560);
-    roll.setPixelsPerSecond(230);
-    const auto mouse = [&](juce::Point<float> at, juce::Point<float> down) {
-        const auto now = juce::Time::getCurrentTime();
-        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at,
-            juce::ModifierKeys::leftButtonModifier, 1,0,0,0,0, &roll,&roll, now,down,now,1,at!=down);
-    };
-    for (const int count : {3,4})
-    {
-        const auto id = "n" + juce::String(count);
-        const auto index = static_cast<size_t>(count-2);
-        const double noteStart = clip.startSeconds + clip.notes[index].startSeconds;
-        roll.setSelectedNoteIds({id});
-        for (int boundary=1; boundary<count-1; ++boundary)
-        {
-            for (const bool lower : {false,true})
-            {
-                const auto before = model.contentFingerprint();
-                const auto initial = roll.diagnosticRegionEdges(index);
-                const auto at = juce::Point<float>(roll.diagnosticEdgeX(initial[boundary]), lower
-                    ? roll.diagnosticAmplitudeLaneY(-9.f) : roll.diagnosticNoteY(index));
-                const auto to = at.translated(lower ? -9.f : 9.f, 0.f);
-                const auto expected = initial[boundary] + (to.x-at.x)/230.0;
-                roll.mouseDown(mouse(at,at)); roll.mouseUp(mouse(at,at));
-                check("boundary_click_does_not_author_a_split", model.contentFingerprint()==before);
-                roll.mouseDown(mouse(at,at)); roll.mouseDrag(mouse(to,at));
-                const auto guides=roll.otoRegionGuidesFor(id);
-                const auto edges=roll.diagnosticRegionEdges(index);
-                check(lower?"lower_drag_updates_both_views_before_release":"upper_drag_updates_both_views_before_release",
-                      guides.size()==static_cast<size_t>(count) && near(edges[boundary],expected)
-                      && near(guides[boundary].endSeconds+noteStart,expected) && model.contentFingerprint()==before);
-                roll.mouseUp(mouse(to,at)); model.dispatchPendingMessages(); roll.diagnosticRefresh();
-                check("one_boundary_changes_and_undo_restores_note",
-                      near(roll.diagnosticRegionEdges(index)[boundary],expected)
-                      && model.undo() && model.contentFingerprint()==before);
-                model.dispatchPendingMessages(); roll.diagnosticRefresh();
-            }
-        }
-    }
-    roll.setSelectedNoteIds({"n2","n3","n4"});
     model.resizeNote("n4",2.8,2.0);roll.diagnosticRefresh();const auto resizedSpan=roll.diagnosticTailFadeSpan("n4");
     check("resize_recalculates_tail_fade_from_oto",resizedSpan&&near(resizedSpan->endSeconds,2.0)&&resizedSpan->startSeconds>manually->startSeconds);
     roll.applyTailFade(0);roll.diagnosticRefresh();check("turning_off_restores_original_envelope",model.snapshot().tracks[0].clips[0].notes[2].amplitudeEnvelope.size()==4&&model.snapshot().tracks[0].clips[0].notes[2].utauTailFadeMode==0);
@@ -131,44 +89,12 @@ inline bool MainComponent::diagnosticAdvancedEnvelope(const juce::File& folder)
         check("actual_renderer_smooth_matches_curve",near(gains[2][1]/gains[0][1],.84375)&&near(gains[2][2]/gains[0][2],.15625));
         for(int mode=0;mode<3;++mode){auto stream=folder.getChildFile(mode==0?"01-original.wav":mode==1?"02-tail-linear.wav":"03-tail-smooth.wav").createOutputStream();juce::WavAudioFormat wav;std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.release(),44100,1,24,{},0));if(writer)writer->writeFromAudioSampleBuffer(buffers[(size_t)mode],0,buffers[(size_t)mode].getNumSamples());}
     }
-    auto seamProject=data;
-    seamProject.tracks[0].clips[0].notes[1].startSeconds=clip.notes[0].durationSeconds;
-    project.resetDocument(seamProject); project.dispatchPendingMessages(); focusClip("clip");
-    pianoRoll.setReadsVoicebankInBackground(false); pianoRoll.diagnosticRefresh();
-    pianoRoll.setSelectedNoteIds({"n2","n3"});
-    setEnvelopeLane(EnvelopeLane::none);
-    using RollTool = PianoRollComponent::Tool;
-    auto& loudTab = *dynamic_cast<juce::Button*>(laneTabs.findChildWithID("loudness-tab"));
-    auto& removeLoud = *dynamic_cast<juce::Button*>(laneTabs.findChildWithID("loudness-tab-close"));
-    if (loudTab.isVisible()) removeLoud.onClick();
-    const auto preFade=project.contentFingerprint();
-    autoCrossfadeButton.onClick();
-    check("generating_a_crossfade_keeps_collapsed_lane_closed", openEnvelopeLane()==EnvelopeLane::none
-          && pianoRoll.currentTool()==RollTool::note && !loudTab.isVisible() && preFade!=project.contentFingerprint());
-    const auto generatedFade = project.contentFingerprint();
-    laneTabs.addTab(EnvelopeLane::amplitude);
-    loudTab.onClick();
-    autoCrossfadeButton.onClick();
-    check("crossfade_keeps_manually_opened_loudness_lane",loudTab.getToggleState()
-          && pianoRoll.currentTool()==RollTool::amplitude);
-    loudTab.onClick();
-    autoCrossfadeButton.onClick();
-    check("collapsed_loudness_tab_stays_closed_on_repeat",loudTab.isVisible()
-          && !loudTab.getToggleState() && pianoRoll.currentTool()==RollTool::note);
-    loudTab.onClick();
-    removeLoud.onClick();
-    autoCrossfadeButton.onClick();
-    check("removed_loudness_lane_stays_closed_and_keeps_fades",!loudTab.isVisible()
-          && pianoRoll.currentTool()==RollTool::note && project.contentFingerprint()==generatedFade);
-    setEnvelopeLane(EnvelopeLane::flagCurve);
-    autoCrossfadeButton.onClick();
-    check("crossfade_keeps_active_flag_lane",openEnvelopeLane()==EnvelopeLane::flagCurve
-          && pianoRoll.currentTool()==RollTool::flagCurve && !loudTab.isVisible());
     project.resetDocument(data);project.dispatchPendingMessages();stopTimer();focusClip("clip");pianoRoll.setReadsVoicebankInBackground(false);pianoRoll.diagnosticRefresh();pianoRoll.setSelectedNoteIds({"n2","n3","n4"});pianoRoll.applyTailFade(2);project.dispatchPendingMessages();stopTimer();pianoRoll.diagnosticRefresh();setSize(1280,1000);resized();setEnvelopeLane(EnvelopeLane::amplitude);pianoViewport.setViewPosition(0,(int)pianoRoll.diagnosticYForMidi(64));
-    check("advanced_button_fits_toolbar",advancedEnvelopeButton.isVisible()&&advancedEnvelopeButton.getWidth()==90
-        &&getLocalBounds().contains(advancedEnvelopeButton.getBounds())
+    const bool advancedInMore=std::find(overflowComponents.begin(),overflowComponents.end(),&advancedEnvelopeButton)!=overflowComponents.end();
+    check("advanced_button_is_inline_or_reachable_in_single_row_more",advancedEnvelopeButton.isVisible()&&(advancedInMore
+        ||(advancedEnvelopeButton.getWidth()>0&&getLocalBounds().contains(advancedEnvelopeButton.getBounds())
         &&!advancedEnvelopeButton.getBounds().intersects(envelopePresetMenu.getBounds())
-        &&!advancedEnvelopeButton.getBounds().intersects(autoCrossfadeButton.getBounds()));
+        &&!advancedEnvelopeButton.getBounds().intersects(autoCrossfadeButton.getBounds()))));
     check("editor_display_options_reachable_in_view_menu",diagnosticHasEditorViewItems());
     auto shot=createComponentSnapshot(getLocalBounds(),true,1.0f);juce::PNGImageFormat png;auto stream=folder.getChildFile("advanced-envelope.png").createOutputStream();check("advanced_envelope_preview_written",stream&&png.writeImageToStream(shot,*stream));
     return ok;

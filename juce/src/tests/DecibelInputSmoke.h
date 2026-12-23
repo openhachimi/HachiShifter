@@ -5,7 +5,8 @@ namespace hachi
 {
 inline bool MainComponent::diagnosticDecibelInput(const juce::File& folder)
 {
-    folder.createDirectory();stopTimer();setSize(1280,850);
+    if(folder.exists()||folder.createDirectory().failed())return false;
+    stopTimer();audio.stop();setSize(1280,850);
     bool ok=true;int checks=0;
     const auto check=[&](const char* key,bool pass){++checks;ok&=pass;std::cout<<key<<'='<<pass<<std::endl;};
     const auto near=[](float a,float b){return std::abs(a-b)<1.e-7f;};
@@ -44,6 +45,9 @@ inline bool MainComponent::diagnosticDecibelInput(const juce::File& folder)
     timeline.mouseDown(event(timeline,point,point));timeline.mouseDrag(event(timeline,point.translated(0,-20),point));
     timeline.mouseUp(event(timeline,point.translated(0,-20),point));
     check("numeric_drag_preserved_without_dialog",clipTarget.isEmpty()&&project.snapshot().tracks[0].clips[0].gain>1);
+    timeline.mouseDown(event(timeline,point,point));project.setClipGain("c0",.75f);
+    timeline.mouseUp(event(timeline,point,point));
+    check("stale_gain_click_cannot_overwrite_edit",clipTarget.isEmpty()&&project.snapshot().tracks[0].clips[0].gain==.75f);
     trackList.onTrackGainRequested=oldTrack;timeline.onClipGainRequested=oldClip;
     DecibelGainDialog dialog(strings,"dB",1,2,this);
     auto* editor=dialog.getTextEditor("gain");editor->setText("abc",false);editor->onTextChange();
@@ -94,7 +98,7 @@ inline bool MainComponent::diagnosticDecibelInput(const juce::File& folder)
         &&project.snapshot().tracks[1].pan==-.125f);
     trackList.onTrackPanRequested=oldPan;
     auto panStream=folder.getChildFile("pan-dialog.png").createOutputStream();
-    juce::PNGImageFormat().writeImageToStream(panDialog.createComponentSnapshot(panDialog.getLocalBounds()),*panStream);
+    check("pan_image",panStream&&juce::PNGImageFormat().writeImageToStream(panDialog.createComponentSnapshot(panDialog.getLocalBounds()),*panStream));
     juce::String error;const auto file=folder.getChildFile("gain.hjpx");ProjectModel reopened;
     check("saved_reopened",project.save(file,error)&&reopened.load(file,error)
         &&reopened.snapshot().tracks[0].volume==project.snapshot().tracks[0].volume
@@ -102,7 +106,7 @@ inline bool MainComponent::diagnosticDecibelInput(const juce::File& folder)
         &&reopened.snapshot().tracks[0].pan==project.snapshot().tracks[0].pan
         &&reopened.snapshot().tracks[1].pan==-.125f);
     auto stream=folder.getChildFile("dialog.png").createOutputStream();
-    juce::PNGImageFormat().writeImageToStream(dialog.createComponentSnapshot(dialog.getLocalBounds()),*stream);
+    check("gain_image",stream&&juce::PNGImageFormat().writeImageToStream(dialog.createComponentSnapshot(dialog.getLocalBounds()),*stream));
     folder.getChildFile("result.json").replaceWithText("{\"checks\":"+juce::String(checks)+",\"ok\":"+(ok?"true":"false")+"}");
     return ok;
 }

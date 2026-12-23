@@ -1,285 +1,341 @@
+// Main orchestration only. Native JapaneseAnnotationBatch owns inference,
+// append-only variant planning and the one conflict-protected OTTO publisher.
+// Build/CLI registration is owned by the coordinating parent.
 #include "MainComponent.h"
 #include "JapaneseAutoAnnotationDialog.h"
-#include "OtoWaveformEditorComponent.h"
+#include "MaterialJapaneseLanguage.h"
+#include "NativeMaterialWaveformEditor.h"
 #include "backend/UtauRenderer.h"
 #include <set>
-#include <map>
-#include "backend/JapaneseNoteAsr.h"
-#include <juce_cryptography/juce_cryptography.h>
-#include "ProjectMaterialRegistrationFacts.h"
+#include <algorithm>
 
 namespace hachi
 {
+struct MainComponent::JapaneseAutoAnnotationState
+{
+    juce::Component::SafePointer<JapaneseAutoAnnotationDialog> wizard;
+    juce::Component::SafePointer<NativeMaterialWaveformEditor> originEditor;
+    bool stopping = false;
+    std::uint64_t expectedRevision = 0;
+    juce::File currentAudio, requestedRoot;
+    juce::String publicationTrace;
+};
 namespace
 {
-struct LanguageResult
+constexpr const char* japaneseGateOwner = "japanese-auto-annotation";
+juce::String japanesePathKey(const juce::File& file)
 {
-    OttoMaterialIO::Document doc;
-    juce::String error, warning;
-    int named = 0, skipped = 0;
-    bool changed = false;
-};
+    auto key = file.getFullPathName().replaceCharacter('\\','/');
+#if JUCE_WINDOWS
+    key = key.toLowerCase();
+#endif
+    return key;
+}
+}
 
-LanguageResult prepareMaterialJapanese(const juce::File& root, const juce::File& recording,
-    const juce::String& variant, const ProjectData& snapshot, const juce::File& models,
-    const backend::AnnotationCancel& cancelled)
+void MainComponent::registerJapaneseMaterialLanguage(const juce::File& root,const juce::File& file,const juce::String& variant)
 {
-    LanguageResult result;
-    const auto manifest = root.getChildFile("otto.ini");
-    if (!recording.existsAsFile() || !recording.isAChildOf(root))
-    { result.error = "Recording is missing or outside its material folder"; return result; }
-    if (!manifest.existsAsFile() && root.getChildFile("oto.ini").existsAsFile())
-    { result.error = "Migrate this classic OTO folder to native OTTO first"; return result; }
-    if (manifest.existsAsFile() && !OttoMaterialIO::loadDocument(manifest, result.doc, result.error)) return result;
-    OttoMaterialIO::Audio* entry = nullptr;
-    int recordingVariants = 0;
-    for (auto& candidate : result.doc.audio)
-    {
-        if (root.getChildFile(candidate.relativePath) != recording) continue;
-        ++recordingVariants;
-        if (variant.isNotEmpty() && candidate.id != variant) continue;
-        if (entry) { result.error = "Select one material registration"; return result; }
-        entry = &candidate;
-    }
-    if (!entry && variant.isNotEmpty()) { result.error = "Selected material registration no longer exists"; return result; }
-    if (!entry || (entry->rows.empty() && recordingVariants == 1))
-    {
-        std::vector<ProjectMaterialRegistration::Locator> owners;
-        for (const auto& track : snapshot.tracks)
-            if (trackShowsAllNativeRegions(track) && !track.accompaniment)
-                for (const auto& clip : track.clips)
-                {
-                    if (clip.parts.empty() && clip.sourceFile == recording)
-                        owners.push_back({track.id, clip.id, {}, {}});
-                    for (const auto& part : clip.parts) if (part.sourceFile == recording)
-                        owners.push_back({track.id, clip.id, part.id, {}});
-                }
-        std::vector<SampleRegionSetting> rows;
-        if (!owners.empty())
-        {
-            const auto facts = ProjectMaterialRegistrationFacts::derive(snapshot,
-                ProjectMaterialRegistrationFacts::Policy::ConfirmedCarriedPlacements, owners);
-            if (!facts.ready) { result.error = facts.diagnostics.joinIntoString("\n"); return result; }
-            std::set<std::pair<double,double>> ranges;
-            for (const auto& group : facts.variants)
-                for (const auto& fact : group.rows)
-                    if (!fact.members.empty() && ranges.emplace(fact.annotation.regionStartSeconds, fact.annotation.regionEndSeconds).second)
-                    {
-                        SampleRegionSetting row;
-                        row.name = "-";
-                        row.regionStartSeconds = fact.annotation.regionStartSeconds;
-                        row.regionEndSeconds = fact.annotation.regionEndSeconds;
-                        row.alignmentSeconds = fact.annotation.alignmentSeconds;
-                        row.fixedDurationSeconds = fact.annotation.fixedDurationSeconds;
-                        row.pronunciationKind = fact.annotation.pronunciationKind;
-                        row.role = fact.annotation.role;
-                        rows.push_back(std::move(row));
-                    }
+    if(closingUI)return;
+    const juce::Component::SafePointer<MainComponent> safe(this);
+    const auto snapshot=project.readSnapshot();
+    const auto current=[safe,root,document=project.documentIdentity(),revision=project.revisionNumber(),session=snapshot->materialBrowserSessionId]{
+        if(!safe||safe->closingUI)return false;
+        if(safe->project.documentIdentity()!=document||safe->project.revisionNumber()!=revision
+            ||safe->project.readSnapshot()->materialBrowserSessionId!=session){safe->showError(safe->strings.text("jaAuto.drift"));return false;}
+        if(!safe->assetManager||safe->importInProgress||safe->projectRegistrationOperation||safe->exportBlocksProjectEdits()
+            ||safe->communityDatasetImportBlocksProjectEdits()||(safe->japaneseAutoAnnotationState&&safe->japaneseAutoAnnotationState->wizard)){
+            safe->showError(safe->strings.text("jaAuto.busy"));return false;
         }
-        if (!entry || !rows.empty())
-        {
-            const auto id = entry ? entry->id : juce::String{};
-            if (!OttoMaterialIO::replaceAudio(result.doc, manifest, recording, rows, result.error, id)) return result;
-            if (id.isEmpty()) entry = &result.doc.audio.back();
-            else for (auto& item : result.doc.audio) if (item.id == id) entry = &item;
-            result.changed = true;
+        for(const auto& editor:safe->otoPreviews)if(editor&&editor->materialSourceAudio().isAChildOf(root)&&editor->hasUnpublishedMaterialEdits()){
+            safe->showError(safe->strings.text("jaAuto.saveOrDiscard"));return false;
         }
-    }
-    result.changed |= entry->originalLanguage != "ja";
-    entry->originalLanguage = "ja";
-    const auto isUnnamed = [](const SampleRegionSetting& row) {
-        return row.name == "-" && row.additionalAliases.isEmpty() && row.pronunciationKind == PronunciationKind::normal
-            && row.role != NativeSegmentRole::silence && row.role != NativeSegmentRole::breath
-            && row.role != NativeSegmentRole::noise && row.role != NativeSegmentRole::transition;
+        return true;
     };
-    if (std::none_of(entry->rows.begin(), entry->rows.end(), isUnnamed)) return result;
-    const auto dictionary = models.getChildFile("tifa/japanese_dict_full.txt");
-    if (!dictionary.existsAsFile() || !models.getChildFile("asr/model.onnx").existsAsFile()
-        || !models.getChildFile("asr/phoneme_vocab.json").existsAsFile() || !models.getChildFile("asr/model.meta.json").existsAsFile())
-    { result.warning = "materialLanguage.missing"; return result; }
-    juce::AudioFormatManager formats;
-    formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(recording));
-    if (!reader || reader->sampleRate <= 0) { result.error = "Cannot read source recording"; return result; }
-    const auto sourceHash = juce::SHA256(recording).toHexString();
-    backend::OrtExecutionConfig execution;
-    execution.intraOpThreads = 4;
-    std::map<std::pair<juce::int64,juce::int64>, juce::String> aliases;
-    backend::JapaneseNoteAsr recognizer(models.getChildFile("asr"), execution);
-    auto rows = entry->rows;
-    for (auto& row : rows)
-    {
-        if (cancelled && cancelled()) { result.error = "Cancelled"; return result; }
-        if (!isUnnamed(row)) continue;
-        const auto first = std::llround(row.regionStartSeconds * reader->sampleRate);
-        const auto last = std::llround(row.regionEndSeconds * reader->sampleRate);
-        if (first < 0 || last > reader->lengthInSamples || last <= first || (last-first)/reader->sampleRate > 60.)
-        { ++result.skipped; continue; }
-        auto [it, inserted] = aliases.try_emplace({first, last});
-        if (inserted)
-        {
-            backend::AnnotationAudio slice;
-            if (!backend::AnnotationAudio::loadSlice(recording, first, last, slice, result.error, cancelled)) return result;
-            if (slice.mono.getMagnitude(0, slice.mono.getNumSamples()) == 0.0f) { ++result.skipped; continue; }
-            backend::JapaneseAsrResult raw;
-            juce::String detail;
-            if (recognizer.transcribe(slice, raw, detail, cancelled))
-            {
-                JapaneseAutoAnnotation::PhoneSequence seq;
-                if (JapaneseAutoAnnotation::phonemesToSyllables(raw.tokens, dictionary, seq, detail))
-                {
-                    juce::StringArray names;
-                    for (const auto& syllable : seq.syllables) names.add(syllable.alias);
-                    it->second = names.joinIntoString(" ");
-                }
-                else if (detail.containsIgnoreCase("dictionary is") || detail.containsIgnoreCase("dictionary row")
-                    || detail.containsIgnoreCase("duplicate Japanese dictionary"))
-                { result.error = detail; return result; }
-            }
-            else if (!detail.contains("No Japanese phonemes") && !detail.contains("unknown phone"))
-            { result.error = detail; return result; }
-        }
-        if (it->second.isEmpty()) ++result.skipped;
-        else { row.name = it->second; ++result.named; }
-    }
-    if (!recognizer.verify(result.error)) return result;
-    if (sourceHash != juce::SHA256(recording).toHexString())
-    { result.error = "Recording changed during recognition"; return result; }
-    if (result.named > 0) { entry->rows = std::move(rows); result.changed = true; }
-    return result;
-}
-}
-
-void MainComponent::registerJapaneseMaterialLanguage(const juce::File& root,
-    const juce::File& recording, const juce::String& variant)
-{
-    if (closingUI || importInProgress || projectRegistrationOperation || materialLanguageCancel
-        || japaneseAnnotationPublishing || communityDatasetImportBlocksProjectEdits())
-    { showError(strings.text("jaAuto.busy")); return; }
-    auto token = materialLanguageCancel = std::make_shared<std::atomic_bool>(false);
-    materialLanguageProgress = std::make_unique<juce::AlertWindow>(strings.text("materialLanguage.menu"),
-        strings.text("materialLanguage.running") + "\n" + recording.getFileName(), juce::MessageBoxIconType::NoIcon);
-    materialLanguageProgress->addButton(strings.text("Cancel"), 1, juce::KeyPress(juce::KeyPress::escapeKey));
-    materialLanguageProgress->enterModalState(true, juce::ModalCallbackFunction::create(
-        [token](int answer) { if (answer == 1) token->store(true); }), false);
-    auto snapshot = project.snapshot();
-    const auto session = snapshot.materialBrowserSessionId;
-    const auto models = JapaneseAutoAnnotation::defaultModelRoot();
-    juce::Component::SafePointer<MainComponent> safe(this);
-    japaneseAnnotationWorkers.addJob([safe, root, recording, variant, token, session, models, snapshot = std::move(snapshot)] {
-        LanguageResult result;
-        try { result = prepareMaterialJapanese(root, recording, variant, snapshot, models, [token]{ return token->load(); }); }
-        catch (const std::exception& e) { result.error = e.what(); }
-        juce::MessageManager::callAsync([safe, token, session, root, recording, result = std::move(result)]() mutable {
-            if (!safe || safe->closingUI || safe->materialLanguageCancel != token) return;
-            if (safe->materialLanguageProgress) safe->materialLanguageProgress->exitModalState(0);
-            safe->materialLanguageProgress.reset();
+    if(materialLanguageCancel||!current())return;
+    auto token=materialLanguageCancel=std::make_shared<std::atomic_bool>(false);
+    materialLanguageDialog=std::make_unique<juce::AlertWindow>(strings.text("materialLanguage.menu"),
+        strings.text("materialLanguage.running")+"\n"+file.getFileName(),juce::MessageBoxIconType::NoIcon);
+    materialLanguageDialog->addButton(strings.text("dialog.cancel"),1,juce::KeyPress(juce::KeyPress::escapeKey));
+    materialLanguageDialog->enterModalState(true,juce::ModalCallbackFunction::create([token](int answer){if(answer==1)token->store(true);}),false);
+    const auto worker=ownedAnnotationExecutor();
+    worker([safe,current,token,root,file,variant,snapshot,models=JapaneseAutoAnnotation::defaultModelRoot()]{
+        auto result=std::make_shared<material_japanese::LanguageResult>();
+        try{*result=material_japanese::prepareMaterialJapanese(root,file,variant,*snapshot,models,[token]{return token->load();});}
+        catch(const std::exception& e){result->error=e.what();}
+        juce::MessageManager::callAsync([safe,current,token,root,file,variant,result]{
+            if(!safe||safe->closingUI||safe->materialLanguageCancel!=token)return;
+            auto& dialog=safe->materialLanguageDialog;
+            const bool cancelled=token->load()||!dialog||!dialog->isCurrentlyModal();
+            if(dialog)dialog->exitModalState(0);dialog.reset();
             safe->materialLanguageCancel.reset();
-            if (token->load() || safe->project.snapshot().materialBrowserSessionId != session) return;
-            if (result.error.isNotEmpty()) { safe->showError(result.error); return; }
-            if (result.changed)
-            {
-                if (!OttoMaterialIO::saveDocument(root.getChildFile("otto.ini"), result.doc, result.error))
-                { safe->showError(result.error); return; }
-                backend::UtauRenderer::invalidateVoicebankCache();
-                if (safe->assetManager) safe->assetManager->refreshMaterialAnnotations(recording);
-            }
-            const auto message = safe->strings.text("materialLanguage.done").replace("{n}", juce::String(result.named))
-                .replace("{s}", juce::String(result.skipped));
-            safe->statusLabel.setText(message, juce::dontSendNotification);
-            if (result.warning.isNotEmpty()) safe->showError(message + "\n" + safe->strings.text(result.warning));
+            if(cancelled||!current())return;
+            if(result->error.isNotEmpty()){safe->showError(result->error);return;}
+            if(!result->changed){safe->holdStatusText(safe->strings.text(result->warning.isEmpty()?"materialLanguage.unchanged":result->warning),6000);return;}
+            auto message=file.getFileName()+"  "+variant+"\n"+safe->strings.text("materialLanguage.confirm").replace("{n}",juce::String(result->named));
+            if(result->warning.isNotEmpty())message+="\n"+safe->strings.text(result->warning);
+            safe->materialLanguageCancel=token;
+            dialog=std::make_unique<juce::AlertWindow>(safe->strings.text("materialLanguage.menu"),message,juce::MessageBoxIconType::QuestionIcon);
+            dialog->addButton(safe->strings.text("dialog.cancel"),0,juce::KeyPress(juce::KeyPress::escapeKey));
+            dialog->addButton(safe->strings.text("jp.pronunciation.apply"),1);
+            dialog->enterModalState(true,juce::ModalCallbackFunction::create([safe,current,token,root,file,result](int answer){
+                if(!safe||safe->closingUI||safe->materialLanguageCancel!=token)return;
+                safe->materialLanguageDialog.reset();safe->materialLanguageCancel.reset();
+                if(answer!=1||token->load()||!current())return;
+                if(!safe->setAnnotationPublicationGate("material-japanese",true)){safe->showError(safe->strings.text("jaAuto.busy"));return;}
+                safe->materialLanguageCancel=token;
+                safe->ownedAnnotationExecutor()([safe,token,root,file,result]{
+                    juce::String error;bool saved=false;
+                    try{saved=material_japanese::publish(*result,root,file,[token]{return token->load();},error);}
+                    catch(const std::exception& e){error=e.what();}
+                    juce::MessageManager::callAsync([safe,token,file,result,saved,error]{
+                        if(!safe||safe->closingUI||safe->materialLanguageCancel!=token)return;
+                        safe->setAnnotationPublicationGate("material-japanese",false);safe->materialLanguageCancel.reset();
+                        if(!saved){safe->showError(error);return;}
+                        backend::UtauRenderer::invalidateVoicebankCache();
+                        safe->materialSourcesChanged({file.getFullPathName()},false);
+                        if(safe->assetManager)safe->assetManager->refreshMaterialAnnotations(file);
+                        safe->holdStatusText(safe->strings.text("materialLanguage.done").replace("{n}",juce::String(result->named)).replace("{s}",juce::String(result->skipped)),6000);
+                    });
+                });
+            }),false);
         });
     });
 }
 
+void MainComponent::diagnosticMaterialLanguageUi(const juce::File& root,std::function<void(bool)> done)
+{
+    stopTimer();ensureAssetManager();
+    if(!assetManager||!assetManager->onJapaneseMaterialLanguage||root.exists()||root.createDirectory().failed()){done(false);return;}
+    const auto file=root.getChildFile("manual.wav"),manifest=root.getChildFile("otto.ini");
+    SampleRegionSetting row;row.name="manual";row.regionEndSeconds=.5;row.alignmentSeconds=.1;row.fixedDurationSeconds=.1;
+    OttoMaterialIO::Document doc;juce::String error;
+    if(!file.replaceWithText("manual only; no decoder")||!OttoMaterialIO::replaceAudio(doc,manifest,file,{row},error,"manual")
+        ||!OttoMaterialIO::saveDocument(manifest,doc,error)){done(false);return;}
+    struct Test:juce::Timer,std::enable_shared_from_this<Test>{
+        MainComponent& main;juce::File file,manifest;std::function<void(bool)> done;std::shared_ptr<Test> keep;
+        int stage=0,ticks=0;
+        Test(MainComponent& m):main(m){}
+        void finish(bool ok){stopTimer();auto self=std::move(keep);done(ok);}
+        void timerCallback()override{
+            if(++ticks>500)return finish(false);
+            if(stage==0||stage==2){
+                if(main.materialLanguageCancel)return;
+                if(manifest.loadFileAsString().contains("original-language"))return finish(false);
+                main.assetManager->onJapaneseMaterialLanguage(file.getParentDirectory(),file,"manual");++stage;return;
+            }
+            if(stage==1||stage==3){
+                auto* dialog=main.materialLanguageDialog.get();if(!dialog||dialog->getNumButtons()!=2)return;
+                if(manifest.loadFileAsString().contains("original-language"))return finish(false);
+                dialog->exitModalState(stage==1?0:1);++stage;return;
+            }
+            if(main.materialLanguageCancel)return;
+            OttoMaterialIO::Document cold;juce::String error;
+            finish(!main.communityDatasetImportBlocksProjectEdits()&&main.isEnabled()&&OttoMaterialIO::loadDocument(manifest,cold,error)
+                &&cold.audio.size()==1&&cold.audio[0].originalLanguage=="ja"&&cold.audio[0].rows.size()==1&&cold.audio[0].rows[0].name=="manual");
+        }
+    };
+    auto test=std::make_shared<Test>(*this);test->file=file;test->manifest=manifest;test->done=std::move(done);test->keep=test;test->startTimer(20);
+}
+
 void MainComponent::cancelJapaneseAutoAnnotation()
 {
-    // Destruction cancels the ORT RunOptions; drain owned jobs before Main dies.
-    if(materialLanguageCancel)materialLanguageCancel->store(true);
-    materialLanguageProgress.reset();
-    japaneseAnnotationWindows.clear();
-    japaneseAnnotationWorkers.removeAllJobs(false, -1);
-    japaneseAnnotationPublishing = false;
+    if(materialLanguageCancel){
+        materialLanguageCancel->store(true);materialLanguageDialog.reset();materialLanguageCancel.reset();
+        drainAnnotationWorker();setAnnotationPublicationGate("material-japanese",false);
+    }
+    const auto state = japaneseAutoAnnotationState;
+    if (!state) return;
+    state->stopping = true;
+    if (state->wizard) state->wizard->cancel();
+    japaneseAutoAnnotationWindows.clear();
+    drainAnnotationWorker(); // accepted closures observe cancellation before shutdown
+    setAnnotationPublicationGate(japaneseGateOwner, false); // never releases another owner
+    japaneseAutoAnnotationState.reset();
 }
 
-void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juce::File& recording)
+void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juce::File& currentAudio, NativeMaterialWaveformEditor* origin)
 {
-    if (closingUI || importInProgress || exportWaitingForRender || projectRegistrationOperation || communityDatasetImportBlocksProjectEdits())
+    if (closingUI) return;
+    if (materialLanguageCancel || communityDatasetImportBlocksProjectEdits() || importInProgress || exportBlocksProjectEdits() || projectRegistrationOperation)
     { showError(strings.text("jaAuto.busy")); return; }
-    const juce::String key = "japanese-auto-annotation";
-    japaneseAnnotationWindows.removeClosed();
-    if (japaneseAnnotationWindows.showExisting(key)) return;
+    if (!root.isDirectory() || (currentAudio != juce::File{} && (!currentAudio.existsAsFile() || !currentAudio.isAChildOf(root))))
+    { showError(strings.text("jaAuto.unavailable")); return; }
+    // Do not silently lose an overview's pending fields or source draft. Users
+    // must explicitly save/discard with the existing shared editor first.
+    if(origin&&(origin->materialSourceAudio()!=currentAudio||origin->hasMaterialNoteContext()||origin->hasUnpublishedMaterialEdits()))
+    {showError(strings.text("jaAuto.saveOrDiscard"));return;}
+    constexpr const char* windowKey = "japanese-auto-annotation";
+    japaneseAutoAnnotationWindows.removeClosed();
+    if (japaneseAutoAnnotationState && japaneseAutoAnnotationState->wizard
+        && (japaneseAutoAnnotationState->currentAudio != currentAudio || japaneseAutoAnnotationState->requestedRoot != root
+            ||(origin&&japaneseAutoAnnotationState->originEditor.getComponent()!=origin)))
+    { showError(strings.text("jaAuto.busy")); return; } // never silently reuse another file/folder's choices
+    if (japaneseAutoAnnotationWindows.showExisting(windowKey)) return;
+    if (!assetManager) setAssetManagerVisible(true);
+    if (!assetManager) { showError(strings.text("jaAuto.unavailable")); return; }
+    if (!japaneseAutoAnnotationState) japaneseAutoAnnotationState = std::make_shared<JapaneseAutoAnnotationState>();
+    const auto state = japaneseAutoAnnotationState;
+    state->currentAudio = currentAudio; state->requestedRoot = root;state->originEditor=origin;
     juce::Component::SafePointer<MainComponent> safe(this);
-    const auto projectSession = project.snapshot().materialBrowserSessionId;
     JapaneseAutoAnnotationDialog::Host host;
-    host.runOnWorker = [safe](std::function<void()> work)
+    host.acoustics=backend::AnalysisService::configFromProperties(preferences.get());
+    host.runOnWorker = ownedAnnotationExecutor(); // same Main-owned pool as CSV, never detached/global
+    host.publishing = [safe,state](bool acquiring)
     {
-        if (!safe || safe->closingUI) throw std::runtime_error("Project window closed");
-        safe->japaneseAnnotationWorkers.addJob(std::move(work));
+        if (!safe || safe->japaneseAutoAnnotationState != state) return;
+        if (acquiring && (safe->closingUI || state->stopping)) return;
+        safe->setAnnotationPublicationGate(japaneseGateOwner, acquiring);
     };
-    host.publishing = [safe](bool active) { if (safe) safe->japaneseAnnotationPublishing = active; };
-    host.preflight = [safe, projectSession](const JapaneseAnnotationBatch::Plan& plan, juce::String& error)
+    host.preflight = [safe,state](const JapaneseAnnotationBatch::Plan& plan, juce::String& error)
     {
-        if (!safe || safe->closingUI || !safe->japaneseAnnotationPublishing || safe->importInProgress
-            || safe->exportWaitingForRender || safe->projectRegistrationOperation || safe->communityDatasetImportBlocksProjectEdits() || !plan.ready)
-        { error = "Annotation publication is currently unavailable"; return false; }
-        if (safe->project.snapshot().materialBrowserSessionId != projectSession)
-        { error = "Project changed; close and reopen Japanese annotation for the current project"; return false; }
-        // Prove append-only publication. Never change the variants used by an
-        // existing project/editor, even if their physical WAV path is identical.
-        OttoMaterialIO::Document baseline;
-        if (plan.manifest.existsAsFile() && !OttoMaterialIO::loadDocument(plan.manifest, baseline, error)) return false;
-        if (baseline.existed != plan.candidate.existed || baseline.fingerprint != plan.candidate.fingerprint)
-        { error = "Annotations changed since preview; run inference again"; return false; }
-        auto retained = plan.candidate;
-        std::set<juce::String> added;
+        error.clear();
+        const auto reject = [&](const juce::String& text) { error = text; return false; };
+        if (!safe || safe->closingUI || state->stopping || safe->japaneseAutoAnnotationState != state
+            || !safe->annotationPublicationGateHeldBy(japaneseGateOwner))
+            return reject(safe ? safe->strings.text("jaAuto.unavailable") : juce::String("Main unavailable"));
+        if (safe->importInProgress || safe->exportBlocksProjectEdits() || safe->projectRegistrationOperation)
+            return reject(safe->strings.text("jaAuto.busy"));
+        if (!safe->assetManager || !plan.ready || plan.results.empty() || plan.manifest != plan.root.getChildFile("otto.ini"))
+            return reject(safe->strings.text("jaAuto.unavailable"));
+        std::set<juce::String> ids;
         for (const auto& result : plan.results)
         {
-            if (!result.ready || result.audioId.isEmpty() || !added.insert(result.audioId).second
-                || !result.audio.isAChildOf(plan.root))
-            { error = "Invalid annotation preview"; return false; }
-            for (const auto& old : baseline.audio) if (old.id == result.audioId)
-            { error = "Existing annotations cannot be replaced by this operation"; return false; }
+            if (result.audioId.isEmpty() || !ids.insert(result.audioId).second || !result.audio.isAChildOf(plan.root))
+                return reject(safe->strings.text("jaAuto.unavailable"));
+            for (const auto& row : result.rows) if (row.materialAudioId != result.audioId)
+                return reject(safe->strings.text("jaAuto.unavailable"));
+            if(state->originEditor&&state->originEditor->materialSourceAudio()==result.audio&&state->originEditor->hasUnpublishedMaterialEdits())
+                return reject(safe->strings.text("jaAuto.saveOrDiscard"));
         }
-        std::erase_if(retained.audio, [&](const auto& entry) { return added.count(entry.id) != 0; });
-        juce::String before, after;
-        if (!OttoMaterialIO::encode(baseline, before, error) || !OttoMaterialIO::encode(retained, after, error)) return false;
-        if (before != after) { error = "Existing annotation content changed in preview"; return false; }
-        return true;
-    };
-    host.published = [safe, projectSession](const JapaneseAnnotationBatch::Plan& plan)
-    {
-        if (!safe || safe->closingUI) return;
-        if (safe->project.snapshot().materialBrowserSessionId != projectSession)
+        if(!JapaneseAnnotationBatch::verifyAppend(plan,error))return false;
+        const auto revision = safe->project.revisionNumber();
+        const auto data = safe->project.snapshot();
+        if (safe->project.revisionNumber() != revision) return reject(safe->strings.text("jaAuto.drift"));
+        for (const auto& track : data.tracks)
         {
-            safe->showError(safe->strings.text("jaAuto.retained") + "\n" + plan.manifest.getFullPathName());
-            return; // Saved independently; never register project A's root into B.
+            // Refuse legacy/ambiguous voicebank resolution rather than falsely
+            // claiming appended source timing has been applied to live music.
+            if (trackUsesVoicebankSynthesis(track) && track.voicebankDirectory != juce::File{}
+                && (japanesePathKey(track.voicebankDirectory) == japanesePathKey(plan.root)
+                    || track.voicebankDirectory.isAChildOf(plan.root) || plan.root.isAChildOf(track.voicebankDirectory)))
+                return reject(safe->strings.text("jaAuto.inUse"));
+            for (const auto& clip : track.clips)
+            {
+                for (const auto& note : clip.notes)
+                    if (ids.count(note.materialAudioId)) return reject(safe->strings.text("jaAuto.inUse"));
+                // No physical-path model action follows this append. Existing
+                // unbound/foreign native notes remain exactly as they were.
+
+            }
         }
+        state->expectedRevision = revision;state->publicationTrace="append-only OTTO proof passed; model references/timing unchanged";
+        return true; // Batch owns exact source hashes + original manifest revision token
+    };
+    host.published = [safe,state](const JapaneseAnnotationBatch::Plan& plan)
+    {
+        if (!safe || safe->closingUI || state->stopping || safe->japaneseAutoAnnotationState != state)
+        { juce::Logger::writeToLog("Japanese annotation committed and retained: " + plan.root.getFullPathName()); return; }
         juce::String error;
-        if (!safe->registerRetainedMaterialRoot(plan.root, error))
-        { safe->showError(safe->strings.text("jaAuto.retained") + "\n" + error); return; }
+        const bool registered = safe->assetManager && safe->assetManager->registerMaterialRoot(plan.root,error);
         backend::UtauRenderer::invalidateVoicebankCache();
-        for (const auto& result : plan.results)
-            if (safe->assetManager) safe->assetManager->refreshMaterialAnnotations(result.audio);
-        safe->statusLabel.setText(safe->strings.text("jaAuto.success"), juce::dontSendNotification);
-        // Open exactly the newly created variant; never retarget dirty editors.
-        if (plan.focusAudio != juce::File{})
-            for (const auto& result : plan.results) if (result.audio == plan.focusAudio)
-                safe->openMaterialEditor(result.audio, plan.manifest, false, {}, result.audioId);
+        if (!registered)
+        {
+            if (std::find(safe->projectRegistrationRetryRoots.begin(),safe->projectRegistrationRetryRoots.end(),plan.root) == safe->projectRegistrationRetryRoots.end())
+                safe->projectRegistrationRetryRoots.push_back(plan.root);
+            safe->showError(safe->strings.text("jaAuto.retained") + "\n" + plan.root.getFullPathName() + "\n" + error);
+        }
+        else safe->statusLabel.setText(safe->strings.text("jaAuto.success"),juce::dontSendNotification);
+        if (safe->project.revisionNumber() != state->expectedRevision)
+        {state->publicationTrace+="; independent project revision changed during publication; no annotation rebind performed";juce::Logger::writeToLog(state->publicationTrace);}
+        safe->menuItemsChanged();
+        const auto configureScoped=[safe](NativeMaterialWaveformEditor& editor,const juce::File& audio,const juce::String& audioId)
+        {
+                editor.setMaterialSourcePublicationCallbacks(
+                    [safe,audio,audioId](const std::vector<SampleRegionSetting>& rows)
+                    {
+                        if(!safe||safe->closingUI)return;
+                        safe->materialPublicationCompleted(audio,rows,audioId);
+                        if(safe->assetManager){safe->assetManager->refreshMaterialAnnotations(audio);safe->assetManager->selectMaterialRegistration(audio,audioId);}
+                    },
+                    [safe,audio,audioId](const std::vector<SampleRegionSetting>& rows,juce::String& why)
+                    {
+                        if(!safe||safe->closingUI){why="Project window closed";return false;}
+                        return safe->preflightMaterialPublication(audio,rows,why,audioId);
+                    });
+        };
+        const auto focus=plan.focusAudio!=juce::File{}?plan.focusAudio:state->currentAudio;
+        for(const auto& result:plan.results)
+        {
+            // Append-only publication adds a new ID, never a change to old
+            // rows. Rebinding by file here overwrites existing tuned lyrics.
+            safe->materialSourcesChanged({result.audio.getFullPathName()},false);
+            juce::Component::SafePointer<NativeMaterialWaveformEditor> target;
+            if(state->originEditor&&state->originEditor->materialSourceAudio()==result.audio)target=state->originEditor;
+            else
+            {
+                std::vector<juce::Component::SafePointer<NativeMaterialWaveformEditor>> clean;
+                for(const auto& editor:safe->otoPreviews)
+                    if(editor&&editor->materialSourceAudio()==result.audio&&!editor->hasMaterialNoteContext()
+                        &&editor->editScope()==NativeMaterialWaveformEditor::EditScope::source&&!editor->hasUnpublishedMaterialEdits())clean.push_back(editor);
+                if(clean.size()==1)target=clean.front();
+                else if(focus==result.audio&&safe->assetManager&&safe->assetManager->selectedMaterialAudio()==result.audio)
+                {
+                    const auto selected=safe->assetManager->selectedMaterialVariantId();
+                    for(const auto& editor:clean)if(editor->materialAudioVariantId()==selected){if(target){target=nullptr;break;}target=editor;}
+                }
+            }
+            bool retargeted=false;juce::String refreshError;
+            if(target)
+            {
+                if(safe->assetManager&&safe->assetManager->ownsMaterialEditor(target.getComponent()))
+                    retargeted=safe->assetManager->retargetCleanMaterialEditor(*target,plan.manifest,result.audioId,refreshError);
+                else
+                {
+                    const auto key="material-quick|"+result.audio.getFullPathName()+"|"+result.audioId;
+                    if(safe->noteOtoWindows.canRekeyContent(target.getComponent(),key))
+                    {retargeted=target->retargetCleanSourceVariant(plan.manifest,result.audioId,refreshError);if(retargeted)safe->noteOtoWindows.rekeyContent(target.getComponent(),key);}
+                    else refreshError="Another live editor owns the target registration, or the source window no longer belongs to Main";
+                }
+                if(!retargeted)juce::Logger::writeToLog("Japanese annotation retained; human editor not replaced: "+refreshError);
+            }
+            if(!retargeted&&focus==result.audio)
+            {
+                // No ambiguous author window is chosen. Opening is exact-ID;
+                // dirty/note-bound contexts remain intact in their own windows.
+                safe->openMaterialEditor(result.audio,plan.manifest,false,{},result.audioId);
+                target=nullptr;
+                for(const auto& editor:safe->otoPreviews)if(editor&&editor->materialSourceAudio()==result.audio
+                    &&editor->materialAudioVariantId()==result.audioId&&!editor->hasMaterialNoteContext())
+                {if(target){target=nullptr;break;}target=editor;}
+            }
+            if(target&&(retargeted||target->materialAudioVariantId()==result.audioId))
+            {
+                const auto audio=result.audio;const auto audioId=result.audioId;
+                configureScoped(*target,audio,audioId);
+            }
+            // Other CLEAN independent source windows retain their chosen author
+            // variant, but reload its exact Session token after the folder commit.
+            // Dirty and note-bound windows are deliberately not touched.
+            for(const auto& other:safe->otoPreviews)
+                if(other&&other.getComponent()!=target.getComponent()&&other->materialSourceAudio()==result.audio
+                    &&!other->hasMaterialNoteContext()&&other->editScope()==NativeMaterialWaveformEditor::EditScope::source&&!other->hasUnpublishedMaterialEdits())
+                {
+                    const auto sameId=other->materialAudioVariantId();juce::String reloadError;
+                    if(sameId.isNotEmpty()&&other->retargetCleanSourceVariant(plan.manifest,sameId,reloadError))configureScoped(*other,result.audio,sameId);
+                    else if(reloadError.isNotEmpty())juce::Logger::writeToLog("Clean author session not refreshed: "+reloadError);
+                }
+            if(focus==result.audio&&safe->assetManager)safe->assetManager->selectMaterialRegistration(result.audio,result.audioId);
+        }
+
     };
     JapaneseAutoAnnotationDialog::Input input;
-    input.selectedFolderRoot = root;
-    input.currentAudio = recording;
-    input.execution.intraOpThreads = 4;
+    input.selectedFolderRoot = root; input.currentAudio = currentAudio;
+    auto* dialog = new JapaneseAutoAnnotationDialog(strings,std::move(host),std::move(input)); state->wizard = dialog;
     juce::DialogWindow::LaunchOptions options;
-    options.dialogTitle = strings.text("jaAuto.menu");
-    options.dialogBackgroundColour = Palette::panel;
-    options.escapeKeyTriggersCloseButton = true;
-    options.useNativeTitleBar = true;
-    options.resizable = true;
-    options.content.setOwned(new JapaneseAutoAnnotationDialog(strings, std::move(host), input));
-    if (auto* window = japaneseAnnotationWindows.show(options, key)) window->setResizeLimits(920, 740, 1800, 1400);
+    options.dialogTitle = strings.text("jaAuto.menu"); options.dialogBackgroundColour = Palette::panel;
+    options.escapeKeyTriggersCloseButton = true; options.useNativeTitleBar = true; options.resizable = true; options.content.setOwned(dialog);
+    if (auto* window = japaneseAutoAnnotationWindows.show(options,windowKey)) window->setResizeLimits(920,740,1800,1400);
 }
 }
 
-#include "tests/LocalJapaneseHostSmoke.h"
+#include "tests/MainJapaneseAutoAnnotationSmoke.h"

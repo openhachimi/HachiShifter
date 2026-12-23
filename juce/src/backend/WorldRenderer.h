@@ -23,7 +23,7 @@ public:
         int targetSamples, double sampleRate, double framePeriodMs,
         const std::vector<float>& targetMidi,
         const std::vector<float>& formantSemitones,
-        juce::AudioBuffer<float>* noiseOutput = nullptr);
+        juce::AudioBuffer<float>* noiseOutput = nullptr, double referencePitchHz = 440.0);
 
     static juce::AudioBuffer<float> render(
         const juce::AudioBuffer<float>& source,
@@ -34,6 +34,6 @@ public:
         const std::vector<float>& targetMidi,
         const std::vector<float>& formantSemitones,
         const std::vector<WorldTimeMapPoint>& timeMap,
-        juce::AudioBuffer<float>* noiseOutput = nullptr);
+        juce::AudioBuffer<float>* noiseOutput = nullptr, double referencePitchHz = 440.0);
 };
 }

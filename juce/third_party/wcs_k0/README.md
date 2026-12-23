@@ -1,0 +1,9 @@
+# Hachi K0
+
+`add_subdirectory` builds `hachi_wcs_k0`, with `wcs_k0.h` as the host interface. The private C++20 kernel is adapted from the WCSNDM 0.0803 K0 native renderer, its DSP, pitch, wave-analysis and synthesis modules, and the opening, interpolation and band-floor corrections supplied with that source. No external process, disk model, executable, recording or runtime configuration is used. The pitch-score coefficients are compiled algorithm tables.
+
+Call `hachi::wcs_k0::render` on a worker, not in the audio callback. The request borrows mono PCM at one common rate for the duration of the call. Curves are on group time, at `i * stepSeconds`; endpoints are held. Empty source and gain curves mean identity time and unity gain, and the optional callbacks supersede them. An empty voiced mask retains source voicing. The source estimator runs on each source's own clock. The group F0 is interpolated logarithmically between voiced points, with nearest-side switching at unvoiced boundaries. The synthesis hop is round(2.5 ms × sample rate).
+
+All parts are time-mapped, pitch-shifted and edited in the model domain. Harmonics, relative phases, warped residual envelopes, modulation blocks and grain parameters are combined **before** the only excitation and grain pass. Gain is linear, not a normalized share. The returned vector has exactly `outputSamples` entries, with no peak normalization. The last two controls (MG, MC) are reserved for the host's post-pass. Unlike the file-based source renderer this adapter does not quantize and reload analysis, and normalizes the LF spectral ratio in double precision; sample identity with a file roundtrip is not assumed.
+
+The `licenses` directory retains the upstream third-party notices, including the ciglet LF model notice. Keep applicable notices with redistributions. The supplied K0 vendor tree had no separate top-level license; these dependency notices do not grant blanket redistribution rights to that tree.

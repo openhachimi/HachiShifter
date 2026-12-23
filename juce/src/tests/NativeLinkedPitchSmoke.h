@@ -1,5 +1,6 @@
 #pragma once
 #include "../ClipParts.h"
+#include "../NativeAudioLink.h"
 namespace hachi
 {
 inline bool runNativeLinkedPitchSmoke(const juce::File& folder)
@@ -40,6 +41,16 @@ inline bool runNativeLinkedPitchSmoke(const juce::File& folder)
     }
     data.tracks.push_back(track); ProjectModel model; model.replace(data);
     check("native_pitch_link_three_recordings", model.linkNativeAudio({"part0", "part1", "part2"}));
+    const auto modern=model.snapshot();
+    check("new_cross_source_link_is_only_a_shared_virtual_group",modern.nativeVirtualGroups.size()==1
+        &&modern.nativeVirtualGroups[0].sharedPitch&&modern.tracks[0].clips.size()==3&&modern.nativeConnections.empty());
+    // The assertions below exercise LEGACY compound loading/editing, not a
+    // permitted producer of new cross-source compounds. Construct that old
+    // document explicitly as a fixture; do not restore a production bypass.
+    auto legacy=data;juce::String legacyError;
+    if(!stageNativeAudioLink(legacy.tracks[0],{"part0","part1","part2"},legacyError))
+    {check("legacy_shared_owner_fixture_constructed",false);return false;}
+    model.replace(legacy);
     auto linked = model.snapshot(); const auto fingerprint = model.contentFingerprint();
     I18n strings; PianoRollComponent roll(model, strings);
     roll.setBounds(0, 0, 1100, 800); roll.setPixelsPerSecond(300);
@@ -49,6 +60,7 @@ inline bool runNativeLinkedPitchSmoke(const juce::File& folder)
     const auto common = sharedPitchLines(linked.tracks[0]);
     check("native_pitch_one_curve_for_all_parts", common.memberFor("part0") && common.memberFor("part1")
         && common.memberFor("part2") && common.memberFor("part0")->line == common.memberFor("part2")->line);
+    if(!common.memberFor("part0")||!common.memberFor("part1")||!common.memberFor("part2"))return false;
     bool spans = true, seams = true;
     for (int i = 0; i < 2; ++i)
     {
@@ -84,14 +96,21 @@ inline bool runNativeLinkedPitchSmoke(const juce::File& folder)
     {
         auto& clip = phraseTrack.clips[i];
         clip.sourceFile = phraseTrack.clips[0].sourceFile; clip.sourceOffsetSeconds = i * .6;
+        // Explicit controls, not automatically derived targets: dev applies
+        // the expression budget only to the latter.
+        for(auto& n:clip.notes)n.pitchUserAuthored=true;
         phrase.push_back(&clip);
     }
     const auto merged = AudioEngine::mergedRequestFor(phrase, phraseTrack, {}, {});
     bool mergedMatches = true;
     for (std::size_t frame = 0; frame < merged.targetMidi.size(); ++frame)
-        mergedMatches &= near(merged.targetMidi[frame], common.memberFor("part0")->line->midiAt(1 + std::min(1.8, frame * .005)));
+    {
+        const auto expected=common.memberFor("part0")->line->midiAt(1 + std::min(1.8, frame * .005));
+        mergedMatches &= near(merged.targetMidi[frame],expected);
+    }
     check("native_pitch_merged_decode_uses_same_curve", mergedMatches);
     auto independentMerge = linked; independentMerge.tracks[0].clips[0].nativeAudioLinked = false;
+    expandProjectClipParts(independentMerge);
     check("native_pitch_ordinary_merge_keeps_sources_independent", sharedPitchLines(independentMerge.tracks[0]).byNote.empty());
     const auto firstKey = AudioEngine::diagnosticUtauRenderKey(expanded, expanded.tracks[0].clips[0].id);
     const auto firstWaveHash = AudioEngine::nativeClipWaveformHash(expanded.tracks[0].clips[0], expanded.tracks[0]);
@@ -123,8 +142,11 @@ inline bool runNativeLinkedPitchSmoke(const juce::File& folder)
     model.replace(linked); juce::String error; const auto file = folder.getChildFile("linked-pitch.hjpx"); ProjectModel reopened;
     check("native_pitch_saved_group_reopens", model.save(file, error) && reopened.load(file, error)
         && sharedPitchLines(reopened.snapshot().tracks[0]).memberFor("part1") != nullptr);
-    check("native_pitch_disconnect_restores_independent_lines", model.disconnectNativeAudio({"part0", "part1", "part2"})
-        && sharedPitchLines(model.snapshot().tracks[0]).byNote.empty());
+    const bool disconnected=model.disconnectNativeAudio({"part0", "part1", "part2"});
+    const auto restored=model.snapshot();
+    check("native_pitch_disconnect_restores_physical_owners_and_track_line",disconnected&&restored.tracks[0].clips.size()==3
+        &&std::all_of(restored.tracks[0].clips.begin(),restored.tracks[0].clips.end(),[](const auto& c){return !c.nativeAudioLinked&&c.parts.empty()&&c.nativePitchGroupId.isEmpty();})
+        &&sharedPitchLines(restored.tracks[0]).byNote.size()==3);
     // Existing unedited recordings retain their exact source targets after
     // linking; display grouping alone must not introduce a synthetic glide.
     auto original = linked;
@@ -185,7 +207,8 @@ inline bool runNativeLinkedPitchSmoke(const juce::File& folder)
         handles &= !leftHandles.empty() && !rightHandles.empty()
             && near(.6 + rightHandles.front().timeSeconds-leftHandles.back().timeSeconds, .001);
         const auto* left = boundaryLines.memberFor(leftId); const auto* right = boundaryLines.memberFor(rightId);
-        connected &= left && right && left->line == right->line
+        // dev caches each adjacent bridge locally, not one growing spline.
+        connected &= left && right && near(left->line->midiAt(seam),right->line->midiAt(seam))
             && near(left->line->midiAt(seam), 60.5+i)
             && near(left->line->midiAt(seam-.0005), 60+i)
             && near(right->line->midiAt(seam+.0005), 61+i);

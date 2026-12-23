@@ -117,47 +117,32 @@ inline bool runOverlapSelectorSmoke(const juce::File& output)
         roll.setSelectedNoteIds({"late0"});roll.setTool(PianoRollComponent::Tool::points);roll.setTool(PianoRollComponent::Tool::note);
         snapshot("selection-tools-do-not-auto-open");
         check(tag+"selection_and_tool_changes_never_auto_open",roll.diagnosticOverlapCardCount()==0);
+        juce::String requested;int requests=0;
+        roll.onRequestMaterialSourceInput=[&](const auto& id,const auto&){requested=id;++requests;};
         const auto ids=roll.diagnosticEnabledNoteMenuIds("late0");
-        check(tag+"one_actual_context_menu_selector_entry",std::count(ids.begin(),ids.end(),PianoRollComponent::materialSelectorNoteMenuItem)==1
-            &&roll.diagnosticNoteMenuLabel("late0",PianoRollComponent::materialSelectorNoteMenuItem)=="Material selector");
+        check(tag+"old_selector_entry_removed",std::count(ids.begin(),ids.end(),PianoRollComponent::materialSelectorNoteMenuItem)==0);
+        check(tag+"one_replacement_entry_only_on_native",std::count(ids.begin(),ids.end(),33)==(engine==0?1:0));
         roll.applyNoteMenuChoice("late0",PianoRollComponent::materialSelectorNoteMenuItem,0,{},.98845);
-        snapshot("explicit-first-selector-one");
-        check(tag+"explicit_target_opens_exactly_one_card",roll.diagnosticOverlapCardCount()==1&&roll.diagnosticOverlapSelectorTarget()=="late0"
-            &&!roll.diagnosticOverlapSourceBounds("first0").isEmpty()&&!roll.diagnosticOverlapSourceBounds("first1").isEmpty()
-            &&roll.diagnosticOverlapSourceBounds("first6").isEmpty());
-        roll.setShowOverlap(true);(void)roll.createComponentSnapshot(box);
-        check(tag+"line_toggle_does_not_close_explicit_picker",roll.diagnosticOverlapCardCount()==1&&roll.diagnosticOverlapSelectorTarget()=="late0");
-        roll.setShowOverlap(false);(void)roll.createComponentSnapshot(box);
-        check(tag+"picker_remains_available_with_lines_OFF",roll.diagnosticOverlapCardCount()==1&&roll.diagnosticOverlapLines().empty());
-        roll.setSelectedNoteIds({"first6"});
-        roll.applyNoteMenuChoice("first6",PianoRollComponent::materialSelectorNoteMenuItem,0,{},8.19135);
-        snapshot("different-target-replaces-selector");
-        check(tag+"different_target_replaces_not_stacks",roll.diagnosticOverlapCardCount()==1&&roll.diagnosticOverlapSelectorTarget()=="first6"
-            &&!roll.diagnosticOverlapSourceBounds("first6").isEmpty()&&!roll.diagnosticOverlapSourceBounds("first7").isEmpty()
-            &&roll.diagnosticOverlapSourceBounds("first0").isEmpty());
-        check(tag+"Escape_cancels_view_picker",roll.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)));
-        snapshot("cancelled-selector-none");
-        check(tag+"cancel_clears_card_state_and_all_source_hits",roll.diagnosticOverlapCardCount()==0&&roll.diagnosticOverlapSelectorTarget().isEmpty()
-            &&roll.diagnosticOverlapSourceBounds("first6").isEmpty());
-        roll.setSelectedNoteIds({"late0"});roll.applyNoteMenuChoice("late0",PianoRollComponent::materialSelectorNoteMenuItem,0,{},.98845);
-        (void)roll.createComponentSnapshot(box);
-        const auto sourceRow=roll.diagnosticOverlapSourceBounds("first0");
-        const auto mouse=[&](juce::Point<float> at)
-        {return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),at,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,&roll,&roll,juce::Time::getCurrentTime(),at,juce::Time::getCurrentTime(),1,false);};
-        check(tag+"correct_source_first_note_hit_available",!sourceRow.isEmpty());
-        if(!sourceRow.isEmpty()){const auto at=sourceRow.getCentre();roll.mouseDown(mouse(at));roll.mouseUp(mouse(at));}
-        check(tag+"actual_source_pick_uses_first_owned_note_not_nearest_note",roll.selectedNoteIds()==std::vector<juce::String>{"first0"}
-            &&roll.diagnosticOverlapSelectorTarget().isEmpty()&&roll.diagnosticOverlapCardCount()==0);
-        roll.applyNoteMenuChoice("late0",PianoRollComponent::materialSelectorNoteMenuItem,0,{},.98845);(void)roll.createComponentSnapshot(box);
-        const auto close=roll.diagnosticOverlapSelectorCloseBounds();
-        check(tag+"one_selector_close_control_available",!close.isEmpty());
-        if(!close.isEmpty()){const auto at=close.getCentre();roll.mouseDown(mouse(at));roll.mouseUp(mouse(at));}
-        check(tag+"actual_close_hit_cancels_without_other_action",roll.diagnosticOverlapSelectorTarget().isEmpty()&&roll.diagnosticOverlapCardCount()==0);
+        snapshot("legacy-command-forwards-no-card");
+        check(tag+"legacy_command_uses_single_host_entry_not_old_card",requests==(engine==0?1:0)
+            &&(engine!=0||requested=="late0")&&roll.diagnosticOverlapCardCount()==0&&roll.diagnosticOverlapSelectorTarget().isEmpty());
+        if(engine==0)
+        {
+            const auto focus=roll.materialSourceFocusChoices("late0");
+            check(tag+"physical_owner_focus_choices_preserved",focus.size()==2&&focus[0].first=="first0"&&focus[1].first=="first1");
+            if(!focus.empty())roll.focusMaterialSource(focus[0].first);
+            check(tag+"source_focus_not_nearest_note",roll.selectedNoteIds()==std::vector<juce::String>{"first0"});
+            // Marker click is now another entry to the SAME host UI.
+            (void)roll.createComponentSnapshot(box);const auto marker=roll.diagnosticOverlapMarker(0).value_or(juce::Point<float>{});
+            const auto event=juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),marker,
+                juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,&roll,&roll,juce::Time::getCurrentTime(),marker,juce::Time::getCurrentTime(),1,false);
+            const auto beforeRequests=requests;roll.mouseDown(event);roll.mouseUp(event);
+            check(tag+"marker_forwards_single_replacement_without_card",requests==beforeRequests+1&&roll.diagnosticOverlapCardCount()==0);
+        }
         check(tag+"picker_actions_do_not_mutate_model_undo_or_render_keys",model.contentFingerprint()==fingerprint&&model.revisionNumber()==revision
             &&!model.canUndo()&&renderKeys(model.snapshot())==originalKeys);
-        roll.applyNoteMenuChoice("late0",PianoRollComponent::materialSelectorNoteMenuItem,0,{},.98845);(void)roll.createComponentSnapshot(box);
         model.resetDocument(seed);roll.diagnosticRefresh();snapshot("document-import-does-not-open-selector");
-        check(tag+"document_replacement_clears_old_selector",roll.diagnosticOverlapCardCount()==0&&roll.diagnosticOverlapSelectorTarget().isEmpty());
+        check(tag+"document_replacement_has_no_old_selector",roll.diagnosticOverlapCardCount()==0&&roll.diagnosticOverlapSelectorTarget().isEmpty());
     }
     juce::MemoryBlock afterA,afterB;check("physical_WAV_files_unchanged",a.loadFileAsData(afterA)&&b.loadFileAsData(afterB)&&afterA==beforeA&&afterB==beforeB);
     return finish();

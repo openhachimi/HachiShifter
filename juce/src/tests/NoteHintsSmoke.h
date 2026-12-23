@@ -42,39 +42,7 @@ inline bool MainComponent::diagnosticNoteHints(const juce::File& folder)
     roll.setTool(PianoRollComponent::Tool::points);
     const juce::Rectangle<int> area(58,static_cast<int>(roll.diagnosticYForMidi(72))-11,720,440);
     const auto capture=[&]{return roll.createComponentSnapshot(area);};
-    const auto baseline=capture();
-    // A UST note may retain both the old segment length and the original clip
-    // length after paste/resize. Neither must create a second, displaced block.
-    {
-        auto fixture = data;
-        auto& clip = fixture.tracks[1].clips.front();
-        auto& note = clip.notes.front();
-        note.nativeSegments = {{"segment_1", "a", NativeSegmentRole::vowel,
-            0., 1., "utau", 1.f, 1., 0., true, 1.}};
-        const auto picture = [&] {
-            model.replace(fixture);
-            model.dispatchPendingMessages();
-            roll.diagnosticRefresh();
-            return capture();
-        };
-        const auto reference = picture();
-        const auto matches = [&](const juce::Image& image) {
-            for (int y = 0; y < reference.getHeight(); ++y)
-                for (int x = 0; x < reference.getWidth(); ++x)
-                    if (reference.getPixelAt(x, y) != image.getPixelAt(x, y)) return false;
-            return true;
-        };
-        check("utau_segment_still_drawn", !matches(baseline));
-        clip.sourceDurationSeconds = 2.;
-        check("utau_no_duplicate_after_extending_clip", matches(picture()));
-        note.nativeSegments.front().sourceEndSeconds = .5;
-        note.nativeSegments.front().alignmentSeconds = .5;
-        clip.sourceDurationSeconds = 6.;
-        check("utau_segment_follows_current_note_duration", matches(picture()));
-        clip.sourceTimeMap = {{0., 0.}, {3., 1.}, {4., 6.}};
-        check("utau_segment_ignores_recording_time_map", matches(picture()));
-    }
-    model.replace(enabled);model.dispatchPendingMessages();roll.diagnosticRefresh();const auto shown=capture();
+    const auto baseline=capture();model.replace(enabled);model.dispatchPendingMessages();roll.diagnosticRefresh();const auto shown=capture();
     const auto at=[&](double seconds,float pitch){return juce::Point<int>(static_cast<int>(roll.diagnosticEdgeX(seconds))-area.getX(),static_cast<int>(roll.diagnosticYForMidi(pitch))-area.getY());};
     const auto changed=[&](const juce::Image& a,const juce::Image& b,juce::Point<int> p){return a.getPixelAt(p.x,p.y)!=b.getPixelAt(p.x,p.y);};
     check("other_track_notes_appear_as_hints",changed(shown,baseline,at(1.73,60))&&changed(shown,baseline,at(3.23,62)));

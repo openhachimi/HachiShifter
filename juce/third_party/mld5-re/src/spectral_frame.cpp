@@ -71,15 +71,20 @@ SpectralFrameResult process_spectral_frame_mono(
     // Native forward wrapper reads NFFT floats, not just L+R. No invented
     // zero-padding; initial data beyond the two halves remains caller-supplied.
     const std::vector<float> input(prepared.begin(),prepared.begin()+nfft);
-    const auto forward=packed_real_forward_math(input);
-    if(!forward.ok)return reject(forward.error);
-    SpectralFrameResult r;r.fft_length=nfft;r.packed_spectrum=forward.values;
+    SpectralFrameResult r;r.fft_length=nfft;
     const int bins=nfft/2;
-    r.source_magnitude.assign(static_cast<std::size_t>(bins),0.0f);
     r.mask.assign(static_cast<std::size_t>(bins),1.0f);
-    for(int bin=1;bin<bins;++bin)
-        r.source_magnitude[static_cast<std::size_t>(bin)]=stable_magnitude(
-            r.packed_spectrum[2*bin],r.packed_spectrum[2*bin+1]);
+    auto* bank=SourceSpectra::active;
+    if(!bank||!bank->fetch(input,r.packed_spectrum,r.source_magnitude)){
+        const auto forward=packed_real_forward_math(input);
+        if(!forward.ok)return reject(forward.error);
+        r.packed_spectrum=forward.values;
+        r.source_magnitude.assign(static_cast<std::size_t>(bins),0.0f);
+        for(int bin=1;bin<bins;++bin)
+            r.source_magnitude[static_cast<std::size_t>(bin)]=stable_magnitude(
+                r.packed_spectrum[2*bin],r.packed_spectrum[2*bin+1]);
+        if(bank)bank->remember(r.packed_spectrum,r.source_magnitude);
+    }
     if(p.apply_component_mask) {
         ComponentReconstructionParameters component;
         component.spacing_numerator=p.source_hz;

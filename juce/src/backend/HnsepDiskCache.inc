@@ -4,15 +4,21 @@ namespace hnCache {
 constexpr std::size_t maxBytes = 64 * 1024 * 1024;
 constexpr const char* revision = "hnsep-complex-periodic-hann-zero-pad32-v1";
 
-juce::String identity(const std::vector<float>& wave, const juce::MemoryBlock& model,
-                      const juce::MemoryBlock& config, int rate, int fft, int hop)
+juce::String identityFromDigests(const std::vector<float>& wave, const juce::String& modelDigest,
+                      const juce::String& configDigest, int rate, int fft, int hop)
 {
     const auto descriptor = juce::String(revision) + "\n" + juce::String(rate) + "\n"
         + juce::String(fft) + "\n" + juce::String(hop) + "\n"
         + juce::String(static_cast<juce::int64>(wave.size())) + "\n"
-        + juce::SHA256(model).toHexString() + "\n" + juce::SHA256(config).toHexString() + "\n"
+        + modelDigest + "\n" + configDigest + "\n"
         + juce::SHA256(wave.data(), wave.size() * sizeof(float)).toHexString() + "\n";
     return juce::SHA256(descriptor.toRawUTF8(), descriptor.getNumBytesAsUTF8()).toHexString();
+}
+
+juce::String identity(const std::vector<float>& wave, const juce::MemoryBlock& model,
+                      const juce::MemoryBlock& config, int rate, int fft, int hop)
+{
+    return identityFromDigests(wave,juce::SHA256(model).toHexString(),juce::SHA256(config).toHexString(),rate,fft,hop);
 }
 
 juce::File root()

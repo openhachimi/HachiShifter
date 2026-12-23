@@ -1,7 +1,6 @@
 #pragma once
 
 #include "I18n.h"
-#include "MldVariantPicker.h"
 #include "Theme.h"
 #include "backend/DiffSingerOptions.h"
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -21,11 +20,15 @@ public:
                       juce::PropertiesFile& propertiesToUse, Applied appliedToUse);
     ~SettingsComponent() override;
     void resized() override;
-    void updateUtauResampler(bool picked = false);
-    static bool diagnosticResamplerSelection(const juce::File& resampler);
-    static bool diagnosticModelSelfCheck();
+    void paint(juce::Graphics& g) override { g.fillAll(Palette::panel); }
+    void lookAndFeelChanged() override;
     void selectPage(int page) { tabs.setCurrentTabIndex(page, false); }
+    void updateUtauResampler(bool picked=false);
+    static bool diagnosticOutputSelection(const juce::File& folder);
+    static bool diagnosticResamplerSelection(const juce::File& file);
     [[nodiscard]] int diagnosticTabCount() const { return tabs.getNumTabs(); }
+    [[nodiscard]] int diagnosticImportedAlgorithmItem() const { return importedAlgorithm.getSelectedId(); }
+    [[nodiscard]] int diagnosticImportedStretchAlgorithmItem() const { return importedStretchAlgorithm.getSelectedId(); }
     [[nodiscard]] int diagnosticInferenceDeviceCount() const
     {
         return inferenceDevice.getNumItems();
@@ -36,8 +39,13 @@ public:
             return page->getNumChildComponents();
         return 0;
     }
+    // The algorithm page's read-only self-check: what the window says about the
+    // configuration that is typed into it right now.
+    [[nodiscard]] juce::String diagnosticAnalysisStatusText() const { return analysisStatus.getText(); }
+    [[nodiscard]] bool diagnosticAnalysisStatusReady() const { return analysisStatusReady; }
 
 private:
+    void resamplerPicked(const juce::File& file);
     class PathPicker final : public juce::Component
     {
     public:
@@ -46,7 +54,7 @@ private:
         void setText(const juce::String& text);
         [[nodiscard]] juce::String getText() const;
         void setBrowseTooltip(const juce::String& text);
-        void onEdit(std::function<void()> callback) { editor.onTextChange = std::move(callback); }
+        void onEdit(std::function<void()> callback){editor.onTextChange=std::move(callback);}
         std::function<void()> onBrowse;
 
     private:
@@ -57,34 +65,27 @@ private:
     class FormPage final : public juce::Component
     {
     public:
-        void addRow(juce::Label& label, juce::Component& editor, juce::Component* detail = nullptr);
+        void paint(juce::Graphics& g) override { g.fillAll(Palette::panel); }
+        void addRow(juce::Label& label, juce::Component& editor);
         void addWide(juce::Component& component, int height = 28);
         void resized() override;
     private:
-        struct Row
-        {
-            juce::Label* label;
-            juce::Component* editor;
-            int height;
-            juce::Component* detail = nullptr;
-        };
+        struct Row { juce::Label* label = nullptr; juce::Component* editor = nullptr; int height = 28; };
         std::vector<Row> rows;
     };
 
     static juce::Colour colourFromText(const juce::String& text, juce::Colour fallback);
     void loadValues();
     void saveValues();
-    void refreshAnalysisStatus();
     void refreshDiffSingerControls();
     void setTexts();
     void refreshAudioValues();
     void applyAudioValues();
     void openAdvancedAudioPanel();
-    void refreshImportControls(int preferredId);
+    void refreshImportedStretchItems(int preferredId = 0);
     void chooseUtauVoicebank();
     void chooseUtauWavtool();
     void chooseUtauResampler();
-    void resamplerPicked(const juce::File& file);
     juce::String observedResamplerPath;
     [[nodiscard]] juce::File initialPathFor(const PathPicker& picker,
                                              bool directory) const;
@@ -105,14 +106,15 @@ private:
     juce::ComboBox dsBackend, dsDevice, dsPreview, dsExport;
     juce::Slider dsAcoustic, dsPitch, dsVariance, dsDepth;
 
-    juce::Label languageLabel, themeLabel, accentLabel, accentLightLabel, noteColourLabel;
-    juce::ComboBox language, theme;
+    juce::Label languageLabel, themeLabel, accentLabel, accentLightLabel, noteColourLabel, noteStyleLabel;
+    juce::ComboBox language, theme, noteStyle;
+    bool themeEdited=false;
     juce::TextEditor accent, accentLight, noteColour;
     juce::ToggleButton showNoteLabels, softwareRendering;
-    juce::Label translationLabel, translationReloadLabel, translationStatus;
-    juce::TextButton openTranslations, reloadTranslations;
     juce::Label uiScaleLabel;
     juce::Slider uiScale;
+    juce::Label translationLabel, translationReloadLabel, translationStatus;
+    juce::TextButton openTranslations, reloadTranslations;
 
     juce::Label audioDeviceLabel, sampleRateLabel, bufferSizeLabel, currentAudioDevice;
     juce::ComboBox sampleRate, bufferSize;
@@ -124,22 +126,31 @@ private:
     juce::TextEditor gamePath, fcpePath, hifiganPath;
     PathPicker utauVoicebankPath, utauWavtoolPath, utauResamplerPath;
     juce::ComboBox gameModel, inference, inferenceDevice, utauOutputEngine;
-    juce::Label analysisStatus;
-    juce::TextButton recheckAnalysis;
-    bool analysisStatusReady = false;
     juce::Label utauOutputEngineLabel;
     std::unique_ptr<juce::FileChooser> pathChooser;
 
     juce::Label shortcutLabel;
     juce::ComboBox shortcutPreset;
     juce::ToggleButton spacePlayback, confirmDestructive;
+    juce::ToggleButton showAiButton, injectAiGuide;
+    void storeAiPreferences();
+
+    // Read-only answer to "will this configuration run?".  It calls
+    // backend::AnalysisService::status() -- the same check the MCP
+    // analysis_status command runs -- and prints the result; it probes nothing
+    // of its own.
+    juce::Label analysisStatus;
+    juce::TextButton recheckAnalysis;
+    bool analysisStatusReady = false;
+    void refreshAnalysisStatus();
+    [[nodiscard]] static bool analysisStatusEnabled();
 
     juce::Label melodyneComposeLabel, melodynePitchLabel, importedAlgorithmLabel,
                 importedStretchAlgorithmLabel;
     juce::ComboBox melodyneCompose, melodynePitchSource, importedAlgorithm,
                    importedStretchAlgorithm;
-    MldVariantPicker importedMld;
-    juce::ToggleButton preserveProjectEdits, locateMediaRecursively;
+    juce::ToggleButton preserveProjectEdits, locateMediaRecursively, autoRegisterTransitions;
+    juce::ToggleButton autoVirtualConnections, autoVirtualPitch, autoMergeConsonants;
 
     juce::TextButton applyButton;
 };

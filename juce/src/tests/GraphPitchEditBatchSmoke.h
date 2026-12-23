@@ -14,7 +14,11 @@ inline bool runGraphPitchEditBatchSmoke(const juce::File& output)
     for(int i=0;i<3;++i)
     {
         ClipData clip;clip.id="clip-"+juce::String(i);clip.startSeconds=i;clip.durationSeconds=clip.sourceDurationSeconds=1;
-        clip.sourceFile=output.getChildFile("distinct-source-"+juce::String(i)+".wav");clip.sourceTimeMap={{0,0},{.4,.3},{1,1}};
+        // This suite exercises explicit NativeConnection graphs. Independent
+        // source files now correctly route setNotesPortamento to a virtual group;
+        // use contiguous slices of one recording to reach the legacy graph writer.
+        clip.sourceFile=output.getChildFile("continuous-source.wav");clip.sourceOffsetSeconds=i;
+        clip.materialSourceUsageGroupId="graph-batch-contiguous-fixture";clip.sourceTimeMap={{0,0},{.4,.3},{1,1}};
         NoteData note;note.id=juce::String::charToString(static_cast<juce::juce_wchar>('A'+i));note.label="voice";
         note.midiNote=note.sourceMidiCenter=i==0?57.f:i==1?64.f:69.f;note.durationSeconds=1;note.sourcePitchMeasured=true;note.nativePitchHandlesPlaced=true;
         note.pitchControlPoints={{0,note.midiNote,PitchCurveShape::linear},{1,note.midiNote,PitchCurveShape::linear}};
@@ -72,6 +76,19 @@ inline bool runGraphPitchEditBatchSmoke(const juce::File& output)
     // all note edits before deriving its new live endpoint chord.
     const std::vector<ProjectModel::PointCurveEdit> edits{stroke,noteA,noteB};model.resetDocument(base);
     const auto before=model.contentFingerprint();const auto revision=model.revisionNumber();ProjectModel::PointCurvePlanPreview preview;
+    {
+        ProjectModel::PointCurvePlanPreview spare;
+        bool matches=true;
+        for(const auto& turn:std::vector<std::vector<ProjectModel::PointCurveEdit>>{{noteA,noteB},{noteB},{noteA},{stroke,noteA,noteB},{noteB}})
+        {
+            ProjectModel::PointCurvePlanPreview current,reference;
+            matches&=model.previewPointCurves(turn,revision,current,error,true,&spare)
+                &&model.previewPointCurves(turn,revision,reference,error)
+                &&fp(stageScene(base,current))==fp(stageScene(base,reference));
+            spare=std::move(current);
+        }
+        check("shrinking_stroke_and_graph_reuse_match_fresh_draft",matches&&model.contentFingerprint()==before&&!model.canUndo());
+    }
     check("mixed_preview_is_pure_and_only_copies_affected_real_track",model.previewPointCurves(edits,revision,preview,error)&&preview.changed&&preview.tracks.size()==1
         &&preview.tracks[0].id=="primary"&&model.contentFingerprint()==before&&model.revisionNumber()==revision&&!model.canUndo());
     const auto proposed=stageScene(base,preview);const auto proposedCurve=getCurve(proposed);

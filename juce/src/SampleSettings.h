@@ -3,7 +3,6 @@
 #include "ProjectModel.h"
 #include "PronunciationTiming.h"
 #include <juce_core/juce_core.h>
-#include <optional>
 #include <vector>
 
 namespace hachi
@@ -52,7 +51,19 @@ struct SampleRegionSetting
     // Only explicitly named manual vowel cuts are authoring regions. Pitch
     // analysis/project-note epochs must never populate this intent implicitly.
     bool vowelSplitsExplicit = false;
+    std::optional<NativePronunciationEdges> nativePronunciationEdges;
+    std::optional<NativeTransitionShape> nativeTransition;
 };
+
+// Legacy 0.31 rows may be tagged as transitions while retaining actual C/V
+// editor zones. Do not manufacture a middle and erase those authored fields.
+inline bool hasLegacyTransitionZones(const SampleRegionSetting& row)
+{
+    return row.pronunciationKind==PronunciationKind::transition&&!row.nativeTransition
+        &&(row.vowelSplitsExplicit||row.simplifiedConsonant
+           ||(row.fixedDurationSeconds>0&&row.fixedDurationSeconds<row.regionEndSeconds-row.regionStartSeconds
+               &&std::any_of(row.segments.begin(),row.segments.end(),[](auto& s){return s.role==NativeSegmentRole::vowel;})));
+}
 
 struct VoicebankOtoEntry
 {
@@ -120,10 +131,8 @@ public:
     // Convert the already-parsed Melodyne project into native HJM annotations
     // and bind the resulting segments back to its native notes.  This is the
     // single conversion service used by GUI and headless imports.
-    // Import callers keep annotations inside the project. Explicit material
-    // conversion may publish them to disk using publishAnnotations.
     static bool convertMelodyneProject(ProjectData& project, juce::StringArray& warnings,
-                                      bool publishAnnotations = true);
+                                       bool autoRegisterTransitions = true,bool publishAnnotations = true);
     static bool importOto(const juce::File& oto, const juce::File& audio,
                           double audioDuration, std::vector<SampleRegionSetting>& rows,
                           juce::String& error);

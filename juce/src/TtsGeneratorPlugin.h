@@ -24,6 +24,9 @@ public:
     static bool validateManifest(const juce::File&, juce::File& executable,
                                  juce::File& script, juce::String& error);
 private:
+    friend bool runTtsTransferSmoke(const juce::File&);
+    bool beginTransfer(const juce::File&,const juce::String&,const juce::String&,ImportAudio,juce::String&);
+    void consumeRequests();
     void timerCallback() override { poll(); }
     void retire();
     bool writeState(bool active);

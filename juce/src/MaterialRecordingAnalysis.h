@@ -1,4 +1,6 @@
 #pragma once
+#include "VoiceRecordingCache.h"
+#include "NativeTrimSource.h"
 #include "MaterialSourceAnalysisCache.h"
 
 namespace hachi::MaterialRecordingAnalysis
@@ -34,7 +36,7 @@ inline backend::AnalysisResult analyse(const juce::File& root, const juce::File&
     const auto signature = (root == juce::File{} || temporaryTts) ? juce::String{} : backend::AnalysisService::materialConfigSignature(config);
     if (signature.isEmpty())
         return prepareOnly ? backend::AnalysisResult{} : backend::AnalysisService::analyse(audio, config, error, progress);
-    const auto hash = MaterialSourceAnalysisCache::sourceSignature(audio);
+    const auto hash = VoiceRecordingCache::sourceSignature(audio);
     if (hash.isEmpty() || (expectedSHA.isNotEmpty() && expectedSHA != hash))
     { error = "Material recording is missing or has changed."; return {}; }
 
@@ -49,9 +51,9 @@ inline backend::AnalysisResult analyse(const juce::File& root, const juce::File&
         if (juce::Time::getMillisecondCounterHiRes() - started < 125.0) break;
     }
     backend::AnalysisResult result;
-    if (MaterialSourceAnalysisCache::load(root, hash, signature, result))
+    if (VoiceRecordingCache::load(root, hash, signature, result))
     {
-        if (MaterialSourceAnalysisCache::sourceSignature(audio) != hash
+        if (VoiceRecordingCache::sourceSignature(audio) != hash
             || backend::AnalysisService::materialConfigSignature(config) != signature)
         { error = "Material recording or analysis configuration changed while loading."; return {}; }
         const auto localStatus = backend::AnalysisService::status(config);
@@ -61,14 +63,19 @@ inline backend::AnalysisResult analyse(const juce::File& root, const juce::File&
         if (progress) progress(1.0);
         return result;
     }
-    result = backend::AnalysisService::analyse(audio, config, error, progress);
+    auto full=config;full.preserveFullSourcePitch=true;
+    result = backend::AnalysisService::analyse(audio, full, error, progress);
+    if(result.status.activeBackend=="GAME+FCPE"&&!result.sourcePitchNotes.empty()&&error.isEmpty()){
+        result.sourcePitch=nativeSourcePitchReference(result.sourcePitchNotes,[](double t){return t;});
+        result.gameCompleted=!result.notes.empty();
+    }
     if (result.gameCompleted && result.sourcePitch && error.isEmpty())
     {
-        if (MaterialSourceAnalysisCache::sourceSignature(audio) != hash
+        if (VoiceRecordingCache::sourceSignature(audio) != hash
             || backend::AnalysisService::materialConfigSignature(config) != signature)
         { error = "Material recording or analysis configuration changed during analysis."; return {}; }
         juce::String reason;
-        if (!MaterialSourceAnalysisCache::store(root, hash, signature, result, reason))
+        if (!VoiceRecordingCache::store(root, hash, signature, result, reason))
         {
             result.warning += (result.warning.isEmpty() ? "" : "\n") + reason;
             juce::Logger::writeToLog("Material analysis cache: " + reason);
@@ -77,4 +84,3 @@ inline backend::AnalysisResult analyse(const juce::File& root, const juce::File&
     return result;
 }
 }
-

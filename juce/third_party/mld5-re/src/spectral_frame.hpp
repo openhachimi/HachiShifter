@@ -4,6 +4,14 @@
 #include <vector>
 
 namespace melodyne_re {
+// Optional host-owned bank of *unmasked* source windows. The host supplies
+// the lifetime; standalone core builds have no filesystem dependency.
+struct SourceSpectra {
+    inline static thread_local SourceSpectra* active=nullptr;
+    virtual bool fetch(const std::vector<float>& input,std::vector<float>& packed,std::vector<float>& magnitude)=0;
+    virtual void remember(const std::vector<float>& packed,const std::vector<float>& magnitude)=0;
+    virtual ~SourceSpectra()=default;
+};
 struct SpectralFrameParameters {
     FrameTransformParameters frame;
     float source_hz = 100.0f; // native frame a14 -> component a12

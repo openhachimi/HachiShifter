@@ -32,8 +32,7 @@ inline void applyNativeExpression(juce::AudioBuffer<float>& audio, double sample
                                    const std::vector<float>& noteGain,
                                    const std::vector<float>& tension,
                                    const std::vector<float>& breath,
-                                   juce::AudioBuffer<float>* noise = nullptr,
-                                   double offsetSeconds = 0., float gainLimit = 4.f)
+                                   juce::AudioBuffer<float>* noise = nullptr)
 {
     using nativeExpressionDetail::valueAt;
     if (audio.getNumSamples() <= 0 || sampleRate <= 0.0) return;
@@ -56,7 +55,7 @@ inline void applyNativeExpression(juce::AudioBuffer<float>& audio, double sample
             auto outputPeak = 0.0f;
             for (int sample = 0; sample < audio.getNumSamples(); ++sample)
             {
-                const auto curvePosition = std::max(0., offsetSeconds + static_cast<double>(sample) / sampleRate)
+                const auto curvePosition = static_cast<double>(sample) / sampleRate
                     * 1000.0 / framePeriod;
                 const auto desiredTension = juce::jlimit(-1.0f, 1.0f,
                     valueAt(tension, curvePosition, 0.0f));
@@ -109,9 +108,9 @@ inline void applyNativeExpression(juce::AudioBuffer<float>& audio, double sample
             - std::exp(-juce::MathConstants<double>::twoPi * 3500.0 / sampleRate));
         for (int sample = 0; sample < audio.getNumSamples(); ++sample)
         {
-            const auto curvePosition = std::max(0., offsetSeconds + static_cast<double>(sample) / sampleRate)
+            const auto curvePosition = static_cast<double>(sample) / sampleRate
                 * 1000.0 / framePeriod;
-            const auto gain = juce::jlimit(0.0f, gainLimit,
+            const auto gain = juce::jlimit(0.0f, 4.0f,
                 valueAt(noteGain, curvePosition, 1.0f));
             const auto air = juce::jlimit(0.0f, 1.0f,
                 valueAt(breath, curvePosition, 0.0f));

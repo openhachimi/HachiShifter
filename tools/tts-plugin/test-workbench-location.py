@@ -125,4 +125,3 @@ if __name__ == "__main__":
     parser.add_argument("new_test_folder", type=Path)
     args = parser.parse_args()
     main(args.editor.resolve(strict=True), args.new_test_folder.resolve())
-

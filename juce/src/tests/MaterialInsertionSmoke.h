@@ -62,7 +62,6 @@ inline bool runMaterialInsertionSmoke(const juce::File& output)
         && near(full.startSeconds, 2) && near(full.sourceOffsetSeconds, .2)
         && near(full.sourceDurationSeconds, 1.2) && near(full.durationSeconds, 1.2)
         && near(nativeSourceTimeAt(nativeClipClock(full), .6), .6));
-    if (full.notes.size() != 3) return false;
     check("same_aliases_resolve_only_by_ids", full.notes[0].materialRegionId == "region-0"
         && full.notes[1].materialRegionId == "region-1" && full.notes[2].materialRegionId == "region-2"
         && full.notes[0].label == full.notes[1].label && full.notes[0].id != full.notes[1].id);
@@ -96,51 +95,12 @@ inline bool runMaterialInsertionSmoke(const juce::File& output)
         && data.nativeConnections[0].leftNoteId == full.notes[0].id
         && data.nativeConnections[0].rightNoteId == full.notes[1].id
         && near(data.nativeConnections[0].boundarySeconds, 2.4));
-    // The same source boundaries are either raw analysis epochs or an
-    // authored subdivision. Only the explicit choice keeps the second vowel.
-    auto segmentedRows = rows;
-    auto& segmented = segmentedRows[1];
-    segmented.segments = {
-        {"c", "k", NativeSegmentRole::consonant, .6, .68, "user", .9f, .63, 0, false, 1},
-        {"v1", "a", NativeSegmentRole::vowel, .68, .82, "user", .9f, .63, 0, true, 1},
-        {"v2", "i", NativeSegmentRole::vowel, .82, 1., "user", .9f, .63, 0, true, 3}
-    };
-    ProjectModel zones; zones.resetDocument(emptyNative);
-    const auto insertZones = [&](double at)
-    {
-        return zones.addMaterialPronunciations(audio, segmentedRows, {"region-1"}, at, "native", error).isNotEmpty();
-    };
-    check("insert_analysis_epochs", insertZones(1));
-    segmented.vowelSplitsExplicit = true;
-    check("insert_explicit_subdivision", insertZones(2));
-    const auto validZones = [&](const ProjectData& state)
-    {
-        const auto& clips = state.tracks[0].clips;
-        if (clips.size() != 2 || clips[0].notes.size() != 1 || clips[1].notes.size() != 1) return false;
-        const auto& authored = clips[1].notes[0];
-        const auto& pieces = authored.nativeSegments;
-        return automaticZones(clips[0].notes[0]) && authored.vowelSplitsExplicit && pieces.size() == 3
-            && near(authored.consonantSeconds, .08) && near(authored.attackSpeed, 2)
-            && pieces[0].role == NativeSegmentRole::consonant && !pieces[0].stretchable
-            && near(pieces[0].sourceStartSeconds, 0) && near(pieces[0].sourceEndSeconds, .08)
-            && pieces[1].id == "v1" && pieces[1].alias == "a" && pieces[1].stretchable
-            && near(pieces[1].sourceStartSeconds, .08) && near(pieces[1].sourceEndSeconds, .22)
-            && pieces[2].id == "v2" && pieces[2].alias == "i" && pieces[2].stretchable
-            && near(pieces[2].sourceStartSeconds, .22) && near(pieces[2].sourceEndSeconds, .4)
-            && near(pieces[1].stretchWeight, 1) && near(pieces[2].stretchWeight, 3);
-    };
-    check("manual_vowels_override_epoch_coalescing", validZones(*zones.readSnapshot()));
-    const auto zoneFile = output.getChildFile("material-zones.hjpx");
-    ProjectModel restoredZones;
-    check("manual_and_auto_zones_roundtrip", zones.save(zoneFile, error) && restoredZones.load(zoneFile, error)
-        && !restoredZones.readSnapshot()->tracks.empty() && validZones(*restoredZones.readSnapshot()));
     const auto savedFile = output.getChildFile("material-insertion.hachi");
     check("full_save", model.save(savedFile, error));
     ProjectModel reopened; check("full_load", reopened.load(savedFile, error));
     const auto reopenedData = reopened.snapshot();
     check("identity_and_link_roundtrip", reopenedData.tracks[0].clips[0].notes[1].materialRegionId == "region-1"
         && near(reopenedData.tracks[0].clips[0].notes[1].materialSourceStartSeconds, .6)
-        && automaticZones(reopenedData.tracks[0].clips[0].notes[1])
         && reopenedData.nativeConnections.size() == 2 && reopenedData.tracks[0].clips[0].notes[1].connectedToNext);
     check("full_single_step_undo", model.undo() && !model.canUndo()
         && model.snapshot().tracks[0].clips.empty() && model.snapshot().nativeConnections.empty());

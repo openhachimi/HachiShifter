@@ -25,7 +25,7 @@ public:
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&add),
                 [safe=juce::Component::SafePointer<ParameterLaneTabs>(this)](int chosen)
                 {
-                    if (safe && chosen != 0) safe->addTab(static_cast<EditorLane>(chosen));
+                    if (safe && safe->isShowing() && safe->isEnabled() && chosen != 0) safe->addTab(static_cast<EditorLane>(chosen));
                 });
         };
         for (auto* tab : {&amplitude, &flag})
@@ -100,7 +100,8 @@ public:
         const auto& bar=viewport->getHorizontalScrollBar();
         const int bottom=bar.isVisible() ? bar.getY() : viewport->getHeight();
         const int height=juce::jlimit(0,stripHeight,bottom);
-        setBounds(0,bottom-height,viewport->getMaximumVisibleWidth(),height);
+        // The dev viewport already owns five zoom controls in the right corner.
+        setBounds(0,bottom-height,std::max(0,viewport->getMaximumVisibleWidth()-180),height);
     }
     void resized() override
     {

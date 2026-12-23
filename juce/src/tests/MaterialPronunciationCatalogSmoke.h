@@ -90,6 +90,11 @@ inline bool runMaterialPronunciationCatalogSmoke(const juce::File& output)
     const std::vector<C::Root> roots{{native}, {other}, {classic}, {blocked}};
     const auto result = C::index(roots);
     check("catalog_read_only_success", result.ok() && result.entries.size() == 7 && unchanged());
+    const auto offline=base.getChildFile("offline-project-voicebank");
+    const auto optional=C::index({{offline,UtauMode::classic,true},{other}});
+    check("offline_project_hint_does_not_block_registered_root",optional.ok()&&!optional.warnings.isEmpty()&&optional.entries.size()==1);
+    const auto required=C::index({{offline,UtauMode::classic,false},{other}});
+    check("missing_registered_root_still_reports_error",!required.ok()&&!required.errors.isEmpty()&&required.entries.size()==1);
     int same = 0, escaped = 0, old = 0;
     bool authoritative = true, fullRowsPreserved = true;
     C::Entry stale;

@@ -8,7 +8,7 @@ inline bool cvvcPitchProjectSmoke(const juce::File& output,const juce::File& inp
     const juce::File& resampler,const juce::String& flags)
 {
     using namespace backend;
-    output.createDirectory();bool ok=true;juce::String log,error;
+    if(output.exists()||!resampler.existsAsFile()||output.createDirectory().failed())return false;bool ok=true;juce::String log,error;
     const auto check=[&](const juce::String& name,bool pass){ok&=pass;log+=name+"="+(pass?"PASS":"FAIL")+"\n";std::cout<<name<<"="<<pass<<std::endl;};
     ProjectModel model;check("real_project_load",model.load(input,error));
     auto original=model.snapshot();

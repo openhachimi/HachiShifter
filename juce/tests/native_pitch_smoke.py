@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The native pitch backends still make a sound, and still change the pitch.
 
-llsm2 turns a recording into LLSM frames, moves their F0 and resynthesises.
+WCSNDM K2 uses the shared LLSM analysis library, not a standalone backend.
 It refuses -- returning nothing at all -- on a long list of conditions: a
 non-finite sample rate, an F0 outside 40 Hz .. 0.45 fs, a time map that is not
 monotonic, more frames than it will hold, a frame that fails its own layer-1
@@ -27,7 +27,7 @@ import wave
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from utau4_mode_smoke import McpClient  # noqa: E402
 
-BACKENDS = ("llsm2", "mld5", "world")
+BACKENDS = ("wcsndm-k2", "mld5", "world")
 
 
 def write_midi(path: pathlib.Path) -> None:

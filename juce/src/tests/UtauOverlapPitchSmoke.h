@@ -6,7 +6,7 @@ namespace hachi
 inline bool utauOverlapPitchSmoke(const juce::File& output,const juce::File& resampler,const juce::String& flags)
 {
     using namespace backend;
-    output.createDirectory();bool ok=true;juce::String log;
+    if(output.exists()||!resampler.existsAsFile()||output.createDirectory().failed())return false;bool ok=true;juce::String log;
     const auto check=[&](const juce::String& name,bool pass){ok&=pass;log+=name+"="+(pass?"PASS":"FAIL")+"\n";std::cout<<name<<"="<<pass<<std::endl;};
     const auto bank=output.getChildFile("bank");bank.createDirectory();
     bank.getChildFile("oto.ini").replaceWithText("tone.wav=a,0,220,-900,180,220\ntone.wav=b,0,220,-900,180,220\n");
@@ -97,7 +97,7 @@ inline bool utauOverlapPitchSmoke(const juce::File& output,const juce::File& res
             check(tag+"actual_timing_is_unchanged",timing.isNotEmpty()&&timing==initialTiming);
             if(audio.buffer.getNumSamples()>0)
             {
-                auto stream=output.getChildFile(tag+"audio.wav").createOutputStream();stream->setPosition(0);stream->truncate();
+                auto stream=output.getChildFile(tag+"audio.wav").createOutputStream();if(!stream)return false;stream->setPosition(0);stream->truncate();
                 juce::WavAudioFormat wav;std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.release(),audio.sampleRate,audio.buffer.getNumChannels(),24,{},0));
                 if(writer)writer->writeFromAudioSampleBuffer(audio.buffer,0,audio.buffer.getNumSamples());
                 if(pass==0)initialAudio.assign(audio.buffer.getReadPointer(0),audio.buffer.getReadPointer(0)+audio.buffer.getNumSamples());

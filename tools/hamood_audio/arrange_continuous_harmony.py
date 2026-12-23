@@ -1,149 +1,144 @@
-"""Reference-informed chorus arrangement, with explicit inferred/composed provenance."""
-from pathlib import Path
+"""Offline two-voice planning from explicit note-local evidence, without model or editor access."""
+import argparse
 import json
-import numpy as np
-from scipy.ndimage import gaussian_filter1d
-from recheck_chorus_filters import times
+import math
+from pathlib import Path
 
-BASE=Path(__file__).resolve().parents[3]
-WORK=BASE/'HAMOOD-连续和声试作'
-OLD=BASE/'HAMOOD-KARA2和声分析'
-CHECK=BASE/'HAMOOD-副歌漏检复查'
-SECTIONS=[(42.2,67.1),(98.69,123.6),(132.23,170.66)]
 
-def main():
-    WORK.mkdir(exist_ok=True)
-    baseline=json.loads((OLD/'baseline.json').read_text(encoding='utf-8'))
-    notes=sorted(baseline['tracks'][0]['clips'][0]['notes'],key=lambda n:n['start_seconds'])
-    back=np.load(OLD/'pitch-backing.npz')['note']; lead=np.load(OLD/'pitch-lead.npz')['note']
-    t=times(len(back)); back=gaussian_filter1d(back,.8,axis=0)
-    # Use stereo corroboration in the independently checked excerpts. The full
-    # original-vocal route is retained; the new first-stage model lost evidence.
-    for lo,hi in [(43,69),(146,172)]:
-        folder=CHECK/f'{lo}-{hi}秒'
-        channels=[np.load(folder/f'控制-backing-{channel}.npz')['note'] for channel in ['mid','left','right']]
-        stereo=np.maximum.reduce(channels); local=times(len(stereo))+lo
-        mask=(t>=lo+2)&(t<hi-2)
-        for q in range(88):
-            extra=np.interp(t[mask],local,stereo[:,q])
-            back[mask,q]=np.maximum(back[mask,q],.75*extra+.25*back[mask,q])
-    chords=json.loads((BASE/'HAMOOD-东京泰迪熊试作/audio-context-final.json').read_text(encoding='utf-8'))['chords']
-    crepe=np.load(OLD/'crepe-backing.npz')
-    selected=[n for n in notes if any(a<=n['start_seconds']<b for a,b in SECTIONS)]
-    qs=np.arange(57,86); observations=[]
-    for n in selected:
-        lo=n['start_seconds'];hi=lo+n['duration_seconds'];margin=min(.035,(hi-lo)*.13)
-        mask=(t>=lo+margin)&(t<hi-margin)
-        if not mask.any():mask[np.argmin(abs(t-(lo+hi)/2))]=True
-        quant=np.quantile(back[mask],.7,axis=0); avg=back[mask].mean(axis=0)
-        occupancy=(back[mask]>.2).mean(axis=0); l=lead[mask].mean(axis=0)
-        pcs=np.zeros(12)
-        for c in chords:
-            overlap=max(0,min(hi,c['end'])-max(lo,c['start']))
-            if overlap:pcs[c['pitch_classes']]+=overlap/(hi-lo)*c['score']
-        cmask=(crepe['time']>=lo+margin)&(crepe['time']<hi-margin)&(crepe['confidence']>.3)&(crepe['rms']>.0015)
-        support=np.array([float(np.mean(abs(crepe['midi'][cmask]-q)<.8)) if cmask.any() else 0 for q in qs])
-        observations.append(dict(quant=quant,avg=avg,occupancy=occupancy,lead=l,pcs=pcs,crepe=support))
-    def solve(kind,lower_path=None):
-        emission=[]
-        for i,(n,o) in enumerate(zip(selected,observations)):
-            p=round(n['midi']+12); diff=qs-p
-            if kind=='main':valid=(diff<=-2)&(diff>=-19)&(qs<=76)
-            else:valid=(diff>=2)&(diff<=12)&(qs>=65)&(qs<=84)
-            b=o['quant'][qs-21];occ=o['occupancy'][qs-21]
-            evidence=3.0*np.clip((b-.115)/.5,0,1)+.65*np.minimum(occ,.8)
-            # A weak second/third harmonic is not automatically another singer.
-            for k,q in enumerate(qs):
-                below=max(o['quant'][q-21-12],o['quant'][q-21-19])
-                if below>.3 and below>b[k]*.85:evidence[k]-=.45
-            intervals=abs(diff)%12
-            consonance=np.array([{0:.00,1:-1.45,2:-.65,3:.48,4:.48,5:.32,6:-1.30,7:.32,8:.32,9:.32,10:-.45,11:-1.45}[int(x)] for x in intervals])
-            score=evidence+consonance+.4*o['pcs'][qs%12]+.35*o['crepe']
-            # Leakage remains a soft penalty: no full-vocal or expected-lead gate.
-            ratio=(o['avg'][qs-21]+.03)/(o['lead'][qs-21]+.03)
-            score-=.25*np.clip(1-ratio,0,1)
-            if kind=='main':score-=.018*abs(qs-65)
-            if lower_path is not None:
-                interval=qs-lower_path[i]
-                score-=np.where(interval%12==0,.60,0)  # avoid merely doubling the lower voice
-                score-=np.where(np.isin(interval%12,[1,2,6,10,11]),.45,0)
-            score[~valid]=-1e5
-            emission.append(score)
-        emission=np.asarray(emission);cost=np.zeros_like(emission);parent=np.zeros_like(emission,dtype=int)
-        cost[0]=emission[0]
-        distance=abs(qs[:,None]-qs[None,:])
-        transition=.065*np.minimum(distance,12)+.055*np.maximum(distance-5,0)**1.3
-        for i in range(1,len(selected)):
-            gap=selected[i]['start_seconds']-selected[i-1]['start_seconds']-selected[i-1]['duration_seconds']
-            weight=.25 if gap>.4 else 1.0
-            scores=cost[i-1][:,None]-weight*transition
-            parent[i]=scores.argmax(axis=0);cost[i]=emission[i]+scores.max(axis=0)
-        path=np.empty(len(selected),dtype=int);p=int(cost[-1].argmax())
-        for i in range(len(selected)-1,-1,-1):path[i]=qs[p];p=parent[i,p]
-        return path
-    lower=solve('main');upper=solve('upper',lower)
-    voices={}
-    for kind,path in [('main',lower),('upper',upper)]:
-        rows=[]
-        for i,(n,o,q) in enumerate(zip(selected,observations,path)):
-            q=int(q);b=float(o['quant'][q-21]);occ=float(o['occupancy'][q-21]);avg=float(o['avg'][q-21])
-            evidence=b>=.23 and occ>=.2
-            # Upper entries require stronger, non-octave evidence so it stays a
-            # light additional voice, instead of continuously doubling the lead.
-            keep=kind=='main' or (b>=.28 and occ>=.28 and (q-round(n['midi']+12))%12!=0)
-            rows.append(dict(source_note_id=n['id'],start=n['start_seconds'],end=n['start_seconds']+n['duration_seconds'],
-                             lyric=n['label'],source_midi=n['midi'],reference_midi=q,target_midi=q-12,
-                             score=b,occupancy=occ,mean_score=avg,
-                             provenance='audio_supported_arrangement' if evidence else 'composed_connection',keep=bool(keep)))
-        if kind=='upper':
-            # Fill one short missing syllable only when surrounded by supported
-            # upper voice, preserving phrase continuity without claiming evidence.
-            original=[r['keep'] for r in rows]
-            for i in range(1,len(rows)-1):
-                r=rows[i]
-                if not original[i] and original[i-1] and original[i+1] and r['end']-r['start']<=.31 and rows[i+1]['start']-rows[i-1]['end']<.7:
-                    if max(abs(r['reference_midi']-rows[j]['reference_midi']) for j in [i-1,i+1])<=4:
-                        r['keep']=True;r['provenance']='composed_connection'
-        rows=[r for r in rows if r['keep']]
-        # Preserve subtle movement, while rebuilding entry/exit pitches around
-        # this voice's own previous/next notes (not copied lead-note transitions).
-        byid={n['id']:n for n in selected}
-        for i,r in enumerate(rows):
-            n=byid[r['source_note_id']];at=r['start'];dur=r['end']-at;q=r['target_midi']
-            prev=rows[i-1] if i else None
-            nearby=prev and at-prev['end']<.22
-            incoming=prev['target_midi'] if nearby else q
-            incoming=q+np.clip(incoming-q,-5,5)
-            settle=min(.06,dur*.25)
-            points=[(at-.025,float(incoming)),(at+settle,float(q))]
-            # Retain moderate, within-note original expression only, capped so
-            # a copied lead glide cannot bend into the wrong harmony interval.
-            contour=n.get('contour',[])
-            for rel in np.arange(max(settle+.03,.09),max(settle+.03,dur-.035),.09):
-                if contour:
-                    nearest=min(contour,key=lambda c:abs(c['time_seconds']-rel))
-                    cents=float(nearest.get('rendered_target_cents',0))
-                    detune=float(np.clip(cents/100,-.45,.45)*.5)
-                else:detune=0.
-                points.append((at+rel,q+detune))
-            points.append((at+max(settle,dur-.012),float(q)))
-            r['pitch_curve']=[dict(time_seconds=float(x),midi=float(y)) for x,y in sorted(set(points))]
-        voices[kind]=rows
-    summary=dict(sections=SECTIONS,source_notes=len(notes),selected_notes=len(selected),voices={k:dict(notes=len(v),
-        audio_supported=sum(r['provenance']=='audio_supported_arrangement' for r in v),
-        composed_connections=sum(r['provenance']=='composed_connection' for r in v),
-        minimum_midi=min(r['target_midi'] for r in v),maximum_midi=max(r['target_midi'] for r in v)) for k,v in voices.items()},
-        exact_original_restoration=False,original_to_cover_shift=-12)
-    (WORK/'arrangement.json').write_text(json.dumps(dict(summary=summary,voices=voices),ensure_ascii=False,indent=2),encoding='utf-8')
-    import pretty_midi
-    midi=pretty_midi.PrettyMIDI(initial_tempo=102)
-    for kind,rows in voices.items():
-        inst=pretty_midi.Instrument(53,name='Reference-informed '+kind)
-        for r in rows:inst.notes.append(pretty_midi.Note(pitch=r['target_midi'],velocity=83 if kind=='main' else 65,start=r['start'],end=r['end']))
-        midi.instruments.append(inst)
-    midi.write(str(WORK/'东京泰迪熊-连续和声编配.mid'))
-    print(json.dumps(summary,ensure_ascii=True,indent=2),flush=True)
-    for kind,rows in voices.items():
-        print(kind,'FIRST PHRASE',[(round(r['start'],2),r['target_midi'],r['target_midi']-r['source_midi'],round(r['score'],2)) for r in rows if 47.5<=r['start']<53],flush=True)
+CONSONANCE = (0., -1.45, -.65, .48, .48, .32, -1.3, .32, .32, .32, -.45, -1.45)
 
-if __name__=='__main__':main()
+
+def number(value, low, high):
+    if type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value):
+        raise ValueError(f'Expected finite value in {low}..{high}')
+    return value
+
+
+def evidence(note, pitch, field):
+    return number(note.get('evidence', {}).get(str(pitch), {}).get(field, 0.), 0., 1.)
+
+
+def emission(n, q, lower):
+    b = evidence(n, q, 'quantile')
+    occupancy = evidence(n, q, 'occupancy')
+    score = 3 * min(1., max(0., (b - .115) / .5)) + .65 * min(occupancy, .8)
+    below = max(evidence(n, q - 12, 'quantile'), evidence(n, q - 19, 'quantile'))
+    if below > .3 and below > b * .85:
+        score -= .45
+    score += CONSONANCE[abs(q - round(n['midi'])) % 12]
+    score += .4 * evidence(n, q, 'chord') + .35 * evidence(n, q, 'support')
+    ratio = (evidence(n, q, 'mean') + .03) / (evidence(n, q, 'lead') + .03)
+    score -= .25 * max(0., 1. - ratio)
+    if lower is None:
+        score -= .018 * abs(q - 53)
+    else:
+        interval = (q - lower) % 12
+        score -= .6 if interval == 0 else .45 if interval in (1, 2, 6, 10, 11) else 0.
+    return score
+
+
+def solve(notes, lower=None):
+    parents, scores = [], {}
+    for i, n in enumerate(notes):
+        p = round(n['midi'])
+        lo, hi = (p - 19, p - 2) if lower is None else (p + 2, p + 12)
+        candidates = range(max(0, lo), min(127, hi) + 1)
+        if not candidates:
+            raise ValueError('No legal harmony interval for ' + n['id'])
+        previous = notes[i - 1]
+        weight = .25 if n['start_seconds'] - previous['start_seconds'] - previous['duration_seconds'] > .4 else 1.
+        current, parent = {}, {}
+        for q in candidates:
+            value = emission(n, q, None if lower is None else lower[i])
+            if scores:
+                def transition(r):
+                    d = abs(r - q)
+                    return scores[r] - weight * (.065 * min(d, 12) + .055 * max(d - 5, 0) ** 1.3)
+                best = max(scores, key=transition)
+                parent[q] = best
+                value += transition(best)
+            current[q] = value
+        scores = current
+        parents.append(parent)
+    path = [max(scores, key=scores.get)]
+    for parent in reversed(parents[1:]):
+        path.append(parent[path[-1]])
+    path.reverse()
+    # A brief gap between identical supported pitches is not evidence for a
+    # one-semitone excursion. Only bridge it when the lead also stays put.
+    for i in range(1, len(path)-1):
+        n = notes[i]
+        pitch = path[i-1]
+        if (not n.get('evidence') and n['duration_seconds'] <= .31 and path[i+1] == pitch
+                and notes[i-1]['midi'] == n['midi'] == notes[i+1]['midi']
+                and notes[i+1]['start_seconds'] - notes[i-1]['start_seconds'] - notes[i-1]['duration_seconds'] < .7
+                and all(evidence(notes[j],pitch,'quantile') >= .23 and evidence(notes[j],pitch,'occupancy') >= .2
+                        for j in (i-1,i+1))):
+            path[i] = pitch
+    return path
+
+
+def arrange(notes):
+    if not isinstance(notes, list) or not notes:
+        raise ValueError('Expected a nonempty note list')
+    seen = set()
+    for note in notes:
+        ident = note['id']
+        if not isinstance(ident, str) or not ident.strip() or ident in seen:
+            raise ValueError('Missing or duplicate note ID')
+        seen.add(ident)
+        number(note['start_seconds'], 0, 1e9)
+        number(note['duration_seconds'], .001, 1e6)
+        number(note['midi'], 0, 127)
+    notes = sorted(notes, key=lambda n: n['start_seconds'])
+    lower = solve(notes)
+    voices = {}
+    for kind, path in [('main', lower), ('upper', solve(notes, lower))]:
+        rows = []
+        for n, q in zip(notes, path):
+            b, occ = evidence(n, q, 'quantile'), evidence(n, q, 'occupancy')
+            supported = b >= .23 and occ >= .2
+            keep = kind == 'main' or (b >= .28 and occ >= .28 and (q - round(n['midi'])) % 12 != 0)
+            rows.append(dict(source_note_id=n['id'], start=n['start_seconds'], end=n['start_seconds'] + n['duration_seconds'],
+                             lyric=n.get('label', ''), source_midi=n['midi'], target_midi=q, score=b, occupancy=occ,
+                             provenance='audio_supported_arrangement' if supported else 'composed_connection', keep=keep))
+        if kind == 'upper':
+            original = [r['keep'] for r in rows]
+            for i in range(1, len(rows) - 1):
+                r = rows[i]
+                if (not original[i] and original[i-1] and original[i+1] and r['end']-r['start'] <= .31
+                        and rows[i+1]['start']-rows[i-1]['end'] < .7
+                        and max(abs(r['target_midi']-rows[j]['target_midi']) for j in (i-1, i+1)) <= 4):
+                    r.update(keep=True, provenance='composed_connection')
+        kept = []
+        for n, row in zip(notes, rows):
+            if not row['keep']:
+                continue
+            q, dur = row['target_midi'], n['duration_seconds']
+            prev = kept[-1] if kept else None
+            incoming = prev['target_midi'] if prev and row['start']-prev['end'] < .22 else q
+            settle = min(.06, dur * .25)
+            points = [(0., max(q-5, min(q+5, incoming))), (settle, q)]
+            contour = n.get('contour', [])
+            rel = max(settle + .03, .09)
+            while contour and rel < dur - .035:
+                closest = min(contour, key=lambda c: abs(c['time_seconds'] - rel))
+                cents = number(closest.get('rendered_target_cents', 0), -1e6, 1e6)
+                points.append((rel, max(0., min(127., q + max(-.45, min(.45, cents / 100)) * .5))))
+                rel += .09
+            points.append((dur, q))
+            row['pitch_curve'] = [dict(time_seconds=x, midi=y) for x, y in points]
+            kept.append(row)
+        voices[kind] = kept
+    return dict(voices=voices, exact_original_restoration=False, curve_clock='note_local_seconds')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--input', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    data = json.loads(args.input.read_text(encoding='utf-8-sig'))
+    text = json.dumps(arrange(data['notes']), ensure_ascii=False, allow_nan=False, indent=2)
+    with args.output.open('x', encoding='utf-8') as stream:
+        stream.write(text + '\n')

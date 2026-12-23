@@ -1,17 +1,15 @@
 #include "AssetManagerComponent.h"
-#include "OtoWaveformEditorComponent.h"
+#include "TtsGeneratorPlugin.inc"
+#include "NativeMaterialWaveformEditor.h"
 #include "OttoMaterialMigration.h"
-#include "MaterialRecordingAnalysis.h"
-#include <stdexcept>
 #include "OttoMaterialIO.h"
-#include "TtsMaterialMove.h"
-#include "TtsPluginLocation.h"
+#include "NativeContextMaterialViews.h"
+#include "NativeMaterialContinuity.h"
 #include "Pinyin.h"
 #include "ProjectModel.h"
 #include "Theme.h"
 #include "backend/UtauRenderer.h"
 #include <algorithm>
-#include <cstdio>
 #include <juce_audio_formats/juce_audio_formats.h>
 
 namespace hachi
@@ -19,18 +17,11 @@ namespace hachi
 namespace
 {
 constexpr const char* audioExtensions = "wav;flac;aif;aiff;mp3;ogg";
-juce::File editorFolder()
-{
-    return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
-}
+juce::File editorFolder(){return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();}
 bool includesTtsGenerator()
 {
-    static const bool included = []
-    {
-        const auto manifest = editorFolder().getChildFile("package-manifest.json");
-        return juce::JSON::parse(manifest).getProperty("profile", "full").toString() != "light";
-    }();
-    return included || TtsPluginLocation::portableManifest(editorFolder()).existsAsFile();
+    static const bool full=juce::JSON::parse(editorFolder().getChildFile("package-manifest.json")).getProperty("profile","full").toString()!="light";
+    return full||TtsPluginLocation::portableManifest(editorFolder()).existsAsFile();
 }
 juce::String materialPathKey(const juce::File& file)
 {
@@ -58,49 +49,34 @@ AssetManagerComponent::AssetManagerComponent(I18n& stringsToUse,
     addAndMakeVisible(folderActionsButton);
     folderActionsButton.setButtonText(strings.text("Material folders ▾"));
     folderActionsButton.onClick = [this] { showFolderActions(); };
-
-    addAndMakeVisible(collectionTab);
-    addChildComponent(saveSelection);
-    addChildComponent(placeSelection);
-    addChildComponent(previewSelection);
-    addChildComponent(collectionList);
-    collectionList.setMultipleSelectionEnabled(false);
-    collectionList.setRowHeight(48);
-    collectionList.setColour(juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
-    collectionList.setOpaque(false);
-    collectionTab.onClick = [this] { showCollections(!collectionsVisible); };
-    saveSelection.onClick = [this] { if (onCollectSelection) onCollectSelection(); };
-    placeSelection.onClick = [this] { returnKeyPressed(collectionList.getSelectedRow()); };
-    previewSelection.onClick = [this]
-    {
-        const auto* item = collectionAt(collectionList.getSelectedRow());
-        const auto id = item ? item->id : juce::String{};
-        if (onPreviewCollection) onPreviewCollection(id);
-    };
-    updateCollectionLabels();
+    addAndMakeVisible(collectionTab);addChildComponent(collectionList);addChildComponent(saveSelection);addChildComponent(placeSelection);
+    collectionTab.setButtonText(I18n::pairText("★ 素材收藏","★ Favourites",strings.getLanguage()));
+    saveSelection.setButtonText(I18n::pairText("收藏选区","Save selection",strings.getLanguage()));
+    placeSelection.setButtonText(I18n::pairText("插入到光标","Insert at cursor",strings.getLanguage()));
+    addChildComponent(previewSelection);previewSelection.setButtonText(I18n::pairText("试听 / 停止","Listen / stop",strings.getLanguage()));
+    previewSelection.onClick=[this]{const int i=collectionList.getSelectedRow();if(i>=0&&i<getNumRows()&&onPreviewCollection)onPreviewCollection(collectionRows[shownCollections[i]].id);};
+    collectionTab.onClick=[this]{showCollections(!collectionsVisible);};
+    saveSelection.onClick=[this]{if(onCollectSelection)onCollectSelection();};
+    placeSelection.onClick=[this]{const auto row=collectionList.getSelectedRow();if(row>=0&&row<getNumRows()&&onPlaceCollection)onPlaceCollection(collectionRows[shownCollections[row]].id);};
+    collectionList.setRowHeight(48);collectionList.setMultipleSelectionEnabled(false);
 
     addAndMakeVisible(searchEditor);
+    searchEditor.setTextToShowWhenEmpty(strings.text("asset.search"), Palette::textMuted);
     searchEditor.onTextChange = [this]
     {
-        clearSearchButton.setEnabled(searchEditor.getText().isNotEmpty());
-        if (collectionsVisible)
-        {
-            collectionQuery = searchEditor.getText().trim();
-            const auto* selected = collectionAt(collectionList.getSelectedRow());
-            filterCollections(selected ? selected->id : juce::String{});
-            return;
-        }
         searchQuery = searchEditor.getText().trim();
+        if(collectionsVisible){clearSearchButton.setEnabled(searchQuery.isNotEmpty());filterCollections();return;}
         selectedMember = -1;
         scrollOffset = 0;
+        clearSearchButton.setEnabled(searchEditor.getText().isNotEmpty());
         rebuildTreeRows();
     };
-    searchEditor.onEscapeKey = [this] { searchEditor.setText({}); };
+    searchEditor.onEscapeKey = [this] { searchEditor.clear(); };
     addAndMakeVisible(clearSearchButton);
     clearSearchButton.setButtonText(juce::String::fromUTF8("×"));
     clearSearchButton.setTooltip(strings.text("asset.clearSearch"));
     clearSearchButton.setEnabled(false);
-    clearSearchButton.onClick = [this] { searchEditor.setText({}); };
+    clearSearchButton.onClick = [this] { searchEditor.clear(); };
 
     addAndMakeVisible(treeScroll);
     treeScroll.addListener(this);
@@ -112,80 +88,62 @@ AssetManagerComponent::AssetManagerComponent(I18n& stringsToUse,
 // ---------------------------------------------------------------------------
 // Persistence
 
-AssetManagerComponent::~AssetManagerComponent()
-{
-    collectionList.setModel(nullptr);
-    analysisPreparation.removeAllJobs(true, -1);
-}
-
-void AssetManagerComponent::prepareMaterialAnalysis(const juce::File& root, std::vector<juce::File> recordings)
-{
-    if (recordings.empty()) return;
-    const auto config = backend::AnalysisService::configFromProperties(&properties);
-    analysisPreparation.addJob([root, recordings = std::move(recordings), config]
-    {
-        auto* job = juce::ThreadPoolJob::getCurrentThreadPoolJob();
-        const auto cancelled = [job] { return job && job->shouldExit(); };
-        for (const auto& audio : recordings)
-        {
-            if (cancelled()) return;
-            juce::String error;
-            try
-            {
-                MaterialRecordingAnalysis::analyse(root, audio, config, error, [&](double)
-                {
-                    if (cancelled()) throw std::runtime_error("Material preparation cancelled");
-                }, nullptr, {}, true);
-            }
-            catch (const std::exception& e) { error = juce::String::fromUTF8(e.what()); }
-            if (!cancelled() && error.isNotEmpty()) juce::Logger::writeToLog(audio.getFullPathName() + ": " + error);
-        }
-    });
-}
-
 void AssetManagerComponent::load()
 {
     folders.clear();
-    hiddenFolders.clear(); hiddenAudio.clear();
-    const auto state = juce::JSON::parse(browserState);
-    for (const auto& path : juce::StringArray::fromLines(state.getProperty("hiddenFolders", {}).toString()))
-        if (path.isNotEmpty()) hiddenFolders.insert(path);
-    for (const auto& path : juce::StringArray::fromLines(state.getProperty("hiddenAudio", {}).toString()))
-        if (path.isNotEmpty()) hiddenAudio.insert(path);
-    // Never adopt the old global registry: it cannot identify its owning project.
-    const auto stored = juce::StringArray::fromLines(state.getProperty("folders", {}).toString());
+    // New folder-based registry.  A path per line, an optional display name
+    // after a tab so a renamed folder keeps its label.
+    const auto stored = juce::StringArray::fromLines(
+        properties.getValue("assets.materialFolders"));
     for (const auto& line : stored)
     {
         if (line.trim().isEmpty()) continue;
         const auto tab = line.indexOfChar('\t');
         const auto path = tab >= 0 ? line.substring(0, tab) : line;
         const auto name = tab >= 0 ? line.substring(tab + 1) : juce::String();
-        if (!juce::File::isAbsolutePath(path.trim())) continue;
         const juce::File directory(path.trim());
-        // Keep missing registrations so reconnecting an external drive restores them.
-        folders.push_back({ directory,
-            name.trim().isNotEmpty() ? name.trim() : directory.getFileName() });
+        if (directory.isDirectory())
+            folders.push_back({ directory,
+                name.trim().isNotEmpty() ? name.trim() : directory.getFileName() });
+    }
+
+    // Migrate the old flat file list: each registered file's parent folder
+    // becomes a material folder, so nothing already registered is lost.
+    const auto legacy = juce::StringArray::fromLines(properties.getValue("assets.files"));
+    for (const auto& path : legacy)
+    {
+        const juce::File file(path.trim());
+        if (file.existsAsFile())
+        {
+            const auto parent = file.getParentDirectory();
+            const auto known = std::any_of(folders.begin(), folders.end(),
+                [&](const auto& folder)
+                {
+                    return folder.directory.getFullPathName()
+                        == parent.getFullPathName();
+                });
+            if (!known && parent.isDirectory())
+                folders.push_back({ parent, parent.getFileName() });
+        }
+    }
+    if (!legacy.isEmpty())
+    {
+        properties.removeValue("assets.files");
+        save();
     }
 
     selectedFolder = folders.empty() ? -1 : 0;
     rebuildMemberList();
 }
 
-void AssetManagerComponent::save()
+bool AssetManagerComponent::save()
 {
     juce::StringArray lines;
     for (const auto& folder : folders)
         if (folder.registered)
             lines.add(folder.directory.getFullPathName() + "\t" + folder.name);
-    auto* state = new juce::DynamicObject();
-    state->setProperty("folders", lines.joinIntoString("\n"));
-    juce::StringArray removedFolders, removedAudio;
-    for (const auto& path : hiddenFolders) removedFolders.add(path);
-    for (const auto& path : hiddenAudio) removedAudio.add(path);
-    state->setProperty("hiddenFolders", removedFolders.joinIntoString("\n"));
-    state->setProperty("hiddenAudio", removedAudio.joinIntoString("\n"));
-    browserState = juce::JSON::toString(juce::var(state), true);
-    if (onBrowserStateChanged) onBrowserStateChanged(browserState, browserSession);
+    properties.setValue("assets.materialFolders", lines.joinIntoString("\n"));
+    return properties.saveIfNeeded();
 }
 
 bool AssetManagerComponent::registerMaterialRoot(const juce::File& folder, juce::String& error)
@@ -201,15 +159,11 @@ bool AssetManagerComponent::registerMaterialRoot(const juce::File& folder, juce:
 }
 
 int AssetManagerComponent::registerFolder(const juce::File& folder,
-                                          const juce::String& displayName, bool prepareFolder)
+                                          const juce::String& displayName)
 {
-    projectAudioDirty = true;
     registrationError.clear();
     if (!OttoMaterialMigration::ensureNativeFolder(folder, registrationError)) return -1;
-    // Explicit re-import restores items removed from this browser root.
-    const auto rootKey = materialPathKey(folder);
-    hiddenFolders.erase(rootKey);
-    std::erase_if(hiddenAudio, [&](const auto& path) { return path.startsWith(rootKey + "/"); });
+    if(!setProjectHidden(folder,true,false)){registrationError=strings.text("material.selectionStale");return -1;}
     // Explicit registration also refreshes a newly published existing root,
     // even if the external writer retained the same size/timestamp.
     manifestCaches.erase(materialPathKey(folder));
@@ -217,160 +171,175 @@ int AssetManagerComponent::registerFolder(const juce::File& folder,
         if (folders[index].directory == folder)
         {
             folders[index].registered = true;
-            save();
+            folders[index].sourceOnly=false;
+            folders[index].childrenLoaded=false;
+            if (!save()) registrationError = "Material root retained in memory, but preferences could not be saved; retry registration: "
+                + properties.getFile().getFullPathName();
             selectedFolder = static_cast<int>(index);
             rebuildMemberList();
-            if (prepareFolder) prepareMaterialAnalysis(folder, members);
             return selectedFolder;
         }
     folders.push_back({ folder,
         displayName.isNotEmpty() ? displayName : folder.getFileName() });
-    save();
+    if (!save()) registrationError = "Material root retained in memory, but preferences could not be saved; retry registration: "
+        + properties.getFile().getFullPathName();
     selectedFolder = static_cast<int>(folders.size()) - 1;
     rebuildMemberList();
-    if (prepareFolder) prepareMaterialAnalysis(folder, members);
     return selectedFolder;
 }
 
 // ---------------------------------------------------------------------------
 // Members and auto-detection
 
+bool AssetManagerComponent::saveProjectFolders()
+{
+    if(!onBrowserStateChanged||browserSession.isEmpty())return false;
+    auto state=juce::JSON::parse(browserState);
+    if(!state.isObject())state=juce::var(new juce::DynamicObject());
+    juce::StringArray lines;
+    for(const auto& folder:folders)if(folder.projectFolder)lines.add(folder.directory.getFullPathName()+"\t"+folder.name);
+    state.getDynamicObject()->setProperty("folders",lines.joinIntoString("\n"));
+    const auto store=[&](const char* key,const auto& paths){
+        juce::StringArray values;for(const auto& path:paths)values.add(path);
+        state.getDynamicObject()->setProperty(key,values.joinIntoString("\n"));
+    };
+    store("hiddenAudio",hiddenAudio);store("hiddenFolders",hiddenFolders);
+    const auto next=juce::JSON::toString(state,true);
+    if(!onBrowserStateChanged(next,browserSession))return false;
+    browserState=next;return true;
+}
+
+bool AssetManagerComponent::setProjectHidden(const juce::File& file,bool folder,bool hide)
+{
+    const auto key=materialPathKey(file);
+    if(key.isEmpty())return false;
+    if(!hide&&hiddenFolders.empty()&&hiddenAudio.empty())return true;
+    const auto priorFolders=hiddenFolders,priorAudio=hiddenAudio;
+    auto& paths=folder?hiddenFolders:hiddenAudio;
+    if(hide)paths.insert(key);
+    else {
+        paths.erase(key);
+        if(folder)std::erase_if(hiddenAudio,[&](const auto& path){return path.startsWith(key+"/");});
+    }
+    if(hiddenFolders==priorFolders&&hiddenAudio==priorAudio)return true;
+    if(!saveProjectFolders()){hiddenFolders=priorFolders;hiddenAudio=priorAudio;return false;}
+    if(hide){
+        selectedMember=-1;selectedRegionIds.clear();selectedAudioVariantId.clear();selectionAnchor.clear();
+        pronunciationSelectionAudio=juce::File{};pronunciationSelectionActive=false;
+        if(folder&&juce::isPositiveAndBelow(selectedFolder,int(folders.size()))&&folders[size_t(selectedFolder)].directory==file){
+            selectedFolder=-1;members.clear();
+        }
+    }
+    rebuildTreeRows();return true;
+}
+
+bool AssetManagerComponent::restoreHiddenMaterials()
+{
+    if(hiddenFolders.empty()&&hiddenAudio.empty())return false;
+    auto roots=std::exchange(hiddenFolders,{}),audio=std::exchange(hiddenAudio,{});
+    if(!saveProjectFolders()){hiddenFolders=std::move(roots);hiddenAudio=std::move(audio);return false;}
+    if(selectedFolder<0&&!folders.empty())selectedFolder=0;
+    rebuildMemberList(false);return true;
+}
+
+bool AssetManagerComponent::registerProjectFolder(const juce::File& directory,const juce::String& session)
+{
+    if(session.isEmpty()||session!=browserSession||!directory.isDirectory()||directory.getFullPathName().containsAnyOf("\t\r\n"))return false;
+    auto item=std::find_if(folders.begin(),folders.end(),[&](const auto& f){return f.directory==directory;});
+    const bool added=item==folders.end();
+    if(added){folders.push_back({directory,directory.getFileName(),false});item=std::prev(folders.end());}
+    const bool old=item->projectFolder;item->projectFolder=true;
+    // A new TTS recording reveals its folder, not older hidden recordings.
+    const auto key=materialPathKey(directory);const bool wasHidden=hiddenFolders.erase(key)!=0;
+    if(!saveProjectFolders()){if(wasHidden)hiddenFolders.insert(key);if(added)folders.pop_back();else item->projectFolder=old;return false;}
+    manifestCaches.erase(materialPathKey(directory));item->childrenLoaded=false;item->sourceOnly=false;
+    selectedFolder=int(item-folders.begin());rebuildMemberList();return true;
+}
+
 bool AssetManagerComponent::setProjectVoicebanks(const ProjectData& project)
 {
     ttsGenerator.projectChanged(project.materialBrowserSessionId);
-    const bool changedDocument = browserSession != project.materialBrowserSessionId;
-    const bool changedState = browserState != project.materialBrowserState;
-    if (changedDocument || changedState)
-    {
-        ++browserGeneration; // Retire async search/annotation results from the old view.
-        if (changedDocument)
-        {
-            chooser.reset(); dialog.reset(); editorWindows.clear();
-            searchQuery.clear();
-            if (!collectionsVisible)
-            {
-                searchEditor.setText({}, juce::dontSendNotification);
-                clearSearchButton.setEnabled(false);
-            }
+    const bool changed=browserSession!=project.materialBrowserSessionId||browserState!=project.materialBrowserState;
+    if(changed){
+        ++browserGeneration;browserSession=project.materialBrowserSessionId;browserState=project.materialBrowserState;
+        searchScanPending=false;scrollOffset=0;searchQuery.clear();
+        if(!collectionsVisible){searchEditor.setText({},juce::dontSendNotification);clearSearchButton.setEnabled(false);}
+        manifestCaches.clear();expandedAudio.clear();draggedOnce.clear();dragStartFile=juce::File{};dragStartVariantId.clear();
+        pronunciationSelectionAudio=juce::File{};selectedAudioVariantId.clear();selectedRegionIds.clear();selectionAnchor.clear();pronunciationSelectionActive=false;
+        std::erase_if(folders,[](const auto& f){return !f.registered;});
+        for(auto& f:folders){f.projectFolder=false;f.projectVoicebank=false;}
+        const auto state=juce::JSON::parse(browserState);
+        const auto loadPaths=[&](const char* key,auto& paths){
+            paths.clear();for(const auto& line:juce::StringArray::fromLines(state.getProperty(key,{}).toString()))
+                if(line.isNotEmpty())paths.insert(juce::File::isAbsolutePath(line)?materialPathKey(juce::File(line)):line);
+        };
+        loadPaths("hiddenFolders",hiddenFolders);loadPaths("hiddenAudio",hiddenAudio);
+        for(const auto& line:juce::StringArray::fromLines(state.getProperty("folders",{}).toString())){
+            const auto path=line.upToFirstOccurrenceOf("\t",false,false).trim();if(!juce::File::isAbsolutePath(path))continue;
+            const juce::File dir(path);const auto name=line.fromFirstOccurrenceOf("\t",false,false).trim();
+            auto item=std::find_if(folders.begin(),folders.end(),[&](const auto& f){return f.directory==dir;});
+            if(item==folders.end()){folders.push_back({dir,name.isEmpty()?dir.getFileName():name,false});item=std::prev(folders.end());}
+            item->projectFolder=true;
         }
-        browserSession = project.materialBrowserSessionId;
-        browserState = project.materialBrowserState;
-        searchScanPending = false; scrollOffset = 0;
-        projectAudioSources.clear(); projectAudioDirty = true;
-        manifestCaches.clear(); expandedAudio.clear(); draggedOnce.clear();
-        pronunciationSelectionAudio = {}; selectedAudioVariantId.clear();
-        selectedRegionIds.clear(); selectionAnchor.clear(); pronunciationSelectionActive = false;
-        dragStartFile = {}; dragStartVariantId.clear();
-        load();
+        members.clear();selectedMember=-1;projectSources.clear();
+        selectedFolder=folders.empty()?-1:0;rebuildMemberList();
     }
-    const auto banksChanged = updateProjectVoicebanks(project);
-    return updateProjectAudio(project, banksChanged) || banksChanged || changedDocument || changedState;
-}
-
-bool AssetManagerComponent::updateProjectAudio(const ProjectData& project, bool force)
-{
-    std::vector<juce::File> sources;
-    const auto collect = [&](const juce::File& file)
-    {
-        if (file != juce::File{} && file.hasFileExtension(audioExtensions)
-            && std::find(sources.begin(), sources.end(), file) == sources.end()) sources.push_back(file);
-    };
-    const auto collectClip = [&](const auto& self, const ClipData& clip) -> void
-    {
-        collect(clip.sourceFile);
-        for (const auto& part : clip.parts) self(self, part);
-    };
-    for (const auto& track : project.tracks)
-        if (!trackIsDiffSinger(track))
-            for (const auto& clip : track.clips) collectClip(collectClip, clip);
-    std::sort(sources.begin(), sources.end(), [](const auto& a, const auto& b)
-        { return materialPathKey(a) < materialPathKey(b); });
-    if (!force && !projectAudioDirty && sources == projectAudioSources) return false;
-    projectAudioDirty = false;
-
-    const auto previous = juce::isPositiveAndBelow(selectedFolder, static_cast<int>(folders.size()))
-        ? folders[static_cast<std::size_t>(selectedFolder)].directory : juce::File{};
-    for (auto& folder : folders)
-    {
-        folder.projectAudio = false;
-        if (!folder.registered && !folder.projectVoicebank) folder.children.clear();
-    }
-    for (const auto& source : sources)
-    {
-        // Reuse an explicitly registered authority; otherwise use the existing
-        // native manifest, or the source parent. Never register/scan that parent.
-        juce::File root;
-        for (const auto& folder : folders)
-            if ((folder.registered || folder.projectVoicebank) && source.isAChildOf(folder.directory)
-                && (root == juce::File{} || folder.directory.isAChildOf(root))) root = folder.directory;
-        if (root == juce::File{})
-        {
-            const auto manifest = OttoMaterialIO::findManifest(source);
-            root = manifest == juce::File{} ? source.getParentDirectory() : manifest.getParentDirectory();
-        }
-        auto found = std::find_if(folders.begin(), folders.end(), [&](const auto& f) { return f.directory == root; });
-        if (found == folders.end())
-        {
-            MaterialFolder folder; folder.directory = root; folder.name = root.getFileName();
-            folder.registered = false; folder.childrenLoaded = true;
-            folders.push_back(std::move(folder)); found = std::prev(folders.end());
-        }
-        found->projectAudio = true;
-        const bool added = std::find(projectAudioSources.begin(), projectAudioSources.end(), source) == projectAudioSources.end();
-        if (added) found->expanded = true;
-        if (!found->childrenLoaded)
-        {
-            found->children = membersOf(root); // Only an already registered bank.
-            found->childrenLoaded = true;
-        }
-        if (std::find(found->children.begin(), found->children.end(), source) == found->children.end())
-            found->children.push_back(source);
-    }
-    folders.erase(std::remove_if(folders.begin(), folders.end(), [](const auto& f)
-        { return !f.registered && !f.projectVoicebank && !f.projectAudio; }), folders.end());
-    std::stable_partition(folders.begin(), folders.end(), [](const auto& f) { return f.projectAudio; });
-    selectedFolder = folders.empty() ? -1 : 0;
-    for (int i = 0; i < static_cast<int>(folders.size()); ++i)
-        if (folders[static_cast<std::size_t>(i)].directory == previous) selectedFolder = i;
-    projectAudioSources = std::move(sources);
-    rebuildMemberList(false);
-    return true;
-}
-
-bool AssetManagerComponent::updateProjectVoicebanks(const ProjectData& project)
-{
     std::vector<juce::File> banks;
+    std::set<juce::File> sources;
+    const auto collect=[&](const auto& self,const ClipData& clip)->void{
+        if(clip.sourceFile!=juce::File{}&&clip.sourceFile.hasFileExtension(audioExtensions))sources.insert(clip.sourceFile);
+        for(const auto& part:clip.parts)self(self,part);
+    };
+    for(const auto& track:project.tracks)if(!trackIsDiffSinger(track))
+        for(const auto& clip:track.clips)collect(collect,clip);
     for (const auto& track : project.tracks)
-        if (trackUsesVoicebankSynthesis(track) && !trackIsDiffSinger(track)
+        // A native Hachi track can carry the same explicit project material
+        // root as a UTAU track. Display it transiently; do not register, migrate
+        // or persist it merely because a project references it.
+        if (!track.accompaniment && !trackIsDiffSinger(track)
             && track.voicebankDirectory != juce::File{}
             && std::find(banks.begin(), banks.end(), track.voicebankDirectory) == banks.end())
             banks.push_back(track.voicebankDirectory);
 
     // Do not copy expanded banks (potentially thousands of files) on each edit.
-    if (static_cast<std::size_t>(std::count_if(folders.begin(), folders.end(),
+    if (sources==projectSources&&static_cast<std::size_t>(std::count_if(folders.begin(), folders.end(),
             [](const auto& folder) { return folder.projectVoicebank; })) == banks.size()
         && std::all_of(banks.begin(), banks.end(), [&](const auto& bank)
             { return std::any_of(folders.begin(), folders.end(), [&](const auto& folder)
                 { return folder.projectVoicebank && folder.directory == bank; }); }))
-        return false;
+        return changed;
 
     auto updated = folders;
-    for (auto& folder : updated)
+    for (auto& folder : updated){
         folder.projectVoicebank = std::find(banks.begin(), banks.end(), folder.directory) != banks.end();
+        if(folder.sourceOnly&&folder.projectVoicebank){folder.sourceOnly=false;folder.children.clear();folder.childrenLoaded=false;}
+    }
     updated.erase(std::remove_if(updated.begin(), updated.end(), [](const auto& folder)
-        { return !folder.registered && !folder.projectVoicebank && !folder.projectAudio; }), updated.end());
+        { return !folder.registered && !folder.projectVoicebank&&!folder.projectFolder; }), updated.end());
     for (const auto& bank : banks)
         if (std::none_of(updated.begin(), updated.end(), [&](const auto& folder)
                 { return folder.directory == bank; }))
             updated.push_back({ bank, bank.getFileName(), false, true });
     std::stable_partition(updated.begin(), updated.end(), [](const auto& folder)
         { return folder.projectVoicebank; });
-    if (updated.size() == folders.size()
-        && std::equal(updated.begin(), updated.end(), folders.begin(), [](const auto& a, const auto& b)
-            { return a.directory == b.directory && a.projectVoicebank == b.projectVoicebank; }))
-        return false;
+    // A carried recording is not permission to index its entire parent folder.
+    for(const auto& source:sources){
+        if(std::any_of(updated.begin(),updated.end(),[&](const auto& f){return !f.sourceOnly&&source.isAChildOf(f.directory);}))continue;
+        const auto manifest=OttoMaterialIO::findManifest(source);
+        const auto root=manifest==juce::File{}?source.getParentDirectory():manifest.getParentDirectory();
+        auto found=std::find_if(updated.begin(),updated.end(),[&](const auto& f){return f.directory==root;});
+        if(found==updated.end()){
+            MaterialFolder transient{root,root.getFileName(),false};transient.sourceOnly=true;transient.childrenLoaded=true;
+            const auto old=std::find_if(folders.begin(),folders.end(),[&](const auto& f){return f.sourceOnly&&f.directory==root;});
+            transient.expanded=old==folders.end()||old->expanded;
+            updated.push_back(std::move(transient));found=std::prev(updated.end());
+        }
+        found->children.push_back(source);
+    }
+    std::stable_partition(updated.begin(),updated.end(),[](const auto& f){return f.sourceOnly;});
+    projectSources=std::move(sources);
 
-    const auto previous = selectedFolder >= 0 && selectedFolder < static_cast<int>(folders.size())
+    const auto previous = !changed && selectedFolder >= 0 && selectedFolder < static_cast<int>(folders.size())
         ? folders[static_cast<std::size_t>(selectedFolder)].directory : juce::File{};
     folders = std::move(updated);
     selectedFolder = folders.empty() ? -1 : 0;
@@ -379,12 +348,16 @@ bool AssetManagerComponent::updateProjectVoicebanks(const ProjectData& project)
             selectedFolder = i;
     const auto sameSelection = selectedFolder >= 0
         && folders[static_cast<std::size_t>(selectedFolder)].directory == previous;
-    if (!sameSelection)
-        rebuildMemberList();
-    else
-    {
-        rebuildTreeRows();
+    if(!sameSelection){members.clear();selectedMember=-1;selectedAudioVariantId.clear();selectedRegionIds.clear();
+        pronunciationSelectionAudio=juce::File{};selectionAnchor.clear();pronunciationSelectionActive=false;}
+    if(sameSelection&&folders[size_t(selectedFolder)].sourceOnly){
+        const auto& children=folders[size_t(selectedFolder)].children;
+        if(std::find(children.begin(),children.end(),selectedMaterialAudio())==children.end()){
+            selectedMember=-1;selectedAudioVariantId.clear();selectedRegionIds.clear();
+            pronunciationSelectionAudio=juce::File{};selectionAnchor.clear();pronunciationSelectionActive=false;
+        }
     }
+    rebuildMemberList(false);
     return true;
 }
 
@@ -415,17 +388,17 @@ std::vector<juce::File> AssetManagerComponent::membersOf(const juce::File& folde
 void AssetManagerComponent::rebuildMemberList(bool refresh)
 {
     const auto previousAudio = selectedMaterialAudio();
+    if(juce::isPositiveAndBelow(selectedFolder,int(folders.size()))&&hiddenFolders.contains(materialPathKey(folders[size_t(selectedFolder)].directory)))selectedFolder=-1;
     members.clear();
     selectedMember = -1;
     if (selectedFolder >= 0 && selectedFolder < static_cast<int>(folders.size()))
     {
         auto& folder = folders[static_cast<std::size_t>(selectedFolder)];
-        if ((refresh || !folder.childrenLoaded) && (!folder.projectAudio || folder.registered || folder.projectVoicebank))
-            folder.children = membersOf(folder.directory);
+        if (!folder.sourceOnly&&(refresh || !folder.childrenLoaded)) folder.children = membersOf(folder.directory);
         folder.childrenLoaded = true;
         members = folder.children;
         const auto previous = std::find(members.begin(), members.end(), previousAudio);
-        if (previous != members.end()) selectedMember = static_cast<int>(previous - members.begin());
+        if (previous != members.end()&&!hiddenAudio.contains(materialPathKey(previousAudio))) selectedMember = static_cast<int>(previous - members.begin());
     }
     rebuildTreeRows();
 }
@@ -447,28 +420,13 @@ juce::File AssetManagerComponent::takeAudioIntoFolder(const juce::File& source,
     auto destination = folder.getChildFile(source.getFileName());
     // Register-in-place when the audio is already inside the folder; otherwise
     // copy it in so the material folder is self-contained and reusable.
-    if (source.getParentDirectory() != folder)
+    if (source.getParentDirectory().getFullPathName() != folder.getFullPathName())
     {
-#if JUCE_WINDOWS
-        const juce::TemporaryFile staged(destination, folder.getChildFile(juce::Uuid().toString() + ".tmp"));
-        if (!source.copyFileTo(staged.getFile()))
-        {
-            error = "Could not copy " + source.getFileName();
-            return {};
-        }
-#endif
         destination = folder.getNonexistentChildFile(
             source.getFileNameWithoutExtension(), source.getFileExtension(), false);
-#if JUCE_WINDOWS
-        // The Windows CRT rename publishes the completed copy without replacing an existing file.
-        const bool published = _wrename(staged.getFile().getFullPathName().toWideCharPointer(),
-                                        destination.getFullPathName().toWideCharPointer()) == 0;
-#else
-        const bool published = source.copyFileTo(destination);
-#endif
-        if (!published)
+        if (!source.copyFileTo(destination))
         {
-            error = "Could not publish " + destination.getFullPathName();
+            error = "Could not copy " + source.getFileName();
             return {};
         }
     }
@@ -480,7 +438,6 @@ juce::File AssetManagerComponent::takeAudioIntoFolder(const juce::File& source,
     // a partial OTTO that would preempt an existing classic OTO destination.
     if (source != destination && folder.getChildFile("otto.ini").existsAsFile())
         if (!SampleSettings::copyAnnotations(source, destination, error)) return destination;
-    prepareMaterialAnalysis(folder, { destination });
     return destination;
 }
 
@@ -509,28 +466,48 @@ juce::PopupMenu AssetManagerComponent::diagnosticCommunityDatasetImportMenu() co
     return menu;
 }
 
-void AssetManagerComponent::showFolderActions()
+void AssetManagerComponent::addJapaneseAutoAnnotationAction(juce::PopupMenu& menu) const
+{ menu.addItem(japaneseAutoAnnotationAction,strings.text("jaAuto.menu"),onRequestJapaneseAutoAnnotation != nullptr); }
+bool AssetManagerComponent::requestJapaneseAutoAnnotation(const juce::File& root)
 {
-    const auto selected = juce::isPositiveAndBelow(selectedFolder, static_cast<int>(folders.size()));
+    const auto callback = onRequestJapaneseAutoAnnotation;
+    if (!callback || !root.isDirectory()) return false;
+    callback(root); return true;
+}
+juce::PopupMenu AssetManagerComponent::diagnosticJapaneseAutoAnnotationMenu() const
+{ juce::PopupMenu menu; addJapaneseAutoAnnotationAction(menu); return menu; }
+
+juce::PopupMenu AssetManagerComponent::folderActionsMenu() const
+{
+    const auto selected = juce::isPositiveAndBelow(selectedFolder, static_cast<int>(folders.size()))
+        &&!folders[size_t(selectedFolder)].sourceOnly;
     juce::PopupMenu menu;
     menu.addItem(1, strings.text("asset.importFolder"));
-    addCommunityDatasetImportAction(menu);
-    if (includesTtsGenerator())
-    {
-        const auto iconFile = TtsPluginLocation::portableManifest(editorFolder()).getSiblingFile("wuzhongshengyou.png");
-        menu.addItem(21, strings.text("tts.menu"), true, false, juce::ImageCache::getFromFile(iconFile));
+    addCommunityDatasetImportAction(menu); // one CSV action, shared host dispatch
+    if(includesTtsGenerator()){
+        const auto icon=TtsPluginLocation::portableManifest(editorFolder()).getSiblingFile("wuzhongshengyou.png");
+        menu.addItem(ttsAction,strings.text("tts.menu"),getTtsMaterialFolder&&browserSession.isNotEmpty(),false,juce::ImageCache::getFromFile(icon));
     }
     menu.addItem(2, strings.text("asset.newFolder"));
     menu.addSeparator();
     menu.addItem(3, strings.text("asset.addAudio"), selected);
     menu.addItem(4, strings.text("asset.assemble"), selected);
-    menu.addItem(5, strings.text("asset.remove"), selected);
+    menu.addItem(5, strings.text("asset.remove"), selected
+        && !folders[static_cast<std::size_t>(selectedFolder)].projectVoicebank);
+    if(onBrowserStateChanged)menu.addItem(23,strings.text("asset.restoreHidden"),!hiddenFolders.empty()||!hiddenAudio.empty());
+    return menu;
+}
+
+void AssetManagerComponent::showFolderActions()
+{
+    auto menu=folderActionsMenu();
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&folderActionsButton),
-        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), generation = browserGeneration](int result)
+        [safe = juce::Component::SafePointer<AssetManagerComponent>(this),owner=browserSession](int result)
         {
-            if (safe == nullptr || safe->browserGeneration != generation) return;
+            if (safe == nullptr||owner!=safe->browserSession) return;
             if (result == communityDatasetImportAction) safe->requestCommunityDatasetImport({});
-            else if (result == 21) safe->openTtsGenerator();
+            else if(result==ttsAction)safe->openTtsGenerator();
+            else if(result==23)safe->restoreHiddenMaterials();
             else if (result == 1) safe->importAudioFolderDialog();
             else if (result == 2) safe->createFolderDialog();
             else if (result == 3) safe->addAudioToSelectedFolderDialog();
@@ -539,74 +516,57 @@ void AssetManagerComponent::showFolderActions()
         });
 }
 
-// The optional workbench stays external; only accepted audio uses the ordinary
-// material-copy and project browser persistence paths.
 void AssetManagerComponent::openTtsGenerator()
 {
-    const auto manifest = TtsPluginLocation::find(editorFolder(), properties);
-    if (manifest != juce::File{}) { launchTtsGenerator(manifest); return; }
-    chooser = std::make_unique<juce::FileChooser>(strings.text("tts.choosePlugin"), juce::File{}, "*.json");
-    chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), owningSession = browserSession]
-        (const juce::FileChooser& selection)
-        {
-            const auto file = selection.getResult();
-            if (!safe || safe->browserSession != owningSession || !file.existsAsFile()) return;
-            safe->launchTtsGenerator(file);
+    if(!getTtsMaterialFolder||getTtsMaterialFolder(browserSession)==juce::File{}){
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,strings.text("tts.menu"),strings.text("tts.saveFirst"));return;
+    }
+    const auto manifest=TtsPluginLocation::find(editorFolder(),properties);
+    if(manifest!=juce::File{}){launchTtsGenerator(manifest);return;}
+    chooser=std::make_unique<juce::FileChooser>(strings.text("tts.choosePlugin"),juce::File{},"*.json");
+    chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
+        [safe=juce::Component::SafePointer<AssetManagerComponent>(this),owner=browserSession](const auto& choice){
+            const auto file=choice.getResult();
+            if(safe&&owner==safe->browserSession&&file.existsAsFile())safe->launchTtsGenerator(file);
         });
 }
 
 void AssetManagerComponent::launchTtsGenerator(const juce::File& manifest)
 {
+    if(!getTtsMaterialFolder||getTtsMaterialFolder(browserSession)==juce::File{})return;
     juce::String error;
-    const auto opened = ttsGenerator.open(manifest, properties.getFile().getSiblingFile("tts-sessions"),
-        browserSession, strings.text("tts.materialFolder"),
-        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), owningSession = browserSession]
-        (const juce::File& audio, juce::String& issue) -> juce::File
-        {
-            if (!safe) { issue = "Material manager closed."; return {}; }
-            return safe->importGeneratedAudio(audio, owningSession, issue);
-        }, error);
-    if (opened)
-    {
-        TtsPluginLocation::remember(editorFolder(), manifest, properties);
-        properties.saveIfNeeded();
-    }
-    else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
-        strings.text("tts.menu"), error);
+    const bool opened=ttsGenerator.open(manifest,properties.getFile().getSiblingFile("tts-sessions"),browserSession,strings.text("tts.materialFolder"),
+        [safe=juce::Component::SafePointer<AssetManagerComponent>(this),owner=browserSession](const juce::File& file,juce::String& issue)->juce::File{
+            if(!safe){issue="Material manager closed.";return {};}
+            return safe->importGeneratedAudio(file,owner,issue);
+        },error);
+    if(opened){TtsPluginLocation::remember(editorFolder(),manifest,properties);properties.saveIfNeeded();}
+    else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,strings.text("tts.menu"),error);
 }
 
-juce::File AssetManagerComponent::pendingTtsFolder(const juce::File& settingsFile, const juce::String& session)
-{
-    if (settingsFile == juce::File{} || session.length() != 32 || !session.containsOnly("0123456789abcdef"))
-        return {};
-    return settingsFile.getSiblingFile("tts-pending").getChildFile(session)
-        .getChildFile(juce::String::fromUTF8("无中生有"));
-}
-
-juce::File AssetManagerComponent::importGeneratedAudio(const juce::File& audio,
-    const juce::String& owningSession, juce::String& error)
+juce::File AssetManagerComponent::importGeneratedAudio(const juce::File& audio,const juce::String& owner,juce::String& error)
 {
     error.clear();
-    if (owningSession.isEmpty() || browserSession != owningSession)
-    { error = "The target project has changed. Open the generator from the current project."; return {}; }
-    const auto target = getTtsMaterialFolder ? getTtsMaterialFolder(owningSession) : juce::File{};
-    if (target == juce::File{}) { error = "The project material folder is unavailable."; return {}; }
-    juce::InterProcessLock folderLock(TtsMaterialMove::lockName(target));
-    const juce::InterProcessLock::ScopedLockType holdFolder(folderLock);
-    if (!holdFolder.isLocked()) { error = "Could not lock " + target.getFullPathName(); return {}; }
-    const auto landed = takeAudioIntoFolder(audio, target, error);
-    if (landed == juce::File{}) return {};
-    const auto index = error.isEmpty() ? registerFolder(target, {}, false) : -1;
-    if (index < 0)
-    {
-        if (error.isEmpty()) error = registrationError;
-        // A failed transfer owns only the new copy. In-place registration owns no audio.
-        if (landed != audio && !landed.deleteFile())
-            error += " Could not remove the unregistered copy: " + landed.getFullPathName();
+    if(owner.isEmpty()||owner!=browserSession||!getTtsMaterialFolder){error="Expired TTS project session.";return {};}
+    const auto target=getTtsMaterialFolder(owner);
+    if(target==juce::File{}||target.isSymbolicLink()){error="Project material folder unavailable.";return {};}
+    if(!audio.hasFileExtension("wav")||!audio.existsAsFile()||audio.isSymbolicLink()||audio.getSize()>100*1024*1024||probeDurationSeconds(audio)<=0){
+        error="Expected a readable TTS WAV.";return {};
+    }
+    juce::InterProcessLock lock("HachiTtsSave-"+juce::String::toHexString(target.getFullPathName().toLowerCase().hashCode64()));
+    const juce::InterProcessLock::ScopedLockType hold(lock);
+    if(!hold.isLocked()||!target.createDirectory()){error="Cannot prepare TTS material folder.";return {};}
+    // Generated PCM has no source annotations. Never promote this directory
+    // to a global bank or copy a neighbouring manifest into the project.
+    const bool inPlace=audio.getParentDirectory()==target;
+    const auto landed=inPlace?audio:target.getNonexistentChildFile(audio.getFileNameWithoutExtension(),".wav",false);
+    if(!inPlace&&!audio.copyFileTo(landed)){error="Cannot copy TTS recording.";return {};}
+    if(!registerProjectFolder(target,owner)){
+        error="Could not register TTS recording in this project.";
+        if(!inPlace&&!landed.deleteFile())error+=" Unregistered copy: "+landed.getFullPathName();
         return {};
     }
-    if (!folders[static_cast<size_t>(index)].expanded) toggleFolder(index);
+    if(!folders[size_t(selectedFolder)].expanded)toggleFolder(selectedFolder);
     return landed;
 }
 
@@ -853,9 +813,9 @@ void AssetManagerComponent::migrateFolderDialog(const juce::File& folder)
     juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, "OTTO",
         strings.text("Migrate this folder to one otto.ini. Bare audio becomes one pronunciation; existing OTTO entries are kept. Original audio and legacy annotations remain unchanged."),
         strings.text("dialog.apply"), strings.text("dialog.cancel"), this,
-        juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<AssetManagerComponent>(this), folder, mode, generation = browserGeneration](int result)
+        juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<AssetManagerComponent>(this), folder, mode](int result)
         {
-            if (safe == nullptr || safe->browserGeneration != generation || result != 1) return;
+            if (safe == nullptr || result != 1) return;
             OttoMaterialMigration::Report report; juce::String error;
             if (!OttoMaterialMigration::migrateFolder(folder, mode, true, report, error))
             {
@@ -868,8 +828,116 @@ void AssetManagerComponent::migrateFolderDialog(const juce::File& folder)
         }));
 }
 
+bool AssetManagerComponent::uiSingleOtoEntryEnabled()
+{
+    // HACHI_UI_SINGLE_OTO_ENTRY=0 restores the two independent flows: the
+    // sampling panel's own chooser plus this manager's one-dialog variant.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_SINGLE_OTO_ENTRY", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+void AssetManagerComponent::exportStandardOto(const juce::File& folder)
+{
+    if (folder == juce::File{} || !folder.isDirectory()) return;
+    // A folder with no native annotations has nothing to translate. Saying so
+    // is the manager's behaviour and is kept: the sampling panel's entry simply
+    // returned with no word at all.
+    if (!folder.getChildFile("otto.ini").existsAsFile())
+    {
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "OTTO",
+            strings.text("Migrate this folder to native OTTO annotations first (folder context menu)."));
+        return;
+    }
+    juce::Component::SafePointer<AssetManagerComponent> safe(this);
+    // The confirmation is the manager's: it is the one that says what a standard
+    // OTO drops, that otto.ini itself is unchanged, and how the target merges.
+    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon,
+        strings.text("asset.exportOto"),
+        strings.text("Standard UTAU OTO loses native connections, multi-vowel segmentation, transition flags and expression data. otto.ini is unchanged; existing targets merge by recording path. Continue?"),
+        strings.text("dialog.apply"), strings.text("dialog.cancel"), this,
+        juce::ModalCallbackFunction::create([safe, folder](int result)
+        {
+            if (safe == nullptr || result != 1) return;
+            safe->chooser = std::make_unique<juce::FileChooser>(safe->strings.text("asset.exportOto"),
+                folder.getChildFile("oto.ini"), "*.ini");
+            // warnAboutOverwriting is the sampling panel's stricter behaviour,
+            // kept: the same question was asked two different ways before.
+            safe->chooser->launchAsync(juce::FileBrowserComponent::saveMode
+                    | juce::FileBrowserComponent::warnAboutOverwriting,
+                [safe, folder](const juce::FileChooser& chosen)
+                {
+                    if (safe == nullptr) return;
+                    auto file = chosen.getResult();
+                    if (file == juce::File{}) return;
+                    if (!file.hasFileExtension("ini")) file = file.withFileExtension("ini");
+                    OttoMaterialMigration::Report report; juce::String error;
+                    if (!OttoMaterialMigration::exportFolder(folder, file, false, report, error))
+                    {
+                        // Titled with the operation, as the manager did; the
+                        // sampling panel used the generic application warning.
+                        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                            safe->strings.text("asset.exportOto"), error);
+                        return;
+                    }
+                    // The manager's success line, kept: the sampling panel said
+                    // nothing at all after a successful write.
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
+                        safe->strings.text("asset.exportOto"),
+                        safe->strings.text("asset.exportOtoDone").replace("{rows}", juce::String(report.aliases))
+                        + "\n" + report.warnings.joinIntoString("\n"));
+                });
+        }));
+}
+
+bool AssetManagerComponent::revealMaterialMember(const juce::File& member)
+{
+    if (member == juce::File{} || !member.existsAsFile()) return false;
+    for (int f = 0; f < static_cast<int>(folders.size()); ++f)
+    {
+        auto& folder = folders[static_cast<std::size_t>(f)];
+        if (!member.isAChildOf(folder.directory)) continue;
+        if (!folder.childrenLoaded)
+        {
+            folder.children = membersOf(folder.directory);
+            folder.childrenLoaded = true;
+        }
+        const auto found = std::find(folder.children.begin(), folder.children.end(), member);
+        if (found == folder.children.end()) return false;
+        selectedFolder = f;
+        members = folder.children;
+        selectedMember = static_cast<int>(found - folder.children.begin());
+        pronunciationSelectionAudio = member;
+        selectedAudioVariantId.clear();
+        selectedRegionIds.clear();
+        selectionAnchor.clear();
+        pronunciationSelectionActive = false;
+        folder.expanded = true;
+        rebuildTreeRows();
+        // Same reveal rule as selectPronunciationForReveal: bring the row into
+        // the viewport instead of leaving the user to scroll for it.
+        const auto height = std::max(0, getHeight() - toolbarHeight);
+        for (const auto& row : treeRows)
+            if (row.folder == selectedFolder && row.member == selectedMember && row.region == -1)
+            {
+                if (row.top < scrollOffset || row.top + row.height > scrollOffset + height)
+                    scrollOffset = std::max(0, row.top - height / 3);
+                break;
+            }
+        updateScrollRange();
+        repaint();
+        return true;
+    }
+    return false;
+}
+
 void AssetManagerComponent::chooseOtoExport(const juce::File& folder)
 {
+    if (uiSingleOtoEntryEnabled()) { exportStandardOto(folder); return; }
     if (!folder.getChildFile("otto.ini").existsAsFile())
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "OTTO",
@@ -880,9 +948,9 @@ void AssetManagerComponent::chooseOtoExport(const juce::File& folder)
     juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, strings.text("asset.exportOto"),
         strings.text("Standard UTAU OTO loses native connections, multi-vowel segmentation, transition flags and expression data. otto.ini is unchanged; existing targets merge by recording path. Continue?"),
         strings.text("dialog.apply"), strings.text("dialog.cancel"), this,
-        juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<AssetManagerComponent>(this), folder, generation = browserGeneration](int result)
+        juce::ModalCallbackFunction::create([safe = juce::Component::SafePointer<AssetManagerComponent>(this), folder](int result)
         {
-            if (safe == nullptr || safe->browserGeneration != generation || result != 1) return;
+            if (safe == nullptr || result != 1) return;
             safe->chooser = std::make_unique<juce::FileChooser>(safe->strings.text("asset.exportOto"),
                 folder.getChildFile("oto.ini"), "*.ini");
             safe->chooser->launchAsync(juce::FileBrowserComponent::saveMode,
@@ -908,28 +976,20 @@ void AssetManagerComponent::chooseOtoExport(const juce::File& folder)
 void AssetManagerComponent::removeSelectedFolder()
 {
     if (selectedFolder < 0 || selectedFolder >= static_cast<int>(folders.size())) return;
-    removeFromBrowser(folders[static_cast<std::size_t>(selectedFolder)].directory, true);
-}
-
-void AssetManagerComponent::removeFromBrowser(const juce::File& path, bool isFolder)
-{
-    // Browser visibility is independent of synthesis/project references. Never
-    // delete recordings/annotations or detach an existing track's voicebank.
-    if (path == juce::File{}) return;
-    if (isFolder)
-    {
-        hiddenFolders.insert(materialPathKey(path));
-        for (auto& folder : folders)
-            if (folder.directory == path) folder.registered = false;
-        std::erase_if(folders, [&](const auto& folder)
-            { return folder.directory == path && !folder.projectVoicebank && !folder.projectAudio; });
+    if (folders[static_cast<std::size_t>(selectedFolder)].projectVoicebank||folders[size_t(selectedFolder)].sourceOnly) return;
+    // Only unregister from the manager; the folder on disk is left untouched
+    // so a shared voicebank is never deleted from under another project.
+    auto& selected=folders[size_t(selectedFolder)];
+    const auto projectOnly=selected.projectFolder;
+    if(projectOnly){
+        selected.projectFolder=false;
+        if(!saveProjectFolders()){selected.projectFolder=true;return;}
+        if(selected.registered){rebuildMemberList();return;}
     }
-    else hiddenAudio.insert(materialPathKey(path));
-    selectedFolder = -1; selectedMember = -1;
-    pronunciationSelectionAudio = juce::File{}; selectedAudioVariantId.clear(); selectedRegionIds.clear();
-    selectionAnchor.clear(); pronunciationSelectionActive = false;
-    save();
-    rebuildMemberList(false);
+    folders.erase(folders.begin() + selectedFolder);
+    selectedFolder = std::min(selectedFolder, static_cast<int>(folders.size()) - 1);
+    if(!projectOnly)save();
+    rebuildMemberList();
 }
 
 // ---------------------------------------------------------------------------
@@ -981,23 +1041,20 @@ bool AssetManagerComponent::isInterestedInFileDrag(const juce::StringArray& file
 void AssetManagerComponent::filesDropped(const juce::StringArray& files, int, int)
 {
     juce::StringArray audioPaths;
-    std::set<juce::String> seenRoots;
-    const auto registerOnce = [&](const juce::File& root)
-    {
-        if (seenRoots.insert(materialPathKey(root)).second) registerFolder(root);
-    };
     for (const auto& path : files)
     {
         const juce::File file(path);
-        if (file.isDirectory()) registerOnce(file);
-        else if (file.hasFileExtension(audioExtensions)) audioPaths.addIfNotAlreadyThere(path);
+        if (file.isDirectory()) registerFolder(file);
+        else if (file.hasFileExtension(audioExtensions)) audioPaths.add(path);
     }
     // Bare audio drops need a folder to live in.  With one selected they join
     // it (and are detected); with none, the parent directory is registered.
     if (!audioPaths.isEmpty())
     {
+        if(onImportLooseRecordings){onImportLooseRecordings(audioPaths);return;}
         if (selectedFolder >= 0 && selectedFolder < static_cast<int>(folders.size()))
         {
+            if(folders[size_t(selectedFolder)].sourceOnly)return;
             const auto folder = folders[static_cast<std::size_t>(selectedFolder)].directory;
             for (const auto& path : audioPaths)
             {
@@ -1008,7 +1065,7 @@ void AssetManagerComponent::filesDropped(const juce::StringArray& files, int, in
         else
         {
             for (const auto& path : audioPaths)
-                registerOnce(juce::File(path).getParentDirectory());
+                registerFolder(juce::File(path).getParentDirectory());
         }
     }
     rebuildMemberList();
@@ -1025,17 +1082,73 @@ const AssetManagerComponent::ManifestCache& AssetManagerComponent::ensureManifes
     const auto modified = exists ? file.getLastModificationTime().toMilliseconds() : 0;
     const auto size = exists ? file.getSize() : -1;
     if (cache.loaded && cache.exists == exists && cache.modified == modified && cache.size == size) return cache;
+    ++manifestLoadCount;
     cache = {};
     cache.loaded = true; cache.exists = exists; cache.modified = modified; cache.size = size;
-    if (exists)
-    {
-        OttoMaterialIO::Document document;
-        ++manifestLoadCount;
-        if (OttoMaterialIO::loadDocument(file, document, cache.error))
-            for (auto& audio : document.audio)
-                cache.recordings[materialPathKey(root.getChildFile(audio.relativePath))].push_back({audio.id, std::move(audio.rows),audio.originalLanguage});
-    }
+    if (exists) loadManifestInto(cache, root, file);
     return cache;
+}
+void AssetManagerComponent::loadManifestInto(ManifestCache& cache, const juce::File& root, const juce::File& file)
+{
+    juce::String error;
+    const auto shared = OttoMaterialIO::sharedDocument(file, error);
+    if (!shared) { cache.error = error; return; }
+    const auto& document = *shared;
+    for (const auto& audio : document.audio)
+    {
+        Registration registration;registration.audioId=audio.id;
+        const auto& truth=audio.sourceAnnotation;
+        registration.derivedFrom=truth.getProperty("derivedFrom",{}).toString();
+        registration.sourceSHA=truth.getProperty("audioSHA",{}).toString();
+        registration.sourceTruth=truth.getProperty("schema",{}).toString()=="hachi.ds-source.v1"
+            &&registration.sourceSHA.length()==64&&registration.sourceSHA.containsOnly("0123456789abcdef");
+        if(registration.sourceTruth&&registration.derivedFrom.isNotEmpty()&&truth.getProperty("viewKind",{}).toString()=="bridge")
+        {
+            juce::String proofError;
+            registration.verifiedVCView=NativeContextMaterialViews::validateGeneratedView(audio,proofError);
+            if(registration.verifiedVCView)
+            {
+                const auto descriptions=truth.getProperty("viewRows",{});
+                if(const auto* rows=descriptions.getArray())for(const auto& row:*rows)
+                    if(row.getProperty("kind",{}).toString()=="VC"&&bool(row.getProperty("physicalContext",false)))
+                        registration.transitionBaseRows.emplace(row.getProperty("rowId",{}).toString(),row.getProperty("baseRowId",{}).toString());
+            }
+        }
+        registration.rows=audio.rows;
+        registration.originalLanguage=audio.originalLanguage;
+        cache.recordings[materialPathKey(root.getChildFile(audio.relativePath))].push_back(std::move(registration));
+    }
+}
+
+void AssetManagerComponent::requestManifestLoad(const juce::File& root)
+{
+    const auto key = materialPathKey(root);
+    auto found = manifestCaches.find(key);
+    if (found != manifestCaches.end() && found->second.loadRequested) return;
+    const auto file = root.getChildFile("otto.ini");
+    const auto exists = file.exists();
+    const auto modified = exists ? file.getLastModificationTime().toMilliseconds() : 0;
+    const auto size = exists ? file.getSize() : -1;
+    if (found != manifestCaches.end() && found->second.loaded
+        && found->second.exists == exists && found->second.modified == modified && found->second.size == size) return;
+    auto& cache = manifestCaches[key];
+    cache.loadRequested = true;
+    const auto requestId=cache.requestId=++nextManifestRequest;
+    ++manifestLoadCount;
+    searchPool.addJob([safe = juce::Component::SafePointer<AssetManagerComponent>(this), generation=browserGeneration,requestId,root, key, file, exists, modified, size]
+    {
+        ManifestCache loaded;
+        loaded.loaded = true; loaded.exists = exists; loaded.modified = modified; loaded.size = size;
+        if (exists) loadManifestInto(loaded, root, file);
+        juce::MessageManager::callAsync([safe,generation,key,requestId,loaded = std::move(loaded)]() mutable
+        {
+            if (safe == nullptr||generation!=safe->browserGeneration) return;
+            const auto pending=safe->manifestCaches.find(key);
+            if(pending==safe->manifestCaches.end()||pending->second.requestId!=requestId)return;
+            pending->second=std::move(loaded);
+            safe->rebuildTreeRows();
+        });
+    });
 }
 
 void AssetManagerComponent::ensureOtoRows(const juce::File& audio)
@@ -1058,13 +1171,13 @@ void AssetManagerComponent::ensureOtoRows(const juce::File& audio)
     cache.recordings.erase(key); cache.audioErrors.erase(key); cache.pendingAudio.insert(key);
     const auto request = ++nextAnnotationRequest;
     cache.audioRequests[key] = request;
-    searchPool.addJob([safe = juce::Component::SafePointer<AssetManagerComponent>(this), audio, root, rootKey, key, request, generation = browserGeneration]
+    searchPool.addJob([safe = juce::Component::SafePointer<AssetManagerComponent>(this),generation=browserGeneration,audio, root, rootKey, key, request]
     {
         std::vector<SampleRegionSetting> rows; juce::String error;
         OttoMaterialMigration::readAudioAnnotations(audio, root, UtauMode::classic, rows, error);
-        juce::MessageManager::callAsync([safe, root, rootKey, key, request, generation, rows = std::move(rows), error]() mutable
+        juce::MessageManager::callAsync([safe,generation,root, rootKey, key, request, rows = std::move(rows), error]() mutable
         {
-            if (safe == nullptr || safe->browserGeneration != generation) return;
+            if (safe == nullptr||generation!=safe->browserGeneration) return;
             if (root.getChildFile("otto.ini").exists())
             { safe->ensureManifest(root); safe->rebuildTreeRows(); return; }
             const auto found = safe->manifestCaches.find(rootKey);
@@ -1191,24 +1304,60 @@ bool AssetManagerComponent::selectPronunciation(const juce::File& audio, const j
     repaint(); return true;
 }
 
+std::vector<AssetManagerComponent::DisplayPronunciation> AssetManagerComponent::pronunciationDisplayRows(
+    const Registration& base,const std::vector<Registration>& registrations)
+{
+    std::vector<DisplayPronunciation> result;
+    const auto append=[&](const Registration& owner,bool projected)
+    {
+        for(int index=0;index<static_cast<int>(owner.rows.size());++index)
+        {
+            const auto& row=owner.rows[static_cast<std::size_t>(index)];
+            const bool transition=row.pronunciationKind==PronunciationKind::transition;
+            if(projected)
+            {
+                const auto proof=owner.transitionBaseRows.find(row.materialRegionId);
+                if(!transition||!row.nativeTransition||proof==owner.transitionBaseRows.end()||proof->second.isEmpty()
+                    ||std::none_of(base.rows.begin(),base.rows.end(),[&](const auto& target){return target.materialRegionId==proof->second;}))continue;
+            }
+            const double position=transition&&row.nativeTransition?row.nativeTransition->boundarySourceSeconds:row.alignmentSeconds;
+            result.push_back({&row,index,owner.audioId,position,transition,projected});
+        }
+    };
+    append(base,false);
+    // A source-derived VC may be shown between its base pronunciations without
+    // changing the base chain, source variant, selection or import payload.
+    if(base.derivedFrom.isEmpty()&&base.sourceTruth)
+        for(const auto& candidate:registrations)
+            if(candidate.audioId!=base.audioId&&candidate.verifiedVCView&&candidate.derivedFrom==base.audioId
+                &&candidate.sourceSHA==base.sourceSHA)append(candidate,true);
+    std::stable_sort(result.begin(),result.end(),[](const auto& a,const auto& b)
+    {
+        if(a.orderSeconds!=b.orderSeconds)return a.orderSeconds<b.orderSeconds;
+        if(a.transition!=b.transition)return a.transition; // boundary belongs before the receiving pronunciation
+        return false;
+    });
+    return result;
+}
+
 void AssetManagerComponent::rebuildTreeRows()
 {
-    ensureSearchFiles();
     juce::StringArray roots;
-    for (const auto& folder : folders) roots.add(folder.directory.getFullPathName());
+    for (const auto& folder : folders) if(!folder.sourceOnly)roots.add(folder.directory.getFullPathName());
     SampleSettings::setMaterialRoots(roots);
     treeRows.clear(); dragStartFile = juce::File{}; dragStartVariantId.clear();
     int top = 0;
     const auto append = [&](int folder, int member, int region = -1,
-                            const juce::String& regionId = {}, const juce::String& audioId = {})
+                            const juce::String& regionId = {}, const juce::String& audioId = {},
+                            bool transition=false,bool projected=false,const juce::String& displayParent={})
     {
         const auto height = member >= 0 ? audioRowHeight : rowHeight;
-        treeRows.push_back({folder, member, top, height, region, regionId, audioId}); top += height;
+        treeRows.push_back({folder, member, top, height, region, regionId, audioId,transition,projected,displayParent}); top += height;
     };
     for (int index = 0; index < static_cast<int>(folders.size()); ++index)
     {
         const auto& folder = folders[static_cast<std::size_t>(index)];
-        if (hiddenFolders.count(materialPathKey(folder.directory))) continue;
+        if(hiddenFolders.contains(materialPathKey(folder.directory)))continue;
         const bool searching = searchQuery.isNotEmpty();
         if (!searching)
         {
@@ -1218,12 +1367,25 @@ void AssetManagerComponent::rebuildTreeRows()
         }
         // One manifest decode/revision supplies every registration, even while
         // its pronunciation children are collapsed. Never inventory/decode PCM.
-        const auto& annotations = ensureManifest(folder.directory);
+        // A large manifest is decoded on the worker so opening the manager is
+        // immediate; the tree repaints when it arrives. Manifests are immutable
+        // facts here: nothing in this component edits them in place.
+        const auto cacheKey = materialPathKey(folder.directory);
+        auto cacheAt = manifestCaches.find(cacheKey);
+        if (cacheAt == manifestCaches.end()
+            || !cacheAt->second.loaded
+            || cacheAt->second.exists != folder.directory.getChildFile("otto.ini").exists())
+        {
+            requestManifestLoad(folder.directory);
+            cacheAt = manifestCaches.find(cacheKey);
+        }
+        const ManifestCache emptyManifest;
+        const auto& annotations = cacheAt == manifestCaches.end() ? emptyManifest : cacheAt->second;
         for (int member = 0; member < static_cast<int>(folder.children.size()); ++member)
         {
             const auto& file = folder.children[static_cast<std::size_t>(member)];
             const auto key = materialPathKey(file);
-            if (hiddenAudio.count(key)) continue;
+            if(hiddenAudio.contains(key))continue;
             if (std::any_of(expandedAudio.begin(), expandedAudio.end(),
                     [&](const auto& expanded) { return expanded.startsWith(key + "\n"); })) ensureOtoRows(file);
             const auto found = annotations.recordings.find(key);
@@ -1233,8 +1395,13 @@ void AssetManagerComponent::rebuildTreeRows()
                 expandedAudio.insert(key + "\n" + registrations.front().audioId);
             for (const auto& registration : registrations)
             {
+                // Only the source recording itself is a row. Generated VCV /
+                // vowelBody / standalone-transition variants are not separate
+                // recordings; the verified VC transition is interleaved between
+                // its base pronunciations by pronunciationDisplayRows below.
+                if (registration.derivedFrom.isNotEmpty()) continue;
                 const auto& id = registration.audioId;
-                const auto& rows = registration.rows;
+                const auto rows=pronunciationDisplayRows(registration,registrations);
                 const bool expanded = expandedAudio.count(key + "\n" + id) != 0;
                 const bool filenameMatch = !searching || file.getFileName().containsIgnoreCase(searchQuery);
                 const auto aliasMatch = [&](const SampleRegionSetting& row)
@@ -1243,17 +1410,18 @@ void AssetManagerComponent::rebuildTreeRows()
                     for (const auto& alias : row.additionalAliases) if (alias.containsIgnoreCase(searchQuery)) return true;
                     return false;
                 };
-                const bool matchesAlias = searching && std::any_of(rows.begin(), rows.end(), aliasMatch);
+                const bool matchesAlias = searching && std::any_of(rows.begin(), rows.end(), [&](const auto& row){return aliasMatch(*row.source);});
                 if (searching && !filenameMatch && !matchesAlias) continue;
                 append(index, member, -1, {}, id);
                 if (expanded || matchesAlias)
-                    for (int region = 0; region < static_cast<int>(rows.size()); ++region)
-                        if (!searching || filenameMatch || aliasMatch(rows[static_cast<std::size_t>(region)]))
-                            append(index, member, region, rows[static_cast<std::size_t>(region)].materialRegionId, id);
+                    for(const auto& row:rows)
+                        if (!searching || filenameMatch || aliasMatch(*row.source))
+                            append(index,member,row.region,row.source->materialRegionId,row.audioId,row.transition,row.projectedContext,id);
                 if (expanded && rows.empty()) append(index, member, -2, {}, id);
             }
         }
     }
+    ensureSearchFiles();
     prunePronunciationSelection(); updateScrollRange(); repaint();
 }
 
@@ -1262,19 +1430,19 @@ void AssetManagerComponent::ensureSearchFiles()
     if (searchQuery.isEmpty() || searchScanPending) return;
     std::vector<juce::File> pending;
     for (const auto& folder : folders)
-        if (!folder.childrenLoaded) pending.push_back(folder.directory);
+        if (!folder.sourceOnly&&!folder.childrenLoaded&&!hiddenFolders.contains(materialPathKey(folder.directory))) pending.push_back(folder.directory);
     if (pending.empty()) return;
     searchScanPending = true;
-    searchPool.addJob([pending = std::move(pending), safe = juce::Component::SafePointer<AssetManagerComponent>(this), generation = browserGeneration]
+    searchPool.addJob([pending = std::move(pending),generation=browserGeneration,safe = juce::Component::SafePointer<AssetManagerComponent>(this)]
     {
         std::vector<std::pair<juce::File, std::vector<juce::File>>> results;
         for (const auto& directory : pending) results.emplace_back(directory, membersOf(directory));
-        juce::MessageManager::callAsync([safe, generation, results = std::move(results)]() mutable
+        juce::MessageManager::callAsync([safe,generation,results = std::move(results)]() mutable
         {
-            if (safe == nullptr || safe->browserGeneration != generation) return;
+            if (safe == nullptr||generation!=safe->browserGeneration) return;
             for (auto& [directory, files] : results)
                 for (auto& folder : safe->folders)
-                    if (folder.directory == directory && !folder.childrenLoaded)
+                    if (!folder.sourceOnly&&folder.directory == directory && !folder.childrenLoaded)
                     {
                         folder.children = std::move(files);
                         folder.childrenLoaded = true;
@@ -1333,6 +1501,11 @@ juce::String AssetManagerComponent::audioRowLabel(const TreeRow& row) const
         const auto registrations = cache->second.recordings.find(materialPathKey(file));
         if (registrations != cache->second.recordings.end() && registrations->second.size() > 1)
             label += " [" + row.audioVariantId + "]";
+        if(registrations!=cache->second.recordings.end())
+            for(const auto& variant:registrations->second)if(variant.audioId==row.audioVariantId){
+                if(variant.originalLanguage=="ja")label+=" [JA]";
+                break;
+            }
     }
     return label;
 }
@@ -1374,7 +1547,7 @@ bool AssetManagerComponent::diagnosticSelectPronunciation(const juce::File& audi
     return false;
 }
 
-bool AssetManagerComponent::diagnosticSelectRegistration(const juce::File& audio, const juce::String& requested)
+bool AssetManagerComponent::selectMaterialRegistration(const juce::File& audio, const juce::String& requested)
 {
     juce::String id;
     if (!resolveVariantId(audio, requested, id)) return false;
@@ -1387,7 +1560,8 @@ bool AssetManagerComponent::diagnosticSelectRegistration(const juce::File& audio
         if (member == folder.children.end()) continue;
         selectedFolder = f; members = folder.children; selectedMember = static_cast<int>(member - folder.children.begin());
         pronunciationSelectionAudio = audio; selectedAudioVariantId = id;
-        selectedRegionIds.clear(); selectionAnchor.clear(); pronunciationSelectionActive = false; repaint(); return true;
+        selectedRegionIds.clear(); selectionAnchor.clear(); pronunciationSelectionActive = false;
+        folder.expanded=true;expandedAudio.insert(materialPathKey(audio)+"\n"+id);rebuildTreeRows();return true;
     }
     return false;
 }
@@ -1399,7 +1573,13 @@ juce::var AssetManagerComponent::diagnosticTreeSnapshot() const
     {
         auto* item = new juce::DynamicObject();
         item->setProperty("depth", row.member < 0 ? 0 : row.region == -1 ? 1 : 2);
+        item->setProperty("top",toolbarHeight+row.top-scrollOffset);item->setProperty("height",row.height);
+        item->setProperty("root",folders[static_cast<std::size_t>(row.folder)].directory.getFullPathName());
+        item->setProperty("file",row.member>=0?folders[static_cast<std::size_t>(row.folder)].children[static_cast<std::size_t>(row.member)].getFullPathName():juce::String{});
         item->setProperty("audioVariantId", row.audioVariantId); item->setProperty("regionId", row.regionId);
+        item->setProperty("transition",row.transition);item->setProperty("projectedContext",row.projectedContext);
+        item->setProperty("displayParentAudioId",row.displayParentAudioId);
+        item->setProperty("colourRole",row.transition?"transition":"ordinary");
         item->setProperty("label", row.member < 0 ? folders[static_cast<std::size_t>(row.folder)].name : audioRowLabel(row));
         result.add(juce::var(item));
     }
@@ -1436,7 +1616,7 @@ void AssetManagerComponent::updateScrollRange()
     treeScroll.setRangeLimits(0.0, static_cast<double>(std::max(height, contentHeight)), juce::dontSendNotification);
     treeScroll.setCurrentRange(scrollOffset, height, juce::dontSendNotification);
     treeScroll.setSingleStepSize(audioRowHeight);
-    treeScroll.setVisible(!collectionsVisible && contentHeight > height);
+    treeScroll.setVisible(!collectionsVisible&&contentHeight > height);
     treeScroll.setBounds(getWidth() - 12, toolbarHeight, 12, height);
 }
 
@@ -1448,7 +1628,6 @@ void AssetManagerComponent::scrollBarMoved(juce::ScrollBar*, double newRangeStar
 
 void AssetManagerComponent::mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails& wheel)
 {
-    if (collectionsVisible) return;
     scrollOffset -= juce::roundToInt(wheel.deltaY * audioRowHeight * 5.0f);
     updateScrollRange();
     repaint();
@@ -1456,7 +1635,7 @@ void AssetManagerComponent::mouseWheelMove(const juce::MouseEvent&, const juce::
 
 int AssetManagerComponent::treeRowAt(int y) const
 {
-    if (collectionsVisible || y < toolbarHeight || y >= getHeight()) return -1;
+    if (y < toolbarHeight || y >= getHeight()) return -1;
     const auto contentY = y - toolbarHeight + scrollOffset;
     const auto found = std::lower_bound(treeRows.begin(), treeRows.end(), contentY,
         [](const auto& row, int position) { return row.top + row.height <= position; });
@@ -1469,8 +1648,7 @@ void AssetManagerComponent::toggleFolder(int index)
     folder.expanded = !folder.expanded;
     if (folder.expanded)
     {
-        if (!folder.projectAudio || folder.registered || folder.projectVoicebank)
-            folder.children = membersOf(folder.directory);
+        if(!folder.sourceOnly)folder.children = membersOf(folder.directory);
         folder.childrenLoaded = true;
         if (index == selectedFolder)
         {
@@ -1489,22 +1667,70 @@ juce::File AssetManagerComponent::selectedMaterialAudio() const
         ? members[static_cast<std::size_t>(selectedMember)] : juce::File{};
 }
 
-juce::PopupMenu::Options AssetManagerComponent::contextMenuOptions(juce::Point<int> screenPosition)
+juce::Rectangle<int> AssetManagerComponent::previewButtonBounds(const TreeRow& row) const
 {
-    // The Point/Point Rectangle constructor means opposite corners, not size.
+    if(row.member<0||row.region == -2)return {};
+    const int right=getWidth()-(treeScroll.isVisible()?12:0);
+    return {right-30,toolbarHeight+row.top-scrollOffset+2,26,std::max(0,row.height-4)};
+}
+bool AssetManagerComponent::previewButtonEnabled(const TreeRow& row) const
+{
+    if(!onPreviewSource||row.member<0||row.region == -2)return false;
+    const auto& file=folders[static_cast<std::size_t>(row.folder)].children[static_cast<std::size_t>(row.member)];
+    if(!file.existsAsFile())return false;
+    if(row.region == -1)return true;
+    const auto& cache=ensureManifest(folders[static_cast<std::size_t>(row.folder)].directory);
+    return !cache.pendingAudio.count(materialPathKey(file))&&cache.error.isEmpty()&&cache.audioErrors.count(materialPathKey(file))==0;
+}
+void AssetManagerComponent::previewTreeRow(const TreeRow& row)
+{
+    if(!previewButtonEnabled(row))return;
+    const auto file=folders[static_cast<std::size_t>(row.folder)].children[static_cast<std::size_t>(row.member)];
+    const auto callback=onPreviewSource;
+    if(row.region == -1){callback(file,0,-1);return;}
+    std::vector<SampleRegionSetting> rows;juce::String error;
+    const auto root=folders[static_cast<std::size_t>(row.folder)].directory;
+    // Re-resolve the EXACT stable variant/region at click time, not a cached
+    // vector index or a nearest/first row from another same-file registration.
+    if(OttoMaterialMigration::readAudioAnnotations(file,root,UtauMode::classic,rows,error,row.audioVariantId))
+    {
+        const auto found=std::find_if(rows.begin(),rows.end(),[&](const auto& candidate){return candidate.materialRegionId==row.regionId;});
+        if(found!=rows.end()&&found->regionEndSeconds>found->regionStartSeconds)
+        {callback(file,found->regionStartSeconds,found->regionEndSeconds);return;}
+    }
+    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,strings.text("preview.unavailable"),strings.text("preview.stale")+"\n"+error);
+}
+juce::Rectangle<int> AssetManagerComponent::diagnosticPreviewButtonBounds(const juce::File& file,const juce::String& audioId,const juce::String& regionId) const
+{
+    for(const auto& row:treeRows)if(row.member>=0&&row.audioVariantId==audioId&&row.regionId==regionId
+        &&folders[static_cast<std::size_t>(row.folder)].children[static_cast<std::size_t>(row.member)]==file)return previewButtonBounds(row);
+    return {};
+}
+juce::String AssetManagerComponent::getTooltip()
+{
+    const auto point=getMouseXYRelative();const int index=treeRowAt(point.y);
+    if(index<0)return {};const auto& row=treeRows[static_cast<std::size_t>(index)];
+    if(!previewButtonBounds(row).contains(point))return {};
+    return strings.text(previewButtonEnabled(row)?(row.region == -1?"preview.recording":"preview.pronunciation"):"preview.unavailable");
+}
+
+juce::PopupMenu::Options AssetManagerComponent::contextMenuOptions(juce::Point<int> point)
+{
     return juce::PopupMenu::Options().withTargetComponent(getTopLevelComponent())
-        .withTargetScreenArea({screenPosition.x, screenPosition.y, 1, 1});
+        .withTargetScreenArea({point.x,point.y,1,1});
 }
 
 void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
 {
     // Capture before selection can rebuild/reposition the scrolled tree. Use the
     // native top-level window for DPI, not the viewport's moving content bounds.
-    const auto popupOptions = contextMenuOptions(event.getScreenPosition());
+    const auto popupOptions=contextMenuOptions(event.getScreenPosition());
     dragStartFile = juce::File{};
     const auto index = treeRowAt(event.y);
     if (index < 0) return;
     const auto row = treeRows[static_cast<std::size_t>(index)];
+    if(previewButtonBounds(row).contains(event.getPosition()))
+    { if(event.mods.isLeftButtonDown()&&event.getNumberOfClicks()==1)previewTreeRow(row);return; }
     if (row.member == -1 && event.x < 30 && !event.mods.isPopupMenu())
     {
         // The second down of a double-click must not undo the first toggle.
@@ -1527,9 +1753,8 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
     const auto member = std::find(members.begin(), members.end(), file);
     selectedMember = member != members.end() ? static_cast<int>(member - members.begin()) : -1;
     if (row.region >= 0)
-        selectPronunciation(file, row.regionId,
-                            !event.mods.isPopupMenu() && (event.mods.isCtrlDown() || event.mods.isCommandDown()),
-                            !event.mods.isPopupMenu() && event.mods.isShiftDown(), true, row.audioVariantId);
+        selectPronunciation(file, row.regionId, event.mods.isCtrlDown() || event.mods.isCommandDown(),
+                            event.mods.isShiftDown(), true, row.audioVariantId);
     else
     {
         pronunciationSelectionAudio = file; selectedAudioVariantId = row.audioVariantId; selectedRegionIds.clear(); selectionAnchor.clear(); pronunciationSelectionActive = false;
@@ -1538,6 +1763,8 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
     setWantsKeyboardFocus(true);
     if (isShowing()) grabKeyboardFocus();
     repaint();
+    if (onMaterialSelectionChanged && file.existsAsFile())
+        onMaterialSelectionChanged(file, row.audioVariantId, row.region >= 0 ? selectedRegionIds : juce::StringArray{});
     if (event.mods.isPopupMenu())
     {
         dragStartFile = juce::File{};
@@ -1545,23 +1772,25 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
         {
             const auto folder = folders[static_cast<std::size_t>(row.folder)].directory;
             juce::PopupMenu menu;
-            menu.addItem(1, strings.text("Migrate to native OTTO annotations..."));
-            menu.addItem(2, strings.text("asset.exportOto"));
-            menu.addItem(5, strings.text("jaAuto.menu"), onJapaneseAutoAnnotation != nullptr);
-            addCommunityDatasetImportAction(menu);
-            menu.addItem(3, strings.text("Use for current track"), onUseMaterialFolder != nullptr);
-            menu.addSeparator();
-            menu.addItem(4, strings.text("asset.remove"));
+            if(!folders[size_t(row.folder)].sourceOnly){
+                menu.addItem(1, strings.text("Migrate to native OTTO annotations..."));
+                menu.addItem(2, strings.text("asset.exportOto"));
+                addJapaneseAutoAnnotationAction(menu);
+                menu.addItem(3, strings.text("Use for current track"), onUseMaterialFolder != nullptr);
+            }
+            menu.addItem(4, strings.text("asset.refreshFolder"));
+            if(onBrowserStateChanged)menu.addItem(23,strings.text("asset.hideProject"));
             menu.showMenuAsync(popupOptions,
-                [safe = juce::Component::SafePointer<AssetManagerComponent>(this), folder, generation = browserGeneration](int result)
+                [safe = juce::Component::SafePointer<AssetManagerComponent>(this), folder,owner=browserSession](int result)
                 {
-                    if (safe == nullptr || safe->browserGeneration != generation) return;
-                    if (result == communityDatasetImportAction) safe->requestCommunityDatasetImport(folder);
+                    if (!safe||owner!=safe->browserSession) return;
+                    if(result==23){safe->removeFromBrowser(folder,true);return;}
+                    if (result == japaneseAutoAnnotationAction) safe->requestJapaneseAutoAnnotation(folder);
+                    else if (result == communityDatasetImportAction) safe->requestCommunityDatasetImport(folder);
                     else if (result == 1) safe->migrateFolderDialog(folder);
                     else if (result == 2) safe->chooseOtoExport(folder);
                     else if (result == 3 && safe->onUseMaterialFolder) safe->onUseMaterialFolder(folder);
-                    else if (result == 4) safe->removeFromBrowser(folder, true);
-                    else if (result == 5 && safe->onJapaneseAutoAnnotation) safe->onJapaneseAutoAnnotation(folder, {});
+                    else if (result == 4) safe->refreshMaterialFolder(folder);
                 });
             return;
         }
@@ -1569,45 +1798,38 @@ void AssetManagerComponent::mouseDown(const juce::MouseEvent& event)
         juce::PopupMenu menu;
         menu.addItem(1, strings.text("asset.loadAudio"), onLoadMaterialSelection != nullptr || onLoadPronunciations != nullptr || onLoadAudio != nullptr);
         menu.addItem(2, strings.text("Edit material annotations..."));
-        if (onCollectRecording && (row.region == -1 || (row.region >= 0
-            && pronunciationSelectionAudio == file && selectedAudioVariantId == row.audioVariantId
-            && selectedRegionIds.contains(row.regionId))))
-        {
-            menu.addSeparator();
-            menu.addItem(7, strings.text(row.region >= 0 ? "asset.collection.copyRegions" : "asset.collection.copyAudio"));
-            menu.addItem(8, strings.text(row.region >= 0 ? "asset.collection.linkRegions" : "asset.collection.linkAudio"));
-            menu.addSeparator();
-        }
-        if(row.region==-1){
-            const auto& manifest=ensureManifest(rootForAudio(file));
-            const auto entries=manifest.recordings.find(materialPathKey(file));
-            bool japanese=false;
-            if(entries!=manifest.recordings.end())for(const auto& item:entries->second)
-                if(item.audioId==row.audioVariantId || (row.audioVariantId.isEmpty() && entries->second.size()==1))
-                    japanese=item.originalLanguage=="ja";
+        const auto languageRoot=folders[static_cast<size_t>(row.folder)].directory;
+        if(onJapaneseMaterialLanguage&&row.region==-1&&!folders[static_cast<size_t>(row.folder)].projectVoicebank){
             juce::PopupMenu languages;
-            languages.addItem(6,strings.text("materialLanguage.japanese"),onRegisterJapaneseLanguage!=nullptr,japanese);
+            languages.addItem(24,strings.text("materialLanguage.japanese"));
             menu.addSubMenu(strings.text("materialLanguage.menu"),languages);
         }
-        menu.addItem(5, strings.text("jaAuto.menu"), onJapaneseAutoAnnotation != nullptr);
-        menu.addSeparator();
-        menu.addItem(3, strings.text("asset.remove"));
+        if(onBrowserStateChanged&&row.region<0)menu.addItem(23,strings.text("asset.hideProject"));
+        if(onCollectRecording)
+        {
+            const auto title=row.region>=0?I18n::pairText("收藏所选分段","Collect selected regions",strings.getLanguage()):I18n::pairText("收藏整段原音","Collect original audio",strings.getLanguage());
+            menu.addItem(3,title+I18n::pairText(" · 托管副本"," · Managed",strings.getLanguage()));
+            menu.addItem(4,title+I18n::pairText(" · 引用原文件"," · Reference",strings.getLanguage()));
+        }
         menu.showMenuAsync(popupOptions,
-            [safe = juce::Component::SafePointer<AssetManagerComponent>(this), file,
-             ids = row.region >= 0 ? selectedRegionIds : juce::StringArray{}, regionId = row.regionId, audioId = row.audioVariantId, generation = browserGeneration](int result)
+            [safe = juce::Component::SafePointer<AssetManagerComponent>(this), file,languageRoot,owner=browserSession,
+             ids = row.region >= 0 ? selectedRegionIds : juce::StringArray{}, regionId = row.regionId, audioId = row.audioVariantId](int result)
             {
-                if (safe == nullptr || safe->browserGeneration != generation) return;
+                if (!safe||owner!=safe->browserSession) return;
+                if(result==23){safe->removeFromBrowser(file,false);return;}
+                if(result==24&&safe->onJapaneseMaterialLanguage&&safe->rootForAudio(file)==languageRoot){
+                    safe->onJapaneseMaterialLanguage(languageRoot,file,audioId);return;
+                }
                 if (result == 1)
                 {
                     safe->dispatchSelection(file, audioId, ids);
                 }
                 else if (result == 2) safe->openMemberEditor(file, regionId, audioId);
-                else if ((result == 7 || result == 8) && safe->onCollectRecording)
-                    safe->onCollectRecording({file, safe->rootForAudio(file), audioId, ids}, result == 7);
-                else if(result==6 && safe->onRegisterJapaneseLanguage)
-                    safe->onRegisterJapaneseLanguage(safe->rootForAudio(file),file,audioId);
-                else if (result == 3) safe->removeFromBrowser(file, false);
-                else if (result == 5 && safe->onJapaneseAutoAnnotation) safe->onJapaneseAutoAnnotation(safe->rootForAudio(file), file);
+                else if((result==3||result==4)&&safe->onCollectRecording)
+                {
+                    auto chosen=ids;if(chosen.isEmpty()&&regionId.isNotEmpty())chosen.add(regionId);
+                    safe->onCollectRecording({file,safe->rootForAudio(file),audioId,chosen},result==3);
+                }
             });
     }
 }
@@ -1643,7 +1865,6 @@ bool AssetManagerComponent::loadAudio(const juce::File& member)
 
 bool AssetManagerComponent::keyPressed(const juce::KeyPress& key)
 {
-    if (collectionsVisible) return false;
     if (key == juce::KeyPress(juce::KeyPress::returnKey)
         && selectedMember >= 0 && selectedMember < static_cast<int>(members.size()))
         return loadAudio(members[static_cast<std::size_t>(selectedMember)]);
@@ -1686,15 +1907,6 @@ void AssetManagerComponent::mouseDrag(const juce::MouseEvent& event)
     juce::DragAndDropContainer::performExternalDragDropOfFiles(files, false, this);
 }
 
-juce::File AssetManagerComponent::analysisRootForAudio(const juce::File& file) const
-{
-    juce::File root;
-    for (const auto& folder : folders)
-        if ((folder.registered || folder.projectVoicebank) && file.isAChildOf(folder.directory)
-            && (root == juce::File{} || folder.directory.isAChildOf(root))) root = folder.directory;
-    return root;
-}
-
 juce::File AssetManagerComponent::rootForAudio(const juce::File& file) const
 {
     if (selectedFolder >= 0 && selectedFolder < static_cast<int>(folders.size())
@@ -1735,9 +1947,16 @@ juce::StringArray AssetManagerComponent::materialRoots() const
     return roots;
 }
 
+juce::StringArray AssetManagerComponent::registeredMaterialRoots() const
+{
+    juce::StringArray roots;
+    for(const auto& folder:folders)if(folder.registered)roots.addIfNotAlreadyThere(folder.directory.getFullPathName());
+    return roots;
+}
+
 juce::var AssetManagerComponent::audioDragDescription(const juce::File& file, const juce::String& audioVariantId) const
 {
-    return pronunciationDragDescription(file, {}, audioVariantId); // Recording row: first pronunciation, resolved on import.
+    return pronunciationDragDescription(file, {}, audioVariantId); // Whole recording: all native pronunciations.
 }
 
 juce::var AssetManagerComponent::pronunciationDragDescription(const juce::File& file,
@@ -1772,6 +1991,7 @@ void AssetManagerComponent::mouseDoubleClick(const juce::MouseEvent& event)
     const auto index = treeRowAt(event.y);
     if (index < 0) return;
     const auto row = treeRows[static_cast<std::size_t>(index)];
+    if(previewButtonBounds(row).contains(event.getPosition()))return;
     if (row.member == -1)
     {
         if (event.x >= 30) toggleFolder(row.folder);
@@ -1790,11 +2010,56 @@ void AssetManagerComponent::refreshMaterialAnnotations(const juce::File& source)
     rebuildMemberList();
 }
 
+bool AssetManagerComponent::selectPronunciationForReveal(const juce::File& audio, const juce::String& audioId, const juce::String& regionId)
+{
+    if (!selectPronunciation(audio, regionId, false, false, false, audioId)) return false;
+    rebuildTreeRows();
+    for (std::size_t i = 0; i < treeRows.size(); ++i)
+        if (treeRows[i].regionId == regionId && treeRows[i].audioVariantId == audioId)
+        {
+            const auto height = std::max(0, getHeight() - toolbarHeight); const auto& row = treeRows[i];
+            if (row.top < scrollOffset || row.top + row.height > scrollOffset + height)
+                scrollOffset = std::max(0, row.top - height / 3);
+            updateScrollRange(); break;
+        }
+    repaint(); return true;
+}
+
+void AssetManagerComponent::notifyExternalMaterialChange(const juce::File& source)
+{
+    refreshMaterialFolder(source);
+    editorWindows.forEachVisible<NativeMaterialWaveformEditor>([&](NativeMaterialWaveformEditor& editor)
+    { if (editor.materialSourceAudio() == source || source.isDirectory() && editor.materialSourceAudio().isAChildOf(source)) editor.notifyExternalSourceChange(); });
+}
+
+void AssetManagerComponent::refreshMaterialFolder(const juce::File& rootOrMember)
+{
+    // Expansion/selection keys are paths, so they survive the reload.
+    for (auto& folder : folders)
+        if (rootOrMember == folder.directory || rootOrMember.isAChildOf(folder.directory) || folder.directory.isAChildOf(rootOrMember))
+        { manifestCaches.erase(materialPathKey(folder.directory)); folder.childrenLoaded = folder.sourceOnly; }
+    manifestCaches.erase(materialPathKey(rootForAudio(rootOrMember)));
+    for (auto& folder : folders)
+        if (folder.expanded && !folder.childrenLoaded) { folder.children = membersOf(folder.directory); folder.childrenLoaded = true; }
+    rebuildMemberList();
+}
+
+bool AssetManagerComponent::ownsMaterialEditor(const NativeMaterialWaveformEditor* editor) const
+{return editorWindows.keyForContent(editor).isNotEmpty();}
+bool AssetManagerComponent::retargetCleanMaterialEditor(NativeMaterialWaveformEditor& editor,const juce::File& manifest,const juce::String& exactAudioId,juce::String& error)
+{
+    const auto key="material-precise|"+editor.materialSourceAudio().getFullPathName()+"|"+exactAudioId;
+    if(!editorWindows.canRekeyContent(&editor,key)){error="Another live source window already owns this exact annotation registration";return false;}
+    if(!editor.retargetCleanSourceVariant(manifest,exactAudioId,error))return false;
+    // No message-loop turn occurs between the preflight, exact Session swap and
+    // key assignment, so another window cannot claim this identity in between.
+    return editorWindows.rekeyContent(&editor,key);
+}
+
 void AssetManagerComponent::openMemberEditor(const juce::File& member, const juce::String& regionId,
                                               const juce::String& audioVariantId,
                                               std::optional<MaterialAnnotationSession::NoteScopeBinding> noteScope,
-                                              MaterialAnnotationSession::EditScope initialScope,
-                                              std::optional<juce::Range<double>> sourceRange)
+                                              MaterialAnnotationSession::EditScope initialScope,juce::Range<double> sourceRange)
 {
     if (!member.existsAsFile()) return;
     const auto requestedAudio = noteScope && audioVariantId.isEmpty() ? noteScope->audioId : audioVariantId;
@@ -1820,30 +2085,26 @@ void AssetManagerComponent::openMemberEditor(const juce::File& member, const juc
     const auto noteContextId = noteScope ? noteScope->noteId : juce::String{};
     const auto windowKey = "material-precise|" + member.getFullPathName() + "|" + audioId
         + (noteScope ? "|note|" + noteContextId : juce::String{});
-    if (auto* existing = editorWindows.findVisible<OtoWaveformEditorComponent>(windowKey))
+    if (auto* existing = editorWindows.findVisible<NativeMaterialWaveformEditor>(windowKey))
     {
         // An existing note context is never rebound or navigated implicitly:
         // preserve its dirty draft and captured stale-revision checks.
-        if (!noteScope)
-            if (auto* content = dynamic_cast<OtoWaveformEditorComponent*>(existing->getContentComponent()))
-            {
-                content->bindMaterialViewPreferences(properties);
-                // A source-range handoff from a note opens the pronunciation overview.
-                if (requestedRegion.isNotEmpty()) content->selectMaterialPronunciation(requestedRegion, !sourceRange.has_value());
-                else if (sourceRange) content->focusMaterialSourceRange(*sourceRange, false);
-            }
+        if(!noteScope)if(auto* content=dynamic_cast<NativeMaterialWaveformEditor*>(existing->getContentComponent())){
+            if(requestedRegion.isNotEmpty())content->selectMaterialPronunciation(requestedRegion,true);
+            else if(!sourceRange.isEmpty())content->focusMaterialSourceRange(sourceRange);
+        }
         existing->toFront(true);
         return;
     }
     const auto root = rootForAudio(member);
     const auto manifest = root.getChildFile("otto.ini");
     juce::String openError;
-    auto editor = OtoWaveformEditorComponent::forMaterial(member, manifest, strings,
-        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), member](const auto& rows)
+    auto editor = NativeMaterialWaveformEditor::forMaterial(member, manifest, strings,
+        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), member, audioId](const auto& rows)
         {
             if (safe == nullptr) return;
             backend::UtauRenderer::invalidateVoicebankCache();
-            if (safe->onMaterialSaved) safe->onMaterialSaved(member, rows);
+            if (safe->onMaterialSaved) safe->onMaterialSaved(member, rows, audioId);
             if (safe != nullptr) safe->refreshMaterialAnnotations(member);
         }, false, &openError, audioId);
     if (!editor)
@@ -1852,8 +2113,8 @@ void AssetManagerComponent::openMemberEditor(const juce::File& member, const juc
             strings.text("asset.editTitle"), openError);
         return;
     }
-    if (requestedRegion.isNotEmpty()) editor->selectMaterialPronunciation(requestedRegion, noteScope.has_value() || !sourceRange.has_value());
-    else if (!noteScope && sourceRange) editor->focusMaterialSourceRange(*sourceRange, false);
+    if (requestedRegion.isNotEmpty()) editor->selectMaterialPronunciation(requestedRegion, true);
+    else if(!noteScope&&!sourceRange.isEmpty())editor->focusMaterialSourceRange(sourceRange);
     if (noteScope && !editor->enableNoteScope(std::move(*noteScope), initialScope, openError))
     {
         juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
@@ -1861,12 +2122,11 @@ void AssetManagerComponent::openMemberEditor(const juce::File& member, const juc
         return;
     }
     if (onConfigureMaterialEditor) onConfigureMaterialEditor(*editor);
-    if (!noteScope) editor->bindMaterialViewPreferences(properties);
     editor->setPublicationValidator(
-        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), member](const auto& rows, juce::String& error)
+        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), member, audioId](const auto& rows, juce::String& error)
         {
             if (safe == nullptr) { error = "Material manager was closed"; return false; }
-            return !safe->onMaterialPreflight || safe->onMaterialPreflight(member, rows, error);
+            return !safe->onMaterialPreflight || safe->onMaterialPreflight(member, rows, error, audioId);
         });
     juce::DialogWindow::LaunchOptions options;
     options.dialogTitle = strings.text("asset.editTitle") + " — " + member.getFileName()
@@ -1937,141 +2197,9 @@ bool AssetManagerComponent::diagnosticWriteNativeTiming(const juce::File& member
     return writeNativeTiming(member, edited, error);
 }
 
-void AssetManagerComponent::updateCollectionLabels()
-{
-    collectionTab.setButtonText(strings.text(collectionsVisible ? "asset.collection.back" : "asset.collection.tab"));
-    saveSelection.setButtonText(strings.text("asset.collection.save"));
-    previewSelection.setButtonText(strings.text("asset.collection.preview"));
-    placeSelection.setButtonText(strings.text("asset.collection.place"));
-    searchEditor.setTextToShowWhenEmpty(strings.text(collectionsVisible ? "asset.collection.search" : "asset.search"),
-                                        Palette::textMuted);
-}
-
-void AssetManagerComponent::showCollections(bool show)
-{
-    const auto leaving = collectionsVisible && !show;
-    collectionsVisible = show;
-    dragStartFile = {};
-    dragStartVariantId.clear();
-    collectionTab.setToggleState(show, juce::dontSendNotification);
-    folderActionsButton.setVisible(!show);
-    saveSelection.setVisible(show);
-    placeSelection.setVisible(show);
-    previewSelection.setVisible(show);
-    collectionList.setVisible(show);
-    // The global collection search must not filter the project's recording tree.
-    searchEditor.setText(show ? collectionQuery : searchQuery, juce::dontSendNotification);
-    clearSearchButton.setEnabled(searchEditor.getText().isNotEmpty());
-    updateCollectionLabels();
-    selectedRowsChanged(collectionList.getSelectedRow());
-    resized();
-    repaint();
-    if (show && onCollectionRefresh) onCollectionRefresh();
-    else if (leaving && onPreviewCollection) onPreviewCollection({});
-}
-
-void AssetManagerComponent::setCollectionRows(std::vector<CollectionRow> rows)
-{
-    const auto* selected = collectionAt(collectionList.getSelectedRow());
-    const auto selectedId = selected ? selected->id : juce::String{};
-    collectionRows = std::move(rows);
-    filterCollections(selectedId);
-}
-
-void AssetManagerComponent::filterCollections(const juce::String& selectedId)
-{
-    shownCollections.clear();
-    int restored = -1;
-    for (std::size_t i = 0; i < collectionRows.size(); ++i)
-    {
-        const auto& item = collectionRows[i];
-        if (collectionQuery.isNotEmpty() && !item.name.containsIgnoreCase(collectionQuery)
-            && !item.details.containsIgnoreCase(collectionQuery)) continue;
-        if (selectedId.isNotEmpty() && item.id == selectedId) restored = getNumRows();
-        shownCollections.push_back(i);
-    }
-    collectionList.updateContent();
-    if (restored >= 0) collectionList.selectRow(restored);
-    else collectionList.deselectAllRows();
-    selectedRowsChanged(restored);
-    repaint(collectionList.getBounds());
-}
-
-const AssetManagerComponent::CollectionRow* AssetManagerComponent::collectionAt(int row) const
-{
-    if (row < 0 || static_cast<std::size_t>(row) >= shownCollections.size()) return nullptr;
-    return &collectionRows[shownCollections[static_cast<std::size_t>(row)]];
-}
-
-void AssetManagerComponent::selectedRowsChanged(int row)
-{
-    placeSelection.setEnabled(collectionAt(row) != nullptr);
-    // The stop action remains reachable even if the search hides a playing item.
-    previewSelection.setEnabled(onPreviewCollection != nullptr);
-}
-
-void AssetManagerComponent::paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected)
-{
-    const auto* item = collectionAt(row);
-    if (!item) return;
-    const auto background = selected ? Palette::panel.overlaidWith(Palette::accent.withAlpha(0.32f)) : Palette::panel;
-    g.fillAll(background);
-    const auto textWidth = std::max(1, width - 16);
-    g.setColour(Palette::contrastingText(background));
-    g.setFont(14.0f);
-    g.drawText(item->name, 8, 2, textWidth, 22, juce::Justification::centredLeft, true);
-    g.setColour(Palette::contrastingText(background, true));
-    g.setFont(12.0f);
-    g.drawText(item->details, 8, 24, textWidth, height - 26, juce::Justification::centredLeft, true);
-}
-
-juce::String AssetManagerComponent::getTooltipForRow(int row)
-{
-    const auto* item = collectionAt(row);
-    return item ? item->name + "\n" + item->details : juce::String{};
-}
-
-void AssetManagerComponent::returnKeyPressed(int row)
-{
-    const auto* item = collectionAt(row);
-    if (!item || !onPlaceCollection) return;
-    const auto id = item->id;
-    onPlaceCollection(id);
-}
-
-void AssetManagerComponent::listBoxItemDoubleClicked(int row, const juce::MouseEvent& event)
-{
-    if (!event.mods.isPopupMenu()) returnKeyPressed(row);
-}
-
-void AssetManagerComponent::listBoxItemClicked(int row, const juce::MouseEvent& event)
-{
-    if (!event.mods.isPopupMenu() || !onRemoveCollection) return;
-    const auto* item = collectionAt(row);
-    if (!item) return;
-    juce::PopupMenu menu;
-    menu.addItem(1, strings.text("asset.collection.remove"));
-    menu.showMenuAsync(contextMenuOptions(event.getScreenPosition()),
-        [safe = juce::Component::SafePointer<AssetManagerComponent>(this), id = item->id](int result)
-        {
-            if (result == 1 && safe != nullptr && safe->onRemoveCollection)
-                safe->onRemoveCollection(id);
-        });
-}
-
-juce::var AssetManagerComponent::getDragSourceDescription(const juce::SparseSet<int>& rows)
-{
-    const auto* item = rows.size() == 1 ? collectionAt(rows[0]) : nullptr;
-    if (!item || item->id.isEmpty()) return {};
-    auto* description = new juce::DynamicObject();
-    description->setProperty("type", "hachi-collection");
-    description->setProperty("id", item->id);
-    return juce::var(description);
-}
-
 void AssetManagerComponent::lookAndFeelChanged()
 {
-    updateCollectionLabels();
+    searchEditor.setTextToShowWhenEmpty(strings.text("asset.search"), Palette::textMuted);
     searchEditor.setColour(juce::TextEditor::backgroundColourId, Palette::base);
     const auto text = Palette::contrastingText(Palette::base);
     searchEditor.setColour(juce::TextEditor::textColourId, text);
@@ -2084,17 +2212,6 @@ void AssetManagerComponent::paint(juce::Graphics& g)
     g.fillAll(Palette::panel);
     g.setColour(Palette::border);
     g.drawHorizontalLine(toolbarHeight - 1, 0.0f, static_cast<float>(getWidth()));
-    if (collectionsVisible)
-    {
-        if (shownCollections.empty())
-        {
-            g.setFont(13.0f);
-            g.setColour(Palette::contrastingText(Palette::panel, true));
-            g.drawFittedText(strings.text(collectionQuery.isEmpty() ? "asset.collection.empty" : "asset.collection.noResults"),
-                             collectionList.getBounds().reduced(12), juce::Justification::centred, 5);
-        }
-        return;
-    }
     const auto pane = getLocalBounds().withTrimmedTop(toolbarHeight)
         .withTrimmedRight(treeScroll.isVisible() ? 12 : 0);
     g.reduceClipRegion(pane);
@@ -2123,14 +2240,20 @@ void AssetManagerComponent::paint(juce::Graphics& g)
             : entry.region >= 0 ? file == pronunciationSelectionAudio && entry.audioVariantId == selectedAudioVariantId && selectedRegionIds.contains(entry.regionId)
             : entry.region == -1 && file != juce::File{} && file == selectedAudio && entry.audioVariantId == selectedAudioVariantId
                 && (pronunciationSelectionAudio != file || !pronunciationSelectionActive);
-        const auto rowFill = selected ? Palette::accent.withAlpha(0.22f)
-            : header ? Palette::panelRaised : Palette::panel;
+        const auto transitionColour=nativeNotePhaseColour(false,true,selected);
+        const auto rowFill = selected ? (entry.transition?transitionColour:Palette::accent).withAlpha(0.22f)
+            : header ? Palette::panelRaised : entry.transition?transitionColour.withAlpha(.11f):Palette::panel;
         const auto rowBackground = Palette::panel.overlaidWith(rowFill);
         const auto light = Palette::base.getPerceivedBrightness() > 0.5f;
         const auto mutedInk = light ? Palette::contrastingText(rowBackground, true) : Palette::textMuted;
         const auto disclosureInk = light ? Palette::noteEdge : Palette::accentLight;
         g.setColour(rowFill);
         g.fillRect(row);
+        if(entry.transition)
+        {
+            g.setColour(transitionColour);
+            g.fillRect(row.withTrimmedLeft(57).removeFromLeft(4).reduced(0,2));
+        }
         if (header)
         {
             g.setColour(disclosureInk);
@@ -2141,11 +2264,10 @@ void AssetManagerComponent::paint(juce::Graphics& g)
             g.fillPath(arrow);
             row.removeFromLeft(30);
             auto title = row.reduced(4, 2).removeFromTop(20);
-            if (folder.projectVoicebank || folder.projectAudio)
+            if (folder.projectVoicebank)
             {
                 g.setFont(10.0f);
-                g.drawText(folder.projectVoicebank ? strings.text("asset.projectVoicebank")
-                    : strings.text("Project audio"), title.removeFromRight(76),
+                g.drawText(strings.text("asset.projectVoicebank"), title.removeFromRight(66),
                            juce::Justification::centredRight, true);
             }
             g.setFont(13.0f);
@@ -2168,6 +2290,14 @@ void AssetManagerComponent::paint(juce::Graphics& g)
                 else arrow.addTriangle(37.0f, y - 5.0f, 37.0f, y + 5.0f, 44.0f, y);
                 g.fillPath(arrow);
             }
+            if(entry.region != -2)
+            {
+                const auto button=previewButtonBounds(entry).toFloat();
+                g.setColour(previewButtonEnabled(entry)?Palette::accentLight:Palette::textMuted.withAlpha(0.35f));
+                g.drawRoundedRectangle(button,3.0f,1.0f);juce::Path play;
+                const auto x=button.getCentreX(),y=button.getCentreY();play.addTriangle(x-3,y-5,x-3,y+5,x+5,y);g.fillPath(play);
+                row.removeFromRight(34);
+            }
             row.removeFromLeft(entry.region == -1 ? 50 : 66);
             g.setFont(entry.region == -2 ? 11.0f : 13.0f);
             g.setColour(entry.region == -2 ? mutedInk : Palette::text);
@@ -2185,6 +2315,37 @@ void AssetManagerComponent::paint(juce::Graphics& g)
     }
 }
 
+void AssetManagerComponent::showCollections(bool show)
+{
+    collectionsVisible=show;collectionTab.setToggleState(show,juce::dontSendNotification);
+    previewSelection.setVisible(show);if(!show&&onPreviewCollection)onPreviewCollection({});
+    collectionList.setVisible(show);saveSelection.setVisible(show);placeSelection.setVisible(show);
+    folderActionsButton.setVisible(!show);searchEditor.setText({},false);searchQuery.clear();clearSearchButton.setEnabled(false);
+    if(show){filterCollections();if(onCollectionRefresh)onCollectionRefresh();}else rebuildTreeRows();
+    resized();repaint();
+}
+void AssetManagerComponent::setCollectionRows(std::vector<CollectionRow> rows)
+{collectionRows=std::move(rows);filterCollections();}
+void AssetManagerComponent::filterCollections()
+{
+    shownCollections.clear();for(int i=0;i<int(collectionRows.size());++i)
+        if(searchQuery.isEmpty()||(collectionRows[i].name+" "+collectionRows[i].details).containsIgnoreCase(searchQuery))shownCollections.push_back(i);
+    collectionList.deselectAllRows();collectionList.updateContent();collectionList.repaint();
+}
+void AssetManagerComponent::paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected)
+{
+    if(row<0||row>=getNumRows())return;const auto& item=collectionRows[shownCollections[row]];
+    g.fillAll(selected?Palette::accentLight.withAlpha(.22f):Palette::panel);
+    g.setColour(Palette::text);g.setFont(14.f);g.drawFittedText(item.name,8,2,width-16,22,juce::Justification::centredLeft,1);
+    g.setColour(Palette::textMuted);g.setFont(12.f);g.drawFittedText(item.details,8,24,width-16,height-26,juce::Justification::centredLeft,1);
+}
+void AssetManagerComponent::listBoxItemDoubleClicked(int row,const juce::MouseEvent&)
+{if(row>=0&&row<getNumRows()&&onPlaceCollection)onPlaceCollection(collectionRows[shownCollections[row]].id);}
+juce::var AssetManagerComponent::getDragSourceDescription(const juce::SparseSet<int>& rows)
+{
+    if(rows.size()!=1||rows[0]<0||rows[0]>=getNumRows())return {};
+    auto* obj=new juce::DynamicObject();obj->setProperty("type","hachi-collection");obj->setProperty("id",collectionRows[shownCollections[rows[0]]].id);return juce::var(obj);
+}
 void AssetManagerComponent::resized()
 {
     updateScrollRange();
@@ -2193,17 +2354,12 @@ void AssetManagerComponent::resized()
     clearSearchButton.setBounds(search.removeFromRight(26));
     search.removeFromRight(4);
     searchEditor.setBounds(search);
-    collectionTab.setBounds(toolbar.removeFromRight(std::min(116, toolbar.getWidth() / 2)));
-    toolbar.removeFromRight(4);
-    folderActionsButton.setBounds(toolbar);
-    saveSelection.setBounds(toolbar);
+    collectionTab.setBounds(toolbar.removeFromRight(std::min(104,toolbar.getWidth()/2)));
+    folderActionsButton.setBounds(toolbar.reduced(2,0));saveSelection.setBounds(toolbar.reduced(2,0));
+    auto area=getLocalBounds().withTrimmedTop(68).reduced(4,0);
+    auto bottom=area.removeFromBottom(32);previewSelection.setBounds(bottom.removeFromLeft(bottom.getWidth()/2).reduced(2,2));
+    placeSelection.setBounds(bottom.reduced(2,2));collectionList.setBounds(area);
 
-    auto area = getLocalBounds().withTrimmedTop(toolbarHeight).reduced(5, 0);
-    auto actions = area.removeFromBottom(36).reduced(0, 4);
-    previewSelection.setBounds(actions.removeFromLeft(std::max(0, actions.getWidth() - 4) / 2));
-    actions.removeFromLeft(4);
-    placeSelection.setBounds(actions);
-    collectionList.setBounds(area);
 }
 
 // ---------------------------------------------------------------------------
@@ -2213,9 +2369,8 @@ juce::StringArray AssetManagerComponent::diagnosticMembersOf(int folderIndex) co
 {
     juce::StringArray names;
     if (folderIndex < 0 || folderIndex >= static_cast<int>(folders.size())) return names;
-    const auto& folder = folders[static_cast<std::size_t>(folderIndex)];
-    for (const auto& member : folder.projectAudio && !folder.registered && !folder.projectVoicebank
-            ? folder.children : membersOf(folder.directory))
+    const auto& folder=folders[static_cast<std::size_t>(folderIndex)];
+    for (const auto& member : folder.sourceOnly?folder.children:membersOf(folder.directory))
         names.add(member.getFileName());
     return names;
 }

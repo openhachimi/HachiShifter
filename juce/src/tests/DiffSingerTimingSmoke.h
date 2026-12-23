@@ -6,6 +6,35 @@
 
 namespace hachi
 {
+inline bool runDsTimingFixture()
+{
+    bool ok=true;const auto check=[&](const char* name,bool pass){ok&=pass;std::cout<<name<<'='<<pass<<std::endl;};
+    const auto notes=juce::JSON::parse(R"([{"id":"0","start":0.1,"duration":0.4,"lyric":"a"},{"id":"1","start":0.5,"duration":0.3,"lyric":"b"},{"id":"2","start":0.8,"duration":0.2,"lyric":"+"}])");
+    const auto result=juce::JSON::parse(R"({"frame_seconds":0.01,"phonemes":[
+        {"id":"","kind":"SP","start":0,"end":0.1},
+        {"id":"0","kind":"C","start":0.1,"end":0.2,"predicted_start":0.1,"editable":true},
+        {"id":"0","kind":"V","start":0.2,"end":0.5,"predicted_start":0.2,"editable":true},
+        {"id":"1","kind":"C","start":0.5,"end":0.6,"predicted_start":0.5,"note_start":0.5,"editable":true,"tokens":["b","a"],"context":"fixture"},
+        {"id":"1","kind":"V","start":0.6,"end":1.0,"predicted_start":0.6,"note_start":0.5,"editable":true},
+        {"id":"","kind":"SP","start":1.0,"end":1.1,"predicted_start":1.0}]})");
+    DiffSingerPhonemeEditor scope(result,notes,{}, {},"1",{"1"});
+    check("visible_subset_retains_context",scope.phonemes().size()==6&&scope.displayedPhonemes().size()==2&&scope.timings().size()==1);
+    check("hidden_boundary_rejected",!scope.moveBoundary(1,.08));
+    check("locked_vowel_rejected",!scope.moveBoundary(4,.65));
+    check("selected_boundary_moves",scope.moveBoundary(3,.46));
+    const auto edits=scope.timings();
+    check("relative_negative_start",edits.size()==1&&edits[0].first=="1"&&std::abs(double(juce::JSON::parse(edits[0].second)["starts"][0])+.04)<1.e-6);
+    scope.resetPrediction(true);
+    check("reset_stays_local",scope.timings().size()==1&&scope.timings()[0].second.isEmpty());
+    check("undo_reset_restores_local_edit",scope.keyPressed(juce::KeyPress('Z',juce::ModifierKeys::commandModifier,0))&&scope.timings()==edits);
+    check("redo_reset_clears_local_edit",scope.keyPressed(juce::KeyPress('Y',juce::ModifierKeys::commandModifier,0))&&scope.timings().size()==1&&scope.timings()[0].second.isEmpty());
+    DiffSingerPhonemeEditor slur(result,notes,{}, {},"2",{"2"});
+    const auto slices=slur.displayedPhonemes();
+    check("slur_visible_not_editable",slices.size()==1&&slices.front().id=="2"&&!slices.front().editable&&slices.front().start==.8&&slices.front().end==1.);
+    check("slur_cannot_edit_hidden_owner",!slur.moveBoundary(3,.45)&&slur.timings().size()==1&&slur.timings()[0].second.isEmpty());
+    return ok;
+}
+
 inline bool runDiffSingerTimingSmoke(const juce::File& bank, const juce::File& folder)
 {
     folder.createDirectory(); bool ok = true;

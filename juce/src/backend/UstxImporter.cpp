@@ -4,6 +4,9 @@
 // https://github.com/openutau/OpenUtau/blob/33302b3d7cecf9ae830d4229639e06788f717b3c/OpenUtau.Core/Format/USTx.cs
 // https://github.com/openutau/OpenUtau/blob/33302b3d7cecf9ae830d4229639e06788f717b3c/OpenUtau.Core/Ustx/UNote.cs
 // https://github.com/openutau/OpenUtau/blob/33302b3d7cecf9ae830d4229639e06788f717b3c/OpenUtau.Core/Util/Yaml.cs
+// https://github.com/openutau/OpenUtau/blob/33302b3d7cecf9ae830d4229639e06788f717b3c/OpenUtau.Core/Render/RenderPhrase.cs
+// RenderPhrase uses x < next.X: equal-X corners are right-continuous. The
+// inclusive UPitch.Sample display helper is not substituted for render semantics.
 // The public wiki's 0.6 version statement is older than that source's 0.10.
 #include <yaml-cpp/yaml.h>
 #include <yaml-cpp/eventhandler.h>
@@ -160,22 +163,6 @@ void unknown(const YAML::Node& n, std::initializer_list<const char*> known,
 void preserved(juce::StringArray& warnings, const std::string& path)
 { warn(warnings, str(path + ": retained as source data; rendering equivalence is not guaranteed")); }
 
-std::optional<double> velocityDefault(const YAML::Node& descriptor, const std::string& path, bool trackOverride)
-{
-    if (!descriptor || descriptor.IsNull()) return {};
-    map(descriptor, path);
-    const auto type = text(descriptor["type"], path + ".type", "Numerical");
-    if ((type != "Numerical" && type != "0") || text(descriptor["abbr"], path + ".abbr", "vel") != "vel")
-        fail(path + ": expected a Numerical vel descriptor");
-    const auto minimum = numOr(descriptor["min"], path + ".min", 0, -1.e9, 1.e9);
-    const auto maximum = numOr(descriptor["max"], path + ".max", 200, -1.e9, 1.e9);
-    const auto base = numOr(descriptor["default_value"], path + ".default_value", 100, minimum, maximum);
-    if (base < minimum || base > maximum) fail(path + ": default velocity outside its declared range");
-    const auto custom = descriptor["_custom_default_value"];
-    if (custom && !custom.IsNull()) return number(custom, path + "._custom_default_value", minimum, maximum);
-    return trackOverride || base != 100 ? std::optional<double>(base) : std::nullopt;
-}
-
 struct NativeNote
 {
     UstNote note;
@@ -208,38 +195,60 @@ NativeNote parseNote(const YAML::Node& n, int partPosition, const std::string& p
         map(pitch, path + ".pitch");
         result.snapFirst = boolean(pitch["snap_first"], path + ".pitch.snap_first", true);
         const auto data = sequence(pitch["data"], path + ".pitch.data", 100000);
-        double previousX = 0;
+        struct Pitch { double x = 0, y = 0; juce::String shape; size_t sourceIndex = 0; };
+        std::vector<Pitch> points; points.reserve(data.size());
         bool supported = true;
+        const auto context = path + " lyric='" + note.lyric.toStdString() + "' position=" + std::to_string(position);
         for (size_t i = 0; i < data.size(); ++i)
         {
-            const auto p = data[i]; map(p, path + ".pitch.data[]");
-            const auto x = number(p["x"], path + ".pitch.x", -1.e8, 1.e8);
-            const auto y = number(p["y"], path + ".pitch.y", -12000, 12000);
-            const auto shape = text(p["shape"], path + ".pitch.shape", "io");
-            if (i == 0) { note.pitchStartMs = x; note.pitchStartTenths = y; }
-            else
+            const auto p = data[i]; const auto pointPath = path + ".pitch.data[" + std::to_string(i) + "]"; map(p, pointPath);
+            Pitch point; point.x = number(p["x"], pointPath + ".x", -1.e8, 1.e8);
+            point.y = number(p["y"], pointPath + ".y", -12000, 12000);
+            point.shape = text(p["shape"], pointPath + ".shape", "io"); point.sourceIndex = i;
+            unknown(p, {"x", "y", "shape"}, pointPath, warnings);
+            if (!points.empty())
             {
-                // Equal timestamps form a right-continuous corner. Keeping both source
-                // values yields a zero-width segment in the editor's pitch curve.
-                if (x < previousX) fail(path + ".pitch.data x values must not decrease");
-                note.widthsMs.push_back(x - previousX);
-                note.pitchTenths.push_back(y);
+                const auto& previous = points.back();
+                if (point.x < previous.x)
+                    fail(context + ": " + pointPath + ".x=" + scalar(p["x"], pointPath + ".x")
+                        + " decreases after pitch.data[" + std::to_string(previous.sourceIndex) + "].x="
+                        + scalar(data[previous.sourceIndex]["x"], pointPath + ".previous.x") + "; descending pitch points are not sorted or discarded");
+                if (point.x == previous.x)
+                {
+                    // OpenUtau rendering uses half-open x<next.X segments:
+                    // zero-width segments emit no samples, and the last point
+                    // supplies the value/shape at X and to its right. Keep real
+                    // corners as native PBW=0, with NO fabricated 1ms ramp.
+                    const bool identical = point.y == previous.y && point.shape == previous.shape;
+                    // snap_first mutates ONLY raw point 0 after note adjacency
+                    // resolves, so even a raw-identical second point can matter.
+                    const bool snapSensitive = result.snapFirst && previous.sourceIndex == 0;
+                    if (identical && !snapSensitive)
+                    { warn(warnings, str(context + ": redundant equal-x/y/shape pitch.data[" + std::to_string(i) + "] removed from derived controls; raw sourceText retained")); continue; }
+                    warn(warnings, str(context + ": zero-width pitch corner at pitch.data[" + std::to_string(i)
+                        + "] x=" + scalar(p["x"], pointPath + ".x") + " retained in source order (right-continuous render value); raw sourceText retained"));
+                }
             }
-            // Shape belongs to the segment LEAVING the upstream point.
-            if (i + 1 < data.size())
-            {
-                if (shape == "io") note.shapes.add("");
-                else if (shape == "l") note.shapes.add("s");
-                else if (shape == "i") note.shapes.add("j");
-                else if (shape == "o") note.shapes.add("r");
-                else { supported = false; note.shapes.add(shape); }
-            }
-            previousX = x;
-            unknown(p, {"x", "y", "shape"}, path + ".pitch.data[]", warnings);
+            points.push_back(std::move(point));
         }
-        note.hasPitchBend = supported && !data.IsNull() && data.size() >= 2;
+        for (size_t i = 0; i < points.size(); ++i)
+        {
+            const auto& point = points[i];
+            if (i == 0) { note.pitchStartMs = point.x; note.pitchStartTenths = point.y; }
+            else { note.widthsMs.push_back(point.x - points[i - 1].x); note.pitchTenths.push_back(point.y); }
+            // Shape belongs to the segment LEAVING the upstream point.
+            if (i + 1 < points.size())
+            {
+                if (point.shape == "io") note.shapes.add("");
+                else if (point.shape == "l") note.shapes.add("s");
+                else if (point.shape == "i") note.shapes.add("j");
+                else if (point.shape == "o") note.shapes.add("r");
+                else { supported = false; note.shapes.add(point.shape); }
+            }
+        }
+        note.hasPitchBend = supported && points.size() >= 2;
         if (!supported) preserved(warnings, path + ".pitch spline/unknown shape (not substituted with another shape)");
-        if (data.size() == 1) preserved(warnings, path + ".pitch single-point bend");
+        if (points.size() == 1) preserved(warnings, path + ".pitch single-point bend");
         unknown(pitch, {"data", "snap_first"}, path + ".pitch", warnings);
     }
     const auto vibrato = n["vibrato"];
@@ -259,27 +268,35 @@ NativeNote parseNote(const YAML::Node& n, int partPosition, const std::string& p
         unknown(vibrato, {"length", "period", "depth", "in", "out", "shift", "drift", "vol_link"}, path + ".vibrato", warnings);
     }
     const auto expressions = sequence(n["phoneme_expressions"], path + ".phoneme_expressions", 10000);
+    std::optional<double> velocity;bool mainVelocity=false,conflictingVelocity=false;
     std::set<int> velocityIndices;
-    bool otherExpressions = false;
     for (const auto& e : expressions)
     {
         map(e, path + ".phoneme_expressions[]");
-        const auto index = intOr(e["index"], path + ".expression.index", 0, -100000, 100000);
-        const auto abbr = scalar(e["abbr"], path + ".expression.abbr");
-        const auto value = number(e["value"], path + ".expression.value");
-        if (abbr != "vel") { otherExpressions = true; continue; }
-        if (!velocityIndices.insert(index).second) fail(path + ": duplicate velocity for one phoneme index");
-        if (std::abs(value) > 1.e9) fail(path + ": vel exceeds the supported velocity range");
-        if (note.ustxVelocity && *note.ustxVelocity != value) note.ambiguousUstxVelocity = true;
-        note.ustxVelocity = value;
+        const auto index=intOr(e["index"], path + ".expression.index", 0, -100000, 100000);
+        const auto abbr=scalar(e["abbr"], path + ".expression.abbr");
+        const auto value=number(e["value"], path + ".expression.value");
+        if(abbr=="vel")
+        {
+            if(std::abs(value)>1.e9)fail(path+": vel exceeds the supported velocity range");
+            if(!velocityIndices.insert(index).second)fail(path + ": duplicate velocity for one phoneme index");
+            if(velocity&&std::abs(*velocity-value)>1.e-9)conflictingVelocity=true;
+            velocity=value;mainVelocity|=index==0;
+        }
     }
-    if (note.ustxVelocity && !velocityIndices.count(0)) note.ambiguousUstxVelocity = true;
-    if (note.ambiguousUstxVelocity)
+    // OpenUtau vel is a consonant-stretch expression, not MIDI loudness. The
+    // canonical (index 0) value is usable only when other declared phoneme
+    // velocities do not disagree. Preserve differing/index-only overrides as
+    // source data and explicitly block an ambiguous native timing conversion.
+    note.velocityAmbiguous=velocity.has_value()&&(!mainVelocity||conflictingVelocity);
+    if(velocity&&!note.velocityAmbiguous)
     {
-        note.ustxVelocity.reset();
-        warn(warnings, str(path + ".phoneme_expressions: individual consonant velocities retained in source; select a note velocity to override"));
+        note.velocityExact=*velocity;
+        if(*velocity>std::numeric_limits<int>::min()+1.0&&*velocity<std::numeric_limits<int>::max()-1.0)
+            note.velocity=static_cast<int>(std::lround(*velocity));
     }
-    if (otherExpressions) preserved(warnings, path + ".phoneme_expressions (unsupported expressions)");
+    if(note.velocityAmbiguous)warn(warnings,str(path+": per-phoneme consonant velocities need an explicit native phone mapping; automatic timing will not guess"));
+    if (expressions.size() != 0) preserved(warnings, path + ".phoneme_expressions (raw per-phoneme values retained)");
     const auto overrides = sequence(n["phoneme_overrides"], path + ".phoneme_overrides", 10000);
     for (const auto& o : overrides)
     {
@@ -352,7 +369,9 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
         project.sourceEncoding = "UTF-8";
         project.sourceBom = utf8.size() >= 3 && utf8.substr(0, 3) == "\xef\xbb\xbf";
         project.sourceText = str(source); // includes BOM/comments/unknown data, exactly once
-        project.ustxProjectName = text(root["name"], "name", "USTX");
+        project.sourceBytes = juce::MemoryBlock(source.data(), source.size()).toBase64Encoding(); // existing raw-protocol carrier
+        project.name = text(root["name"], "name", "USTX");
+        project.ustxProjectName=project.name;
         project.tempo = numOr(root["bpm"], "bpm", 120, 1, 1000);
         project.numerator = intOr(root["beat_per_bar"], "beat_per_bar", 4, 1, 1024);
         project.denominator = intOr(root["beat_unit"], "beat_unit", 4, 1, 1024);
@@ -367,9 +386,8 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
         }
         std::stable_sort(project.tempoChanges.begin(), project.tempoChanges.end(),
             [](const auto& a, const auto& b) { return a.quarterPosition < b.quarterPosition; });
-        project.tempoChanges.erase(std::unique(project.tempoChanges.begin(), project.tempoChanges.end(),
-            [](const auto& a, const auto& b) { return a.quarterPosition == b.quarterPosition && a.bpm == b.bpm; }),
-            project.tempoChanges.end());
+        project.tempoChanges.erase(std::unique(project.tempoChanges.begin(),project.tempoChanges.end(),
+            [](const auto& a,const auto& b){return a.quarterPosition==b.quarterPosition&&a.bpm==b.bpm;}),project.tempoChanges.end());
         for (size_t i = 0; i < project.tempoChanges.size(); ++i)
         {
             const auto& t = project.tempoChanges[i];
@@ -407,15 +425,35 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
                     if (descriptor.second[key] && !descriptor.second[key].IsNull())
                         number(descriptor.second[key], "expressions." + descriptor.first.Scalar() + "." + key);
             }
-            if (descriptors.size() > 1 || (descriptors.size() == 1 && !descriptors["vel"]))
-                preserved(localWarnings, "expressions descriptors/defaults/flag mappings");
+            if (descriptors.size()>1||(descriptors.size()==1&&!descriptors["vel"])) preserved(localWarnings, "expressions descriptors/defaults/flag mappings");
         }
 
+        // Pinned OpenUtau UExpressionDescriptor.CustomDefaultValue is
+        // _custom_default_value ?? default_value; UTrack's matching descriptor
+        // overrides the project descriptor. Ordinary builtin neutral 100, with
+        // no authored override, remains unknown for this native auto-C policy.
+        const auto velocityDefault=[&](const YAML::Node& descriptor,const std::string& path,bool explicitTrack)->std::optional<double>
+        {
+            if(!descriptor||descriptor.IsNull())return {};
+            map(descriptor,path);
+            const auto type=text(descriptor["type"],path+".type","Numerical");
+            if(type!="Numerical"&&type!="0")fail(path+": velocity must be a Numerical descriptor; no native timing guess was made");
+            if(text(descriptor["abbr"],path+".abbr","vel")!="vel")fail(path+": velocity descriptor abbreviation differs from vel");
+            const auto minimum=numOr(descriptor["min"],path+".min",0,-1.e9,1.e9);
+            const auto maximum=numOr(descriptor["max"],path+".max",200,-1.e9,1.e9);
+            const auto base=numOr(descriptor["default_value"],path+".default_value",100,-1.e9,1.e9);
+            const bool custom=descriptor["_custom_default_value"]&&!descriptor["_custom_default_value"].IsNull();
+            const auto value=custom?number(descriptor["_custom_default_value"],path+"._custom_default_value"):base;
+            if(maximum<minimum||base<minimum||base>maximum||value<minimum||value>maximum)
+                fail(path+": velocity default is outside its declared range");
+            return explicitTrack||custom||base!=100?std::optional<double>(value):std::nullopt;
+        };
+        const auto globalVelocity=velocityDefault(descriptors&&descriptors.IsMap()?descriptors["vel"]:YAML::Node{},"expressions.vel",false);
         const auto tracks = sequence(root["tracks"], "tracks", 256);
         if (tracks.size() == 0) fail("USTX must define at least one track");
         std::vector<UstPart> parsedTracks(tracks.size());
-        const auto projectVelocity = descriptors && !descriptors.IsNull()
-            ? velocityDefault(descriptors["vel"], "expressions.vel", false) : std::nullopt;
+        std::vector<std::optional<double>> trackVelocity(tracks.size(),globalVelocity);
+        std::vector<bool> voiceTrack(tracks.size(), false);
         for (size_t t = 0; t < tracks.size(); ++t)
         {
             const auto track = tracks[t]; map(track, "tracks[]");
@@ -426,19 +464,23 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
             // Keep it in raw text, rather than binding a path or inferring type.
             if (track["singer"] && !track["singer"].IsNull()) preserved(localWarnings, path + ".singer (not bound to a host bank)");
             if (track["phonemizer"] && !track["phonemizer"].IsNull()) preserved(localWarnings, path + ".phonemizer");
-            out.volumeDb = numOr(track["volume"], path + ".volume", 0, -120, 120);
-            out.panPercent = numOr(track["pan"], path + ".pan", 0, -100, 100);
-            out.muted = boolean(track["mute"], path + ".mute", false);
-            out.solo = boolean(track["solo"], path + ".solo", false);
-            for (const auto& descriptor : sequence(track["track_expressions"], path + ".track_expressions", 10000))
+            out.sourceTrackIndex=static_cast<int>(t);
+            out.volumeDb=numOr(track["volume"], path + ".volume", 0, -120, 120);
+            out.panPercent=numOr(track["pan"], path + ".pan", 0, -100, 100);
+            out.muted=boolean(track["mute"], path + ".mute", false);
+            out.solo=boolean(track["solo"], path + ".solo", false);
+            bool velocityOverride=false;
+            for(const auto& descriptor:sequence(track["track_expressions"],path+".track_expressions",10000))
             {
-                map(descriptor, path + ".track_expressions[]");
-                if (text(descriptor["abbr"], path + ".track_expressions.abbr", "") != "vel")
-                { preserved(localWarnings, path + ".track_expressions (non-velocity descriptor)"); continue; }
-                if (out.defaultVelocity) fail(path + ": duplicate track velocity descriptor");
-                out.defaultVelocity = velocityDefault(descriptor, path + ".track_expressions.vel", true);
+                map(descriptor,path+".track_expressions[]");
+                if(text(descriptor["abbr"],path+".track_expressions.abbr","")=="vel")
+                {
+                    if(velocityOverride)fail(path+": duplicate track velocity descriptor");velocityOverride=true;
+                    trackVelocity[t]=velocityDefault(descriptor,path+".track_expressions.vel",true);
+                }
+                else preserved(localWarnings,path+".track_expressions (unsupported non-velocity descriptor)");
             }
-            if (!out.defaultVelocity) out.defaultVelocity = projectVelocity;
+            out.defaultVelocity=trackVelocity[t];
             unknown(track, {"track_name", "singer", "phonemizer", "volume", "pan", "mute", "solo", "track_expressions"}, path, localWarnings);
         }
         const auto parts = sequence(root["voice_parts"], "voice_parts", 10000);
@@ -451,15 +493,26 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
             const auto position = intOr(part["position"], path + ".position", 0, -maxTick, maxTick);
             const auto duration = intOr(part["duration"], path + ".duration", 0, 0, maxTick);
             if (static_cast<int64_t>(position) + duration > maxTick) fail(path + " endpoint exceeds tick limit");
+            voiceTrack[static_cast<size_t>(trackNo)] = true;
             const auto notes = sequence(part["notes"], path + ".notes", 100000);
             totalNotes += notes.size();
             if (totalNotes > 100000) fail("USTX exceeds 100,000 notes");
             std::vector<NativeNote> nativeNotes;
             nativeNotes.reserve(notes.size());
             for (size_t i = 0; i < notes.size(); ++i)
-                nativeNotes.push_back(parseNote(notes[i], position, path + ".notes[" + std::to_string(i) + "]", localWarnings));
-            std::stable_sort(nativeNotes.begin(), nativeNotes.end(), [](const auto& a, const auto& b)
-                { return *a.note.positionQuarterNotes < *b.note.positionQuarterNotes; });
+            {
+                auto parsedNote=parseNote(notes[i],position,path+".notes["+std::to_string(i)+"]",localWarnings);
+                auto& note=parsedNote.note;const auto fallback=trackVelocity[static_cast<std::size_t>(trackNo)];
+                if(!note.velocityExact&&!note.velocityAmbiguous&&fallback)
+                {
+                    note.velocityExact=*fallback;note.velocityInherited=true;
+                    if(*fallback>-2147483647.0&&*fallback<2147483646.0)note.velocity=static_cast<int>(std::lround(*fallback));
+                }
+                nativeNotes.push_back(std::move(parsedNote));
+            }
+            const auto notePositionLess=[](const auto& a,const auto& b)
+                {return *a.note.positionQuarterNotes<*b.note.positionQuarterNotes;};
+            std::stable_sort(nativeNotes.begin(),nativeNotes.end(),notePositionLess);
             for (size_t i = 0; i < nativeNotes.size(); ++i)
             {
                 auto& current = nativeNotes[i];
@@ -484,15 +537,30 @@ std::optional<UstProject> UstxImporter::parse(std::string_view utf8, juce::Strin
         }
         // Merge only the source UI grouping, NEVER sequentialize notes. Empty
         // gaps and overlaps survive as independent absolute quarter positions.
-        // Empty lanes still have independently authored mixer controls.
+        const auto trackNoteLess=[](const auto& a,const auto& b)
+            {return *a.positionQuarterNotes<*b.positionQuarterNotes;};
+        for(auto& track:parsedTracks)
+            std::stable_sort(track.notes.begin(),track.notes.end(),trackNoteLess);
+        project.orderedTracks=parsedTracks;
+        bool first = true;
         for (size_t i = 0; i < parsedTracks.size(); ++i)
         {
+            if (!voiceTrack[i])
+            {
+                if (parts.size() != 0) warn(localWarnings, str("tracks[" + std::to_string(i) + "] has no voice part; retained as an empty native lane"));
+                continue;
+            }
             auto& track = parsedTracks[i];
-            std::stable_sort(track.notes.begin(), track.notes.end(), [](const auto& a, const auto& b)
-                { return *a.positionQuarterNotes < *b.positionQuarterNotes; });
-            if (i == 0) static_cast<UstPart&>(project) = std::move(track);
+            std::stable_sort(track.notes.begin(),track.notes.end(),trackNoteLess);
+            if (first)
+            {
+                project.name = track.name;
+                project.notes = std::move(track.notes);
+                first = false;
+            }
             else project.additionalTracks.push_back(std::move(track));
         }
+        if (first) project.name = parsedTracks.front().name;
         const auto waves = sequence(root["wave_parts"], "wave_parts", 10000);
         if (waves.size() + parts.size() > 10000) fail("USTX exceeds 10,000 combined voice/wave parts");
         if (waves.size() != 0)

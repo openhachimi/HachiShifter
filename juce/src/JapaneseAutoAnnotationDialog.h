@@ -22,6 +22,7 @@ public:
         std::function<void(bool)> publishing;
         std::function<bool(const JapaneseAnnotationBatch::Plan&, juce::String&)> preflight;
         std::function<void(const JapaneseAnnotationBatch::Plan&)> published;
+        std::optional<backend::AnalysisConfig> acoustics;
     };
     struct Input
     {

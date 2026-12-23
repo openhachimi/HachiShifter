@@ -1,0 +1,1 @@
+WCSNDM 0.0803, HachiShifter 0.31 update 373 source snapshot. Includes the standalone `pk_phase.h`, `mo_grain.h`, `mo_voice.h` and `breath_gain.h` units under the accompanying GPL-3.0 license. The host adapter supplies native PCM, time maps, F0, gains and tone controls only. No executable, command parser, voicebank frontend, model weights or Python runtime is included.

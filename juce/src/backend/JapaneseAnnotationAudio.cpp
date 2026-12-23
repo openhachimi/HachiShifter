@@ -1,5 +1,4 @@
 #include "JapaneseAnnotationAudio.h"
-#include "AudioFileReader.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <cmath>
 #include <limits>
@@ -14,7 +13,7 @@ bool AnnotationAudio::load(const juce::File& file, AnnotationAudio& out, juce::S
     if (!file.existsAsFile()) { error = "Recording is missing"; return false; }
     const auto before = juce::SHA256(file).toHexString();
     juce::AudioFormatManager formats; formats.registerBasicFormats();
-    auto reader = createAudioReader(formats, file);
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if (!reader || !std::isfinite(reader->sampleRate) || reader->sampleRate < 8000
         || reader->sampleRate > 384000 || !reader->numChannels || reader->numChannels > 32
         || reader->lengthInSamples < 1 || reader->lengthInSamples > std::numeric_limits<int>::max())
@@ -54,12 +53,12 @@ bool AnnotationAudio::loadSlice(const juce::File& file,juce::int64 first,juce::i
 {
     error.clear();if(cancel&&cancel()){error="Annotation cancelled";return false;}
     juce::AudioFormatManager formats;formats.registerBasicFormats();
-    auto reader = createAudioReader(formats, file);
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
     if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000||reader->sampleRate>384000||reader->numChannels<1||reader->numChannels>32)
     {error="Unsupported source recording for Japanese note recognition";return false;}
     if(first<0||end<=first||end>reader->lengthInSamples||end-first>std::numeric_limits<int>::max()||(end-first)/reader->sampleRate>60.)
     {error="Invalid physical source slice for Japanese note recognition";return false;}
-    AnnotationAudio value;value.file=file;
+    const auto hash=juce::SHA256(file).toHexString();AnnotationAudio value;value.file=file;value.fingerprint=hash;
     value.sampleRate=reader->sampleRate;value.duration=(end-first)/reader->sampleRate;value.mono.setSize(1,int(end-first));value.mono.clear();
     juce::AudioBuffer<float> block(int(reader->numChannels),8192);
     for(int offset=0;offset<value.mono.getNumSamples();offset+=8192)
@@ -69,6 +68,7 @@ bool AnnotationAudio::loadSlice(const juce::File& file,juce::int64 first,juce::i
         if(!reader->read(&block,0,count,first+offset,true,true)){error="Could not decode Japanese note source slice";return false;}
         for(int s=0;s<count;++s){double v=0;for(int c=0;c<block.getNumChannels();++c){const auto x=block.getSample(c,s);if(!std::isfinite(x)){error="Source slice contains non-finite samples";return false;}v+=x;}value.mono.setSample(0,offset+s,float(v/block.getNumChannels()));}
     }
+    if(juce::SHA256(file).toHexString()!=hash){error="Recording changed while reading Japanese note slice";return false;}
     out=std::move(value);return true;
 }
 

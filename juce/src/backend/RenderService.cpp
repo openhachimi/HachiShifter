@@ -1,10 +1,11 @@
 #include "RenderService.h"
-#include "AudioFileReader.h"
+#include "Mld5SampledJoin.h"
+#include "../Mld5OriginalAnalysis.h"
+#include "pitch_cache.hpp"
 #include "NativeExpression.h"
 #include "Mld3Renderer.h"
-#include "PsolaRenderer.h"
+#include "MldSourceAssemblyTrial.h"
 #include "NsfHifiganRenderer.h"
-#include "Llsm2Renderer.h"
 #include "WcsNativeRenderer.h"
 #include "WorldRenderer.h"
 #include "DiffSingerRenderer.h"
@@ -22,17 +23,21 @@
 
 namespace hachi::backend
 {
-static bool nativeCarrierUnchanged(const Mld5FileRenderRequest& request,
+bool canPreserveNativeSource(const Mld5FileRenderRequest& request,
                              double sampleRate, int sourceSamples, int targetSamples)
 {
     if (!(sampleRate > 0.0) || !request.preserveUneditedSource
-        || request.normalizeVolume)
+        || request.exportComponent != WavExportComponent::full || request.normalizeVolume)
         return false;
     const auto neutral = [](const auto& values, float expected)
     {
         return std::all_of(values.begin(), values.end(), [&](float value)
         { return std::isfinite(value) && std::abs(value - expected) <= 1.0e-4f; });
     };
+    if(isWcsBackend(request.pitchBackend)&&(!request.wcsSpans.empty()||isWcsNeural(request.pitchBackend)||!request.wcsTone.empty()||request.pitchBackend==PitchRenderBackend::wcsPK||request.sourceAssembly))return false;
+    if ((request.pitchBackend == PitchRenderBackend::world || request.pitchBackend == PitchRenderBackend::nsfHifigan || isWcsBackend(request.pitchBackend))
+        && request.referencePitchHz != 440.0
+        && std::any_of(request.targetMidi.begin(), request.targetMidi.end(), [](float midi) { return midi > 0.f; })) return false;
     const auto pitchUnchanged = request.sourceMidi.size() == request.targetMidi.size()
         && std::equal(request.sourceMidi.begin(), request.sourceMidi.end(), request.targetMidi.begin(),
             [](float sourcePitch, float targetPitch)
@@ -45,25 +50,8 @@ static bool nativeCarrierUnchanged(const Mld5FileRenderRequest& request,
         && std::all_of(request.timeMap.begin(), request.timeMap.end(), [&](const auto& point)
             { return std::isfinite(point.sourceSeconds) && std::isfinite(point.targetSeconds)
                 && std::abs(point.sourceSeconds - point.targetSeconds) <= .5 / sampleRate; });
-    // A sparse imported F0 frame can have both curves at zero and still carry
-    // an authored pitch edit. Let the MLD PCM voicing check resolve that frame.
-    if (request.pitchBackend == PitchRenderBackend::mld5 || request.pitchBackend == PitchRenderBackend::mld3
-        || request.pitchBackend == PitchRenderBackend::mld3Smooth || request.pitchBackend == PitchRenderBackend::psola)
-        for (size_t i=0; i<std::min({request.sourceMidi.size(),request.targetMidi.size(),
-                 request.mld5SourceMidiHint.size(),request.mld5TargetMidiIntent.size()}); ++i)
-            if (request.sourceMidi[i]==0 && request.targetMidi[i]==0 && request.mld5SourceMidiHint[i]>0
-                && request.mld5TargetMidiIntent[i]>0 && std::abs(request.mld5TargetMidiIntent[i]-request.mld5SourceMidiHint[i])>1.e-4f)
-                return false;
     return timeUnchanged && pitchUnchanged && neutral(request.formantSemitones, 0)
-        && neutral(request.tension, 0) && neutral(request.robustPitchCurve, 0)
-        && std::all_of(request.nativeWcsFlags.begin(),request.nativeWcsFlags.end(),[&](const auto& values){return neutral(values,0);});
-}
-
-bool canPreserveNativeSource(const Mld5FileRenderRequest& request,
-                             double sampleRate, int sourceSamples, int targetSamples)
-{
-    return request.exportComponent == WavExportComponent::full
-        && nativeCarrierUnchanged(request,sampleRate,sourceSamples,targetSamples);
+        && neutral(request.tension, 0) && neutral(request.robustPitchCurve, 0);
 }
 
 namespace
@@ -268,7 +256,8 @@ juce::AudioBuffer<float> renderFormantPreserved(const juce::AudioBuffer<float>& 
                                                  const std::vector<float>& breath,
                                                  const std::vector<TimeMapPoint>& timeMap,
                                                  PitchRenderBackend pitchBackend,
-                                                 int stretchAlgorithm)
+                                                 int stretchAlgorithm,
+                                                 double referencePitchHz)
 {
     const auto sourceSamples = source.getNumSamples();
     const auto channels = source.getNumChannels();
@@ -403,8 +392,8 @@ juce::AudioBuffer<float> renderFormantPreserved(const juce::AudioBuffer<float>& 
         const auto semitones = juce::jlimit(-24.0f, 24.0f,
             initialPitch->second - initialPitch->first);
         stretch.setTransposeSemitones(semitones, 8'000.0f / static_cast<float>(sampleRate));
-        const auto sourceHz = 440.0f * std::pow(2.0f, (initialPitch->first - 69.0f) / 12.0f);
-        stretch.setFormantBase(juce::jlimit(45.0f, 1'200.0f, sourceHz)
+        const auto sourceHz = referencePitchHz * std::pow(2.0f, (initialPitch->first - 69.0f) / 12.0f);
+        stretch.setFormantBase(juce::jlimit(45.0, 1'200.0, sourceHz)
                                / static_cast<float>(sampleRate));
     }
     // Prime Signalsmith once with the analysis look-ahead, then advance the
@@ -451,8 +440,8 @@ juce::AudioBuffer<float> renderFormantPreserved(const juce::AudioBuffer<float>& 
         {
             const auto semitones = juce::jlimit(-24.0f, 24.0f, pitch->second - pitch->first);
             stretch.setTransposeSemitones(semitones, 8'000.0f / static_cast<float>(sampleRate));
-            const auto sourceHz = 440.0f * std::pow(2.0f, (pitch->first - 69.0f) / 12.0f);
-            stretch.setFormantBase(juce::jlimit(45.0f, 1'200.0f, sourceHz)
+            const auto sourceHz = referencePitchHz * std::pow(2.0f, (pitch->first - 69.0f) / 12.0f);
+            stretch.setFormantBase(juce::jlimit(45.0, 1'200.0, sourceHz)
                                    / static_cast<float>(sampleRate));
         }
         else
@@ -604,6 +593,116 @@ private:
     Mld5Renderer renderer;
 };
 
+class RenderService::VerifiedElementJob final : public juce::ThreadPoolJob
+{
+public:
+    VerifiedElementJob(Mld5VerifiedElementRender r,FileCompletion done)
+        : ThreadPoolJob("mld5-verified-element"), request(std::move(r)), completion(std::move(done)) {}
+
+    JobStatus runJob() override
+    {
+        if(!shouldExit())
+        {
+            auto result=render();
+            if(!shouldExit()&&completion)completion(std::move(result));
+        }
+        return jobHasFinished;
+    }
+
+private:
+    RenderedAudio render() const
+    {
+        RenderedAudio result;
+        result.backend="mld5-reference-sampled-element-v1";
+        const auto fail=[&](juce::String reason){result.warning=std::move(reason);return std::move(result);};
+        const auto& a=request.analysis;
+        if(!request.zeroOriginsVerified||!a||!validMld5OriginalAnalysis(*a)
+            ||a->sourceItemStartSample!=0||a->resolvedMediaSha256.isEmpty()
+            ||a->periods.rawStart.value_or(0.)!=0.||a->amplitudeEnvelope.rawStart.value_or(0.)!=0.
+            ||a->periods.resolution!=a->amplitudeEnvelope.resolution
+            ||!request.sourceCentreCents||!request.elementCentreCents
+            ||a->sourceItemSampleCount>100000000||a->sourceSampleRate<8000.||a->sourceSampleRate>384000.)
+            return fail("Missing or incompatible verified MLD5 element inputs");
+
+        // Pin the exact hashed bytes through decode instead of validating a
+        // path and then reopening it. Bounded, offline only, on the render job.
+        constexpr juce::int64 byteLimit=256*1024*1024;
+        auto stream=request.sourceFile.createInputStream();
+        if(!stream||!stream->openedOk())return fail("Cannot open verified MLD5 source");
+        const auto bytes=stream->getTotalLength();
+        if(bytes<=0||bytes>byteLimit)return fail("Verified MLD5 source exceeds byte budget or is empty");
+        juce::MemoryBlock immutable(std::size_t(bytes),false);
+        if(stream->read(immutable.getData(),int(bytes))!=bytes || juce::SHA256(immutable).toHexString()!=a->resolvedMediaSha256)
+            return fail("Verified MLD5 source hash does not match imported evidence");
+        juce::AudioFormatManager formats;formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(
+            std::make_unique<juce::MemoryInputStream>(immutable,false)));
+        if(!reader||reader->sampleRate!=a->sourceSampleRate||reader->numChannels!=1||reader->lengthInSamples!=a->sourceItemSampleCount)
+            return fail("Verified MLD5 source does not match the full mono source item");
+        const auto count=int(reader->lengthInSamples);
+        juce::AudioBuffer<float> pcm(1,count);
+        if(!reader->read(&pcm,0,count,0,true,false))return fail("Cannot decode verified MLD5 principal PCM");
+
+        melodyne_re::PitchCacheParameters params;
+        params.source_sample_rate=a->sourceSampleRate;params.control_resolution=a->periods.resolution;
+        params.source_duration=count/a->sourceSampleRate;
+        params.source_pitch_center=*request.sourceCentreCents;params.element_pitch_center=*request.elementCentreCents;
+        params.modulation_factor=request.modulation;params.drift_factor=request.drift;
+        const auto cache=melodyne_re::build_pitch_cache_reference_unjoined(a->periods.values,a->amplitudeEnvelope.values,params);
+        if(!cache.ok)return fail("Cannot derive verified MLD5 cache: "+juce::String(cache.error));
+        result.sampleRate=a->sourceSampleRate;
+        const auto sibilant=request.outputAlignedSibilant
+            ? std::span<const float>(*request.outputAlignedSibilant) : std::span<const float>{};
+        result.buffer=Mld5Renderer{}.renderSampledElement({&pcm,result.sampleRate,a->periods.values,cache.playback_ratio,
+            a->periods.resolution,cache.resolution,request.rateControl,sibilant,request.overallGain},&result.warning);
+        return result;
+    }
+
+    Mld5VerifiedElementRender request;
+    FileCompletion completion;
+};
+
+class RenderService::SampledJoinJob final : public juce::ThreadPoolJob
+{
+public:
+    SampledJoinJob(std::shared_ptr<const juce::AudioBuffer<float>> audio,Mld5SampledJoinPlan joined,
+                   Mld5SampledJoinMix settings,FileCompletion done)
+        : ThreadPoolJob("mld5-sampled-join"), principal(std::move(audio)), plan(std::move(joined)),
+          mix(std::move(settings)), completion(std::move(done)) {}
+
+    JobStatus runJob() override
+    {
+        if(shouldExit())return jobHasFinished;
+        RenderedAudio output;
+        output.backend="mld5-reference-sampled-join-v1";
+        if(!plan)output.warning=plan.error;
+        else if(!principal||principal->getNumChannels()!=1||principal->getNumSamples()!=plan.outputSamples)
+            output.warning="Joined MLD5 request requires its complete mono source";
+        else
+        {
+            Mld5SampledElementRequest request;
+            request.principal=principal.get();request.sampleRate=plan.sampleRate;
+            request.periods=plan.periods;request.playbackRatios=plan.playbackRatios;
+            request.periodResolution=plan.periodResolution;request.ratioResolution=plan.ratioResolution;
+            request.timeMap=plan.timeMap;request.formantSemitones=plan.formantSemitones;
+            request.terminalAndQueueEmpty=mix.terminalAndQueueEmpty;
+            request.outputAlignedSibilant=mix.outputAlignedSibilant
+                ? std::span<const float>(*mix.outputAlignedSibilant) : std::span<const float>{};
+            request.overallGain=mix.overallGain;
+            output.sampleRate=plan.sampleRate;
+            output.buffer=Mld5Renderer{}.renderSampledElement(request,&output.warning);
+        }
+        if(!shouldExit()&&completion)completion(std::move(output));
+        return jobHasFinished;
+    }
+
+private:
+    std::shared_ptr<const juce::AudioBuffer<float>> principal;
+    Mld5SampledJoinPlan plan;
+    Mld5SampledJoinMix mix;
+    FileCompletion completion;
+};
+
 class RenderService::FileRenderJob final : public juce::ThreadPoolJob
 {
 public:
@@ -619,7 +718,7 @@ public:
         juce::AudioFormatManager formats;
         const auto separate = request.exportComponent != WavExportComponent::full;
         if (separate && request.pitchBackend != PitchRenderBackend::world
-            && request.pitchBackend != PitchRenderBackend::llsm2 && request.pitchBackend != PitchRenderBackend::psola)
+            && !wcsHasComponents(request.pitchBackend))
         {
             RenderedAudio failure;
             failure.warning = "Selected backend cannot export voice components";
@@ -636,22 +735,30 @@ public:
             return jobHasFinished;
         }
         if (request.sourceAssembly && (request.sourceAssembly->empty()
-            || (request.pitchBackend != PitchRenderBackend::nsfHifigan && request.pitchBackend != PitchRenderBackend::world && !isWcsNative(request.pitchBackend)
-                 && !((request.pitchBackend==PitchRenderBackend::mld3||request.pitchBackend==PitchRenderBackend::mld5)
-                      &&request.sourceBuffer&&juce::SystemStats::getEnvironmentVariable("HACHI_MLD_ASSEMBLY_ACCEPTANCE",{})=="1"))
-            || separate || request.stretchAlgorithm == 5 || request.stretchAlgorithm == 6))
+            || (!isWcsBackend(request.pitchBackend)&&request.pitchBackend != PitchRenderBackend::nsfHifigan && request.pitchBackend != PitchRenderBackend::world
+                 && !((request.pitchBackend==PitchRenderBackend::mld3||request.pitchBackend==PitchRenderBackend::mld3Smooth||request.pitchBackend==PitchRenderBackend::mld5)
+                      &&request.sourceBuffer&&request.mld5SpliceBeforePitch))
+            || (separate&&!wcsHasComponents(request.pitchBackend)) || request.stretchAlgorithm == 5 || request.stretchAlgorithm == 6))
         {
             RenderedAudio failure;
             failure.warning = "Virtual source assembly is unsupported for this backend or export component";
             if (completion) completion(std::move(failure));
             return jobHasFinished;
         }
+        if(request.sourceAssembly&&request.mld5SpliceBeforePitch)
+        {
+            if(!prepareMldSourceAssemblyTrial(*request.sourceAssembly,request,[this]{return shouldExit();}))
+            {
+                RenderedAudio failure;failure.warning="Could not prepare native splice-first audio";
+                if(!shouldExit()&&completion)completion(std::move(failure));return jobHasFinished;
+            }
+            if(shouldExit())return jobHasFinished;
+        }
         formats.registerBasicFormats();
         // The file and immutable-memory inputs share all downstream renderers,
         // time maps and resampling. No filesystem bridge and no second DSP path.
         auto reader = request.sourceBuffer ? std::unique_ptr<juce::AudioFormatReader>{}
-            : createAudioReader(formats,
-                request.recoveredWcsSource ? request.recoveredWcsSource->getFile() : request.sourceFile);
+            : std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(request.sourceFile));
         const auto sourceRate = request.sourceBuffer ? request.sourceRate : reader ? reader->sampleRate : 0.0;
         const auto sourceLength = request.sourceBuffer
             ? static_cast<juce::int64>(request.sourceBuffer->getNumSamples()) : reader ? reader->lengthInSamples : 0;
@@ -666,25 +773,16 @@ public:
         }
         const auto readSource = [&](juce::AudioBuffer<float>& destination, int count, juce::int64 start)
         {
-            if (reader)
-            {
-                if (reader->read(&destination, 0, count, start, true, destination.getNumChannels() > 1))
-                    return true;
-                RenderedAudio failure;
-                failure.warning = "Could not read source PCM: " + request.sourceFile.getFileName();
-                if (completion) completion(std::move(failure));
-                return false;
-            }
+            if (reader) { reader->read(&destination, 0, count, start, true, destination.getNumChannels() > 1); return; }
             destination.clear();
             const auto from = std::max<juce::int64>(0, start);
             const auto offset = static_cast<int>(std::min<juce::int64>(count, from - start));
             const auto copied = static_cast<int>(std::max<juce::int64>(0,
                 std::min<juce::int64>(count - offset, sourceLength - from)));
-            if (copied <= 0) return true;
+            if (copied <= 0) return;
             for (int ch = 0; ch < destination.getNumChannels(); ++ch)
                 destination.copyFrom(ch, offset, *request.sourceBuffer, std::min(ch, sourceChannels - 1),
                                      static_cast<int>(from), copied);
-            return true;
         };
         const auto sourceStart = juce::jlimit<juce::int64>(0, sourceLength,
             static_cast<juce::int64>(std::llround(request.sourceOffsetSeconds * sourceRate)));
@@ -697,18 +795,56 @@ public:
         const auto channels = juce::jlimit(1, 2, sourceChannels);
         juce::AudioBuffer<float> source(channels, sourceSamples);
         source.clear();
-        if (!readSource(source, sourceSamples, sourceStart)) return jobHasFinished;
+        readSource(source, sourceSamples, sourceStart);
         if (shouldExit()) return jobHasFinished;
+        // Read-only context around an owner crop. The emitted range, time map and
+        // author controls stay exactly as authored; only the decoder sees the real
+        // neighbouring source samples instead of a zero-padded edge. Opt-in only.
+        double sourceTimeShift = 0.0;
+        if (request.pitchBackend == PitchRenderBackend::mld5 && !request.sourceAssembly)
+        {
+            const auto contextMs = juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_TEST_SOURCE_CONTEXT_MS", {}).getDoubleValue();
+            // Separate head/tail budgets: the dropout lives at the owner's end,
+            // while a head pre-roll changes the starting phase.
+            const auto headText = juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_TEST_SOURCE_HEAD_MS", {});
+            const auto tailText = juce::SystemStats::getEnvironmentVariable(
+                "HACHI_MLD5_TEST_SOURCE_TAIL_MS", {});
+            const auto headMs = headText.isNotEmpty() ? headText.getDoubleValue() : contextMs;
+            const auto tailMs = tailText.isNotEmpty() ? tailText.getDoubleValue() : contextMs;
+            if ((headMs > 0.0 || tailMs > 0.0) && std::isfinite(headMs) && std::isfinite(tailMs))
+            {
+                const auto padHead = juce::jlimit<juce::int64>(0,
+                    static_cast<juce::int64>(sourceRate * 0.05),
+                    static_cast<juce::int64>(std::llround(sourceRate * juce::jmax(0.0, headMs) / 1000.0)));
+                const auto padTail = juce::jlimit<juce::int64>(0,
+                    static_cast<juce::int64>(sourceRate * 0.08),
+                    static_cast<juce::int64>(std::llround(sourceRate * juce::jmax(0.0, tailMs) / 1000.0)));
+                if (padHead > 0 || padTail > 0)
+                {
+                    const auto newStart = std::max<juce::int64>(0, sourceStart - padHead);
+                    const auto leading = static_cast<int>(sourceStart - newStart);
+                    const auto trailing = static_cast<int>(std::max<juce::int64>(0,
+                        std::min<juce::int64>(padTail, sourceLength - (sourceStart + sourceSamples))));
+                    if (leading > 0 || trailing > 0)
+                    {
+                        juce::AudioBuffer<float> padded(channels, sourceSamples + leading + trailing);
+                        padded.clear();
+                        readSource(padded, padded.getNumSamples(), newStart);
+                        source = std::move(padded);
+                        sourceTimeShift = double(leading) / sourceRate;
+                    }
+                }
+            }
+        }
 
         const auto targetSamples = std::max(1, static_cast<int>(std::llround(
             std::max(0.0, request.targetDurationSeconds) * sourceRate)));
         const auto neutral = [](const auto& values, float expected)
         {return std::all_of(values.begin(),values.end(),[&](float value)
             {return std::isfinite(value)&&std::abs(value-expected)<=1.0e-4f;});};
-        const bool psola = request.pitchBackend == PitchRenderBackend::psola;
-        const bool preserve = !request.sourceAssembly && (!separate || psola)
-            && nativeCarrierUnchanged(request, sourceRate, sourceSamples, targetSamples);
-        if (preserve)
+        if (!request.sourceAssembly && canPreserveNativeSource(request, sourceRate, sourceSamples, targetSamples))
         {
             // Keep fractional source offset aligned with the timeline mixer.
             // Rounding only the source side otherwise shifts a free crop by
@@ -719,8 +855,7 @@ public:
             if (fraction > 1.e-7f)
             {
                 juce::AudioBuffer<float> aligned(channels, targetSamples + 1);
-                aligned.clear();
-                if (!readSource(aligned,targetSamples+1,floorStart)) return jobHasFinished;
+                aligned.clear(); readSource(aligned,targetSamples+1,floorStart);
                 const auto available = static_cast<int>(std::max<juce::int64>(1,
                     std::min<juce::int64>(targetSamples+1,sourceLength-floorStart)));
                 source.setSize(channels,targetSamples);
@@ -740,47 +875,30 @@ public:
                 for(int ch=0;ch<channels;++ch)for(int i=last+1;i<targetSamples;++i)
                     source.setSample(ch,i,edge[static_cast<std::size_t>(ch)]);
             }
-            // A neutral PSOLA component export still needs the voicing mask.
-            if (!separate)
-            {
-                if (!neutral(request.noteGain,1) || !neutral(request.breath,0))
-                    applyNativeExpression(source,sourceRate,request.framePeriodMs,
-                        request.targetMidi,request.noteGain,{},request.breath,nullptr,0.,
-                        (psola || request.pitchBackend == PitchRenderBackend::mld5 || request.pitchBackend == PitchRenderBackend::mld3
-                            || request.pitchBackend == PitchRenderBackend::mld3Smooth) ? std::numeric_limits<float>::max() : 4.f);
-                if (shouldExit()) return jobHasFinished;
-                if (completion) completion({std::move(source),sourceRate,"native-source-preserved"});
-                return jobHasFinished;
-            }
+            // Detection and display do not edit audio. Gain/breath edits alone
+            // can be applied to PCM without rebuilding its spectrum or phase.
+            if (!neutral(request.noteGain,1) || !neutral(request.breath,0))
+                applyExpressionAndTension(source,sourceRate,request.framePeriodMs,
+                    request.targetMidi,request.noteGain,{},request.breath);
+            if (shouldExit()) return jobHasFinished;
+            if (completion) completion({std::move(source),sourceRate,"native-source-preserved"});
+            return jobHasFinished;
         }
         // Robust pitch curve is a native analysis stabilizer, not a UTAU flag.
         // NSF has no source-MIDI input tensor, so apply the same corrected
         // target curve before its F0 conversion instead of silently dropping
         // the feature on the neural backend.
-        if (psola || request.pitchBackend == PitchRenderBackend::mld5
+        if (request.pitchBackend == PitchRenderBackend::mld5
             || request.pitchBackend == PitchRenderBackend::nsfHifigan)
             applyRobustPitchCurve(request.sourceMidi, request.targetMidi,
                                   request.robustPitchCurve);
         juce::AudioBuffer<float> rendered, noise;
-        int mldRecoveredSourceFrames=0;
+        int mld5RecoveredSourceFrames=0;
         std::vector<unsigned char> mld5PeriodicFrames;
         auto* noiseOutput = separate ? &noise : nullptr;
         auto usedNsfModel = false;
-        juce::String nsfInference;
-        if (isWcsNative(request.pitchBackend))
-        {
-            juce::String error;
-            rendered=WcsNativeRenderer::render(source,sourceRate,targetSamples,request,[this]{return shouldExit();},error);
-            if(shouldExit())return jobHasFinished;
-            if(error.isNotEmpty()||rendered.getNumSamples()!=targetSamples){
-                if(completion)completion({{},sourceRate,{},error.isNotEmpty()?error:juce::String("WCSNDM native render failed")});
-                return jobHasFinished;
-            }
-            // Match the synthesized carrier, never the user's gain or envelope.
-            if (request.normalizeVolume) matchActiveRms(rendered, source);
-            applyExpressionAndTension(rendered,sourceRate,request.framePeriodMs,request.targetMidi,request.noteGain,request.tension,request.breath);
-        }
-        else if (request.pitchBackend == PitchRenderBackend::world)
+        juce::String nsfInference,wcsRoute;
+        if (request.pitchBackend == PitchRenderBackend::world)
         {
             std::vector<WorldTimeMapPoint> worldTimeMap;
             worldTimeMap.reserve(request.timeMap.size());
@@ -788,11 +906,13 @@ public:
                 worldTimeMap.push_back({ point.targetSeconds, point.sourceSeconds });
             if(request.sourceAssembly)
                 rendered = WorldRenderer::renderAssembly(*request.sourceAssembly,targetSamples,sourceRate,
-                    request.framePeriodMs,request.targetMidi,request.formantSemitones,noiseOutput);
+                    request.framePeriodMs,request.targetMidi,request.formantSemitones,noiseOutput,request.referencePitchHz);
             else
                 rendered = WorldRenderer::render(source, targetSamples, sourceRate,
                     request.framePeriodMs, request.sourceMidi, request.targetMidi,
-                    request.formantSemitones, worldTimeMap, noiseOutput);
+                    request.formantSemitones, worldTimeMap, noiseOutput, request.referencePitchHz);
+            // A malformed or exceptionally constrained source still remains
+            // playable through the established model-free route.
             if (rendered.getNumSamples() != targetSamples)
             {
                 RenderedAudio failure;
@@ -800,27 +920,10 @@ public:
                 if (completion) completion(std::move(failure));
                 return jobHasFinished;
             }
-            if (request.normalizeVolume) matchActiveRms(rendered, source, noiseOutput);
-            applyExpressionAndTension(rendered, sourceRate, request.framePeriodMs,
-                                      request.targetMidi, request.noteGain, request.tension,
-                                      request.breath, noiseOutput);
-        }
-        else if (psola)
-        {
-            rendered = PsolaRenderer::render(source, sourceRate, targetSamples, request,
-                noiseOutput, preserve, [this] { return shouldExit(); });
-            if (shouldExit()) return jobHasFinished;
-            if (rendered.getNumSamples() != targetSamples)
-            {
-                RenderedAudio failure;
-                failure.backend = PsolaRenderer::implementationId;
-                failure.warning = "PSOLA rejected invalid source, time map or controls";
-                if (completion) completion(std::move(failure));
-                return jobHasFinished;
-            }
-            if (request.normalizeVolume) matchActiveRms(rendered,source,noiseOutput);
-            applyNativeExpression(rendered,sourceRate,request.framePeriodMs,request.targetMidi,
-                request.noteGain,request.tension,request.breath,noiseOutput,0.,std::numeric_limits<float>::max());
+            else
+                applyExpressionAndTension(rendered, sourceRate, request.framePeriodMs,
+                                          request.targetMidi, request.noteGain, request.tension,
+                                          request.breath, noiseOutput);
         }
         else if (request.pitchBackend == PitchRenderBackend::mld5)
         {
@@ -828,15 +931,48 @@ public:
             // explicit F0/UV/source-clock adapter. No old spectral-remap fallback.
             Mld5RenderRequest mld5Request;
             mld5Request.input = &source;
-            mld5Request.mld5UseNativeGrid = request.mld5UseNativeGrid;
             mld5Request.sampleRate = sourceRate;
+            mld5Request.mld5UseNativeGrid = request.mld5UseNativeGrid;
+            mld5Request.forceUvClock = request.sourceAssembly!=nullptr;
+            mld5Request.diagnosticContinuousSession = request.diagnosticContinuousSession;
+            mld5Request.exportMix = request.offlineExportMix;
+             mld5Request.referencePitchHz = request.referencePitchHz;
             mld5Request.framePeriodMs = request.framePeriodMs;
             mld5Request.diagnosticPiecewisePitch=request.diagnosticPiecewisePitch;
             mld5Request.sourceMidi = request.sourceMidi;
+            // Diagnostic: the source-pitch track should describe the recording's
+            // own trend, not frame-to-frame analysis jitter. Smooth it only for
+            // the period table; the target curve and every authored control stay
+            // exactly as authored.
+            {
+                const auto smoothMs = juce::SystemStats::getEnvironmentVariable(
+                    "HACHI_MLD5_TEST_SOURCE_SMOOTH_MS", {}).getDoubleValue();
+                if (std::isfinite(smoothMs) && smoothMs > 0.0 && !mld5Request.sourceMidi.empty())
+                {
+                    const auto half = std::clamp(int(std::llround(smoothMs / 5.0)) / 2, 1, 12);
+                    const auto& in = request.sourceMidi;
+                    std::vector<float> out(in.size(), 0.f);
+                    for (std::size_t i = 0; i < in.size(); ++i)
+                    {
+                        double sum = 0.0; int count = 0;
+                        for (int k = -half; k <= half; ++k)
+                        {
+                            const auto j = int(i) + k;
+                            if (j < 0 || j >= int(in.size())) continue;
+                            if (in[std::size_t(j)] <= 0.f) continue;
+                            sum += in[std::size_t(j)]; ++count;
+                        }
+                        // Unvoiced frames keep their exact 0 so UV gating is unchanged.
+                        out[i] = in[i] > 0.f && count > 0 ? float(sum / count) : in[i];
+                    }
+                    mld5Request.sourceMidi = std::move(out);
+                }
+            }
             mld5Request.targetMidi = request.targetMidi;
             mld5Request.formantSemitones = request.formantSemitones;
+            mld5Request.noteGain = request.noteGain;
             mld5Request.sourceMidiHint=request.mld5SourceMidiHint;mld5Request.targetMidiIntent=request.mld5TargetMidiIntent;
-            mld5Request.sourceRecoveryObserver=[&](int count){mldRecoveredSourceFrames=count;};
+            mld5Request.sourceRecoveryObserver=[&](int count){mld5RecoveredSourceFrames=count;};
              if(request.observeMld5PeriodicFrames)
                  mld5Request.periodicFrameObserver=[&](std::span<const unsigned char> frames)
                  {mld5PeriodicFrames.assign(frames.begin(),frames.end());};
@@ -858,63 +994,49 @@ public:
                 failure.warning="MLD5 recovered DSP failed: "+mld5Error;
                 if(completion)completion(std::move(failure));return jobHasFinished;
             }
-            if(request.normalizeVolume) matchActiveRms(rendered,source,nullptr);
-            applyNativeExpression(rendered,sourceRate,request.framePeriodMs,request.targetMidi,
-                request.noteGain,request.tension,request.breath,nullptr,0.,std::numeric_limits<float>::max());
+            applyExpressionAndTension(rendered, sourceRate, request.framePeriodMs,
+                request.targetMidi, {}, request.tension, request.breath);
         }
         else if (request.pitchBackend == PitchRenderBackend::mld3 || request.pitchBackend == PitchRenderBackend::mld3Smooth)
         {
             Mld3RenderRequest m3;
             m3.input=&source; m3.sampleRate=sourceRate; m3.targetSamples=targetSamples;
-            m3.framePeriodMs=request.framePeriodMs;
+            m3.framePeriodMs=request.framePeriodMs; m3.referencePitchHz=request.referencePitchHz;
             m3.sourceMidi=request.sourceMidi; m3.targetMidi=request.targetMidi;
-            m3.formantSemitones=request.formantSemitones; m3.timeMap=request.timeMap;
-            m3.sourceMidiHint=request.mld5SourceMidiHint;
-            m3.targetMidiIntent=request.mld5TargetMidiIntent;
-            m3.sourceRecoveryObserver=[&](int count){mldRecoveredSourceFrames=count;};
+            m3.formantSemitones=request.formantSemitones; m3.noteGain=request.noteGain; m3.timeMap=request.timeMap;
             m3.mode=request.pitchBackend==PitchRenderBackend::mld3Smooth?Mld3Mode::smooth:Mld3Mode::crisp;
+            m3.forceUvClock=request.sourceAssembly!=nullptr;
+            m3.exportMix=request.offlineExportMix;
             rendered=Mld3Renderer{}.render(m3);
             if(rendered.getNumSamples()!=targetSamples)
             {
                 RenderedAudio failed;failed.warning="MLD3 melodic renderer rejected PCM or controls";
                 if(completion)completion(std::move(failed));return jobHasFinished;
             }
-            if(request.normalizeVolume) matchActiveRms(rendered,source,nullptr);
-            applyNativeExpression(rendered,sourceRate,request.framePeriodMs,request.targetMidi,
-                request.noteGain,request.tension,request.breath,nullptr,0.,std::numeric_limits<float>::max());
+            applyExpressionAndTension(rendered,sourceRate,request.framePeriodMs,request.targetMidi,{},request.tension,request.breath);
         }
-        else if (request.pitchBackend == PitchRenderBackend::llsm2)
+        else if (isWcsBackend(request.pitchBackend))
         {
-            // Direct LLSM2 layer-0/layer-1 analysis and synthesis.  The vocal
-            // tract envelope, glottal source phase, harmonic component and
-            // noise component stay separate while time and F0 are remapped.
+            // Native WCS works entirely on PCM, analysis frames and host clocks.
+            // Serialize the in-process stochastic synthesis libraries.
             std::unique_lock llsmLock(llsmRenderMutex, std::defer_lock);
             while (!llsmLock.try_lock_for(std::chrono::milliseconds(50)))
                 if (shouldExit()) return jobHasFinished;
             if (shouldExit()) return jobHasFinished;
-            juce::String llsmError;
             try
             {
-                rendered = Llsm2Renderer::render(source, targetSamples, sourceRate,
-                    request.framePeriodMs, request.sourceMidi, request.targetMidi,
-                    request.formantSemitones, request.tension, request.timeMap, noiseOutput, &llsmError);
+                rendered=WcsNativeRenderer::render(source,targetSamples,sourceRate,request,noiseOutput,[this]{return shouldExit();},nullptr,&wcsRoute);
             }
-            catch (const std::bad_alloc&)
+            catch (const std::exception& e)
             {
-                llsmError = "LLSM2: Not enough memory for synthesis";
+                llsmLock.unlock();RenderedAudio failure;failure.warning="WCSNDM: "+juce::String(e.what());
+                if(!shouldExit()&&completion)completion(std::move(failure));return jobHasFinished;
             }
             llsmLock.unlock();
-            if (rendered.getNumSamples() != targetSamples)
-            {
-                RenderedAudio failure;
-                failure.warning = llsmError.isNotEmpty() ? llsmError : "LLSM2 render failed";
-                if (completion) completion(std::move(failure));
-                return jobHasFinished;
-            }
-            if (request.normalizeVolume) matchActiveRms(rendered, source, noiseOutput);
-            applyExpressionAndTension(rendered, sourceRate,
-                request.framePeriodMs, request.targetMidi, request.noteGain,
-                {}, request.breath, noiseOutput);
+            if(shouldExit())return jobHasFinished;
+            if(rendered.getNumSamples()!=targetSamples){RenderedAudio failure;failure.warning="Native WCSNDM render failed; no backend substitution";
+                if(completion)completion(std::move(failure));return jobHasFinished;}
+            if(!request.sourceAssembly)applyExpressionAndTension(rendered,sourceRate,request.framePeriodMs,request.targetMidi,request.noteGain,{}, {},noiseOutput);
         }
         else if (request.pitchBackend == PitchRenderBackend::nsfHifigan)
         {
@@ -958,7 +1080,7 @@ public:
                 targetSamples, request.framePeriodMs, request.targetMidi,
                 request.formantSemitones, neuralTimeMap, request.hifiganModelDirectory,
                 request.inference, stretchOrder, request.normalizeVolume, edgeGuard,
-                [this] { return shouldExit(); }, request.nsfNoiseProtection, request.nsfSmoothPitchTransitions, request.nsfIncrementalRender, request.sourceMidi, request.sourceAssembly.get());
+                [this] { return shouldExit(); }, request.nsfNoiseProtection, request.nsfSmoothPitchTransitions, request.nsfIncrementalRender, request.sourceMidi, request.sourceAssembly.get(), request.nsfHnsepEnabled, request.referencePitchHz);
             if (shouldExit()) return jobHasFinished;
             if (neural.usedModel && neural.buffer.getNumSamples() == targetSamples)
             {
@@ -966,8 +1088,9 @@ public:
                 usedNsfModel = true;
                 nsfInference = neural.activeInference;
                 if (neural.usedWcsParameters) nsfInference += "+wcs-nonloop";
-                if (request.nsfNoiseProtection)
-                    nsfInference += neural.usedHarmonicNoise ? "+hnsep" : "+source-uv";
+                if (neural.usedHarmonicNoise) nsfInference += "+hnsep";
+                if (request.nsfNoiseProtection) nsfInference += "+source-uv";
+                if (neural.usedRawUnvoicedCarrier) nsfInference += "+legacy-raw-carrier";
                 if (request.matchNsfSourceLevel
                     && (request.stretchAlgorithm == 1 || request.stretchAlgorithm == 4))
                     raiseActiveRmsFloor(rendered, source);
@@ -998,7 +1121,8 @@ public:
             rendered = renderFormantPreserved(source, targetSamples, sourceRate,
                 request.framePeriodMs, request.sourceMidi, request.targetMidi,
                 request.formantSemitones, request.noteGain, request.tension, request.breath,
-                request.timeMap, request.pitchBackend, request.stretchAlgorithm);
+                request.timeMap, request.pitchBackend, request.stretchAlgorithm,
+                 request.referencePitchHz);
 #endif
         }
         else
@@ -1008,31 +1132,31 @@ public:
             if (completion) completion(std::move(disabled));
             return jobHasFinished;
         }
-        if (request.normalizeVolume && request.pitchBackend == PitchRenderBackend::vslib)
+        if(request.mldAssemblyDry)
+        {
+            const auto& dry=*request.mldAssemblyDry;
+            if(dry.getNumChannels()!=rendered.getNumChannels()||dry.getNumSamples()!=rendered.getNumSamples())
+            {RenderedAudio failure;failure.warning="MLD assembly dry grid mismatch";if(completion)completion(std::move(failure));return jobHasFinished;}
+            for(int c=0;c<rendered.getNumChannels();++c)rendered.addFrom(c,0,dry,c,0,rendered.getNumSamples());
+        }
+        if (request.normalizeVolume && !usedNsfModel)
             matchActiveRms(rendered, source, noiseOutput);
-        auto backend = !request.wcsKernelSpans.empty()||!request.wcsPartKernels.empty() ? juce::String("WCSNDM-mixed-native")
-            : psola ? juce::String(PsolaRenderer::implementationId)
-            : request.pitchBackend == PitchRenderBackend::wcsK0 ? juce::String("WCSNDM-K0-native")
-            : request.pitchBackend == PitchRenderBackend::wcsK1 ? juce::String("WCSNDM-K1-native")
-            : request.pitchBackend == PitchRenderBackend::wcsK2 ? juce::String("WCSNDM-K2-native")
-            : request.pitchBackend == PitchRenderBackend::wcsHF ? juce::String("WCSNDM-HF-native")
-            : request.pitchBackend == PitchRenderBackend::mld5
-            ? juce::String(Mld5Renderer::implementationIdFor(request.mld5UseNativeGrid))+(request.mld5SpliceBeforePitch?"-graph-first":"-source-first")+"-source-recovered:"+juce::String(mldRecoveredSourceFrames)
+        auto backend = request.pitchBackend == PitchRenderBackend::mld5
+            ? juce::String(Mld5Renderer::implementationIdFor(request.mld5UseNativeGrid))+(request.mld5SpliceBeforePitch?"-graph-first":"-source-first")+"-source-recovered:"+juce::String(mld5RecoveredSourceFrames)
             : request.pitchBackend == PitchRenderBackend::mld3
-                ? juce::String("mld3-melodic-crisp-case5-v2-source-recovered:")+juce::String(mldRecoveredSourceFrames)
+                ? juce::String("mld3-melodic-crisp-case5-v1")
              : request.pitchBackend == PitchRenderBackend::mld3Smooth
-                 ? juce::String("mld3-melodic-smooth-case6-v2-source-recovered:")+juce::String(mldRecoveredSourceFrames)
+                 ? juce::String("mld3-melodic-smooth-case6-v1")
             : request.pitchBackend == PitchRenderBackend::nsfHifigan
                 ? (usedNsfModel ? juce::String("nsf-hifigan-onnx")
                                 : juce::String("nsf-hifigan-fallback"))
-            : request.pitchBackend == PitchRenderBackend::llsm2
-                ? juce::String("llsm2-direct")
+            : isWcsBackend(request.pitchBackend) ? wcsRoute
             : request.pitchBackend == PitchRenderBackend::world ? juce::String("WORLD")
             : juce::String("vslib");
         if (usedNsfModel && nsfInference.isNotEmpty()) backend << "[" << nsfInference << "]";
-        if (request.sourceAssembly) backend << "+source-assembly-v1";
+        if (request.sourceAssembly) backend << "+source-assembly-v" << nativeSourceAssemblyVersion;
         if (request.normalizeVolume) backend << "+normalized";
-        backend += (psola || isWcsNative(request.pitchBackend)) ? "+native-time-map" : request.stretchAlgorithm == 5 ? "+hifishifter-mel"
+        backend += request.stretchAlgorithm == 5 ? "+hifishifter-mel"
             : request.stretchAlgorithm == 1 ? "+variable-mel-hop-splice-first"
             : request.stretchAlgorithm == 4 ? "+nsf-shift-then-splice"
             : request.stretchAlgorithm == 2 ? "+loop"
@@ -1139,7 +1263,11 @@ private:
 };
 
 RenderService::RenderService()
-    : queue(std::clamp(juce::SystemStats::getNumCpus() - 1, 1, 4))
+    // Prefer physical cores to oversubscribed SMT siblings. A user override
+    // still leaves one hardware thread for the audio and message callbacks.
+    : queue([]{const int cap=std::clamp(juce::SystemStats::getNumCpus()-1,1,32);
+        const int requested=juce::SystemStats::getEnvironmentVariable("HACHI_RENDER_WORKERS",{}).getIntValue();
+        return requested>0?std::min(requested,cap):std::clamp(juce::SystemStats::getNumPhysicalCpus(),1,cap);}())
 {
 }
 
@@ -1153,11 +1281,25 @@ void RenderService::renderMld5(Mld5RenderRequest request, Completion completion)
     queue.add(std::make_unique<RenderJob>(std::move(request), std::move(completion)));
 }
 
+void RenderService::renderMld5VerifiedElement(Mld5VerifiedElementRender request, FileCompletion completion)
+{
+    // Explicit evidence requests are uncached. Ordinary source requests are
+    // neither promoted nor reused for this path.
+    queue.add(std::make_unique<VerifiedElementJob>(std::move(request),std::move(completion)));
+}
+
+void RenderService::renderMld5SampledJoin(std::shared_ptr<const juce::AudioBuffer<float>> principal,
+                                           Mld5SampledJoinPlan plan, Mld5SampledJoinMix mix,
+                                           FileCompletion completion)
+{
+    queue.add(std::make_unique<SampledJoinJob>(std::move(principal),std::move(plan),std::move(mix),std::move(completion)));
+}
+
 void RenderService::renderMld5File(Mld5FileRenderRequest request, FileCompletion completion,
                                  RenderSchedule schedule)
 {
-    const auto lane = isWcsNative(request.pitchBackend) ? RenderLane::classicUtau : request.pitchBackend == PitchRenderBackend::llsm2 ? RenderLane::llsm
-        : request.pitchBackend == PitchRenderBackend::nsfHifigan ? RenderLane::neural : RenderLane::parallel;
+    const auto lane = isWcsBackend(request.pitchBackend) ? RenderLane::llsm
+        : request.pitchBackend == PitchRenderBackend::nsfHifigan ? RenderLane::nativeNsf : RenderLane::parallel;
     queue.add(std::make_unique<FileRenderJob>(std::move(request), std::move(completion)),
               std::move(schedule), lane);
 }

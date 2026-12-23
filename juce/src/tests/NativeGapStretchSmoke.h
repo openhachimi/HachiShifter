@@ -19,7 +19,7 @@ inline bool runNativeGapStretchSmoke(const juce::File& folder,const juce::File& 
     writer->writeFromAudioSampleBuffer(pcm,0,48000);writer.reset();const auto hash=juce::SHA256(file).toHexString();
     const auto fixture=[&](double gap,bool linked)
     {
-        ProjectData d;TrackData t;t.id="native";t.trackType=TrackType::hachi;t.pitchAlgorithm=PitchAlgorithm::world;t.normalizeVolume=false;
+        ProjectData d;TrackData t;t.id="native";t.trackType=TrackType::hachi;t.pitchAlgorithm=PitchAlgorithm::mld5;t.normalizeVolume=false;
         std::vector<ClipData> parts;
         for(int i=0;i<2;++i)
         {
@@ -38,7 +38,7 @@ inline bool runNativeGapStretchSmoke(const juce::File& folder,const juce::File& 
     const auto drag=[&](const ProjectData& d,bool left,double travel)
     {
         model.resetDocument(d);model.dispatchPendingMessages();roll.setFocusedTrack("native");roll.setFocusedClip(d.tracks[0].clips[0].id);
-        roll.setTool(PianoRollComponent::Tool::note);roll.setNativeStretchMode(true);roll.setPixelsPerSecond(800);roll.diagnosticRefresh();
+        roll.setTool(PianoRollComponent::Tool::note);roll.setPixelsPerSecond(800);roll.diagnosticRefresh();
         (void)roll.createComponentSnapshot(roll.getLocalBounds());
         const auto b=roll.diagnosticHitBounds(left?1:0);
         const juce::Point<float> down(left?b.getX()+2:b.getRight()-2,b.getCentreY());const auto up=down.translated(float(travel*800),0);
@@ -50,6 +50,7 @@ inline bool runNativeGapStretchSmoke(const juce::File& folder,const juce::File& 
     {
         const auto original=fixture(gap,linked);const auto next=drag(original,left,(left?-1:1)*(gap+.07));
         const auto a=span(next,"n0"),b=span(next,"n1");
+        if(!near(a.getEnd(),b.getStart()))std::cout<<"linked="<<linked<<" left="<<left<<" gap="<<gap<<" remaining="<<b.getStart()-a.getEnd()<<std::endl;
         check("drag_fills_empty_gap_to_exact_neighbor",near(a.getEnd(),b.getStart()));
         check("drag_keeps_opposite_endpoint_and_unselected_note",left
             ?near(a.getStart(),1)&&near(a.getEnd(),1.4)&&near(b.getEnd(),1.8+gap)

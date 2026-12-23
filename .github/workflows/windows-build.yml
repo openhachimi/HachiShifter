@@ -13,6 +13,7 @@ jobs:
     runs-on: windows-latest
 
     env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '16'
       FETCH_CACHE: ${{ github.workspace }}\.cache\hachishifter-fetch
 
     steps:
@@ -39,20 +40,18 @@ jobs:
             -DFETCHCONTENT_BASE_DIR="$env:FETCH_CACHE"
 
       - name: Build
-        run: cmake --build build-windows --target HachiShifterNext -- -j32
+        run: cmake --build build-windows --target HachiShifterNext --parallel 16
 
       - name: Package
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
 
-          $binary = Get-ChildItem -Path build-windows -Recurse -Filter "*.exe" |
-            Where-Object { $_.FullName -match "_artefacts" -and $_.Name -like "HachiShifter*.exe" } |
-            Select-Object -First 1
-          if (-not $binary) { throw "No HachiShifter executable was produced" }
+          $binary = Get-Item -LiteralPath 'build-windows/HachiShifterNext_artefacts/Release/HachiShifter Next.exe'
 
           $stage = "HachiShifterNext-windows-x64"
-          New-Item -ItemType Directory -Force -Path "$stage/models" | Out-Null
+          if (Test-Path -LiteralPath $stage) { throw 'Expected a fresh CI stage' }
+          New-Item -ItemType Directory -Path "$stage/models" -Force | Out-Null
           Copy-Item $binary.FullName "$stage/HachiShifterNext.exe"
 
           # The ONNX runtime and DirectML libraries are copied beside the
@@ -78,7 +77,12 @@ jobs:
           if (-not (Test-Path $engines -PathType Container)) {
             throw "Missing engine resources: $engines"
           }
-          Copy-Item $engines "$stage/engines" -Recurse
+          New-Item -ItemType Directory -Path "$stage/engines" | Out-Null
+          Copy-Item "$engines/diffsinger" "$stage/engines/diffsinger" -Recurse
+          $policy = Get-Content -Raw -Encoding utf8 packaging/profiles.json | ConvertFrom-Json
+          foreach ($rel in $policy.required_in_both | Where-Object { $_ -like 'engines/diffsinger/*' }) {
+            if (-not (Get-Item -LiteralPath (Join-Path $stage $rel)).Length) { throw "Missing bridge input: $rel" }
+          }
           New-Item -ItemType Directory -Force -Path "$stage/licenses/hifisampler" | Out-Null
           Copy-Item third_party/hifisampler/LICENSE, third_party/hifisampler/NOTICE.txt "$stage/licenses/hifisampler/"
           New-Item -ItemType Directory -Force -Path "$stage/licenses/openutau" | Out-Null
@@ -92,7 +96,8 @@ jobs:
           Copy-Item "$($crt.FullName)/*.dll" $stage
 
           # Models stay out of the package, exactly as the GitLab job requires.
-          if ((Get-ChildItem "$stage/models" -Recurse -File).Count -ne 0) {
+          if ((Get-ChildItem "$stage/models" -Recurse -File).Count -ne 0 -or
+              (Get-ChildItem $stage -Recurse -File | Where-Object { $_.Extension -in '.onnx','.pt','.pth','.ckpt','.safetensors' })) {
             throw "The package must not ship model files"
           }
 

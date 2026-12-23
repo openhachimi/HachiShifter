@@ -3,14 +3,15 @@
 #include "AudioEngine.h"
 #include "ProjectRecovery.h"
 #include "I18n.h"
-#include "MldVariantPicker.h"
-#include "ParameterLaneTabs.h"
 #include "PianoRollComponent.h"
+#include "ParameterLaneTabs.h"
 #include "SettingsComponent.h"
 #include "SampleSettings.h"
 #include "VoicebankSettingsComponent.h"
 #include "AssetManagerComponent.h"
+#include "MaterialPronunciationCatalog.h"
 #include "Theme.h"
+#include "EditorToolBank.h"
 #include "ZoomScrollBar.h"
 #include "TimelineComponent.h"
 #include "TrackListComponent.h"
@@ -22,20 +23,32 @@
 #include <map>
 #include <optional>
 #include <atomic>
-#include <future>
 
 namespace hachi
 {
+class SpliceEditor;
 class OtoWaveformEditorComponent;
+class NativeMaterialWaveformEditor;
 class AiChatPanel;
 class AiChatSession;
+class LocalAiPanel;
 struct MaterialPronunciationCandidate;
+struct MelodyneImportOptimizationOptions;
 
 class EditorViewport final : public juce::Viewport
 {
 public:
     std::function<void(bool vertical, bool leading)> onZoomBegin;
     std::function<void(bool vertical, double scale)> onZoomDrag;
+    std::function<void(int)> onHorizontalPan;
+    void visibleAreaChanged(const juce::Rectangle<int>& area) override
+    {
+        const auto size=getViewedComponent()?getViewedComponent()->getLocalBounds():juce::Rectangle<int>{};
+        const bool pan=previousArea.getX()!=area.getX()&&previousArea.getWidth()==area.getWidth()
+            &&previousArea.getHeight()==area.getHeight()&&size==previousContent;
+        previousArea=area;previousContent=size;
+        if(pan&&onHorizontalPan)onHorizontalPan(area.getX());
+    }
     void enableZoomHandles() { zoomHandles = true; recreateScrollbars(); }
     std::function<bool(const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;
     void mouseWheelMove(const juce::MouseEvent& event,
@@ -46,6 +59,7 @@ public:
     }
 private:
     bool zoomHandles = false;
+    juce::Rectangle<int> previousArea,previousContent;
     juce::ScrollBar* createScrollBarComponent(bool vertical) override
     {
         if (!zoomHandles) return juce::Viewport::createScrollBarComponent(vertical);
@@ -87,25 +101,33 @@ public:
     }
 };
 
+class PronunciationCandidateBox;
 class MainComponent final : public juce::Component,
                             public juce::FileDragAndDropTarget,
                             public juce::DragAndDropContainer,
                             public juce::DragAndDropTarget,
                             private juce::ChangeListener,
                             private juce::ComponentListener,
+                            private juce::Label::Listener,
                             private juce::Timer,
                             private juce::MenuBarModel
 {
 public:
     bool diagnosticHamood(const juce::File& directory);
+    bool diagnosticLocalAi(const juce::File& directory);
+    bool diagnosticAiToolContract(const juce::File& directory);
     void applyRenderingPreference();
     void startLiveMcp();
     void stopLiveMcp();
     void pollLiveMcp();
+    void checkLiveDsJobs();
+    void cancelPendingMcpPlayback();
+    void stopEditorTransport(bool rewind);
     bool mcpExportInProgress() const;
-    bool exportBlocksProjectEdits() const { return exportWaitingForRender || exportWriter.valid() || mcpExportInProgress(); }
     void liveMcpDocumentChanged();
     void showDiffSingerError(const juce::String& message);
+    juce::String validateDsScope(bool whole,const juce::String& noteId={}) const;
+    void requestDsGeneration(bool pitch,bool whole,const juce::String& noteId={});
     juce::var handleLiveMcp(const juce::var&, bool& respond);
     juce::var liveMcpStatus() const;
     juce::var liveMcpNotes(const juce::var& args, bool selectionOnly) const;
@@ -203,7 +225,7 @@ public:
     // they occupy the same strip and drag the same way, so with both believing
     // they were open a drag went to whichever the roll's tool happened to be
     // while the buttons said something else.
-    using EnvelopeLane = EditorLane;
+    using EnvelopeLane=EditorLane;
     // Clicking the button for a lane opens it, or closes it if it was already
     // the open one.  Pure, and public so a check reads the same rule the
     // buttons act on.
@@ -239,6 +261,7 @@ public:
         bool utauWaveform = false;
         bool nativeRenderedWaveform = false;
         bool nativeWaveform = true; // warped source preview, available before synthesis
+        bool tuningWaves = true; // independent master; source/rendered choices survive hiding
         // The line the note is sung along.  On by default: without it the
         // roll shows where notes are but not what they do.
         bool pitchLine = true;
@@ -246,14 +269,19 @@ public:
         bool consonantPitchDashed = false; // optional source-aperiodicity evidence on the target line
         bool lyrics = true;
         bool phonemeInfo = false;
+        bool scoreReference = true;
+        bool intendedNotes = false; // paint-only, independent of the reference track and detail mode
+        bool cleanRange=false,cleanEnvelope=false,cleanOriginal=false;
+        bool cleanNotes = true;
+        bool followPlayback = false;
     };
     // The settings keys are the ones the two buttons already used, so a
     // project opened after this change still shows what it showed before.
     // Pure, and public so a check reads the same names the application writes.
     [[nodiscard]] static ViewOptions viewOptionsFrom(const juce::PropertySet& properties);
     static void storeViewOptions(juce::PropertySet& properties, const ViewOptions& options);
-    // Menu ids are positions in one list, so the menu that is shown and the
-    // answer to "what was clicked" cannot drift apart.
+    // Stable choices share one table for menu presentation and dispatch. Gaps
+    // are reserved for the existing track/scope/overlap commands.
     [[nodiscard]] static ViewOptions afterViewMenuChoice(ViewOptions options, int chosen, bool utauEditorActive = true);
     // Semantic track capabilities, shared by menu presentation and invocation.
     // Boolean overloads retain the legacy Hachi/UTAU test/API mapping.
@@ -262,7 +290,6 @@ public:
     [[nodiscard]] static bool viewMenuItemEnabled(int chosen, bool utauEditorActive);
     [[nodiscard]] TrackType selectedEditorTrackType() const;
     bool diagnosticEngineViewCapabilities(const juce::File& output);
-    bool diagnosticClipLength(const juce::File& output);
     static constexpr int trackPitchScopeMenuItem = 612; // 610/611 belong to track creation.
 
 
@@ -289,7 +316,6 @@ public:
     void addTrackFromMenu(bool compose); // compatibility entry; delegates typed Hachi or existing audio action
     void refreshTrackEditingInterface(const TrackData* track);
     void refreshTrackPitchItems(const TrackData* track);
-    bool showsContinuousSourceTools() const;
     juce::String trackInterfaceOwner;
     TrackType displayedTrackType = TrackType::hachi;
     bool projectedTrackEditable = false;
@@ -298,21 +324,34 @@ public:
     void addAccompanimentTrackFromMenu();
     bool selectedTrackIsAccompaniment() const;
     // 导入 MIDI 轨道: a file, then -- when it has more than one track with
-    // notes on it -- which of them, then that one as a new track. An explicit
-    // target instead adds a region there, always confirming the MIDI part.
-    void importMidiTrack(const juce::String& targetTrackId = {}, double startSeconds = 0.0);
-    void importMidiTrackFrom(const juce::File& file, const juce::String& targetTrackId = {}, double startSeconds = 0.0);
-    void addMidiTrackFrom(const juce::File& file, int trackIndex, const juce::String& targetTrackId = {}, double startSeconds = 0.0);
+    // notes on it -- which of them, then that one as a new track.
+    void importMidiTrack();
+    void importMidiTrackFrom(const juce::File& file);
+    void addMidiTrackFrom(const juce::File& file, int trackIndex);
     // The one way the engine is told about the project.  It carries the track
     // being worked on with it, because a material track's audibility depends
     // on that and the engine decides it while syncing -- sending one without
-    // the other would leave the two disagreeing.
-    void syncAudio(const ProjectData& data);
+    // the other would leave the two disagreeing. Returns the preparation
+    // generation this sync asked for, which is the exact token an export waits
+    // for (a later generation completing satisfies it too).
+    std::uint64_t syncAudio(ProjectData data);
+    std::uint64_t syncAudioSnapshot(std::shared_ptr<const ProjectData>);
+    // A factor-only edit (modulation, velocity, gain, breath, tension, formant,
+    // attack) changes how a note is rendered, but not which sources the engine
+    // loads. Rebuilding every clip for it stalled large projects. This digest
+    // covers exactly the fields rebuildLoadedClips reads, so an unchanged digest
+    // can skip the rebuild.
+    [[nodiscard]] static juce::String audioInputDigest(const ProjectData& data);
+
     void rememberDiffSingerParameters();
     std::shared_ptr<const std::vector<UtauNoteWaveform>> rememberedParameterWaveforms;
     juce::String auditionTrackAtLastSync;
+    bool deferredSongSync=false, legacyTrackKernel=false;
+    std::uint64_t syncedDocument=0;
+    std::uint64_t observedDocument=0,observedRevision=0;
+    std::uint64_t displayedLevelRevision=0;
+    void flushStoppedSong();
     void deleteSelectedTrack();
-    void duplicateTrackFromMenu(const juce::String& trackId);
 
     // Which track the selection moves to once the one at this index is gone:
     // the one that takes its place, or the one before it when it was last,
@@ -342,17 +381,41 @@ public:
     struct ExportTarget { juce::String trackId, trackName; juce::File file; };
     [[nodiscard]] static std::vector<ExportTarget> exportTargets(
         const ProjectData& project, const juce::File& destination,
-        const juce::String& onlyTrackId, const juce::String& untitledName,
-        const juce::String& auditionTrackId = {});
+        const juce::String& onlyTrackId, const juce::String& untitledName,const juce::String& auditionTrackId={});
     MainComponent();
     ~MainComponent() override;
 
     void paint(juce::Graphics& g) override;
+    // Draws after the children: the arrangement lane needs the same "waveforms
+    // are being re-measured" notice the roll has, and it owns no such widget.
+    void paintOverChildren(juce::Graphics& g) override;
+    // The exact caption the arrangement-lane notice draws, or an empty string
+    // while it is hidden. One implementation for paint and for a check, so what
+    // a check reads is what is drawn.
+    [[nodiscard]] juce::String waveformRefreshNoticeText(
+        const AudioEngine::NativeWaveformRefreshStatus& refresh) const;
     void resized() override;
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
     void mouseDoubleClick(const juce::MouseEvent& event) override;
+    // Startup notices (e.g. translation file problems) stay readable: the
+    // render-progress timer respects the same hold used for DiffSinger status.
+    void showStatusText(const juce::String& text, double holdMilliseconds = 20000.0)
+    { statusLabel.setText(text, juce::dontSendNotification); statusLabel.setTooltip(text); diffSingerStatusUntil = juce::Time::getMillisecondCounterHiRes() + holdMilliseconds; }
+    // Main-window placement is a view preference, never project state.
+    void restoreWindowPlacement(juce::DocumentWindow& window);
+    void saveWindowPlacement(juce::DocumentWindow& window);
+    void setTrackSettingsVisible(bool visible);
+    [[nodiscard]] bool trackSettingsShown() const { return trackSettingsVisible; }
+    [[nodiscard]] juce::Rectangle<int> diagnosticPianoBounds() const { return pianoViewport.getBounds(); }
+    [[nodiscard]] juce::Rectangle<int> diagnosticTrackAreaBounds() const { return timelineViewport.getBounds(); }
+    [[nodiscard]] juce::StringArray diagnosticOverflowItems() const;
+    [[nodiscard]] int diagnosticEditBarRows() const { return editBarRows; }
+    // GUI198 layout gate: languages x themes x sizes at the current app scale.
+    bool diagnosticGui198Layout(const juce::File& directory, juce::String& report);
+    bool diagnosticFileOnlyTranslationUi(const juce::File& directory);
+    [[nodiscard]] bool diagnosticRegistrationInfoBarShown() const { return registrationInfoBar.isVisible(); }
     void openExternalFile(const juce::File& file);
     void requestClose(std::function<void()> approved);
     void startProjectRecovery();
@@ -371,26 +434,29 @@ public:
     void diagnosticPressTool(PianoRollComponent::Tool wanted);
     // Edit > 汉字转拼音.
     static constexpr int hanziToPinyinMenuItem = 52;
-    static constexpr int projectReferencePitchMenuItem = 869;
-    static constexpr int mld5NativeGridMenuItem = 872;
     // The edit menu as it is built right now: whether it offers an item, and
     // if it does, whether the item is enabled.
     [[nodiscard]] std::optional<bool> diagnosticEditMenuItemEnabled(int itemId);
     void diagnosticChooseMenuItem(int itemId);
-    bool diagnosticMld5Picker(const juce::File&);
-    bool diagnosticMld5RenderOrderUi(const juce::File&);
-    static constexpr int nativeSeamMenuItem = 887;
-    static constexpr int reanalyseSourcePitchMenuItem = 888;
-    void diagnosticTrackSourcePitch(const juce::File&, std::function<void(bool)>);
-    void diagnosticMaterialCollection(const juce::File&, std::function<void(bool)>);
-    bool diagnosticNativeSeamUi(const juce::File&,const juce::File&);
-    bool diagnosticNativeAutoMaterialUi(const juce::File&);
     void diagnosticSelectTrack(const juce::String& trackId);
     // The track area's 导入 MIDI 轨道.
     static constexpr int importMidiTrackMenuItem = 4;
     static constexpr int accompanimentTrackMenuItem = 610;
     static constexpr int emptyTuningClipMenuItem = 611;
-    static constexpr int duplicateTrackMenuItem = 873;
+    static constexpr int duplicateTrackMenuItem=897;
+    static constexpr int editorTypeFirst=940,editorTypeLast=944;
+    bool canChangeEditor(const TrackData&) const;
+    void addEditorTypeMenu(juce::PopupMenu&,const TrackData&);
+    void selectTrackEditor(const juce::String&,int);
+    void duplicateTrackFromMenu(const juce::String&);
+    // Track menu: selected MLD5 track's rendering grid.
+    static constexpr int mld5NativeGridMenuItem = 870;
+    static constexpr int editingMixFirstMenuItem = 871;
+    static constexpr int editingMixLastMenuItem = 873;
+    static constexpr int editingMixFaderMenuItem = 874;
+    // Track menu: measure this track's source F0 again from its own media and
+    // write the contours back as one undo step.
+    static constexpr int reanalyseSourcePitchMenuItem = 877;
     struct MenuItemState
     {
         int id = 0;
@@ -402,7 +468,6 @@ public:
     void diagnosticSelectNotes(const std::vector<juce::String>& ids) { pianoRoll.setSelectedNoteIds(ids); }
     [[nodiscard]] juce::String diagnosticStatusText() const { return statusLabel.getText(); }
     [[nodiscard]] ProjectModel& diagnosticProject() { return project; }
-    void diagnosticTtsMaterialImport(const juce::File&, const juce::File&, std::function<void(bool)>);
     void diagnosticAssetAudio(const juce::File& output, const juce::File& source,
                               std::function<void(bool)> completed);
     void diagnosticOtoAudio(const juce::File& output, std::function<void(bool)> completed);
@@ -412,8 +477,6 @@ public:
     void diagnosticRefreshControls();
     [[nodiscard]] juce::ToggleButton& diagnosticNativeAudioOverlapButton() { return nativeAudioOverlapButton; }
     bool diagnosticDiffSingerExpressionLane();
-    void diagnosticGenerateDiffSingerParameters() { generateDiffSingerParameters(); }
-    void diagnosticShowDiffSingerParameterLane() { showDiffSingerParameterLane(); }
     void diagnosticLoadDiffSingerBank(const juce::String& trackId, const juce::File& directory);
     bool diagnosticPitchPersistence(const juce::File& original, const juce::File& output, bool reopenOnly);
     bool diagnosticPitchRestore(const juce::File& output);
@@ -422,6 +485,15 @@ public:
     void diagnosticAccompanimentTempo(const juce::File& output, const juce::File& audioFile,
                                       std::function<void(bool)> completed);
     void diagnosticWavExport(const juce::File& output, std::function<void(bool)> done);
+    void diagnosticIsolatedExport(const juce::File&,std::function<void(bool)>);
+    // Export-queue acceptance: proves an export asked for while the song's
+    // audio is still being prepared is queued and writes the same bytes as a
+    // settled export of the same content, and that HACHI_EXPORT_PREP_QUEUE=0
+    // still reproduces the old immediate refusal. Needs a real project file for
+    // the window-level half; the engine-level half runs without one.
+    void diagnosticExportPreparationQueue(const juce::File& output,
+                                          juce::File projectFile,
+                                          std::function<void(bool)> done);
     void diagnosticParameterRetake(const juce::File& output, const juce::File& bank, std::function<void(bool)> done);
     bool diagnosticContinuousFlag(const juce::File& output);
     bool diagnosticClassicFlagLane(const juce::File& output);
@@ -437,32 +509,76 @@ public:
     // The texts refreshed again, as closing the settings does.
     void diagnosticRefreshTexts();
     bool diagnosticHasEditorViewItems();
-    bool diagnosticFileOnlyTranslationUi(const juce::File& output);
     bool diagnosticSingleEntryUi(const juce::File& output);
     bool diagnosticTrackEditingInterfacesUi(const juce::File& output);
-    bool diagnosticUtauSelectionScope(const juce::File& output);
-    bool diagnosticDiffSingerHistoryPlayback(const juce::File& bank, const juce::File& output);
     bool diagnosticNativeWorkflow(const juce::File& output, const juce::File& nsfModel);
     bool diagnosticMaterialSourceReplacementUi(const juce::File& output, const juce::File& nsfModel);
+    bool diagnosticMaterialCycleUi(const juce::File& output);
+    // Operate the real widgets/picker on a real project: parameter sliders,
+    // painted pitch line vs prepared request, and continuous-material replace.
+    bool diagnosticNativeThreeSliderUi(const juce::File& output, const juce::File& projectFile,
+        const juce::File& libraryRoot);
+    // Operate the real picker on the TRUE middle note of one continuous physical
+    // owner: replacement must change the binding or report a concrete error,
+    // never silently return.
+    bool diagnosticContinuousMiddleReplaceUi(const juce::File& output, const juce::File& projectFile,
+        const juce::File& libraryRoot);
+    bool diagnosticNativePitchEditingUi(const juce::File& input,const juce::File& output);
+    bool diagnosticAsyncProjectOpenUi(const juce::File& input,const juce::File& output);
+    juce::String diagnosticMaterialCycleSnapshot() const;
+    bool diagnosticMaterialPickerScopeUi(const juce::File& output, const juce::File& readOnlyLibrary = {});
+    PronunciationCandidateBox* diagnosticMaterialPicker() const;
+    bool diagnosticMaterialPickerReady() const;
+    juce::String diagnosticMaterialPickerQuery() const;
+    bool diagnosticMaterialWheelActive() const;
+    int diagnosticMaterialInventoryBuilds() const;
+    std::uint64_t diagnosticMaterialInventoryToken() const;
+    juce::String diagnosticMaterialPickerPhase() const;
+    juce::String diagnosticMaterialPickerQueryStatus() const;
+    juce::String diagnosticMaterialPickerMode() const;
+    juce::String diagnosticMaterialPickerReason() const;
+    int diagnosticMaterialPickerCandidateCount() const;
+    double diagnosticMaterialPickerBusyStartedMs() const;
+    double diagnosticMaterialPickerElapsedMs() const;
+    juce::var diagnosticMaterialPickerQueryEvidence() const;
+    void diagnosticMaterialPickerExpireLookupForTest();
     bool diagnosticMaterialVariantHandoffUi(const juce::File& output);
-    void diagnosticCommunityImport(const juce::File& output, std::function<void(bool)> finished);
-    void diagnosticJapaneseAnnotation(const juce::File& output, const juce::File& recording,
-        const juce::File& models, std::function<void(bool)> finished);
     bool diagnosticProjectRegistrationUi(const juce::File& output);
+    bool diagnosticRegistrationJapaneseChoiceUi(const juce::File& output);
+    bool diagnosticSourcePreviewUi(const juce::File& output);
+    bool diagnosticNativeMaterialOverlapUi(const juce::File& output);
+    bool diagnosticNativeScoreReplacementUi(const juce::File& output, const juce::File& nsfModel);
+    bool diagnosticNativeModulationInspectorUi(const juce::File& output);
+    bool diagnosticJapanesePronunciationUi(const juce::File& output);
+    bool diagnosticRealMultiBridgeWindow(const juce::File& projectFile,const juce::File& output);
+    // End-to-end message-thread cost of the real open/select/edit/undo paths.
+    bool diagnosticInteractionProfile(const juce::File& projectFile,const juce::File& output);
+    // Prints the roots the material manager itself considers registered, using
+    // the real preferences (no HACHI_TEST_SETTINGS_DIR). Read-only.
+    void diagnosticPrintRegisteredMaterialRoots() const;
+    bool diagnosticNativeForceConnectionUi(const juce::File& output);
+    // Drives the real piano-roll note menu (capture / apply / remove tuning
+    // favourites) through MainComponent's own handlers. Isolated settings only.
+    bool diagnosticTuningFragmentUi(const juce::File& output);
+    // Delivered project in a real native window: layers, pitch line, favourites,
+    // the actual wrench button + note view, save -> cold reopen.
+    bool diagnosticDeliverableWindow(const juce::File& project, const juce::File& output);
+    void diagnosticCommunityDatasetImportUi(const juce::File& output, std::function<void(bool)> finished);
+    void diagnosticMaterialLanguageUi(const juce::File&,std::function<void(bool)>);
+    void diagnosticAutomaticMaterialSelectionUi(const juce::File& output, std::function<void(bool)> finished);
+    void diagnosticMaterialOperationsProfile(const juce::File& bank,const juce::File& output,std::function<void(bool)> finished);
+    void diagnosticJapaneseAutoAnnotationUi(const juce::File& output, const juce::File& modelRoot,
+        const juce::File& recording, std::function<void(bool)> finished);
     [[nodiscard]] bool diagnosticRenderOrderPicker();
     [[nodiscard]] bool diagnosticIntegratedLayout(const juce::File& directory);
-    [[nodiscard]] bool diagnosticTrackEditorView(const juce::File& directory);
-    [[nodiscard]] bool diagnosticPanelSplit(bool restore);
     [[nodiscard]] bool diagnosticScrollZoom(const juce::File& directory);
     [[nodiscard]] bool diagnosticClipSplit(const juce::File& directory);
     [[nodiscard]] bool diagnosticClipTrim(const juce::File& directory);
     [[nodiscard]] bool diagnosticTimelineSelection(const juce::File& directory);
-    [[nodiscard]] bool diagnosticNativeLoudness(const juce::File& directory);
     [[nodiscard]] bool diagnosticClipMerge(const juce::File& directory);
     [[nodiscard]] bool diagnosticClipGainKnob(const juce::File& directory);
     [[nodiscard]] bool diagnosticNativeRenderedWaveform(const juce::File& directory, const juce::File& modelDirectory = {});
     [[nodiscard]] bool diagnosticNativeWaveformPreview(const juce::File& directory);
-    [[nodiscard]] bool diagnosticNativeImportDisplay(const juce::File& output, const juce::File& audioFile);
     [[nodiscard]] bool diagnosticNativeNoteMove(const juce::File& directory);
     [[nodiscard]] bool diagnosticNativeNoteCopyPaste(const juce::File& directory);
     [[nodiscard]] bool diagnosticNativeSourcePitch(const juce::File& directory,
@@ -471,11 +587,6 @@ public:
     [[nodiscard]] bool diagnosticTrackGainEnvelope(const juce::File& directory);
     [[nodiscard]] bool diagnosticAdvancedEnvelope(const juce::File& directory);
     [[nodiscard]] bool diagnosticModelessOto(const juce::File& directory);
-    [[nodiscard]] bool diagnosticPianoTransport(const juce::File& directory, const juce::File& sourceProject = {});
-    [[nodiscard]] bool diagnosticUtauSelectionPlayback(const juce::File& folder, const juce::File& probe);
-    [[nodiscard]] bool diagnosticTrackReorder(const juce::File& directory);
-    bool diagnosticDuplicateTrack(const juce::File& folder);
-    [[nodiscard]] bool diagnosticDecibelInput(const juce::File& directory);
     [[nodiscard]] bool diagnosticOtoContinuity(const juce::File& directory,const juce::File& profileBank = {});
     [[nodiscard]] bool diagnosticAdvancedEnvelopePanel(const juce::File& directory);
     [[nodiscard]] bool diagnosticNativeEnvelope(const juce::File& directory);
@@ -485,22 +596,42 @@ public:
     [[nodiscard]] bool diagnosticCrossRegionEditing(const juce::File& directory);
     [[nodiscard]] bool diagnosticHamoodPersistence(const juce::File& directory);
     [[nodiscard]] bool diagnosticProjectSafety(const juce::File& directory);
-    void diagnosticUnsavedProject(const juce::File& directory, std::function<void(bool)> finished);
+    bool diagnosticTrackViews(const juce::File&);
+    bool diagnosticTrackReorder(const juce::File&);
+    bool diagnosticDecibelInput(const juce::File&);
+    bool diagnosticPanelSplit(bool restore);
+    bool diagnosticClipLength(const juce::File&);
+    bool diagnosticMaterialOwner(const juce::File&);
+    void diagnosticAnalysisDelivery(const juce::File&,std::function<void(bool)>);
+    bool diagnosticDsScope();
+    bool diagnosticDiffSingerHistoryPlayback(const juce::File&,const juce::File&);
+    bool diagnosticUtauSelectionScope(const juce::File&);
+    bool diagnosticUtauSelectionPlayback(const juce::File&,const juce::File&);
+    bool diagnosticPianoTransport(const juce::File&,const juce::File&);
+    bool diagnosticSelectionTransport();
+    bool diagnosticMcpTransport(const juce::File&);
+    bool diagnosticDsJobs();
+    void diagnosticSavePoint(const juce::File&,std::function<void(bool)>);
     [[nodiscard]] bool diagnosticNormalDisplay(const juce::File& directory);
     [[nodiscard]] bool diagnosticIndependentZoom();
     [[nodiscard]] bool diagnosticNsfPicker();
+    [[nodiscard]] bool diagnosticMld5Picker(const juce::File& output);
+    [[nodiscard]] bool diagnosticMld5RenderOrderUi(const juce::File& output);
+    [[nodiscard]] bool diagnosticEditingMixMenu(const juce::File& fixture,const juce::File& output);
     [[nodiscard]] bool diagnosticVoicebankSelection(const juce::File& output, const juce::File& bank);
     void diagnosticNativeVibrato(const juce::File& folder, std::function<void(bool)> finished);
     [[nodiscard]] bool diagnosticOutputEngine(const juce::File& folder, const juce::File& modelFolder, const juce::File& wavtool);
     [[nodiscard]] bool diagnosticChineseCvvc(const juce::File& folder, const juce::File& modelFolder);
 
 private:
+    friend bool runSpliceSmoke(const juce::File&);
+    void updatePlaybackFollow(double seconds,bool playing);
     [[nodiscard]] juce::PopupMenu clipContextMenu(const juce::String& clipId, double seconds);
     void clipContextMenuItemChosen(int result, const juce::String& clipId, double seconds);
-    std::unique_ptr<juce::AlertWindow> makeClipLengthDialog(const juce::String& clipId);
-    bool applyClipLengthText(const juce::String& clipId, const juce::String& text);
-    bool applyClipEditDialog(const juce::String& clipId, const juce::AlertWindow&, juce::String& error);
-    void showClipLengthDialog(const juce::String& clipId);
+    std::unique_ptr<juce::AlertWindow> makeClipLengthDialog(const juce::String&);
+    bool applyClipLengthText(const juce::String&,const juce::String&);
+    bool applyClipEditDialog(const juce::String&,const juce::AlertWindow&,juce::String&);
+    void showClipLengthDialog(const juce::String&);
     void showAccompanimentTempo(const juce::String& clipId);
     static constexpr int recogniseTempoMenuItem = 6;
     void addOutputEngineMenu(juce::PopupMenu& menu, const juce::String& trackId);
@@ -523,7 +654,7 @@ private:
                                     const juce::String& menuName) override;
     void menuItemSelected(int menuItemID, int topLevelMenuIndex) override;
     void refreshTexts();
-    void refreshProjectControls();
+    void refreshProjectControls(const ProjectData* reuseSnapshot = nullptr);
     void refreshSelectedNoteParameter();
     void applySelectedNoteParameter();
     [[nodiscard]] bool selectedTrackIsUtau() const;
@@ -547,52 +678,74 @@ private:
     // 播放原音 in either OTO window: this window's output device, with the
     // song stopped before the recording starts.
     void attachOtoPlayback(OtoWaveformEditorComponent& editor);
+    void attachOtoPlayback(NativeMaterialWaveformEditor& editor);
     void stopOtoPreviews();
     void startPreparedPlayback();
     void refreshAfterVoicebankChange();
-    int resamplerCheckTicks = 0;
     std::uint64_t seenVoicebankFilesRevision = SampleSettings::voicebankFilesRevision();
     ModelessWindows voicebankWindows, noteOtoWindows, tempoWindows, settingsWindows;
-    std::vector<juce::Component::SafePointer<OtoWaveformEditorComponent>> otoPreviews;
+    std::vector<juce::Component::SafePointer<NativeMaterialWaveformEditor>> otoPreviews;
+    std::vector<juce::Component::SafePointer<OtoWaveformEditorComponent>> voicePreviews;
+    bool bindDefaultUtauVoicebank(const juce::String& trackId);
     void noteLabelCommitted(const juce::String& noteId);
     void commitNoteAlias();
     void commitNoteFlags();
     void commitNoteConsonantVelocity();
     void setToolButton(juce::Button& selected);
-    void togglePlayback(std::optional<double> auditionStart = {});
-    void armSelectionPlayback(std::optional<double> auditionStart = {});
-    void stopPlayback();
+    // Mirrors the roll’s current tool onto the tool row.
+    void syncToolButtonsToRoll();
+    // Mirrors the piano roll's current tool onto the tool row, so F6, the Edit
+    // menu and the buttons always agree.
+    void togglePlayback(std::optional<double> auditionStart={});
+    void requestEditingMixPlayback(float position, std::optional<double> seek = {});
+    void setEditingMixPosition(float position);
+    void showEditingMixFader();
+    void finishPendingEditingMixPlayback();
+    void armSelectionPlayback(std::optional<double> auditionStart={});
+    std::optional<double> pendingAuditionStart;
+    struct PlaybackRequestScope {
+        std::uint64_t document=0,revision=0;
+        juce::String track,clip;
+        std::vector<juce::String> notes;
+        bool operator==(const PlaybackRequestScope&) const = default;
+    } pendingPlaybackScope;
+    PlaybackRequestScope playbackRequestScope() const;
+    void cancelSupersededPlayback();
     void setTracksCollapsed(bool collapsed);
     void refreshCollapseIcon();
     void newProject();
     void openProject();
     void replaceImportedProject(ProjectData replacement);
     bool loadProjectFile(const juce::File& file, bool recovering = false, bool offerRegistration = true);
+    void loadProjectFileAsync(const juce::File& file);
+    bool finishProjectLoad(const juce::File& file,bool recovering,bool offerRegistration,const juce::String& warning);
+    juce::ThreadPool projectOpenPool{1};
+    std::shared_ptr<std::atomic<std::uint64_t>> projectOpenSerial=std::make_shared<std::atomic<std::uint64_t>>(0);
     void showRecoveryDialog(bool automatic = false);
     void discardProjectRecovery();
+    void askToKeepTtsMaterials(std::function<void()> proceed);
+    void finishTtsMaterialChoice(juce::File target,juce::File pending,ProjectModel::SavePoint point,
+                                 std::function<void()> proceed,std::function<void(juce::String)> stopped);
+    void diagnosticMaterialSwitch(const juce::File&,std::function<void(bool)>);
+    juce::File pendingTtsMaterials() const;
+    juce::String closedTtsSession;
     bool restoreProjectRecovery(const ProjectRecovery::Entry& entry);
     void saveProject(std::function<void(bool)> completion = {});
     void saveProjectAs(std::function<void(bool)> completion = {});
-    bool saveProjectTo(const juce::File& file, juce::String* reportedError = nullptr, bool* cached = nullptr);
-    void rememberTrackEditorView();
-    void restoreTrackEditorView(const juce::String& trackId);
-    void applyPendingTrackEditorView();
-    juce::String editorViewTrackId, editorViewSessionId;
-    std::optional<TrackEditorView> pendingTrackEditorView;
-    bool restoringTrackEditorView = false;
+    bool saveProjectTo(const juce::File& file);
+    bool projectSavePending=false;
+    void saveProjectAsync(juce::File,std::function<void(bool)>);
+    void finishProjectSave(const juce::File&,std::uint64_t revision,ProjectModel::SavePoint);
+    bool hasUnsavedProject() const {return project.savePoint()!=savedPoint;}
+    void markCurrentSaved(){savedPoint=project.savePoint();savedProjectRevision=project.revisionNumber();}
+    ProjectModel::SavePoint savedPoint;
+    juce::Component::SafePointer<juce::AlertWindow> unsavedProjectDialog;
+    bool unsavedCheckPending=false;
+    void performWithUnsavedCheck(std::function<void()> action);
     void commitPendingProjectEdits();
-    bool hasUnsavedProject() const;
-    juce::File pendingTtsMaterials() const;
-    void showUnsavedChoice(const juce::String& title, const juce::String& message,
-                           const char* primary, const char* secondary, std::function<void(int)> onChoice);
-    void askToKeepTtsMaterials(std::function<void()> proceed);
-    void finishTtsMaterialChoice(const juce::File& selectedFolder, const juce::String& session,
-                                 std::function<void()> proceed);
-    void performWithUnsavedCheck(std::function<void()> action, std::function<void()> afterClose = {});
-    void discardUnsavedDocument(const std::function<void()>& action, bool closing);
     void addRecentProject(const juce::File& file);
     void restoreRecentProjects();
-    juce::PopupMenu makeWavExportMenu();
+    void exportMixdown();
     void requestTrackExport(const juce::String& trackId);
     void chooseExportDestination(const juce::String& trackId, WavExportOptions options,
                                  const std::vector<juce::String>& scopeNoteIds = {},
@@ -607,8 +760,101 @@ private:
     void startExport(std::vector<ExportTarget> targets,
                      const std::vector<juce::String>& scopeNoteIds,
                      juce::Range<double> range, WavExportOptions options);
-    void beginExportWrite();
-    void finishExport(juce::String launchError = {});
+    void finishExport();
+    // Mixing a whole song is minutes of work, and doing it inside a timer tick
+    // froze the window -- no repaint, no progress, no cancel, audio device
+    // detached for the duration. The same work now runs on this Main-owned
+    // single writer instead, and only the status and the teardown come back to
+    // the message thread. exportWav itself still pins preparationMutex, so an
+    // edit cannot mix two project generations; exportWaitingForRender stays
+    // true for the whole write so every existing "an export is running" guard
+    // (in this file and the other Main translation units) still refuses edits.
+    struct ExportWriteJob;
+    void beginAsyncExport();
+    // Reaches into the owned writer from the message thread (the type is only
+    // complete in the implementation file, so the tick cannot use it directly).
+    void requestExportWriteCancel();
+    // `cancelled`: the writer stopped because the user asked it to, which is
+    // not a failure and must not open an error dialog. A cancelled run deletes
+    // the files it wrote, so a cancelled export never leaves a half set behind.
+    void finishAsyncExport(bool ok, const juce::String& error, int written,
+                           bool cancelled = false);
+    void stopExportWriter();
+    // The one teardown of a finished export, for either entry: state machine,
+    // status text, error dialog, audition scope and trace line are decided once
+    // (finishExport has the older, inline entry).
+    void finishExportOutcome(bool ok, const juce::String& error, int written, bool cancelled,
+                             double startedMs, const char* traceTag);
+    // HACHI_UI_EXPORT_SINGLE_PATH=0 restores the old dispatch: the tick picks
+    // between the owned writer and the message-thread inline loop according to
+    // HACHI_UI_EXPORT_WORKER, and the inline loop waits for preparation inside
+    // exportWav without any cancel. At the default the writer is the only entry
+    // the tick can reach, so there is one GUI path to an export.
+    [[nodiscard]] static bool uiSingleExportPath();
+    // ONE answer to "an export is holding this project, so a project edit may
+    // not start". The condition used to be spelled out at every gate in this
+    // file and in the other Main translation units (ExportWaitAuthority.h has
+    // the definition and HACHI_UI_EXPORT_WAIT_AUTHORITY=0 for the old inline
+    // read). Callers keep their own extra conditions; this answers only the
+    // export part, identically everywhere.
+    [[nodiscard]] bool exportBlocksProjectEdits() const;
+    [[nodiscard]] static bool uiExportWorkerEnabled();
+    // HACHI_UI_EXPORT_CANCEL_WRITER=0 restores the exact old behaviour: the
+    // cancel control disappears as soon as the writer owns the pass and a click
+    // in that window is silently dropped.
+    [[nodiscard]] static bool uiExportWriterCancelEnabled();
+    // HACHI_UI_WAVE_BANNER=0 restores the banner that reused the render key and
+    // showed no counts (and no indicator on the arrangement lane).
+    [[nodiscard]] static bool uiWaveBannerEnabled();
+    // HACHI_UI_RENDER_CANCEL=0 restores "a whole-song pre-render cannot be
+    // stopped": no control, no engine entry point, no cancelled status.
+    [[nodiscard]] static bool uiRenderCancelEnabled();
+    std::unique_ptr<AudioEngine> exportSession;
+    juce::ThreadPool retiredExports{1};
+    void releaseExportSession();
+    std::unique_ptr<ExportWriteJob> exportWriteJob;
+    std::function<void(bool,const juce::String&,bool)> exportMcpCompletion;
+    bool exportWriting = false;
+    std::shared_ptr<std::atomic<int>> exportWriteDone = std::make_shared<std::atomic<int>>(0);
+    double exportWriteStartedMs = 0.0;
+    // A queued export waits for the engine's preparation completion signal,
+    // never on the message thread: the 30 Hz tick reports the wait with elapsed
+    // seconds and keeps the cancel affordance live. Nothing here blocks a tick.
+    std::uint64_t pendingExportGeneration = 0;
+    double exportWaitStartedMs = 0.0;
+    int exportWaitShownTenths = -1;
+    bool exportCancelRequested = false;
+    // True once that click has been handed to the owned writer; the status then
+    // says "cancelling" instead of "waiting", so the control and the message can
+    // never disagree about which phase the export is in.
+    bool exportWriteCancelForwarded = false;
+    [[nodiscard]] int exportWaitElapsedTenths() const;
+    void cancelQueuedExport();
+    // A short-lived status line that outlives the tick that produced it (via the
+    // existing showStatusText hold): a cancel is only useful if the user can read
+    // that it happened, and the ordinary 30 Hz status would replace it 33 ms later.
+    // --- cancelling a whole-song pre-render --------------------------------
+    // The pre-render is the one long operation with no other control while it
+    // runs; this is its entry point. The request goes to the engine's own
+    // preparation thread and that thread settles the clips it abandoned, so the
+    // window only ever observes "preparing" or "not preparing".
+    // (The control itself is cancelRenderButton, declared with the other footer
+    // widgets.)
+    bool renderCancelPending = false;
+    double renderCancelRequestedMs = 0.0;
+    // How long the song has been visibly pre-rendering, so a render that takes
+    // one tick does not make a control appear and disappear.
+    double renderProgressSinceMs = 0.0;
+    void cancelPrerender();
+    // Diagnostic-only (HACHI_UI_TICK_TRACE): one line per 30 Hz tick with the
+    // tick total and its two heavy sub-costs, so the UI heartbeat while an
+    // export writes can be read from the timestamps. Empty in normal runs.
+    juce::String uiTickTracePath =
+        juce::SystemStats::getEnvironmentVariable("HACHI_UI_TICK_TRACE", {});
+    juce::String uiExportBenchTarget =
+        juce::SystemStats::getEnvironmentVariable("HACHI_UI_BENCH_EXPORT", {});
+    bool uiExportBenchDone = false;
+    double uiBenchOpenedMs = 0.0;
     ProjectData projectForExport(const ProjectData& data, const std::vector<ExportTarget>& targets,
                                  juce::Range<double> range) const;
     // The marquee that was last set going.  Kept from the moment play starts,
@@ -626,39 +872,103 @@ private:
                           double startSeconds, const juce::String& trackId,
                           juce::Point<int> menuScreenPosition, const juce::String& audioVariantId = {});
     enum class MaterialInputAction { insert, replace };
+    enum class MaterialInputCompletion { uiDismissal, sourceCommitted };
     struct MaterialInputSession;
+    struct MaterialPickerInventoryCache;
+    std::shared_ptr<MaterialPickerInventoryCache> materialPickerInventoryCache;
+    [[nodiscard]] std::vector<MaterialPronunciationCatalog::Root> collectMaterialCatalogRoots(const ProjectData&) const;
+    std::optional<std::vector<MaterialPronunciationCatalog::Root>> materialCatalogRootsForTest; // isolated synthetic diagnostic only
+    [[nodiscard]] bool automaticMaterialSelectionAvailable() const;
+    struct AutoMaterialSelectionState;
+    std::shared_ptr<AutoMaterialSelectionState> autoMaterialSelectionState;
+    ModelessWindows autoMaterialSelectionWindows;
+    void showAutomaticMaterialSelection(const std::vector<juce::String>& noteIds = {}, bool explicitScope = false);
+    // Tuning favourites: library beside the preferences file (so it honours
+    // HACHI_TEST_SETTINGS_DIR), payload = project codec bytes. These are the
+    // only writers the piano-roll menu reaches.
+    [[nodiscard]] juce::File tuningFragmentLibraryFile() const;
+    [[nodiscard]] const TrackData* trackOfNote(const ProjectData&, const juce::String& noteId) const;
+    bool captureTuningFragmentNamed(const std::vector<juce::String>& noteIds, const juce::String& name, juce::String& error);
+    bool applyTuningFragmentById(const juce::String& fragmentId, const juce::String& contextNoteId, double atSeconds, juce::String& error);
+    bool removeTuningFragmentById(const juce::String& fragmentId, juce::String& error);
+    void promptCaptureTuningFragment(const std::vector<juce::String>& noteIds);
+    void refreshMaterialCollections();
+    std::shared_ptr<std::atomic_bool> collectionPreviewCancel;
+    void placeMaterialCollection(juce::String id,juce::String lane,double seconds);
+    void previewAutomaticMaterialSelection(const std::shared_ptr<AutoMaterialSelectionState>&);
+    void applyAutomaticMaterialSelection(const std::shared_ptr<AutoMaterialSelectionState>&);
+    void cancelAutomaticMaterialSelection(); // shutdown: cancel, drain accepted worker, then release this owner's gate
     void showMaterialPronunciationInput(MaterialInputAction action = MaterialInputAction::insert,
-        const juce::String& targetNoteId = {}, const juce::String& initialQuery = {}, bool backgroundOnly = false);
+        const juce::String& targetNoteId = {}, const juce::String& initialQuery = {},
+        const std::vector<juce::String>& sequenceNoteIds = {},int cycleSteps = 0, bool explicitQuery = false,
+        std::shared_ptr<MaterialInputSession> previousQuery = {}, bool browseAll = false,bool liveQuery=false);
+    void cycleMaterialSource(const juce::String& noteId,int steps);
+    bool materialViewCurrent(const std::shared_ptr<MaterialInputSession>&) const;
     void presentMaterialPronunciationInput(const std::shared_ptr<MaterialInputSession>&);
-    void chooseMaterialPronunciation(const std::shared_ptr<MaterialInputSession>&, const MaterialPronunciationCandidate&);
-    void finishMaterialPronunciationInput(bool accepted, const juce::String& error = {});
+    juce::String materialPickerStatusText(const std::shared_ptr<MaterialInputSession>&) const;
+    juce::String materialPickerModeText(const std::shared_ptr<MaterialInputSession>&) const;
+    void pollMaterialPronunciationInput(const std::shared_ptr<MaterialInputSession>&);
+    void chooseMaterialPronunciation(const std::shared_ptr<MaterialInputSession>&, const MaterialPronunciationCandidate&,bool contextOnly=false);
+    void finishMaterialPronunciationInput(bool accepted,const juce::String& error={},
+        MaterialInputCompletion completion=MaterialInputCompletion::uiDismissal);
     void dismissMaterialPronunciationInput();
-    void showNativeAutoMaterial(const juce::String& trackId, const std::vector<juce::String>& selection);
-    ModelessWindows nativeAutoMaterialWindows, seamWindows;
-    void showNativeSeam(const juce::String&,const std::vector<juce::String>&);
+    juce::var liveMaterialChoice(const juce::String&,const juce::var&,juce::String&);
+    juce::String livePickerToken,livePickerResult,livePickerError;
+    std::uint64_t livePickerSerial=0,livePickerDocument=0;
     void componentVisibilityChanged(juce::Component&) override;
     void componentBeingDeleted(juce::Component&) override;
     juce::Component::SafePointer<juce::CallOutBox> materialPronunciationPopup;
+    juce::Component::SafePointer<juce::Component> materialPopupParentForTest; // diagnostic peerless embed only; production stays null
     juce::Component* materialPronunciationObserved = nullptr;
     std::shared_ptr<MaterialInputSession> materialInputSession;
     std::uint64_t materialInputSerial = 0;
-#include "McpMaterialPickerMembers.inc"
+    juce::String materialLastPickerDiagnostic; // bounded last finish facts, never owns a session/worker
+    int materialPickerRefreshCount = 0; // GUI198: open picker re-indexed after material changes
+    int materialRecommendationBuildCount=0,materialCycleCommitCount=0; // diagnostic actual actions, not a cache authority
     std::set<juce::String> materialAliasResumes;
     void openSelectedMaterialEditor(bool quick, const juce::String& noteId = {});
+    // One resolver for "the selected note's source recording + manifest + IDs";
+    // the quick/manager editors and the wrench registration mode all use it.
+    std::uint64_t materialSourceOpenSerial=0;
+    void resolveSelectedMaterial(const juce::String& noteId,
+        std::function<void(const juce::File&, const juce::File&, const juce::String&, const juce::String&,juce::Range<double>)> then);
+    bool checkMaterialIdentity(const juce::File& source, const juce::File& manifest,
+        const juce::String& pronunciationId, const juce::String& audioVariantId);
+    // Wrench = Melodyne-style registration mode in the piano roll itself.
+    void toggleRegistrationView();
+    void enterRegistrationView(const juce::File& source, const juce::File& manifest,
+        const juce::String& pronunciationId, const juce::String& audioVariantId,juce::Range<double> range={});
+    void requestRegistrationExit(bool allowCancel,std::function<void()> afterExit={});
+    void refreshUntouchedRegistration(const juce::File& source);
+    void stopRegistrationAudition();
+    void auditionRegistration();
+    std::shared_ptr<std::atomic_bool> registrationAuditionCancel;
+    void finishRegistrationExit();
+    bool saveRegistration(juce::String& error);
+    void openRegistrationInClassicView();
+    void reloadRegistrationAfterPublication(const juce::File& changed);
+    std::shared_ptr<juce::String> registrationAudioScope;
+    juce::File registrationManifest;
+    juce::String registrationPlacement,registrationSourceSHA;
+    std::uint64_t registrationDocument=0;
+    bool registrationExitPrompt = false;
     void openMaterialEditor(const juce::File& source, const juce::File& manifest, bool quick,
-                            const juce::String& pronunciationId = {}, const juce::String& audioVariantId = {},
-                            std::optional<juce::Range<double>> sourceRange = {});
-    bool preflightMaterialPublication(const juce::File&, const std::vector<SampleRegionSetting>&, juce::String&);
-    void materialPublicationCompleted(const juce::File&, const std::vector<SampleRegionSetting>&);
+                            const juce::String& pronunciationId = {}, const juce::String& audioVariantId = {},juce::Range<double> range={});
+    bool preflightMaterialPublication(const juce::File&, const std::vector<SampleRegionSetting>&, juce::String&, const juce::String& audioVariantScope = {});
+    void materialPublicationCompleted(const juce::File&, const std::vector<SampleRegionSetting>&, const juce::String& audioVariantScope = {});
     void importMaterialPronunciations(const juce::File& file, const juce::File& manifest,
         const juce::StringArray& regionIds, double startSeconds, const juce::String& trackId,
-        const juce::String& chosenAlias = {}, const juce::String& audioVariantId = {});
-    bool sourcePitchReanalysisBusy() const;
-    void reanalyseSelectedTrackSourcePitch();
-    void holdSourcePitchStatus(const juce::String&);
+        const juce::String& chosenAlias = {}, const juce::String& audioVariantId = {},
+        bool allowUnannotatedAudio = false);
     struct NativeAnalysisTask;
+    void linkCopiedAnalysis(const std::map<juce::String,juce::String>&);
+    void deliverCopiedAnalysis(const std::shared_ptr<NativeAnalysisTask>&,size_t,
+        std::shared_ptr<const std::vector<NoteData>>,std::function<void(bool,bool)>,bool applied=false);
+    struct RegisteredAnalysisBatch;
+    std::shared_ptr<RegisteredAnalysisBatch> makeRegisteredAnalysisBatch() const;
     void scheduleAnalysis(const juce::File& file, const juce::String& clipId,
-        std::optional<ProjectModel::MaterialSourceBindingTicket> sourceTicket = std::nullopt, bool explicitRetry = false);
+        std::optional<ProjectModel::MaterialSourceBindingTicket> sourceTicket = std::nullopt, bool explicitRetry = false,
+        std::shared_ptr<RegisteredAnalysisBatch> registeredBatch = {});
     bool originalSourceAnalysisPending(const juce::String& parentClipId, const juce::File& source) const;
     void scheduleNativeTrimSourceAnalysis(const ProjectData& data);
     void importMidi();
@@ -667,11 +977,22 @@ private:
     // A UTAU project file, which arrives as a plain UTAU track.
     void importUst();
     void loadUstFile(const juce::File& file);
+    void importUstFileAsync(const juce::File& file, ProjectModel::UstImportMode mode, int encoding, TrackType type);
+    void finishUstImport(bool replacing, const juce::String& importedTrack, const juce::StringArray& warnings,
+                         const juce::String& firstLane = {}, const juce::String& promptLane = {});
+    void focusImportedLane(const juce::String& firstLane, const juce::String& promptLane);
     void importUstFile(const juce::File& file, ProjectModel::UstImportMode mode, int encoding = 0,
                        TrackType destinationType = TrackType::hachi);
+    static bool layerImportedScore(ProjectModel& staged, const std::vector<juce::String>& previousIds,
+                                   juce::String& firstLane, juce::String& promptLane, juce::String& error);
+    // True when an imported lane carries lyric text worth offering the material
+    // selector for. A pure MIDI import with no lyrics has nothing to pronounce.
+    [[nodiscard]] static bool trackHasImportableScore(const TrackData& track);
     void importMelodyne();
     void showSettings(int page = 0);
     void applyPreferences();
+    void refreshMissingResampler();
+    double nextOutputCheckMs=0;
     void applyUiScale();
     void loadSampleSettings();
     void refreshSampleEditors();
@@ -679,31 +1000,29 @@ private:
     void saveSampleSettings();
     void importOto();
     void exportOto();
+    // HACHI_UI_SINGLE_OTO_ENTRY=0 restores the sampling panel's own
+    // 导出 oto file chooser.  On (the default) the panel only opens the material
+    // manager on this member, so there is one authority for the write.
+    [[nodiscard]] static bool uiSingleOtoEntryEnabled();
+    bool revealOtoMemberInAssetManager(const juce::File& member);
+    // HACHI_UI_REANALYSE_SOURCE_PITCH=0 hides the Track menu entry and makes
+    // the dispatch inert; the capability itself (AnalysisService) is untouched.
+    [[nodiscard]] static bool uiReanalyseSourcePitchEnabled();
+    // Measure the selected track's source F0 again with the same authority MCP
+    // and the Melodyne import use, then publish it as one undo step.  Overwrites
+    // measured pitch data, so it always asks first.
+    void reanalyseSelectedTrackSourcePitch();
     void showAssetManager();
-    using CollectionCompletion = std::function<void(MainComponent&)>;
-    using CollectionTask = std::function<CollectionCompletion(const juce::File&, juce::String&)>;
-    void enqueueCollection(CollectionTask, std::shared_ptr<std::atomic_bool> cancel = {});
-    void setupMaterialCollections();
-    juce::File tuningFragmentLibraryFile() const;
-    void refreshMaterialCollections();
-    void collectSelectedPhrase();
-    void previewCollection(const juce::String&);
-    void stopCollectionPreview();
-    void placeCollection(const juce::String&, double seconds, const juce::String& trackId);
-    void collectionStatus(const juce::String&);
-    std::shared_ptr<std::atomic_bool> collectionPreviewCancel;
-    std::shared_ptr<juce::TemporaryFile> collectionPlaybackFile;
-    juce::ThreadPool collectionWorkers { 1 };
-    void ensureAssetManagerCreated();
     void setAssetManagerVisible(bool visible);
+    // Single lazy creation point for the docked material manager. Registration
+    // and browsing share this one authority; showing it is a separate act.
+    void ensureAssetManager();
     void showClipGainDialog();
-    void showTrackGainDialog(const juce::String& trackId);
-    void showTrackPanDialog(const juce::String& trackId);
+    void showTrackMixDialog(const juce::String& id,bool pan);
     void showRenameTrackDialog();
     void showHamood();
     void showTransposeNotesDialog();
     void showSetNotesPitchDialog();
-    void showProjectReferencePitchDialog();
     void copySelectedNotes(bool cut);
     // Nothing said: back at the moment it was copied from.  A time given:
     // there instead.
@@ -718,11 +1037,46 @@ private:
     void pasteCopiedClip();
     void duplicateSelectedClip();
     void confirmDestructive(const juce::String& title, std::function<void()> action,
-                            const juce::String& body = {}, const juce::String& confirmLabel = {});
+                            const juce::String& body = {},
+                            const juce::String& confirmLabel = {});
+    // HACHI_UI_DESTRUCTIVE_DETAIL=0 makes every destructive confirmation fall
+    // back to the single generic sentence and the generic Delete button, which
+    // is what deleting a track and deleting a clip shared before.
+    [[nodiscard]] static bool uiDestructiveDetailEnabled();
     void loadMelodyneFile(const juce::File& file);
     void presentMelodyneComposeSelection(backend::MelodyneImportResult imported);
+    void optimiseImportedVirtualConnections(ProjectData& imported,const std::vector<NativeSplitTransitionEvidence>& sourceJoins,
+                                             const MelodyneImportOptimizationOptions* selectedOptions = nullptr);
+    struct JapaneseAutoAnnotationState;
+    std::shared_ptr<JapaneseAutoAnnotationState> japaneseAutoAnnotationState;
+    ModelessWindows japaneseAutoAnnotationWindows;
+    void showJapaneseAutoAnnotation(const juce::File& root, const juce::File& currentAudio = {}, NativeMaterialWaveformEditor* origin = nullptr);
+    void cancelJapaneseAutoAnnotation();
+    void registerJapaneseMaterialLanguage(const juce::File&,const juce::File&,const juce::String&);
+    std::shared_ptr<std::atomic_bool> materialLanguageCancel;
+    std::unique_ptr<juce::AlertWindow> materialLanguageDialog;
+    std::function<void(std::function<void()>)> ownedAnnotationExecutor();
+    void drainAnnotationWorker();
+    bool startSourcePreview(juce::Component* owner,const juce::File&,double start,double end);
+    void stopSourcePreview(juce::Component* owner = nullptr);
+    bool sourcePreviewActive = false, sourcePreviewOfflineForTest = false;
+    juce::Component::SafePointer<juce::Component> sourcePreviewOwner;
+    double sourcePreviewPreviousPosition = 0;
+    juce::File sourcePreviewPreviousAudition;
+
+    bool setAnnotationPublicationGate(const juce::String& owner, bool acquiring);
+    bool annotationPublicationGateHeldBy(const juce::String& owner) const;
+    struct CommunityDatasetImportState;
+    std::shared_ptr<CommunityDatasetImportState> communityDatasetImportState;
+    ModelessWindows communityDatasetImportWindows;
+    void showCommunityDatasetImport(const juce::File& initialRoot = {});
+    void cancelCommunityDatasetImport();
+    bool communityDatasetImportBlocksProjectEdits() const;
     struct ProjectRegistrationOperation;
     std::shared_ptr<ProjectRegistrationOperation> projectRegistrationOperation;
+    // Optional diagnostic host override; normal runs read only the dedicated
+    // Japanese model-root preference and never borrow algorithm.hifiganPath.
+    std::function<juce::File()> projectRegistrationJapaneseModelRootForTest;
     std::unique_ptr<juce::FileChooser> projectRegistrationChooser;
     std::vector<juce::File> projectRegistrationRetryRoots;
     juce::String projectRegistrationTrace;
@@ -731,13 +1085,23 @@ private:
     std::function<void(std::function<void(const juce::File&)>)> projectRegistrationFolderPickerForTest;
     std::function<bool(const juce::File&,juce::String&)> projectRegistrationRootWriterForTest;
     void cancelProjectMaterialRegistration();
-    void offerMaterialFolderForImport(const ProjectData& imported);
+    void offerMaterialFolderForImport(const ProjectData& imported, bool explicitRequest = false);
+    // 198 single material-change fan-out. Every successful annotation write
+    // reports here; it refreshes manager nodes, open editors, project bindings
+    // (via the existing applySourceSettingsWithReport) and the roll.
+    void materialSourcesChanged(const juce::StringArray& sourcesOrRoots, bool rebindProject);
+    void revealNoteMaterial(const juce::String& noteId);
+    void highlightMaterialUses(const juce::File& audio, const juce::String& audioId, const juce::StringArray& regionIds);
+    void checkExternalManifestChanges(bool rebindProject = true);
+    std::map<juce::String, juce::Time> manifestStamps;
+    bool windowWasActive = true;
+    void confirmProjectMaterialRegistration(const std::shared_ptr<ProjectRegistrationOperation>&);
     void chooseProjectMaterialRegistrationDestination(const std::shared_ptr<ProjectRegistrationOperation>&);
     void stageProjectMaterialRegistration(const std::shared_ptr<ProjectRegistrationOperation>&, const juce::File&);
     void publishProjectMaterialRegistration(const std::shared_ptr<ProjectRegistrationOperation>&);
     bool registerRetainedMaterialRoot(const juce::File&, juce::String& error);
     void retryProjectMaterialRootRegistration();
-    void focusClip(const juce::String& clipId, bool revealDroppedAudio = false);
+    void focusClip(const juce::String& clipId,const ProjectData* current=nullptr);
     void focusNote(const juce::String& noteId);
     void updateUtauRenderSelection();
     void setSourceEditMode(bool enabled);
@@ -763,6 +1127,7 @@ private:
     juce::ComboBox scaleSelector;
     juce::TextButton collapseTracksButton;
     juce::TextButton playButton;
+    juce::TextButton followButton;
     juce::TextButton stopButton;
     juce::TextButton noteEditButton;
     juce::TextButton wrenchButton;
@@ -770,11 +1135,8 @@ private:
     juce::TextButton lineButton;
     ToolButton pointButton;
     juce::TextButton trimButton;
-    juce::TextButton separationButton, separationTypeButton;
-    juce::TextButton nativeLoudnessButton;
     juce::TextButton timeHandleButton;
     juce::TextButton connectButton;
-    juce::TextButton virtualGroupButton;
     juce::TextButton pitchParamButton;
     juce::TextButton driftParamButton;
     juce::TextButton attackParamButton;
@@ -786,7 +1148,9 @@ private:
     // curve.  The lane is only reachable once the notes are switched over:
     // with flags held as a single number there is no curve to show.
     ToolButton flagCurveButton, flagEnvelopeButton;
-    juce::TextButton nativeAmplitudeButton;
+    // Melodyne separation tools live in the same tool row as the other edit
+    // tools instead of being reachable only by F6 or the Edit menu.
+    ToolButton separationButton, separationTypeButton;
     juce::TextButton advancedEnvelopeButton;
     void showAdvancedEnvelopeMenu();
     DropdownButton phonemizerButton;
@@ -794,7 +1158,9 @@ private:
     juce::ToggleButton nativeAudioOverlapButton;
     juce::ToggleButton nsfPitchTransitionsButton;
     juce::ToggleButton nsfNoiseProtectionButton;
+    juce::ToggleButton nsfHnsepButton;
     juce::TextButton nativeVibratoButton;
+    juce::TextButton wcsToneButton;
     ViewOptions viewOptions;
     void appendEditorViewItems(juce::PopupMenu& menu);
     void refreshPitchScopeTitle();
@@ -803,8 +1169,6 @@ private:
     juce::ComboBox envelopePresetMenu;
     juce::ToggleButton robustPitchCurveButton;
     juce::ComboBox pitchAlgorithm;
-    MldVariantPicker mldVariant;
-    juce::ComboBox wcsKernel;
     juce::ComboBox stretchAlgorithm;
     // Only the neural decoder can render a phrase in one pass, so this picker
     // is shown only when that decoder is the one selected.
@@ -814,11 +1178,17 @@ private:
     juce::Label renderOrderLabel;
     juce::Label statusLabel;
     juce::Label selectionSummaryLabel;
+    // Live only while an export is queued behind audio preparation: the wait is
+    // user-visible and must be user-cancellable, otherwise "queued" would just
+    // be a longer way of hanging.
+    juce::TextButton cancelExportButton;
+    // Live while the whole song is pre-rendering. It is the only control that
+    // can stop that pass, and it is hidden while an export owns the status bar
+    // (the export has its own cancel, which also stops this pass).
+    juce::TextButton cancelRenderButton;
     void refreshSelectionSummary();
     std::vector<juce::String> selectionSummaryIds;
     std::uint64_t selectionSummaryRevision=std::numeric_limits<std::uint64_t>::max();
-    juce::String renderCapabilityStatus;
-    bool trackMetersWerePlaying = false;
     juce::Label sourceEditHint;
     juce::ComboBox sampleRegionSelector;
     juce::TextEditor sampleAliasEditor;
@@ -830,42 +1200,35 @@ private:
                 sampleAlignmentLabel, sampleFixedLabel;
     juce::TextButton sampleSaveButton, otoImportButton, otoExportButton;
     juce::Label noteAliasLabel, noteConsonantVelocityLabel, noteFlagsLabel;
-    juce::TextButton spliceButton, utauVoicebankButton;
-    juce::Label utauVoicebankName;
+    juce::TextButton spliceButton;
     ToolButton autoCrossfadeButton;
     bool autoCrossfadeCurve = false;
     juce::TextEditor noteAliasEditor, noteConsonantVelocityEditor, noteFlagsEditor;
+    // Continuous handle for the same value as noteConsonantVelocityEditor; the
+    // numeric field remains for exact entry and keyboard access.
+    juce::Slider noteConsonantVelocitySlider;
+    bool updatingVelocitySlider = false, velocitySliderDragging = false;
     bool noteConsonantVelocityMixed = false;
     bool noteConsonantVelocityDirty = false;
     bool noteFlagsMixed = false;
     bool noteFlagsDirty = false;
-    std::vector<juce::String> nativeFlagEditIds;
     juce::Label parameterTitle;
     juce::Label trackEditingHeading, diffSingerContextLabel;
     juce::TextButton diffSingerModelButton, diffSingerTimingButton, diffSingerPronunciationButton,
                      diffSingerPitchButton, diffSingerParametersButton, diffSingerSettingsButton;
     juce::Label smoothCaption;
     juce::Slider smoothSlider;
+    // Dedicated drift control, always visible next to modulation. Switching the
+    // mode button made drift look absent, so the three user-facing parameters
+    // (modulation, drift, consonant velocity) each own a permanent slider.
+    juce::Label driftCaption;
+    juce::Slider driftSlider;
     juce::Slider zoomSlider;
     juce::Slider vZoomSlider;
     bool showWaveforms = true;
     double progress = 0.0;
     juce::ProgressBar progressBar;
     bool importInProgress = false;
-    std::shared_ptr<std::atomic_bool> materialLanguageCancel;
-    std::unique_ptr<juce::AlertWindow> materialLanguageProgress;
-    void registerJapaneseMaterialLanguage(const juce::File&,const juce::File&,const juce::String&);
-    void showJapaneseAutoAnnotation(const juce::File& root = {}, const juce::File& audio = {});
-    void cancelJapaneseAutoAnnotation();
-    struct CommunityDatasetImportState;
-    std::shared_ptr<CommunityDatasetImportState> communityDatasetImportState;
-    ModelessWindows communityDatasetImportWindows;
-    void showCommunityDatasetImport(const juce::File& initialRoot = {});
-    void cancelCommunityDatasetImport();
-    bool communityDatasetImportBlocksProjectEdits() const;
-    juce::ThreadPool japaneseAnnotationWorkers { 1 };
-    ModelessWindows japaneseAnnotationWindows;
-    bool japaneseAnnotationPublishing = false;
     bool closingUI = false;
     // An export waits for every note in the song to render before it writes,
     // and the wait is done by the timer rather than by blocking the message
@@ -874,16 +1237,36 @@ private:
     juce::Range<double> pendingExportRange;
     WavExportOptions pendingExportOptions;
     bool exportWaitingForRender = false;
-    struct ExportResult { int written = 0; juce::String error; };
-    // The writer joins before its session is destroyed, including on shutdown.
-    std::unique_ptr<AudioEngine> exportSession;
-    std::future<ExportResult> exportWriter;
     bool showingRenderProgress = false;
+    // The 30 Hz status tick rewrites statusLabel from project state, so a
+    // finished background job's own sentence would be erased before it could be
+    // read.  A hold keeps that sentence up for a moment; zero is no hold, which
+    // is exactly the old behaviour.
+    double statusHoldUntilMs = 0.0;
+    juce::String statusHoldText;
+    void holdStatusText(const juce::String& text, double milliseconds);
+    // renderCapabilityWarnings needs the whole ProjectData, and the 30 Hz status
+    // timer asked for it every tick just to build one string. It depends only on
+    // project content and the default UTAU output engine, so those two are the
+    // cache key. Bumped in applyPreferences so a settings change cannot leave a
+    // stale warning on screen.
+    int capabilityWarningsRevision = -1;
+    int capabilityWarningsEngine = -1;
+    juce::String capabilityWarningsCache;
     bool playWhenRenderReady = false;
-    std::optional<double> pendingAuditionStart;
+    bool editingMixOfflineForTest = false;
+    float editingMixPosition = .5f; // local monitoring only; never saved in a song
+    juce::Component::SafePointer<juce::CallOutBox> editingMixFaderPopup;
+    juce::Component::SafePointer<juce::Slider> editingMixFader;
+    juce::String pendingEditingMixTrack;
+    std::uint64_t pendingEditingMixDocument=0, pendingEditingMixRevision=0;
     int activeUtauSelectionCount = 0;
-    double sourcePitchStatusUntil = 0.0;
     int pendingNativeAnalyses = 0;
+    std::uint64_t nativeAnalysisSerial = 0;
+    bool materialOperationsProfiling=false;
+    double materialProfileSyncMaxMs=0,materialProfileSyncTotalMs=0;
+    int materialProfileSyncCalls=0;
+    std::shared_ptr<std::atomic<bool>> nativeImportCancel=std::make_shared<std::atomic<bool>>(false);
     std::map<juce::String, std::shared_ptr<NativeAnalysisTask>> nativeAnalysisTasks;
     std::map<juce::String, int> nativeAnalysisFailures;
     std::set<juce::String> nativeAnalysisRetryScheduled;
@@ -895,6 +1278,17 @@ private:
     TrackListComponent trackList;
     TimelineComponent timeline;
     PianoRollComponent pianoRoll;
+    std::unique_ptr<SpliceEditor> spliceEditor;
+    juce::TextButton tuneViewButton,spliceViewButton;
+    std::array<EditorToolBank,6> toolBanks;
+    EditorToolPalette toolPalette;
+    void configureNativeTools();
+    void reflectNativeTools();
+    int expressionSlot=0;
+    bool spliceView=false;
+    void setSpliceView(bool);
+    void syncSpliceToolbar();
+    std::map<juce::Component*,bool> tuningToolbarEnabled;
     EditorViewport trackViewport;
     EditorViewport timelineViewport;
     EditorViewport pianoViewport;
@@ -925,10 +1319,10 @@ private:
     juce::TextButton aiChatButton;
     AssetManagerConstrainer aiChatConstrainer;
     std::unique_ptr<AiChatPanel> aiChat;
+    std::unique_ptr<LocalAiPanel> aiDock;
     std::unique_ptr<juce::ResizableEdgeComponent> aiChatResizer;
     std::shared_ptr<AiChatSession> aiSession;
-    int aiChatWidth = 380;
-    bool playingAiAudition = false;
+    int aiChatWidth=410;
     void toggleAiChat();
     void resetAiConversation();
     bool assetManagerVisible = false;
@@ -945,6 +1339,15 @@ private:
     int lastTrackY = 0;
     bool syncingScroll = false;
     bool pianoInitialScrollSet = false;
+    void rememberTrackEditorView();
+    void restoreTrackEditorView(const juce::String&);
+    void applyPendingTrackEditorView();
+    void restoreTrackSelection(const juce::String&);
+    std::uint64_t editorViewDocument=0;
+    juce::String editorViewTrackId;
+    std::optional<TrackEditorView> pendingTrackEditorView;
+    bool restoringTrackEditorView=false;
+    std::map<juce::String,std::vector<juce::String>> trackSelections;
     bool sourceEditActive = false;
     juce::File sampleSettingsFile;
     std::vector<SampleRegionSetting> sampleSettingsRows;
@@ -952,7 +1355,11 @@ private:
     juce::String selectedClipId;
     juce::String selectedTrackId;
     juce::String selectedNoteId;
+    std::unordered_set<std::string> accumulatedUtauNoteIds;
     juce::String copiedClipId;
+    std::vector<juce::String> copiedBlock;
+    std::uint64_t copiedBlockDocument=0;
+    bool placeClipBlock(const std::vector<juce::String>&,double,const juce::String&);
     std::vector<NoteData> copiedNotes;
     std::vector<ClipData> copiedNativeClips;
     std::vector<NativeConnection> copiedNativeConnections;
@@ -964,16 +1371,33 @@ private:
     juce::String copiedTrackId;
     std::unique_ptr<ProjectRecovery> projectRecovery;
     juce::String lastRecoveryError;
-    juce::String closedTtsSession;
     juce::File currentProjectFile;
     juce::StringArray recentProjectPaths;
-    bool unsavedCheckPending = false;
-    juce::Component::SafePointer<juce::AlertWindow> unsavedProjectDialog;
+    std::uint64_t savedProjectRevision = 0;
     enum class ParameterMode { pitchSmooth, pitchDrift, attackSpeed, breath, tension, formant, volume };
     ParameterMode parameterMode = ParameterMode::pitchSmooth;
     bool updatingSmoothSlider = false;
     bool updatingRobustPitchCurve = false;
     bool smoothSliderDragging = false;
+    bool modulationSelectionMixed = false;
+    void labelTextChanged(juce::Label*) override;
+    bool smoothGestureChanged = false;
+    std::vector<juce::String> smoothGestureNoteIds;
+    std::uint64_t smoothGestureRevision = 0;
+    ParameterMode smoothGestureMode = ParameterMode::pitchSmooth;
+    // Independent gesture state for the permanent drift slider, so a modulation
+    // drag and a drift drag can never share a stale revision or id list.
+    bool updatingDriftSlider = false;
+    bool driftSliderDragging = false;
+    bool driftGestureChanged = false;
+    bool driftSelectionMixed = false;
+    std::vector<juce::String> driftGestureNoteIds;
+    std::uint64_t driftGestureRevision = 0;
+    void commitDriftSlider(bool gestureEnd);
+    bool focusingNote = false;
+    juce::String focusingNoteId;
+    bool focusingClip = false;
+    juce::String focusingClipId;
     // Both UTAU selector items -- plain (7) and four-region (8) -- must light
     // up every UTAU affordance.  Testing the id against 7 alone silently
     // hides the voicebank bar, its settings button, the point tool and the
@@ -984,6 +1408,13 @@ private:
     void showDiffSingerParameterLane();
     void generateDiffSingerPitch(bool wholeTrack = false, const juce::String& noteId = {});
     void showDiffSingerPronunciationEditor(const juce::String& noteId = {});
+    bool japanesePronunciationAvailable() const;
+    void showJapanesePronunciation(bool systemReading);
+    // Melodyne-style reference/tuned pairing and partial-cut alignment. Both are
+    // explicit menu actions over the existing Model transactions; neither copies
+    // audio, invents a cut, nor changes either track's stored performance.
+    void pairReferenceTrackForTuning();
+    void alignSelectedNotesToPlayhead();
     void showDiffSingerPhonemeEditor(const juce::String& trackId = {}, const juce::String& noteId = {});
     void showDiffSingerSettings(const TrackData& track);
     bool refreshDiffSingerFlagContext();
@@ -998,8 +1429,41 @@ private:
     bool utauAmplitudeEnvelopeActive = false;
     EnvelopeLane envelopeLane = EnvelopeLane::none;
     bool draggingPanelSplitter = false;
-    int panelSplitterGrabY = 0;
-    static constexpr double defaultPanelSplitRatio = 0.30;
-    double panelSplitRatio = defaultPanelSplitRatio;
+    int panelSplitterDragScreenY = 0;
+    float panelSplitterDragRatio = 0.60f;
+    float panelSplitRatio = 0.60f;
+    // 198: the arrangement height follows its track count until the user
+    // drags the splitter; that explicit ratio is then remembered.
+    bool panelSplitManual = false;
+    int displayedTrackCount = 1;
+    juce::Label positionLabel;
+    ProjectData tempoView; // tempo/metre only; never tracks
+    void updatePositionLabel();
+    void refreshWindowTitle();
+    juce::String shownWindowTitle;
+    // One-row edit bar: actions that do not fit are reachable from "More".
+    juce::TextButton moreActionsButton, trackSettingsButton;
+    std::vector<juce::Component*> overflowComponents;
+    std::vector<juce::Component*> hiddenEditBarComponents; // optional labels dropped from the single row
+    std::vector<juce::Component*> placedEditBarComponents;
+    int editBarRows = 1;
+    void showMoreActionsMenu();
+    juce::TextButton zoomOutHButton, zoomInHButton, zoomOutVButton, zoomInVButton, zoomFitButton;
+    // Right dock shared with the material manager.
+    juce::Component trackSettingsPanel;
+    juce::Label trackSettingsHeading;
+    // The two per-track switches the header draws as "A" and "N".  They lived
+    // only there, in a single letter explained by a tooltip; these are the same
+    // two operations with the label the letter never had.  The header squares
+    // stay as shortcuts.
+    juce::ToggleButton trackSmoothOverlapsToggle, trackMatchLevelToggle;
+    juce::TextButton dockAssetsTab, dockTrackTab;
+    bool trackSettingsVisible = false;
+    bool dockShowsTrack = false;
+    void layoutTrackSettingsPanel();
+    // Non-modal offer replacing the automatic registration dialog on open.
+    juce::Component registrationInfoBar;
+    juce::Label registrationInfoText;
+    juce::TextButton registrationInfoRegister, registrationInfoLater, registrationInfoNever;
 };
 }

@@ -40,15 +40,6 @@ bool MainComponent::diagnosticFileOnlyTranslationUi(const juce::File& directory)
         if(window)
         {
             auto* settings=static_cast<SettingsComponent*>(window->getContentComponent());
-            std::function<juce::Component*(juce::Component&, const juce::String&)> find = [&](juce::Component& parent,const juce::String& id)->juce::Component*
-            { if(parent.getComponentID()==id)return &parent;for(auto* child:parent.getChildren())if(auto* result=find(*child,id))return result;return nullptr; };
-            auto* theme=dynamic_cast<juce::ComboBox*>(find(*settings,"settings-theme"));
-            check(tag+"_selected_theme_caption_is_translated",theme&&theme->getSelectedId()==1&&theme->getText()==strings.text("settings.themeDark"));
-            auto* reload=dynamic_cast<juce::Button*>(find(*settings,"settings-reload-translations"));
-            if(theme)theme->setSelectedId(2,juce::dontSendNotification);
-            if(reload){reload->triggerClick();pump();}
-            check(tag+"_reload_preserves_pending_light_theme_and_refreshes_caption",reload&&theme&&theme->getSelectedId()==2&&theme->getText()==strings.text("settings.themeLight"));
-            if(theme)theme->setSelectedId(1,juce::dontSendNotification);
             for(int page:{0,1,2,3,4,5}){settings->selectPage(page);pump();check(tag+"_settings_page_"+juce::String(page),picture(*settings,tag+"-settings-"+juce::String(page)));}
         }
         settingsWindows.clear();

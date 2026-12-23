@@ -2,8 +2,11 @@
 #include "backend/UstText.h"
 #include "SampleSettings.h"
 #include "PronunciationName.h"
-#include "NativeNoteTiming.h"
 #include "OttoMaterialIO.h"
+#include "NativeNoteTiming.h"
+#include "NativeTransitionDetection.h"
+#include "NativeLogicalTransitionSource.h"
+#include "NativeAudioOverlap.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
 #include <array>
@@ -283,9 +286,9 @@ std::vector<NativeSegment> SampleSettings::nativeSegmentsFor(
 }
 
 bool SampleSettings::convertMelodyneProject(ProjectData& project,
-                                            juce::StringArray& warnings,
-                                            bool publishAnnotations)
+                                            juce::StringArray& warnings,bool autoRegisterTransitions,bool publishAnnotations)
 {
+    const auto transitionCandidates=autoRegisterTransitions?detectMelodyneTransitions(project):std::vector<NativeTransitionCandidate>{};
     auto converted = false;
     std::map<juce::String, std::vector<SampleRegionSetting>> materialRows;
     for (auto& track : project.tracks)
@@ -294,12 +297,11 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
             if (!clip.sourceFile.existsAsFile() || clip.notes.empty()) continue;
             std::vector<SampleRegionSetting> rows;
             rows.reserve(clip.notes.size());
+            // Capture the heard source clock BEFORE changing any display timing.
+            // Explicit Melodyne attack/time-function knots stay authoritative.
             const auto originalClock = nativeClipClock(clip);
-            const auto sourceAtTarget = [&clip, &originalClock](double target)
-            {
-                return clip.sourceOffsetSeconds + nativeSourceTimeAt(originalClock, target);
-            };
-            if (clip.sourceTimeMap.empty()) clip.sourceTimeMap = originalClock;
+            const auto sourceAtTarget = [&clip,&originalClock](double target)
+            { return clip.sourceOffsetSeconds + nativeSourceTimeAt(originalClock,target); };
 
             for (auto& note : clip.notes)
             {
@@ -314,12 +316,17 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
                 row.regionEndSeconds = std::min(clip.sourceOffsetSeconds + clip.sourceDurationSeconds,
                     sourceAtTarget(note.startSeconds + note.durationSeconds));
                 if (row.regionEndSeconds <= row.regionStartSeconds) continue;
-                const auto hasCarriedP = note.utauPreutteranceOverrideEnabled
-                    || std::abs(note.utauPreutteranceSeconds) > 1.0e-12
-                    || !note.nativeSegments.empty();
-                const auto effectiveBefore = nativeNoteSourceTiming(note, clip, originalClock);
-                row.alignmentSeconds = std::clamp(hasCarriedP ? effectiveBefore.alignmentSeconds
-                    : sourceAtTarget(note.startSeconds + note.consonantSeconds),
+                const bool hasCarriedP=note.utauPreutteranceOverrideEnabled
+                    ||std::abs(note.utauPreutteranceSeconds)>1.e-12||!note.nativeSegments.empty();
+                const auto effectiveBefore=nativeNoteSourceTiming(note,clip,originalClock);
+                const bool mergedConsonant=note.consonantMergeId.isNotEmpty()&&std::any_of(project.consonantMerges.begin(),project.consonantMerges.end(),[&](const auto& r){return r.id==note.consonantMergeId&&r.mergedNoteId==note.id;});
+                // Importer carries the explicit Melodyne anchorPoint through
+                // its real source warp. Preserve that SOURCE P (or authored P),
+                // independently of voicing/sibilants/attackDuration. If no anchor
+                // survived import, there is no evidence for a later P: do not
+                // invent one from stable F0 or an arbitrary duration fraction.
+                row.alignmentSeconds = std::clamp(hasCarriedP?effectiveBefore.alignmentSeconds
+                    :sourceAtTarget(note.startSeconds),
                     row.regionStartSeconds, row.regionEndSeconds);
                 // The internal boundary is alignment/preutterance, not OTO's
                 // fixed-region end. Estimate a separate vowel centre from the
@@ -359,26 +366,35 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
                     NativeSegmentRole::consonant, false);
                 appendSegment(row.alignmentSeconds, centre, NativeSegmentRole::vowel, false);
                 appendSegment(centre, row.regionEndSeconds, NativeSegmentRole::vowel, true);
+                if(mergedConsonant)
+                {
+                    row.fixedDurationSeconds=effectiveBefore.fixedDurationSeconds;row.segments=effectiveBefore.segments;
+                    juce::String problem;if(!applyPronunciationTiming(row,pronunciationTimingFor(row),problem))warnings.add(problem);
+                }
                 rows.push_back(std::move(row));
 
                 note.label = "-";
                 note.nativeRole = NativeSegmentRole::unknown;
                 note.nativeProvenance = "melodyne";
                 note.nativeConfidence = 0.0f;
-                note.nativeSourceStartSeconds = rows.back().regionStartSeconds;
-                note.nativeSourceEndSeconds = rows.back().regionEndSeconds;
+                note.nativeSourceStartSeconds = row.regionStartSeconds;
+                note.nativeSourceEndSeconds = row.regionEndSeconds;
                 note.nativeSegments = nativeSegmentsFor(rows.back());
                 // Convert the imported source/target attack slope into the
                 // common velocity scale (100 = neutral) without changing audio.
                 note.utauConsonantVelocity = static_cast<int>(std::lround(100.0
                     + 100.0 * std::log2(std::max(1.0e-6f, note.attackSpeed))));
                 note.utauPreutteranceOverrideEnabled = true;
-                const auto sourceBase = note.materialSourceStartSeconds >= 0.0
-                    ? note.materialSourceStartSeconds : rows.back().regionStartSeconds;
-                note.utauPreutteranceSeconds = rows.back().alignmentSeconds - sourceBase;
-                note.consonantSeconds = std::clamp(nativeTargetTimeAt(originalClock,
-                    rows.back().alignmentSeconds - clip.sourceOffsetSeconds) - note.startSeconds,
-                    0.0, note.durationSeconds);
+                // P (source offset from this note's own support) is the row's
+                // alignment: carried explicit source P stays exact. Missing
+                // synchronization metadata stays at support onset. Material keeps C=P
+                // (193 rule), mapped through the captured heard clock.
+                if(!mergedConsonant)
+                {
+                    note.utauPreutteranceSeconds = std::max(0.0,rows.back().alignmentSeconds-rows.back().regionStartSeconds);
+                    note.consonantSeconds = juce::jlimit(0.0,note.durationSeconds,
+                        nativeTargetTimeAt(originalClock,rows.back().alignmentSeconds-clip.sourceOffsetSeconds)-note.startSeconds);
+                }
                 note.utauOverlapOverrideEnabled = false;
                 note.utauOverlapSeconds = 0.0;
             }
@@ -445,23 +461,41 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
                     std::abs(nucleus.overlapSeconds) > 1.0e-9;
                 vowelNote.utauOverlapSeconds = nucleus.overlapSeconds;
             }
-            // The source editor starts C at the same physical point as P.
-            // Retain the estimated segment/stretch snapshot and audio clock.
-            if (rows.size() == clip.notes.size())
-                for (std::size_t i = 0; i < rows.size(); ++i)
+            // Source-editor defaults use the SAME physical P marker, not the
+            // estimated vowel centre used by the retained legacy source snapshot.
+            // Keep note.nativeSegments/contours/envelopes exactly as built above.
+            if(rows.size()==clip.notes.size())for(std::size_t i=0;i<rows.size();++i)
+            {
+                auto& row=rows[i];auto& note=clip.notes[i];
+                if(row.regionEndSeconds<=row.regionStartSeconds)continue;
+                const bool mergedConsonant=note.consonantMergeId.isNotEmpty()&&std::any_of(project.consonantMerges.begin(),project.consonantMerges.end(),[&](const auto& r){return r.id==note.consonantMergeId&&r.mergedNoteId==note.id;});
+                if(!mergedConsonant)row.fixedDurationSeconds=row.alignmentSeconds-row.regionStartSeconds;
+                const auto base=note.materialSourceStartSeconds>=0?note.materialSourceStartSeconds
+                    :note.nativeSourceStartSeconds>=0?note.nativeSourceStartSeconds:row.regionStartSeconds;
+                note.utauPreutteranceOverrideEnabled=true;
+                note.utauPreutteranceSeconds=row.alignmentSeconds-base;
+                const auto effective=nativeNoteSourceTiming(note,clip,originalClock);
+                const auto targetP=nativeTargetTimeAt(originalClock,effective.alignmentSeconds-clip.sourceOffsetSeconds);
+                const auto consonant=juce::jlimit(0.0,note.durationSeconds,targetP-note.startSeconds);
+                if(!mergedConsonant)
                 {
-                    auto& row = rows[i];
-                    auto& note = clip.notes[i];
-                    if (row.regionEndSeconds <= row.regionStartSeconds) continue;
-                    row.fixedDurationSeconds = row.alignmentSeconds - row.regionStartSeconds;
-                    const auto base = note.materialSourceStartSeconds >= 0.0
-                        ? note.materialSourceStartSeconds : note.nativeSourceStartSeconds;
-                    note.utauPreutteranceSeconds = row.alignmentSeconds - base;
-                    const auto effective = nativeNoteSourceTiming(note, clip, originalClock);
-                    note.consonantSeconds = std::clamp(nativeTargetTimeAt(originalClock,
-                        effective.alignmentSeconds - clip.sourceOffsetSeconds) - note.startSeconds,
-                        0.0, note.durationSeconds);
+                    if(consonant!=note.consonantSeconds&&clip.sourceTimeMap.empty())clip.sourceTimeMap=originalClock;
+                    note.consonantSeconds=consonant;
                 }
+                const auto transition=std::find_if(transitionCandidates.begin(),transitionCandidates.end(),[&](const auto& candidate){return candidate.noteId==note.id;});
+                if(transition!=transitionCandidates.end())
+                {
+                    // SOURCE registration after freezing the carried render
+                    // snapshot. Do not activate new edge gains on that snapshot.
+                    row.pronunciationKind=PronunciationKind::transition;row.nativeTransition=transition->shape;row.confidence=transition->confidence;
+                    juce::String problem;if(applyPronunciationTiming(row,pronunciationTimingFor(row),problem))
+                    {
+                        NativePronunciationEdges edges;if(defaultNativeTransitionEdges(row,edges,problem))row.nativePronunciationEdges=edges;
+                        note.pronunciationKind=PronunciationKind::transition;note.nativeTransition=transition->shape;
+                    }
+                    else warnings.add(problem);
+                }
+            }
             rows.erase(std::remove_if(rows.begin(), rows.end(),
                 [](const auto& row)
                 {
@@ -495,7 +529,12 @@ bool SampleSettings::convertMelodyneProject(ProjectData& project,
                 project.nativeConnections.push_back(std::move(connection));
             }
         }
-    if (!publishAnnotations) return !materialRows.empty();
+    // Melodyne commonly stores overlapping elements. They are authored audio,
+    // not editing collisions: keep them editable instead of blocking moves or
+    // letting a later toggle crop them. Editing policy only; no render input.
+    for(auto& track:project.tracks)if(nativeAudioOverlapCount(track)>0)track.allowNativeAudioOverlap=true;
+    coalesceNativeLogicalTransitionSourceRows(project,materialRows,warnings);
+    if(!publishAnnotations)return !materialRows.empty(); // same projection, no material-library writes
     for (const auto& [path, rows] : materialRows)
     {
         juce::String error;

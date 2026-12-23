@@ -199,7 +199,25 @@ inline bool MainComponent::diagnosticMaterialSourceReplacementUi(const juce::Fil
         return find(materialPronunciationPopup.getComponent());
     };
     const auto open=[&](const juce::String& id,const juce::String& query)
-    {pianoRoll.onRequestMaterialSourceInput(id,query);return wait([&]{auto* p=picker();return p&&p->diagnosticCandidateCount()==1;},30000);};
+    {
+        pianoRoll.onRequestMaterialSourceInput(id,query);
+        const auto ready=wait([&]{auto* p=picker();return p&&p->diagnosticCandidateCount()==1;},30000);
+        if(!ready)
+        {
+            // A flaky "listing never appeared" is indistinguishable from a broken
+            // picker unless the phase, query and candidate counts are recorded.
+            auto* p=picker();
+            log+="open_failed id="+id+" query="+query+" picker="+juce::String(p?1:0)
+                +" rows="+juce::String(p?p->diagnosticCandidateCount():-1)
+                +" total="+juce::String(p?int(p->diagnosticTotalCandidateCount()):-1)
+                +" stored="+juce::String(p?int(p->diagnosticStoredCandidateCount()):-1)
+                +" pickerQuery="+(p?p->diagnosticQueryEditor().getText():juce::String("<none>"))
+                +" phase="+diagnosticMaterialPickerPhase()+" reason="+diagnosticMaterialPickerReason()
+                +" sessionActive="+juce::String(materialInputSession?1:0)
+                +" popup="+juce::String(materialPronunciationPopup?1:0)+"\n";
+        }
+        return ready;
+    };
     const auto choose=[&]
     {if(auto* p=picker()){p->diagnosticSelect(0);p->diagnosticCommit();return true;}return false;};
     const auto before=project.contentFingerprint();const auto revision=project.revisionNumber();
@@ -235,8 +253,48 @@ inline bool MainComponent::diagnosticMaterialSourceReplacementUi(const juce::Fil
     check("source_choice_targets_captured_note_not_playhead_or_current_selection",wait([&]{return owner(project.snapshot(),"target").sourceFile==b;},30000)
         &&owner(project.snapshot(),"left").sourceFile==a&&owner(project.snapshot(),"right").sourceFile==a);
     const auto bBound=project.snapshot();const auto bTarget=note(bBound,"target");
-    check("chosen_additional_alias_bound_once",bTarget.label==aliasB&&bTarget.materialBoundAlias==aliasB&&!bTarget.materialAliasFollowsPrimary);
-    check("one_source_choice_one_music_revision",project.revisionNumber()==revision+1&&bTarget.midiNote==60&&bTarget.startSeconds==1&&bTarget.durationSeconds==1&&bTarget.gain==parent.notes[1].gain&&bTarget.vibratoEnabled&&bTarget.vibratoDepthCents==15&&bTarget.vibratoCycleMs==190
+    // A note may now live inside a source part, where startSeconds is relative to
+    // that part. The user's contract is about the ABSOLUTE score position, so
+    // compare the absolute value rather than whichever container holds the note.
+    const auto absoluteStartOf=[&](const ProjectData& d,const juce::String& id)
+    {
+        for(const auto& track:d.tracks)for(const auto& p:track.clips)for(const auto& n:p.notes)if(n.id==id)
+        {
+            if(p.parts.empty())return p.startSeconds+n.startSeconds;
+            // Absolute = clip origin + part origin + note origin. Omitting the
+            // clip origin reported a real 1.0 s position as 0.0.
+            for(const auto& part:p.parts)if(part.id==n.clipPartId)return p.startSeconds+part.startSeconds+n.startSeconds;
+            return p.startSeconds+n.startSeconds;
+        }
+        return -1.0;
+    };
+    // Show the whole container so a moved note cannot hide behind the helper.
+    for(const auto& track:bBound.tracks)for(const auto& clip:track.clips)
+    {
+        log+="clip="+clip.id+" start="+juce::String(clip.startSeconds,6)+" dur="+juce::String(clip.durationSeconds,6)
+            +" parts="+juce::String(static_cast<int>(clip.parts.size()))+" notes="+juce::String(static_cast<int>(clip.notes.size()))+"\n";
+        for(const auto& part:clip.parts)log+="  part="+part.id+" start="+juce::String(part.startSeconds,6)+" dur="+juce::String(part.durationSeconds,6)+"\n";
+        for(const auto& n:clip.notes)log+="  note="+n.id+" start="+juce::String(n.startSeconds,6)+" dur="+juce::String(n.durationSeconds,6)
+            +" part="+n.clipPartId+" abs="+juce::String(absoluteStartOf(bBound,n.id),6)+"\n";
+    }
+    log+="bTarget.label="+bTarget.label+"\nbTarget.materialBoundAlias="+bTarget.materialBoundAlias        +"\nrequested_alias="+aliasB+"\nfollowsPrimary="+juce::String(bTarget.materialAliasFollowsPrimary?1:0)
+        +"\nrevision_now="+juce::String(static_cast<juce::int64>(project.revisionNumber()))
+        +" expected="+juce::String(static_cast<juce::int64>(revision+1))
+        +"\nmidi="+juce::String(bTarget.midiNote,3)+" relative_start="+juce::String(bTarget.startSeconds,6)
+        +" absolute_start="+juce::String(absoluteStartOf(bBound,"target"),6)
+        +" duration="+juce::String(bTarget.durationSeconds,6)+" gain="+juce::String(bTarget.gain,6)
+        +" parent_gain="+juce::String(parent.notes[1].gain,6)
+        +"\nvibrato="+juce::String(bTarget.vibratoEnabled?1:0)+" depth="+juce::String(bTarget.vibratoDepthCents,3)
+        +" cycle="+juce::String(bTarget.vibratoCycleMs,3)
+        +"\nenv="+juce::String(static_cast<int>(bTarget.amplitudeEnvelope.size()))
+        +" parent_env="+juce::String(static_cast<int>(parent.notes[1].amplitudeEnvelope.size()))+"\n";
+    // The chosen source is recorded once in materialBoundAlias. The lyric is the
+    // author's and must NOT be overwritten by a source alias (current contract),
+    // and the alias must not silently follow a later primary rename.
+    check("chosen_additional_alias_bound_once",bTarget.materialBoundAlias==aliasB&&!bTarget.materialAliasFollowsPrimary&&bTarget.label=="old");
+    check("one_source_choice_one_music_revision",project.revisionNumber()==revision+1&&bTarget.midiNote==60
+        &&std::abs(absoluteStartOf(bBound,"target")-1.0)<1.e-9&&bTarget.durationSeconds==1
+        &&bTarget.gain==parent.notes[1].gain&&bTarget.vibratoEnabled&&bTarget.vibratoDepthCents==15&&bTarget.vibratoCycleMs==190
         &&bTarget.amplitudeEnvelope.size()>=parent.notes[1].amplitudeEnvelope.size());
     const bool sawPending=owner(bBound,"target").materialSourceAnalysisPending;
     check("unknown_source_is_really_render_gated",!sawPending||(!bTarget.sourcePitchMeasured&&bTarget.sourceMidiCenter<0&&owner(bBound,"target").muted));
@@ -251,6 +309,8 @@ inline bool MainComponent::diagnosticMaterialSourceReplacementUi(const juce::Fil
     const auto backendTrace="actual_completed_backend="+lastNativeAnalysisBackend+"\n"+lastNativeAnalysisTrace;
     log+=backendTrace+"\n";std::cout<<backendTrace<<std::endl;root.getChildFile("actual-analysis-worker.txt").replaceWithText(backendTrace);
     check("real_GAME_FCPE_completed_in_existing_Main_worker",lastNativeAnalysisBackend.containsIgnoreCase("GAME")&&lastNativeAnalysisBackend.containsIgnoreCase("FCPE"));
+    // cache_hit/registered_analysis_cache_hit are already in the worker trace
+    // above; they are informational because a hit is legitimate.
     check("actual_Main_reopen_pending_reschedules_or_reuses_cache",loadProjectFile(pendingFile)&&wait([&]{return !owner(project.snapshot(),"target").materialSourceAnalysisPending&&note(project.snapshot(),"target").sourcePitchMeasured;},180000));
     check("actual_Main_reopen_measured_keeps_binding_and_target",loadProjectFile(measuredFile)&&owner(project.snapshot(),"target").sourceFile==b&&note(project.snapshot(),"target").midiNote==60);
     // Launch another real B analysis, then choose C through the same popup.

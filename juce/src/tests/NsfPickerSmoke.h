@@ -36,9 +36,6 @@ inline bool MainComponent::diagnosticNsfPicker()
     const auto selected = project.addTrack("NSF picker", true);
     project.dispatchPendingMessages();
     diagnosticSelectTrack(selected);
-    // This fixture checks retention of a deliberately selected bank, not an
-    // automatic binding from the legacy default setting.
-    if (!selectVoicebank(selected, bank)) return false;
     bool ok = true;
     juce::Array<juce::var> results;
     const auto check = [&](const juce::String& name, bool pass) {

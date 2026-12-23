@@ -1,6 +1,7 @@
 """Edit carrier sentences and keep the selected character aligned with the spoken text."""
 from functools import lru_cache
 import json
+import math
 import tkinter as tk
 from tkinter import ttk
 
@@ -54,21 +55,33 @@ def previous_contexts(batches, syllable, defaults):
         initial = list(defaults)
         first_index = None
         found = False
+        rows = []
         for path in sorted(folder.glob("row-*.json")):
             try:
                 row = json.loads(path.read_text(encoding="utf-8"))
                 if row["kind"] != "短句" or parse_pinyin(row["input_pinyin"]) != syllable:
                     continue
-                if first_index is None:
-                    first_index = row["index"]
-                group = row["index"] - first_index
-                if group >= len(initial):
-                    break
+                if type(row.get("index")) is int and row["index"] >= 0:
+                    rows.append(row)
+            except (OSError, KeyError, ValueError, TypeError, AttributeError):
+                continue
+        # File names may be unpadded (row-10 sorts before row-9). Preserve
+        # holes for incomplete items rather than shifting the following ones.
+        for row in sorted(rows, key=lambda item: item["index"]):
+            if first_index is None:
+                first_index = row["index"]
+            group = row["index"] - first_index
+            if group >= len(initial):
+                break
+            try:
                 text, pos, reading = row["text"], row["target_index"], row["reading"]
-                if 0 <= group and row.get("duration") and targets(text, syllable, reading).get(pos) == reading:
+                duration = row.get("duration")
+                if (isinstance(text, str) and isinstance(reading, str) and type(pos) is int
+                        and type(duration) in (int, float) and math.isfinite(duration) and duration > 0
+                        and targets(text, syllable, reading).get(pos) == reading):
                     initial[group] = (text, pos, reading)
                     found = True
-            except (OSError, KeyError, ValueError, TypeError):
+            except (OSError, KeyError, ValueError, TypeError, OverflowError):
                 continue
         if found:
             return initial

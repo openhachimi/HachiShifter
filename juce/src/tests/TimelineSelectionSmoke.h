@@ -204,6 +204,14 @@ inline bool MainComponent::diagnosticTimelineSelection(const juce::File& folder)
         &&crossLoaded.snapshot().tracks[2].clips.size()==1&&crossLoaded.snapshot().tracks[2].clips[0].id=="a1"
         &&crossLoaded.snapshot().tracks[2].clips[0].notes[0].id==original.notes[0].id);
     project.moveClips({"missing"},0,1);
+    resetCross();timeline.setSelectedClips({"a1","b1"});const auto initialBlock=project.savePoint();
+    duplicateSelectedClip();const auto batch=timeline.selectedClipIds();
+    check("duplicate_selected_keeps_rows",batch.size()==2&&owner(batch[0].toRawUTF8())=="track0"&&owner(batch[1].toRawUTF8())=="track1"
+        &&near(clip(batch[0].toRawUTF8()).startSeconds,2.5)&&near(clip(batch[1].toRawUTF8()).startSeconds,3));
+    check("duplicate_selected_one_undo",project.undo()&&project.savePoint()==initialBlock);
+    refresh();timeline.setSelectedClips({"a1","a2"});copySelectedClip();
+    timeline.mouseExit(event(from,from,0));audio.setPosition(0);pasteCopiedClip();const auto pasted=timeline.selectedClipIds();
+    check("copy_paste_block_keeps_spacing",pasted.size()==2&&pasted[0]!="a1"&&near(clip(pasted[1].toRawUTF8()).startSeconds-clip(pasted[0].toRawUTF8()).startSeconds,2));
     resetCross();
     timeline.onSeek=oldSeek;
     gesture(start,end);

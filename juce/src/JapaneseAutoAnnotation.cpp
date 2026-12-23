@@ -227,6 +227,10 @@ bool JapaneseAutoAnnotation::infer(const juce::File& file,const juce::File& conf
         row.role = row.fixedDurationSeconds > 1.e-9 ? NativeSegmentRole::consonant : NativeSegmentRole::vowel;
         // Build one canonical C/V definition via the existing native authority.
         if (!applyPronunciationTiming(row, pronunciationTimingFor(row), error)) return false;
+        NativePronunciationEdges edges;
+        if(!defaultNativePronunciationEdges(row,edges,error))return false;
+        edges.provenance="textgrid2oto-cvvc-native-exposed-v1";
+        row.nativePronunciationEdges=std::move(edges);
         result.rows.push_back(std::move(row));
     }
     // Actual consecutive aligned syllables in this recording explicitly retain
@@ -241,7 +245,7 @@ bool JapaneseAutoAnnotation::infer(const juce::File& file,const juce::File& conf
     if (cancel && cancel()) { error = "Annotation cancelled"; return false; }
     if (juce::SHA256(file).toHexString() != audio.fingerprint)
     { error = "Recording changed while annotation was running"; return false; }
-    result.warnings.add("Japanese-only syllable annotation: TextGrid2oto middle/Prevoice and CV fixed/overlap rules, preserving full native source ranges. Review the pronunciation boundaries in the shared editor. Raw TIFA cosine scores are not probabilities.");
+    result.warnings.add("Japanese-only syllable annotation: TextGrid2oto middle/Prevoice and CV fixed/overlap rules, preserving full native source ranges. Review both exposed source edges in the shared editor. Raw TIFA cosine scores are not probabilities.");
     result.ready=true;
     output = std::move(result); return true;
 }

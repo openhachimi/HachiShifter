@@ -1,10 +1,10 @@
 #include "CodexChatTransport.h"
+#include "LocalAiTurn.h"
 #if JUCE_WINDOWS
  #ifndef NOMINMAX
   #define NOMINMAX
  #endif
  #include <windows.h>
- #include <appmodel.h>
 #endif
 
 namespace hachi::backend
@@ -39,38 +39,13 @@ struct Handle final
     }
 };
 
-juce::File codexExecutable()
-{
-    // Explorer-launched editors don't inherit the desktop client's PATH.
-    constexpr auto family = L"OpenAI.Codex_2p2nqsd0c76g0";
-    UINT32 count = 0, length = 0;
-    if (GetPackagesByPackageFamily(family, &count, nullptr, &length, nullptr) == ERROR_INSUFFICIENT_BUFFER)
-    {
-        std::vector<PWSTR> names(count);
-        std::vector<wchar_t> buffer(length);
-        if (GetPackagesByPackageFamily(family, &count, names.data(), &length, buffer.data()) == ERROR_SUCCESS)
-            for (auto* name : names)
-            {
-                UINT32 size = 0;
-                if (!name || GetPackagePathByFullName(name, &size, nullptr) != ERROR_INSUFFICIENT_BUFFER) continue;
-                std::vector<wchar_t> path(size);
-                if (GetPackagePathByFullName(name, &size, path.data()) == ERROR_SUCCESS)
-                {
-                    auto file = juce::File(juce::String(path.data())).getChildFile("app/resources/codex.exe");
-                    if (file.existsAsFile()) return file;
-                }
-            }
-    }
-    // A PATH entry can be supplied by the launching application. Do not
-    // start arbitrary executables with access to editor tools or linked text.
-    return {};
-}
-
 struct Connection
 {
     Handle writer, reader, child, job;
-    bool launch(const juce::File& exe)
+    bool launch(const TuningProgram& program)
     {
+        auto command=program.commandPrefix();if(command.isEmpty())return false;
+        const auto path=program.executable.getFullPathName();
         SECURITY_ATTRIBUTES sa { sizeof(sa), nullptr, TRUE };
         Handle childIn, childOut, childErr, mainThread;
         if (!CreatePipe(&childIn.h, &writer.h, &sa, 1024 * 1024)
@@ -86,8 +61,7 @@ struct Connection
         auto directory = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
             .getChildFile("HachiShifter").getChildFile("AI").getChildFile("session");
         if (directory.createDirectory().failed()) return false;
-        auto path = exe.getFullPathName();
-        juce::String command = path.quoted() + " app-server --stdio"
+        command += " app-server --listen stdio://"
             " --disable shell_tool --disable unified_exec --disable apps --disable plugins"
             " --disable hooks --disable browser_use --disable computer_use --disable view_image"
             " --disable image_generation --disable multi_agent --disable code_mode"
@@ -130,10 +104,10 @@ struct Connection
 void CodexChatTransport::run(std::stop_token stop)
 {
 #if JUCE_WINDOWS
-    const auto exe = codexExecutable();
-    if (!exe.existsAsFile()) { state = notFound; return; }
+    const auto program=tuningProgram();
+    if (!program.executable.existsAsFile()) { state = notFound; return; }
     Connection pipe;
-    if (!pipe.launch(exe)) { state = launchFailed; return; }
+    if (!pipe.launch(program)) { state = launchFailed; return; }
     // A pipe write may block on a failed server. Closing this private job also
     // releases the writer before the worker joins on shutdown.
     std::stop_callback terminate(stop, [&] { TerminateJobObject(pipe.job.h, 0); });

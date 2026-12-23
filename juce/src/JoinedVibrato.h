@@ -26,10 +26,10 @@ inline std::vector<JoinedVibrato> joinedVibratos(const TrackData& track)
         const auto& head=entries[first];const auto duration=head.note->vibratoReferenceDurationSeconds;
         const auto origin=head.start-head.note->vibratoTimeOffsetSeconds;
         auto last=first;
-        while (duration>0 && !head.note->nativeUnpitched && last+1<entries.size())
+        while (duration>0 && head.note->joinedVibratoClock && !head.note->nativeUnpitched && last+1<entries.size())
         {
             const auto& next=entries[last+1];const auto seam=entries[last].end;
-            if (next.note->nativeUnpitched || std::abs(next.start-seam)>1.e-7
+            if (!next.note->joinedVibratoClock||next.note->nativeUnpitched || std::abs(next.start-seam)>1.e-7
                 || std::abs(next.note->midiNote-head.note->midiNote)>1.e-4
                 || std::abs(next.note->vibratoReferenceDurationSeconds-duration)>1.e-7
                 || std::abs(next.start-next.note->vibratoTimeOffsetSeconds-origin)>1.e-7) break;

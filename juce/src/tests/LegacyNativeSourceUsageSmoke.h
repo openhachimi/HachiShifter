@@ -102,7 +102,7 @@ inline bool runLegacyNativeSourceUsageSmoke(const juce::File& folder, const juce
     {t=legacy.createCopy();t.getChildWithName("Track").setProperty("trackType",type,nullptr);test(juce::String(type)+"_excluded",t,false);}
     for (bool enabled : {false,true})
     {
-        auto p=data; p.tracks[0].nativeVirtualGroups={{"explicit",{"note0","note1"},enabled}};
+        auto p=data; p.nativeVirtualGroups={{1,"explicit","native",{"note0","note1"},enabled}};
         check(enabled?"enabled_virtual_group_protected":"disabled_virtual_group_protected",
             restoreLegacyNativeSourceUsages(p,legacy)==0 && !linked(p));
     }

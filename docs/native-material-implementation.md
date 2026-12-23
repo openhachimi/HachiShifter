@@ -4,7 +4,7 @@ This is an implementation log, not a completed-release claim. Public version rem
 
 ## 当前集成状态（2026-10-22，非发布说明）
 
-公开版本 **0.25**、WCSNDM **0.0803** 不变。用户当前要求是完成所有非自动注音功能后停止，交给用户验收；本轮不新增 ASR／TIFA 自动注音，也不把现有工程摆放或分析帧冒称词法恢复。下面早期检查记录保留历史语境，已修复的失败不能再视为当前失败，已通过的旧构建也不能替代最新改动的验证。
+公开版本 **0.25**、WCSNDM **0.0803** 不变。阶段一已获用户验收，2026-10-22 后授权 CSV 和原生 ASR／TIFA；第二阶段实际实现与限制见 japanese-annotation.md，权威入口见 AI_SOURCE_INDEX.md。CSV 主界面、真实录音 CPU／DirectML、音节 OTTO 保存冷重开、实际组合外沿规划／混音、精确范围试听及引擎灰禁均有本次专项记录。包内默认模型路径已用实际推理验证；旧无 profile 的短工程与上一交付 EXE 的 WAV SHA256 完全一致（不是整曲或通用准确率证明）。下面早期检查保留历史语境，不将之前失败或未验收状态冒充当前结论；本轮也未重测 teio／东京泰迪熊整曲。
 
 ### 当前入口与已验证范围
 
@@ -90,4 +90,4 @@ Latest measured results through build13b, **not release acceptance**:
 
 ## Build
 
-`build-windows-native.ps1` defaults to `G:\hjs-tc`, with an isolated `build\hachishifter-integrated-otto` directory. It rejects a cache from a different source tree and isolates JUCE patches/binary state. Use `-Jobs 3`; no public version increment.
+Use the [guarded Ninja build](windows-build.md) for migration checks. The native setup script requires a fresh explicit build directory. Never reuse a working release directory or change the public version.

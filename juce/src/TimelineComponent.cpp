@@ -1,10 +1,9 @@
-#include "backend/AudioFileReader.h"
 #include "NativeAudioFocus.h"
-#include "NativePitchIdentity.h"
-#include "NativeAudioOverlap.h"
 #include "AudioEngine.h"
 #include "SourceWaveformPreview.h"
 #include "TimelineComponent.h"
+#include "backend/AudioFileReader.h"
+#include "EditorTimeGrid.h"
 #include "I18n.h"
 #include "ClipParts.h"
 #include "TrackGainEnvelope.h"
@@ -12,6 +11,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <set>
+#include <unordered_set>
 
 namespace hachi
 {
@@ -22,9 +23,15 @@ struct GainControlLayout
     juce::Rectangle<float> bounds, icon, knob, value;
 };
 
+bool detailedClipHeader(juce::Rectangle<float> clip) { return clip.getWidth()>=72.0f; }
+juce::Rectangle<float> muteControlBounds(juce::Rectangle<float> clip)
+{
+    return detailedClipHeader(clip)?juce::Rectangle<float>(clip.getX()+2.f,clip.getY()+2.f,14.f,13.f):juce::Rectangle<float>{};
+}
 GainControlLayout gainControlLayout(juce::Rectangle<float> clip)
 {
     GainControlLayout result;
+    if(!detailedClipHeader(clip))return result; // never leave invisible gain hit targets at overview zoom
     // Scale graphics with the lane height, but keep a readable text size.
     // In the shortest lanes share the header row, beside the mute badge.
     const auto compact = clip.getHeight() < 34.0f;
@@ -70,7 +77,7 @@ juce::Rectangle<float> gainControlBounds(juce::Rectangle<float> clip)
 
 juce::String gainValueLabel(float gain)
 {
-    if (gain <= 0.0f) return juce::String::fromUTF8("-∞");
+    if (gain <= 0.f) return juce::String::fromUTF8("-∞");
     const auto db = 20.0f * std::log10(gain);
     const auto rounded = std::round(db * 10.0f) / 10.0f;
     const auto whole = std::abs(rounded - std::round(rounded)) < 0.001f;
@@ -79,17 +86,21 @@ juce::String gainValueLabel(float gain)
 
 juce::String gainLabel(float gain)
 {
-    return (gain <= 0.0f ? juce::String("-inf")
+    return (gain <= 0.f ? juce::String("-inf")
                           : juce::String(20.0f * std::log10(gain), 1)) + " dB";
 }
 
-bool hasPreviewNote(const ClipData& clip, const NoteData& note, bool native)
+bool hasPreviewNote(const ClipData& clip, const NoteData& note)
 {
-    return !(native && !clip.nativeSourcePitchComplete && nativeTimingOnlyPitchPlaceholder(note))
-        && std::isfinite(note.startSeconds) && std::isfinite(note.durationSeconds)
+    return std::isfinite(note.startSeconds) && std::isfinite(note.durationSeconds)
         && std::isfinite(note.midiNote) && note.durationSeconds > 0.0
         && note.startSeconds < clip.durationSeconds
         && note.startSeconds + note.durationSeconds > 0.0;
+}
+bool hasRecording(const ClipData& clip)
+{
+    const auto audio=[](const ClipData& c){return c.sourceFile!=juce::File{}&&!c.sourceFile.hasFileExtension("mid;midi;ust;ustx;vsq;vsqx;musicxml;xml");};
+    return clip.parts.empty()?audio(clip):std::any_of(clip.parts.begin(),clip.parts.end(),audio);
 }
 }
 
@@ -103,6 +114,7 @@ TimelineComponent::TimelineComponent(ProjectModel& modelToUse) : model(modelToUs
 
 TimelineComponent::~TimelineComponent()
 {
+    stopTimer();
     model.removeChangeListener(this);
 }
 
@@ -123,32 +135,20 @@ double TimelineComponent::secondsForPixel(int pixel) const
 
 double TimelineComponent::gridQuarterNotes() const
 {
-    auto text = snapshot->gridDivision.trim().toLowerCase();
-    auto dotted = text.endsWithChar('.');
-    auto triplet = text.endsWithChar('t');
-    if (dotted || triplet) text = text.dropLastCharacters(1);
-    const auto slash = text.indexOfChar('/');
-    const auto denominator = slash >= 0 ? text.substring(slash + 1).getIntValue() : 16;
-    auto quarters = 4.0 / static_cast<double>(std::max(1, denominator));
-    if (dotted) quarters *= 1.5;
-    if (triplet) quarters *= 2.0 / 3.0;
-    return std::max(1.0 / 256.0, quarters);
+    return editorGrid::quarters(snapshot);
 }
 
 double TimelineComponent::snapToGrid(double seconds) const
 {
-    const auto step = gridQuarterNotes();
-    const auto quarter = snapshot->quarterPositionForSeconds(seconds);
-    return std::max(0.0, snapshot->secondsForQuarterPosition(
-        std::round(quarter / step) * step));
+    return editorGrid::snap(snapshot,seconds,gridQuarterNotes());
 }
 
 juce::String TimelineComponent::trackIdForPixel(int pixel) const
 {
     if (pixel < rulerHeight) return {};
     const auto index = (pixel - rulerHeight) / rowHeight;
-    return index >= 0 && index < static_cast<int>(snapshot->tracks.size())
-        ? snapshot->tracks[static_cast<std::size_t>(index)].id : juce::String{};
+    return index >= 0 && index < static_cast<int>(snapshot.tracks.size())
+        ? snapshot.tracks[static_cast<std::size_t>(index)].id : juce::String{};
 }
 
 void TimelineComponent::setPixelsPerSecond(float value)
@@ -156,14 +156,14 @@ void TimelineComponent::setPixelsPerSecond(float value)
     // Matches the roll: the two are driven by one slider, and letting them
     // clamp differently put them on different scales past 600, after which
     // nothing that translated between them could be right.
-    const auto zoom = juce::jlimit(40.0f, 8000.0f, value);
-    if (pixelsPerSecond != zoom) { pixelsPerSecond = zoom; updateCanvasSize(*snapshot); }
+    pixelsPerSecond = juce::jlimit(40.0f, 8000.0f, value);
+    resizeFromSnapshot();
 }
 
 void TimelineComponent::setRowHeight(float value)
 {
-    const auto height = juce::jlimit(40, 220, static_cast<int>(std::round(value)));
-    if (rowHeight != height) { rowHeight = height; updateCanvasSize(*snapshot); }
+    rowHeight = juce::jlimit(40, 220, static_cast<int>(std::round(value)));
+    resizeFromSnapshot();
 }
 
 void TimelineComponent::setPlayheadSeconds(double seconds)
@@ -175,14 +175,34 @@ void TimelineComponent::setPlayheadSeconds(double seconds)
     const auto before = timeToX(playheadSeconds);
     playheadSeconds = seconds;
     const auto after = timeToX(playheadSeconds);
-    repaint(static_cast<int>(std::floor(before)) - 2, 0, 5, getHeight());
-    repaint(static_cast<int>(std::floor(after)) - 2, 0, 5, getHeight());
+    const auto left = static_cast<int>(std::floor(std::min(before, after))) - 3;
+    const auto right = static_cast<int>(std::ceil(std::max(before, after))) + 3;
+    repaint(left, 0, std::max(1, right - left), getHeight());
 }
 
-void TimelineComponent::changeListenerCallback(juce::ChangeBroadcaster* changed)
+void TimelineComponent::changeListenerCallback(juce::ChangeBroadcaster* sender)
 {
-    if (changed == &model) rebuild();
-    else repaint(); // A source thumbnail has more samples available.
+    if(sender==&model)rebuild();else repaint();
+}
+
+void TimelineComponent::timerCallback()
+{
+    if(pendingThumbnails.empty()){stopTimer();return;}
+    // Opening media headers can block; do not open every source in a single
+    // model notification. Bound each batch (a single file may still be slow).
+    const auto deadline = pendingThumbnails.empty() ? 0. : juce::Time::getMillisecondCounterHiRes() + 4.;
+    for (int count = 0; count < 8 && !pendingThumbnails.empty(); ++count)
+    {
+        const auto file = std::move(pendingThumbnails.back());
+        pendingThumbnails.pop_back();
+        auto thumbnail = std::make_unique<juce::AudioThumbnail>(nativeWaveformSamplesPerPeak, formats, thumbnailCache);
+        thumbnail->addChangeListener(this);
+        if (file.existsAsFile()) backend::setSourceThumbnail(*thumbnail,formats,file);
+        thumbnails.emplace(file.getFullPathName().toStdString(), std::move(thumbnail));
+        if (juce::Time::getMillisecondCounterHiRes() >= deadline) break;
+    }
+    if(pendingThumbnails.empty())stopTimer();
+    repaint();
 }
 
 void TimelineComponent::setShowNativeRenderedWaveforms(bool show)
@@ -192,16 +212,13 @@ void TimelineComponent::setShowNativeRenderedWaveforms(bool show)
 }
 void TimelineComponent::rebuildNativeWaveformHashes()
 {
-    nativeClipHashes.clear();if(!showNativeRenderedWaveforms)return;
-    for(const auto& track:snapshot->tracks)
+    waveformIdentities.invalidate();nativeClipHashes.clear();if(!showNativeRenderedWaveforms)return;
+    for(const auto& track:snapshot.tracks)
         if(track.compose&&!track.accompaniment&&!trackUsesVoicebankSynthesis(track))
-            for(const auto& clip:track.clips)for(auto part:expandedClipParts(clip))
-            {
-                // Match expandProjectClipParts' read-only pitch ownership. The
-                // upper lane keeps the authored parent for its clip rectangle.
-                if(!clip.parts.empty())part.nativePitchGroupId=clip.nativeAudioLinked?clip.id:part.id;
-                nativeClipHashes.emplace(part.id.toStdString(),AudioEngine::nativeClipWaveformHash(part,track));
-            }
+            waveformIdentities.calculate(track,snapshot.nativeVirtualGroups,true,[this](auto items){
+                for(const auto& item:items)nativeClipHashes.emplace(item.id.toStdString(),item.hash);
+                repaint();
+            });
 }
 
 void TimelineComponent::setNativeClipWaveforms(std::shared_ptr<const std::vector<NativeRenderedWaveform>> waveforms)
@@ -215,6 +232,8 @@ void TimelineComponent::setNativeClipWaveforms(std::shared_ptr<const std::vector
 
 void TimelineComponent::rebuild()
 {
+    const auto tracePath=juce::SystemStats::getEnvironmentVariable("HACHI_UI_CHANGE_TRACE",{});const auto traceStart=juce::Time::getMillisecondCounterHiRes();
+    const auto trace=[&](const char* phase){if(tracePath.isNotEmpty())juce::File(tracePath).appendText(juce::String("Timeline ")+phase+" ms="+juce::String(juce::Time::getMillisecondCounterHiRes()-traceStart,3)+"\n");};
     const auto owners = [&](const ProjectData& data) {
         std::vector<juce::String> ids;
         for (const auto& track : data.tracks)
@@ -222,10 +241,17 @@ void TimelineComponent::rebuild()
                 ids.push_back(track.id);
         return ids;
     };
-    const auto previousOwners = snapshot ? owners(*snapshot) : std::vector<juce::String>{};
-    waveformPartCache.clear();
-    snapshot = model.readSnapshot();
-    const auto currentOwners = owners(*snapshot);
+    const auto previousOwners = owners(snapshot);
+    waveformParts.clear();
+    snapshot = model.snapshot();
+    for(const auto& lane:snapshot.tracks)if(lane.compose&&!lane.accompaniment&&!trackUsesVoicebankSynthesis(lane))
+        for(const auto& c:lane.clips)if(!c.parts.empty())
+        {
+            auto parts=expandedClipParts(c);
+            for(auto& part:parts)if(!part.sourceTimeMap.empty())part.notes.clear();
+            waveformParts.emplace(&c,std::move(parts));
+        }
+    const auto currentOwners = owners(snapshot);
     const auto ownersChanged = previousOwners != currentOwners;
     if (ownersChanged) selectedTracks = currentOwners;
     if (draggedEnvelopeClip.isNotEmpty())
@@ -245,13 +271,13 @@ void TimelineComponent::rebuild()
     const auto oldClipCount = selectedClips.size(), oldTrackCount = selectedTracks.size();
     std::erase_if(selectedClips, [&](const auto& id)
     {
-        for (const auto& track : snapshot->tracks) for (const auto& clip : track.clips)
+        for (const auto& track : snapshot.tracks) for (const auto& clip : track.clips)
             if (clip.id == id) return false;
         return true;
     });
     std::erase_if(selectedTracks, [&](const auto& id)
-    { return std::none_of(snapshot->tracks.begin(), snapshot->tracks.end(), [&](const auto& t) { return t.id == id; }); });
-    const auto selectedStillExists = std::any_of(snapshot->tracks.begin(), snapshot->tracks.end(), [this](const auto& track)
+    { return std::none_of(snapshot.tracks.begin(), snapshot.tracks.end(), [&](const auto& t) { return t.id == id; }); });
+    const auto selectedStillExists = std::any_of(snapshot.tracks.begin(), snapshot.tracks.end(), [this](const auto& track)
     {
         return std::any_of(track.clips.begin(), track.clips.end(), [this](const auto& clip)
         {
@@ -261,75 +287,47 @@ void TimelineComponent::rebuild()
     if (!selectedStillExists) selectedClip.clear();
     if (ownersChanged || oldClipCount != selectedClips.size() || oldTrackCount != selectedTracks.size()) notifySelection();
     std::unordered_map<std::string, std::unique_ptr<juce::AudioThumbnail>> next;
-    for (const auto& track : snapshot->tracks)
+    pendingThumbnails.clear();
+    std::unordered_set<std::string> seen;
+    for (const auto& track : snapshot.tracks)
         for (const auto& parent : track.clips)
         for (const auto* source : clipSourceRegions(parent))
         {
             const auto& clip = *source;
             const auto key = clip.sourceFile.getFullPathName().toStdString();
-            if (next.contains(key)) continue;
-            if (const auto found = thumbnails.find(key); found != thumbnails.end()
-                && (!backend::useSequentialPcm(clip.sourceFile)
-                    || found->second->getHashCode() == backend::audioSourceStamp(clip.sourceFile)))
-            {
+            if (clip.sourceFile == juce::File{} || !seen.insert(key).second) continue;
+            if (const auto found = thumbnails.find(key); found != thumbnails.end())
                 next.emplace(key, std::move(found->second));
-                continue;
-            }
-            auto thumbnail = std::make_unique<juce::AudioThumbnail>(nativeWaveformSamplesPerPeak, formats, thumbnailCache);
-            thumbnail->addChangeListener(this);
-            if (clip.sourceFile.existsAsFile())
-                backend::setSourceThumbnail(*thumbnail, formats, clip.sourceFile);
-            next.emplace(key, std::move(thumbnail));
+            else
+                pendingThumbnails.push_back(clip.sourceFile);
         }
-    thumbnails = std::move(next);
-    rebuildNativeWaveformHashes();
-    auto lowest = 127.f, highest = 0.f;
-    for (const auto& track : snapshot->tracks)
-        if (track.compose && !track.accompaniment)
-            for (const auto& clip : track.clips)
-                for (const auto& note : clip.notes)
-                    if (hasPreviewNote(clip, note, trackShowsAllNativeRegions(track)))
-                    {
-                        const auto pitch = juce::jlimit(0.f, 127.f, note.midiNote);
-                        lowest = std::min(lowest, pitch);
-                        highest = std::max(highest, pitch);
-                    }
-    if (lowest > highest) { lowest = 60.f; highest = 72.f; }
-    pitchSpan = std::max(12.f, highest - lowest + 4.f);
-    pitchTop = (lowest + highest + pitchSpan) * .5f;
-    updateCanvasSize(*snapshot);
+    std::reverse(pendingThumbnails.begin(),pendingThumbnails.end());
+    if(!pendingThumbnails.empty()&&!isTimerRunning())startTimerHz(30);
+    thumbnails = std::move(next);trace("thumbnails queued");
+    rebuildNativeWaveformHashes();trace("waveform hashes ready");
+    resizeFromSnapshot();
 }
 
-void TimelineComponent::updateCanvasSize(const ProjectData& arrangement)
+void TimelineComponent::prepareViewExtent(double endSeconds)
 {
-    const auto displayEnd = arrangement.durationSeconds();
+    setSize(static_cast<int>(juce::jlimit(470.0,3.2e7,static_cast<double>(timeToX(endSeconds))+400.0)),getHeight());
+}
+
+void TimelineComponent::resizeFromSnapshot()
+{
+    const auto displayEnd = snapshot.durationSeconds();
     setSize(static_cast<int>(juce::jlimit(470.0, 3.2e7,
         static_cast<double>(timeToX(displayEnd)) + 400.0)),
-            rulerHeight + std::max(rowHeight, static_cast<int>(arrangement.tracks.size()) * rowHeight));
+            rulerHeight + std::max(rowHeight, static_cast<int>(snapshot.tracks.size()) * rowHeight));
     repaint();
-}
-
-const std::vector<TimelineComponent::WaveformPart>& TimelineComponent::waveformParts(const ClipData& clip)
-{
-    auto [entry, inserted] = waveformPartCache.try_emplace(&clip);
-    if (inserted)
-    {
-        const auto add = [&](const ClipData& part)
-        {
-            auto clock = part.audioDurationSeconds < 0 ? nativeSourceTimeMap(part)
-                : nativeSourceTimeMap(nativeAudioPreviewClip(part));
-            entry->second.push_back({part.sourceFile.getFullPathName().toStdString(), part.id.toStdString(),
-                part.startSeconds + part.audioStartSeconds, part.audioLength(), part.sourceOffsetSeconds,
-                part.muted, std::move(clock)});
-        };
-        if (clip.parts.empty()) add(clip);
-        else for (const auto& part : expandedClipParts(clip)) add(part);
-    }
-    return entry->second;
 }
 
 void TimelineComponent::paint(juce::Graphics& g)
 {
+    struct Measure {
+        PaintStats& stats;double start;
+        ~Measure(){if(stats.enabled){++stats.count;stats.total+=juce::Time::getMillisecondCounterHiRes()-start;}}
+    } measure{paintStats,paintStats.enabled?juce::Time::getMillisecondCounterHiRes():0.};
     g.fillAll(Palette::base);
     const auto light = Palette::background.getPerceivedBrightness() > 0.5f;
     clipHits.clear();
@@ -338,15 +336,15 @@ void TimelineComponent::paint(juce::Graphics& g)
     g.setColour(Palette::border);
     g.drawHorizontalLine(rulerHeight - 1, 0.0f, static_cast<float>(getWidth()));
     const auto gridStep = gridQuarterNotes();
-    const auto dirty = g.getClipBounds();
-    const auto firstQuarter = snapshot->quarterPositionForSeconds(secondsForPixel(dirty.getX() - 48));
+    const auto dirty=g.getClipBounds().expanded(4);
+    const auto firstQuarter = snapshot.quarterPositionForSeconds(std::max(0,dirty.getX()-50)/double(pixelsPerSecond));
     const auto firstTick = static_cast<int>(std::floor(firstQuarter / gridStep)) - 1;
-    const auto barQuarters = static_cast<double>(std::max(1, snapshot->numerator))
-        * 4.0 / static_cast<double>(std::max(1, snapshot->denominator));
+    const auto barQuarters = static_cast<double>(std::max(1, snapshot.numerator))
+        * 4.0 / static_cast<double>(std::max(1, snapshot.denominator));
     for (int tick = firstTick;; ++tick)
     {
         const auto quarter = static_cast<double>(tick) * gridStep;
-        const auto seconds = snapshot->secondsForQuarterPosition(quarter);
+        const auto seconds = snapshot.secondsForQuarterPosition(quarter);
         const auto x = timeToX(seconds);
         if (x > static_cast<float>(dirty.getRight())) break;
         if (x < 0.0f) continue;
@@ -365,9 +363,9 @@ void TimelineComponent::paint(juce::Graphics& g)
         }
     }
 
-    for (const auto& change : snapshot->tempoChanges)
+    for (const auto& change : snapshot.tempoChanges)
     {
-        const auto x = timeToX(snapshot->secondsForQuarterPosition(change.quarterPosition));
+        const auto x = timeToX(snapshot.secondsForQuarterPosition(change.quarterPosition));
         if (x < 0.0f || x > getWidth()) continue;
         g.setColour(juce::Colour(0xffffa94d));
         g.drawVerticalLine(static_cast<int>(x), 0.0f, static_cast<float>(getHeight()));
@@ -378,78 +376,93 @@ void TimelineComponent::paint(juce::Graphics& g)
             juce::Justification::centredLeft, false);
     }
 
+    // One pitch scale across the arrangement keeps the lead and harmonies
+    // comparable, including clips that contain only a single repeated pitch.
+    std::set<juce::String> scores;
+    for(const auto& t:snapshot.tracks)if(t.scoreReferenceOnly&&std::any_of(t.clips.begin(),t.clips.end(),[](const auto& c){return !c.notes.empty();}))scores.insert(t.id);
+    const auto scorePreview=[&](const TrackData& t,const ClipData& c){
+        if(t.scoreReferenceOnly)return true;
+        if(!t.compose||t.accompaniment)return false;
+        return !trackShowsAllNativeRegions(t)||(!scores.contains(t.referenceTrackId)&&!hasRecording(c));
+    };
+    auto lowestPitch = 127.0f, highestPitch = 0.0f;
+    for (const auto& track : snapshot.tracks)
+            for (const auto& clip : track.clips)if(scorePreview(track,clip))
+                for (const auto& note : clip.notes)
+                    if (hasPreviewNote(clip, note))
+                    {
+                        const auto pitch = juce::jlimit(0.0f, 127.0f, note.midiNote);
+                        lowestPitch = std::min(lowestPitch, pitch);
+                        highestPitch = std::max(highestPitch, pitch);
+                    }
+    if (lowestPitch > highestPitch) { lowestPitch = 60.0f; highestPitch = 72.0f; }
+    const auto pitchCentre = (lowestPitch + highestPitch) * 0.5f;
+    const auto pitchHalfRange = std::max(6.0f, (highestPitch-lowestPitch)*0.5f + 2.0f);
+    const auto pitchTop = pitchCentre + pitchHalfRange;
+    const auto pitchSpan = 2.0f * pitchHalfRange;
+
     // Bucket previews into their destination lanes, drawing moving regions
     // last so a destination region cannot obscure the drag preview.
-    std::vector<std::vector<const ClipData*>> displayedClips(snapshot->tracks.size());
+    std::vector<std::vector<const ClipData*>> displayedClips(snapshot.tracks.size());
     for (const auto movingPass : { false, true })
-        for (std::size_t source = 0; source < snapshot->tracks.size(); ++source)
-            for (const auto& clip : snapshot->tracks[source].clips) {
+        for (std::size_t source = 0; source < snapshot.tracks.size(); ++source)
+            for (const auto& clip : snapshot.tracks[source].clips) {
                 const auto moving = dragMode == DragMode::move && draggedClip.isNotEmpty() && isClipSelected(clip.id);
                 if (moving != movingPass) continue;
                 const auto destination = static_cast<int>(source)+(moving ? draggedTrackDelta : 0);
                 if (destination >= 0 && destination < static_cast<int>(displayedClips.size()))
                     displayedClips[static_cast<std::size_t>(destination)].push_back(&clip);
             }
-    for (std::size_t trackIndex = 0; trackIndex < snapshot->tracks.size(); ++trackIndex)
+    for (std::size_t trackIndex = 0; trackIndex < snapshot.tracks.size(); ++trackIndex)
     {
-        const auto& track = snapshot->tracks[trackIndex];
+        const auto& track = snapshot.tracks[trackIndex];
         const auto row = juce::Rectangle<int>(0, rulerHeight + static_cast<int>(trackIndex) * rowHeight,
                                                getWidth(), rowHeight);
         g.setColour(Palette::grid);
         g.drawHorizontalLine(row.getBottom() - 1, 0.0f, static_cast<float>(getWidth()));
         const auto colour = Palette::trackColour(trackIndex);
+        // One display envelope per row, not a stack of overlapping outlines.
+        // This is a peak overview, not an amplitude sum or a change to mixing.
+        const auto strip=row.getIntersection(dirty).withY(row.getY()+19).withHeight(rowHeight-25);
+        std::vector<float> overview;
+        if(trackShowsAllNativeRegions(track)&&row.intersects(dirty)&&strip.getWidth()>0)overview.resize(size_t(strip.getWidth())*2);
         if (std::find(selectedTracks.begin(), selectedTracks.end(), track.id) != selectedTracks.end())
         {
             g.setColour(Palette::accent.withAlpha(0.06f));
             g.fillRect(row);
         }
-        auto& laneClips = displayedClips[trackIndex];
-        std::vector<NativeAudioWindow> windows;
-        std::vector<juce::String> dimmed;
-        if (trackShowsAllNativeRegions(track))
+        // Keep all hit rectangles, including during cursor-only repaints. Only
+        // moving regions need a different arrangement than the immutable track.
+        std::optional<TrackData> movingTrack;
+        std::unordered_map<const ClipData*,size_t> movedIndices;
+        if(dragMode==DragMode::move&&draggedClip.isNotEmpty())
         {
-            auto focusOwner = selectedClip;
-            for (const auto* clip : laneClips)
+            movingTrack=track;movingTrack->clips.clear();
+            for(const auto* c:displayedClips[trackIndex])
             {
-                const auto moving = dragMode == DragMode::move && isClipSelected(clip->id);
-                appendNativeAudioWindows(windows, *clip, moving ? draggedClipPreviewStart - draggedClipStart : 0.0);
-                if (nativeFocusedNote.isNotEmpty() && std::any_of(clip->notes.begin(), clip->notes.end(),
-                    [&](const auto& note) { return note.id == nativeFocusedNote; }))
-                    focusOwner = clip->id;
+                movedIndices.emplace(c,movingTrack->clips.size());auto& copy=movingTrack->clips.emplace_back(*c);
+                if(isClipSelected(copy.id))copy.startSeconds+=draggedClipPreviewStart-draggedClipStart;
             }
-            for (const auto& focus : windows)
-                if (focus.owner == focusOwner)
-                    for (const auto& window : windows)
-                        if (window.owner != focusOwner
-                            && std::min(window.end, focus.end) - std::max(window.start, focus.start) > 1.e-7)
-                            dimmed.push_back(window.owner);
         }
-        const auto isDimmed = [&](const auto* clip)
-        {
-            return std::find(dimmed.begin(), dimmed.end(), clip->id) != dimmed.end();
-        };
-        if (!dimmed.empty())
-            std::stable_partition(laneClips.begin(), laneClips.end(), isDimmed);
+        const NativeFocusPass active(movingTrack?*movingTrack:track,nativeFocusedNote,selectedClip);
+        const auto opacity=[&](const auto* c){return active.opacity(movingTrack?movingTrack->clips[movedIndices.at(c)]:*c);};
+        std::stable_partition(displayedClips[trackIndex].begin(),displayedClips[trackIndex].end(),[&](const auto* c){return opacity(c)<1.f;});
         for (const auto* displayedClip : displayedClips[trackIndex])
         {
             const auto& clip = *displayedClip;
-            const auto native = trackShowsAllNativeRegions(track);
-            const auto showNotes = track.compose && !track.accompaniment
-                && std::any_of(clip.notes.begin(), clip.notes.end(),
-                    [&](const auto& n) { return hasPreviewNote(clip, n, native); });
+            const auto showNotes = scorePreview(track,clip)&&!clip.notes.empty();
+            const bool waveOnly=trackShowsAllNativeRegions(track)&&!scorePreview(track,clip);
+            const bool controls=waveOnly&&(clip.id==hoverAudio||clip.id==draggedClip||clip.id==draggedEnvelopeClip);
             const auto moving = dragMode == DragMode::move && draggedClip.isNotEmpty() && isClipSelected(clip.id);
             const auto displayStart = moving ? clip.startSeconds + draggedClipPreviewStart - draggedClipStart
                 : clip.id == draggedClip ? draggedClipPreviewStart : clip.startSeconds;
             const auto displayDuration = clip.id == draggedClip ? draggedClipPreviewDuration
                                                                  : clip.durationSeconds;
-            const auto stretching = clip.id == draggedClip && draggedClipStretch
-                && (dragMode == DragMode::resizeLeft || dragMode == DragMode::resizeRight);
-            const auto scale = stretching ? displayDuration / std::max(.01, clip.durationSeconds) : 1.0;
-            const auto contentOrigin = moving || stretching ? displayStart : clip.startSeconds;
-            const auto contentStart = contentOrigin + clip.audioStartSeconds * scale;
-            const auto contentDuration = clip.audioLength() * scale;
-            auto displayFadeIn = clip.fadeInSeconds * scale;
-            auto displayFadeOut = clip.fadeOutSeconds * scale;
+            const auto contentStart = clip.startSeconds + clip.audioStartSeconds
+                + (moving ? displayStart - clip.startSeconds : 0.0);
+            const auto contentDuration = clip.audioLength();
+            auto displayFadeIn = clip.fadeInSeconds;
+            auto displayFadeOut = clip.fadeOutSeconds;
             if (clip.id == draggedClip
                 && (dragMode == DragMode::fadeIn || dragMode == DragMode::fadeOut))
             {
@@ -461,82 +474,94 @@ void TimelineComponent::paint(juce::Graphics& g)
                                                   std::max(4.0f, static_cast<float>(displayDuration)
                                                                       * pixelsPerSecond),
                                                   static_cast<float>(rowHeight - 25));
-            clipHits.push_back({ clip.id, bounds, clip.startSeconds, clip.durationSeconds,
-                                 clip.fadeInSeconds, clip.fadeOutSeconds, clip.muted,
-                                 clip.startSeconds + clip.audioStartSeconds, clip.audioLength(), clip.gain, trackShowsAllNativeRegions(track) });
-            if (!g.clipRegionIntersects(bounds.expanded(2.f).getSmallestIntegerContainer())) continue;
-            const NativeAudioFocusLayer focus(g, isDimmed(displayedClip) ? .27f : 1.f);
+            if(!track.scoreReferenceOnly)clipHits.push_back({ clip.id, bounds, clip.startSeconds, clip.durationSeconds,
+                                 clip.fadeInSeconds, clip.fadeOutSeconds, clip.requestedMute(),
+                                 clip.startSeconds + clip.audioStartSeconds, contentDuration, clip.gain,waveOnly });
+            if(!dirty.intersects(bounds.toNearestInt().expanded(10)))continue;
+            const NativeAudioFocusLayer focus(g,opacity(displayedClip));
             const auto rowSurface = std::find(selectedTracks.begin(), selectedTracks.end(), track.id) != selectedTracks.end()
                 ? Palette::base.overlaidWith(Palette::accent.withAlpha(0.06f)) : Palette::base;
-            const auto clipInk = track.isEffectivelyMuted() || clip.muted ? Palette::clipBackground.withAlpha(0.55f)
+            const auto clipInk = track.muted || clip.muted ? Palette::clipBackground.withAlpha(0.55f)
                                                          : Palette::clipBackground;
             const auto clipSurface = rowSurface.overlaidWith(clipInk);
-            g.setColour(clipInk);
-            g.fillRect(bounds);
-            g.setColour(light ? Palette::noteEdge : colour.withAlpha(0.82f));
-            g.drawRect(bounds, 1.0f);
-            if (isClipSelected(clip.id))
+            if(!waveOnly&&!track.scoreReferenceOnly){
+                g.setColour(clipInk);g.fillRect(bounds);
+                g.setColour(light ? Palette::noteEdge : colour.withAlpha(0.82f));g.drawRect(bounds, 1.0f);
+            }else if(waveOnly&&isClipSelected(clip.id)){
+                g.setColour(colour.withAlpha(.12f));g.fillRect(bounds);
+            }
+            if (!waveOnly&&isClipSelected(clip.id))
             {
                 g.setColour(Palette::text.withAlpha(0.92f));
                 g.drawRect(bounds.reduced(1.0f), 2.0f);
             }
 
             const auto nativePreview = track.compose && !track.accompaniment && !trackUsesVoicebankSynthesis(track);
-            const auto audioBoundsFor = [&](double sourceStart, double duration)
+            const auto startMedia=paintStats.enabled?juce::Time::getMillisecondCounterHiRes():0.;
+            std::vector<const ClipData*> sourceParts;
+            if (const auto cached=waveformParts.find(&clip);nativePreview&&cached!=waveformParts.end())
+                for(const auto& part:cached->second)sourceParts.push_back(&part);
+            else sourceParts = clipSourceRegions(clip);
+            if(!track.scoreReferenceOnly)for (const auto* part : sourceParts)
             {
-                const auto start = contentOrigin + (sourceStart - clip.startSeconds) * scale;
-                return bounds.withX(timeToX(start)).withWidth(timeToX(duration * scale)).withTrimmedTop(17.f);
-            };
+            const auto startX=timeToX(part->startSeconds+part->audioStartSeconds+(nativePreview||clip.parts.empty()?0.:clip.startSeconds)+(moving?displayStart-clip.startSeconds:0.));
+            if(startX>dirty.getRight()||startX+timeToX(part->audioLength())<dirty.getX())continue;
+            if (const auto found = thumbnails.find(part->sourceFile.getFullPathName().toStdString()); found != thumbnails.end())
             {
-                const juce::Graphics::ScopedSaveState save(g);
-                if (g.reduceClipRegion(bounds.withTrimmedTop(17.f).toNearestInt()))
+                g.setColour(light ? Palette::heading.withAlpha(showNotes ? 0.32f : 0.85f)
+                    : colour.brighter(0.65f).withAlpha(
+                    (track.muted || clip.muted || part->muted ? 0.25f : 0.78f)
+                        * (showNotes ? 0.22f : 1.0f)));
+                // Keep the editor visually consistent for mono and stereo
+                // sources.  Playback still uses every source channel; only the
+                // compact waveform lane displays channel 1.
+                const auto partStart = part->startSeconds + part->audioStartSeconds
+                    + (nativePreview || clip.parts.empty() ? 0.0 : clip.startSeconds)
+                    + (moving ? displayStart - clip.startSeconds : 0.0);
+                const auto partDuration = part->audioLength();
+                if (partDuration > 1.0e-9)
                 {
+                    const juce::Graphics::ScopedSaveState save(g);
+                    const auto inset=waveOnly?0.f:17.f;
+                    g.reduceClipRegion(bounds.withTrimmedTop(inset).toNearestInt());
+                    const auto audioBounds = bounds.withX(timeToX(partStart))
+                        .withWidth(timeToX(partDuration)).withTrimmedTop(inset);
                     if (nativePreview)
                     {
-                        for (const auto& part : waveformParts(clip))
-                        {
-                            const auto area = audioBoundsFor(part.audioStart, part.duration);
-                            if (!g.clipRegionIntersects(area.getSmallestIntegerContainer())) continue;
-                            const NativeRenderedPeaks* rendered = nullptr;
-                            if (showNativeRenderedWaveforms)
-                                if (const auto hash = nativeClipHashes.find(part.id); hash != nativeClipHashes.end())
-                                    if (const auto peaks = nativePeaksByHash.find(hash->second); peaks != nativePeaksByHash.end())
-                                        rendered = peaks->second;
-                            const auto opacity = track.isEffectivelyMuted() || clip.muted || part.muted ? .30f : (showNotes ? .68f : .88f);
-                            if (rendered) drawNativeRenderedWaveform(g, *rendered, part.duration, area, opacity);
-                            else if (auto thumb = thumbnails.find(part.fileKey); thumb != thumbnails.end())
-                                drawNativeSourceWaveform(g, *thumb->second, part.duration, part.sourceOffset, part.clock, area, opacity);
-                        }
+                        const auto audio = nativeAudioPreviewClip(*part);
+                        const NativeRenderedPeaks* rendered=nullptr;
+                        if(showNativeRenderedWaveforms)
+                            if(const auto hash=nativeClipHashes.find(part->id.toStdString());hash!=nativeClipHashes.end())
+                                if(const auto peaks=nativePeaksByHash.find(hash->second);peaks!=nativePeaksByHash.end())rendered=peaks->second;
+                        const auto opacity=track.muted||clip.muted||part->muted?.30f:(showNotes?.68f:.88f);
+                        if(waveOnly&&!overview.empty()&&audioBounds.getWidth()>0.f){
+                            const auto map=nativeSourceTimeMap(audio);
+                            const auto body=audioBounds.getIntersection(bounds).getIntersection(strip.toFloat());
+                            if(body.isEmpty())continue;
+                            const auto sampleAt=[&](float x){return std::clamp(double((x-audioBounds.getX())/audioBounds.getWidth()),0.,1.)*audio.durationSeconds;};
+                            const int first=std::max(0,int(std::floor((body.getX()-strip.getX())*2)));
+                            const int end=std::min(int(overview.size()),int(std::ceil((body.getRight()-strip.getX())*2)));
+                            for(int k=first;k<end;++k){
+                                const auto x=strip.getX()+.5f*k;
+                                const auto from=sampleAt(std::max(body.getX(),x)),to=sampleAt(std::min(body.getRight(),x+.5f));
+                                const float level=rendered?nativeRenderedPeakAt(*rendered,from,to):nativeSourcePeakAt(*found->second,audio,map,from,to);
+                                overview[k]=std::max(overview[k],level*opacity/.88f);
+                            }
+                        }else if(rendered)drawNativeRenderedWaveform(g,*rendered,audio.durationSeconds,audioBounds,opacity);
+                        else drawNativeSourceWaveform(g,*found->second,audio,nativeSourceTimeMap(audio),audioBounds,opacity);
                     }
-                    else for (const auto* part : clipSourceRegions(clip))
-                    {
-                        const auto start = part->startSeconds + part->audioStartSeconds
-                            + (clip.parts.empty() ? 0.0 : clip.startSeconds);
-                        const auto area = audioBoundsFor(start, part->audioLength()).toNearestInt();
-                        const auto visible = area.getIntersection(g.getClipBounds());
-                        if (visible.isEmpty()) continue;
-                        auto thumb = thumbnails.find(part->sourceFile.getFullPathName().toStdString());
-                        if (thumb == thumbnails.end()) continue;
-                        g.setColour(light ? Palette::heading.withAlpha(showNotes ? .32f : .85f)
-                            : colour.brighter(.65f).withAlpha((track.isEffectivelyMuted() || clip.muted || part->muted ? .25f : .78f)
-                                * (showNotes ? .22f : 1.f)));
-                        const auto length = !track.accompaniment && part->sourceDurationSeconds > 1.e-9
-                            ? part->sourceDurationSeconds : part->audioLength() * scale;
-                        const auto sourceAt = [&](int x)
-                        {
-                            return part->sourceOffsetSeconds + length * (x - area.getX()) / area.getWidth();
-                        };
-                        drawSourceChannels(g, *thumb->second, part->sourceFile,
-                            area.withX(visible.getX()).withWidth(visible.getWidth()),
-                            sourceAt(visible.getX()), sourceAt(visible.getRight()));
-                    }
+                    else found->second->drawChannel(g, audioBounds.toNearestInt(), part->sourceOffsetSeconds,
+                        part->sourceOffsetSeconds + (track.accompaniment ? partDuration
+                            : (part->sourceDurationSeconds > 1.0e-9 ? part->sourceDurationSeconds : partDuration)), 0, 1.0f);
                 }
             }
+            }
+            if(paintStats.enabled)paintStats.media+=juce::Time::getMillisecondCounterHiRes()-startMedia;
             if (showNotes)
             {
                 // Keep full-height previews clear of the gain footer. Compact
                 // lanes use the remaining body; controls are painted on top.
-                const auto noteArea = bounds.withTrimmedTop(19.0f)
+                const auto noteArea = track.scoreReferenceOnly?bounds.reduced(0.f,3.f):bounds.withTrimmedTop(19.0f)
                     .withTrimmedBottom(bounds.getHeight() >= 58.0f ? 26.0f : 3.0f);
                 if (noteArea.getHeight() >= 2.0f)
                 {
@@ -546,13 +571,13 @@ void TimelineComponent::paint(juce::Graphics& g)
                     const auto noteHeight = juce::jlimit(2.5f, 6.0f, noteArea.getHeight()/pitchSpan*0.85f);
                     // Notes are already parent-local (also in merged clips).
                     // Trimming moves only the boundary, while moving shifts the content.
-                    const auto noteOrigin = contentOrigin;
+                    const auto noteOrigin = clip.startSeconds + (moving ? displayStart-clip.startSeconds : 0.0);
                     for (const auto& note : clip.notes)
                     {
-                        if (!hasPreviewNote(clip, note, native)) continue;
-                        const auto start = std::max(displayStart, noteOrigin + note.startSeconds * scale);
+                        if (!hasPreviewNote(clip, note)) continue;
+                        const auto start = std::max(displayStart, noteOrigin + note.startSeconds);
                         const auto end = std::min(displayStart + displayDuration,
-                            noteOrigin + (note.startSeconds + note.durationSeconds) * scale);
+                            noteOrigin + note.startSeconds + note.durationSeconds);
                         if (end <= start) continue;
                         const auto left = timeToX(start), right = timeToX(end);
                         if (right < visible.getX() || left > visible.getRight()) continue;
@@ -562,7 +587,7 @@ void TimelineComponent::paint(juce::Graphics& g)
                             std::min(std::max(1.0f, right-left), bounds.getRight()-left), noteHeight);
                         const auto owner = std::find_if(clip.parts.begin(), clip.parts.end(),
                             [&](const auto& part) { return part.id == note.clipPartId; });
-                        const auto muted = track.isEffectivelyMuted() || clip.muted
+                        const auto muted = track.muted || clip.muted
                             || (owner != clip.parts.end() && owner->muted);
                         g.setColour(light ? Palette::noteEdge : colour.brighter(0.9f).withAlpha(muted ? 0.34f : 0.96f));
                         g.fillRect(noteBounds);
@@ -572,6 +597,8 @@ void TimelineComponent::paint(juce::Graphics& g)
                     }
                 }
             }
+            if(track.scoreReferenceOnly||(waveOnly&&!controls))continue;
+            if(waveOnly&&!detailedClipHeader(bounds))continue;
             if (contentDuration > 0.0)
             {
             const juce::Graphics::ScopedSaveState save(g);
@@ -599,12 +626,15 @@ void TimelineComponent::paint(juce::Graphics& g)
             g.setColour(Palette::text);
             g.setColour(Palette::panel.withAlpha(0.82f));
             g.fillRect(bounds.toNearestInt().withHeight(17));
-            g.setColour(clip.muted ? Palette::noteFill : colour.brighter(0.5f));
+            if(detailedClipHeader(bounds))
+            {
+            g.setColour(clip.requestedMute() ? Palette::noteFill : colour.brighter(0.5f));
             g.fillRoundedRectangle(bounds.getX() + 2.0f, bounds.getY() + 2.0f, 14.0f, 13.0f, 2.0f);
-            g.setColour(light ? Palette::contrastingText(clip.muted ? Palette::noteFill : colour.brighter(0.5f)) : Palette::panel);
+            g.setColour(light ? Palette::contrastingText(clip.requestedMute() ? Palette::noteFill : colour.brighter(0.5f)) : Palette::panel);
             g.setFont(9.0f);
             g.drawText("M", static_cast<int>(bounds.getX() + 2.0f), static_cast<int>(bounds.getY() + 1.0f),
                        14, 14, juce::Justification::centred);
+            }
             g.setColour(light ? Palette::contrastingText(clipSurface.overlaidWith(Palette::panel.withAlpha(0.82f))) : Palette::text);
             g.setFont(10.0f);
             const auto displayGain = clip.id == draggedClip && dragMode == DragMode::gain
@@ -613,7 +643,7 @@ void TimelineComponent::paint(juce::Graphics& g)
             const auto knob = gainControl.knob;
             g.drawText(clipHeaderText(track, clip, displayGain),
                        bounds.toNearestInt().withTrimmedLeft(bounds.getHeight() < 34.0f && !gainControl.bounds.isEmpty()
-                           ? static_cast<int>(std::ceil(gainControl.bounds.getRight()-bounds.getX()+3.0f)) : 19).withHeight(17),
+                           ? static_cast<int>(std::ceil(gainControl.bounds.getRight()-bounds.getX()+3.0f)) : detailedClipHeader(bounds)?19:3).withHeight(17),
                        juce::Justification::centredLeft, true);
             g.setColour(light ? Palette::noteEdge : colour.brighter(0.65f));
             juce::Path leftHandle;
@@ -675,22 +705,11 @@ void TimelineComponent::paint(juce::Graphics& g)
                         juce::Justification::centredLeft, false);
                 }
             }
-            paintClipEnvelope(g,clip,track.isEffectivelyMuted(),trackIndex);
+            paintClipEnvelope(g,clip,track.muted,trackIndex);
         }
-        if(trackShowsAllNativeRegions(track))
-        {
-            for(std::size_t i=0;i<windows.size();++i)for(std::size_t j=i+1;j<windows.size();++j)
-            {
-                const auto first=std::max(windows[i].start,windows[j].start),last=std::min(windows[i].end,windows[j].end);if(last-first<=1.e-7)continue;
-                const juce::Rectangle<float> band(timeToX(first),static_cast<float>(row.getY()+19),timeToX(last)-timeToX(first),static_cast<float>(rowHeight-22));
-                if (!g.clipRegionIntersects(band.getSmallestIntegerContainer())) continue;
-                const juce::Graphics::ScopedSaveState save(g);g.reduceClipRegion(band.toNearestInt());g.setColour(juce::Colour(0xffffbf69).withAlpha(.16f));g.fillRect(band);
-                g.setColour(juce::Colour(0xffffbf69).withAlpha(.7f));const auto origin=band.getX()-band.getHeight();
-                const auto stripe=origin+14.f*std::max(0.f,std::floor((dirty.getX()-band.getHeight()-origin)/14.f));
-                for(auto x=stripe;x<std::min(band.getRight(),static_cast<float>(dirty.getRight()));x+=14)g.drawLine(x,band.getBottom(),x+band.getHeight(),band.getY(),1.f);
-                g.drawRect(band,1.3f);g.setFont(10.f);g.drawText(nativeOverlapLabel+" "+juce::String((last-first)*1000,0)+" ms",band.withHeight(18),juce::Justification::centred);
-            }
-        }
+        if(!overview.empty())drawNativePeakShape(g,double(overview.size()),[&](double a,double){
+            return overview[std::min(overview.size()-1,size_t(std::llround(a)))];
+        },strip.toFloat(),.88f,false,NativeWaveformTint::warm,colour);
     }
 
     g.setColour(Palette::playhead);
@@ -721,7 +740,7 @@ void TimelineComponent::setSelectedClips(std::vector<juce::String> ids, bool not
 {
     nativeFocusedNote.clear();
     selectedClips.clear(); selectedTracks.clear();
-    for (const auto& track : snapshot->tracks)
+    for (const auto& track : snapshot.tracks)
     {
         for (const auto& clip : track.clips)
             if (std::find(ids.begin(), ids.end(), clip.id) != ids.end()) selectedClips.push_back(clip.id);
@@ -750,9 +769,9 @@ void TimelineComponent::updateMarquee(juce::Point<float> position)
     marqueeBounds = juce::Rectangle<float>(marqueeAnchor, position);
     selectedClips = marqueeAdditive ? marqueeBaseClips : std::vector<juce::String>{};
     selectedTracks = marqueeAdditive ? marqueeBaseTracks : std::vector<juce::String>{};
-    for (std::size_t i = 0; i < snapshot->tracks.size(); ++i)
+    for (std::size_t i = 0; i < snapshot.tracks.size(); ++i)
     {
-        const auto& track = snapshot->tracks[i];
+        const auto& track = snapshot.tracks[i];
         const auto row = juce::Rectangle<float>(0, static_cast<float>(rulerHeight + i * rowHeight),
             static_cast<float>(getWidth()), static_cast<float>(rowHeight));
         if (!marqueeBounds.intersects(row)) continue;
@@ -785,7 +804,7 @@ bool TimelineComponent::keyPressed(const juce::KeyPress& key)
     {
         selectedEnvelopeClip.clear();
         std::vector<juce::String> all;
-        for (const auto& track : snapshot->tracks) for (const auto& clip : track.clips) all.push_back(clip.id);
+        for (const auto& track : snapshot.tracks) for (const auto& clip : track.clips) all.push_back(clip.id);
         setSelectedClips(std::move(all)); return true;
     }
     if (key.isKeyCode(juce::KeyPress::deleteKey) || key.isKeyCode(juce::KeyPress::backspaceKey))
@@ -824,27 +843,19 @@ juce::String TimelineComponent::clipHeaderText(const TrackData& track, const Cli
         + "  " + gainLabel(gain);
 }
 
-bool TimelineComponent::nativeStretchEdgeAt(juce::Point<float> position) const
-{
-    if (!stretchClipEdges) return false;
-    for (auto it=clipHits.rbegin(); it!=clipHits.rend(); ++it)
-        if (it->bounds.expanded(4.f,0.f).contains(position))
-        {
-            const auto grip=std::min(14.f,it->bounds.getWidth()*.25f);
-            return it->nativeStretch && (position.x<=it->bounds.getX()+grip || position.x>=it->bounds.getRight()-grip);
-        }
-    return false;
-}
-
 void TimelineComponent::mouseMove(const juce::MouseEvent& event)
 {
     rememberPointer(event);
+    juce::String next;
+    for(auto it=clipHits.rbegin();it!=clipHits.rend();++it)if(it->bounds.contains(event.position)){
+        if(it->waveformOnly&&detailedClipHeader(it->bounds))next=it->id;
+        break;
+    }
+    if(next!=hoverAudio){hoverAudio=next;repaint();}
     setTooltip({});
-    if (nativeStretchEdgeAt(event.position))
-    { setTooltip(clipStretchHint); setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); return; }
     for (const auto& hit : clipHits)
         if (hit.bounds.contains(event.position) && event.position.y < hit.bounds.getY()+17.0f)
-            for (const auto& track : snapshot->tracks) for (const auto& clip : track.clips)
+            for (const auto& track : snapshot.tracks) for (const auto& clip : track.clips)
                 if (clip.id == hit.id) { setTooltip(clipHeaderText(track,clip,clip.gain)); return; }
     if (const auto hit = envelopeHit(event.position, true))
     {
@@ -866,8 +877,7 @@ void TimelineComponent::mouseMove(const juce::MouseEvent& event)
                 setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
                 return;
             }
-            const auto muteBounds = juce::Rectangle<float>(it->bounds.getX() + 2.0f,
-                it->bounds.getY() + 2.0f, 14.0f, 13.0f);
+            const auto muteBounds = muteControlBounds(it->bounds);
             if (muteBounds.contains(event.position))
             {
                 setMouseCursor(juce::MouseCursor::PointingHandCursor);
@@ -885,7 +895,6 @@ void TimelineComponent::mouseMove(const juce::MouseEvent& event)
             const auto grip = std::min(14.0f, it->bounds.getWidth() * 0.25f);
             const auto onHandle = event.position.x <= it->bounds.getX() + grip
                 || event.position.x >= it->bounds.getRight() - grip;
-            if (onHandle && it->nativeStretch && stretchClipEdges) setTooltip(clipStretchHint);
             setMouseCursor(onHandle ? juce::MouseCursor::LeftRightResizeCursor
                                     : juce::MouseCursor::NormalCursor);
             return;
@@ -895,6 +904,7 @@ void TimelineComponent::mouseMove(const juce::MouseEvent& event)
 
 void TimelineComponent::mouseExit(const juce::MouseEvent&)
 {
+    if(hoverAudio.isNotEmpty()){hoverAudio.clear();repaint();}
     // Off the lanes there is no track to paste onto.
     hoverAnchor.reset();
     setTooltip({});
@@ -927,8 +937,7 @@ void TimelineComponent::mouseDoubleClick(const juce::MouseEvent& event)
     for (auto it = clipHits.rbegin(); it != clipHits.rend(); ++it)
         if (it->bounds.contains(event.position))
         {
-            const auto muteBounds = juce::Rectangle<float>(it->bounds.getX() + 2.0f,
-                it->bounds.getY() + 2.0f, 14.0f, 13.0f);
+            const auto muteBounds = muteControlBounds(it->bounds);
             if (muteBounds.contains(event.position)) return;
             draggedClip.clear();
             dragMode = DragMode::none;
@@ -965,7 +974,7 @@ void TimelineComponent::showTempoMenu(double quarterPosition,
 
 void TimelineComponent::showTempoDialog(double quarterPosition)
 {
-    const auto initialTempo = snapshot->tempoAtQuarterPosition(quarterPosition);
+    const auto initialTempo = snapshot.tempoAtQuarterPosition(quarterPosition);
     auto* dialog = new juce::AlertWindow(
         I18n::uiText("改变曲速"),
         I18n::uiText("从当前四分之一小节开始使用新的曲速。\n"
@@ -973,7 +982,7 @@ void TimelineComponent::showTempoDialog(double quarterPosition)
             "不修改音符：保留音符位置和长度，只修改曲速。"),
         juce::MessageBoxIconType::NoIcon);
     dialog->addTextEditor("bpm", juce::String(initialTempo, 2),
-                          juce::String::fromUTF8("BPM（20–400）"));
+                          I18n::uiText("BPM（20–400）"));
     dialog->addComboBox("noteTiming", { I18n::uiText("同步修改音符"),
         I18n::uiText("不修改音符") }, I18n::uiText("音符处理"));
     dialog->getComboBoxComponent("noteTiming")->setSelectedItemIndex(0,
@@ -1006,10 +1015,10 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& event)
     {
         const auto seconds = std::max(0.0,
             static_cast<double>(event.position.x) / pixelsPerSecond);
-        const auto barQuarters = static_cast<double>(std::max(1, snapshot->numerator))
-            * 4.0 / static_cast<double>(std::max(1, snapshot->denominator));
+        const auto barQuarters = static_cast<double>(std::max(1, snapshot.numerator))
+            * 4.0 / static_cast<double>(std::max(1, snapshot.denominator));
         const auto quarterBar = std::max(1.0 / 256.0, barQuarters / 4.0);
-        const auto clickedQuarter = snapshot->quarterPositionForSeconds(seconds);
+        const auto clickedQuarter = snapshot.quarterPositionForSeconds(seconds);
         const auto snappedQuarter = std::max(0.0,
             std::floor((clickedQuarter + 1.0e-9) / quarterBar) * quarterBar);
         showTempoMenu(snappedQuarter, event.getScreenPosition());
@@ -1022,8 +1031,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& event)
     }
     if (event.mods.isAltDown() && !event.mods.isPopupMenu())
     { beginMarquee(event); return; }
-    const bool stretchingEdge = !event.mods.isPopupMenu() && nativeStretchEdgeAt(event.position);
-    if (!stretchingEdge) if (const auto hit = envelopeHit(event.position, false))
+    if (const auto hit = envelopeHit(event.position, false))
     {
         draggedClip.clear(); dragMode = DragMode::none;
         const auto* clip = findEnvelopeClip(hit->clipId);
@@ -1042,7 +1050,7 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& event)
     for (auto it = clipHits.rbegin(); it != clipHits.rend(); ++it)
         if (it->bounds.expanded(4.0f, 0.0f).contains(event.position))
         {
-            const auto onGainKnob = !stretchingEdge && gainControlBounds(it->bounds).contains(event.position);
+            const auto onGainKnob = gainControlBounds(it->bounds).contains(event.position);
             if (!event.mods.isPopupMenu() && !onGainKnob && (event.mods.isShiftDown() || event.mods.isCommandDown()))
             {
                 auto ids = selectedClips;
@@ -1057,20 +1065,19 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& event)
                 draggedClip.clear();
                 dragMode = DragMode::none;
                 setMouseCursor(juce::MouseCursor::NormalCursor);
-                // Capture the visible red playhead for both menu eligibility and the split action.
-                if (onClipMenu) onClipMenu(selectedClip, playheadSeconds, event.getScreenPosition());
+                if (onClipMenu) onClipMenu(selectedClip,
+                    static_cast<double>(event.position.x) / pixelsPerSecond, event.getScreenPosition());
                 repaint();
                 return;
             }
-            const auto muteBounds = juce::Rectangle<float>(it->bounds.getX() + 2.0f,
-                it->bounds.getY() + 2.0f, 14.0f, 13.0f);
-            if (!stretchingEdge && muteBounds.contains(event.position))
+            const auto muteBounds = muteControlBounds(it->bounds);
+            if (muteBounds.contains(event.position))
             {
                 model.setClipMuted(it->id, !it->muted);
                 return;
             }
             draggedClip = it->id;
-            draggedClipStretch = stretchClipEdges && it->nativeStretch;
+            clipGestureRevision=model.revisionNumber();
             draggedClipStart = it->startSeconds;
             draggedClipDuration = it->durationSeconds;
             draggedClipPreviewStart = draggedClipStart;
@@ -1083,12 +1090,12 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& event)
             draggedAudioDuration = it->audioDurationSeconds;
             dragAnchorX = event.position.x;
             earliestDraggedStart = draggedClipStart;
-            draggedClipTrack = juce::jlimit(0, static_cast<int>(snapshot->tracks.size())-1,
+            draggedClipTrack = juce::jlimit(0, static_cast<int>(snapshot.tracks.size())-1,
                 static_cast<int>(std::floor((it->bounds.getCentreY()-rulerHeight)/rowHeight)));
             draggedTrackDelta = 0;
             firstDraggedTrack = lastDraggedTrack = draggedClipTrack;
-            for (int row = 0; row < static_cast<int>(snapshot->tracks.size()); ++row)
-                for (const auto& clip : snapshot->tracks[static_cast<std::size_t>(row)].clips)
+            for (int row = 0; row < static_cast<int>(snapshot.tracks.size()); ++row)
+                for (const auto& clip : snapshot.tracks[static_cast<std::size_t>(row)].clips)
                     if (isClipSelected(clip.id)) {
                         earliestDraggedStart = std::min(earliestDraggedStart, clip.startSeconds);
                         firstDraggedTrack = std::min(firstDraggedTrack, row);
@@ -1098,17 +1105,13 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& event)
             const auto fadeIn = juce::Point<float>(timeToX(it->audioStartSeconds + it->fadeInSeconds), waveformTop);
             const auto fadeOut = juce::Point<float>(timeToX(it->audioStartSeconds + it->audioDurationSeconds - it->fadeOutSeconds), waveformTop);
             const auto grip = std::min(14.0f, it->bounds.getWidth() * 0.25f);
-            if (stretchingEdge)
+            if (onGainKnob)
             {
-                dragMode = event.position.x <= it->bounds.getX()+grip ? DragMode::resizeLeft : DragMode::resizeRight;
-                setMouseCursor(juce::MouseCursor::LeftRightResizeCursor);
-            }
-            else if (onGainKnob)
-            {
-                gainValueClick = gainControlLayout(it->bounds).value.contains(event.position);
                 dragMode = DragMode::gain;
+                gainReadoutClick = event.mods.isLeftButtonDown() && event.getNumberOfClicks()==1
+                    && gainControlLayout(it->bounds).value.contains(event.position);
                 draggedClipPreviewGain = it->gain;
-                draggedClipGainDb = juce::Decibels::gainToDecibels(it->gain, -60.0f);
+                draggedClipGainDb = it->gain>0.f?20.f*std::log10(it->gain):-60.f;
                 gainDragY = event.position.y;
                 setTooltip({});
                 setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
@@ -1154,7 +1157,6 @@ void TimelineComponent::mouseDown(const juce::MouseEvent& event)
 
 void TimelineComponent::mouseDrag(const juce::MouseEvent& event)
 {
-    if(event.getDistanceFromDragStart()>=5)gainValueClick=false;
     if (draggedEnvelopeClip.isNotEmpty())
     {
         auto& point = envelopePreview[static_cast<std::size_t>(draggedEnvelopePoint)];
@@ -1190,12 +1192,17 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& event)
     if (dragMode == DragMode::gain)
     {
         const auto deltaY = gainDragY - event.position.y;
+        if (deltaY != 0.f || event.mouseWasDraggedSinceMouseDown()) gainReadoutClick=false;
         gainDragY = event.position.y;
         if (deltaY != 0.0f)
         {
-            draggedClipGainDb = juce::jlimit(-60.0f, 12.0f,
+            // Preserve dev's usual knob range, but never jump from a typed
+            // -100 dB to -60 dB on the first fine drag.
+            const bool extended=draggedClipGainDb < -60.f || (draggedClipGainDb==-60.f&&draggedClipPreviewGain>0.f);
+            const float floor=extended?-120.25f:-60.f;
+            draggedClipGainDb = juce::jlimit(floor, std::max(12.f,draggedClipGainDb),
                 draggedClipGainDb + deltaY * (event.mods.isShiftDown() ? 0.025f : 0.25f));
-            draggedClipPreviewGain = juce::Decibels::decibelsToGain(draggedClipGainDb, -60.0f);
+            draggedClipPreviewGain = juce::Decibels::decibelsToGain(draggedClipGainDb,floor);
         }
     }
     else if (dragMode == DragMode::fadeIn)
@@ -1209,13 +1216,13 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& event)
     {
         const auto end = draggedClipStart + draggedClipDuration;
         draggedClipPreviewStart = juce::jlimit(0.0, end - 0.01,
-                                                delta == 0.0 ? draggedClipStart : snap(draggedClipStart + delta));
+                                                snap(draggedClipStart + delta));
         draggedClipPreviewDuration = end - draggedClipPreviewStart;
     }
     else if (dragMode == DragMode::resizeRight)
     {
         const auto end = std::max(draggedClipStart + 0.01,
-                                  delta == 0.0 ? draggedClipStart + draggedClipDuration : snap(draggedClipStart + draggedClipDuration + delta));
+                                  snap(draggedClipStart + draggedClipDuration + delta));
         draggedClipPreviewDuration = end - draggedClipStart;
     }
     else if (dragMode == DragMode::move) {
@@ -1223,31 +1230,19 @@ void TimelineComponent::mouseDrag(const juce::MouseEvent& event)
             snap(draggedClipStart + delta) - draggedClipStart);
         const auto pointedRow = static_cast<int>(std::floor((event.position.y-rulerHeight)/rowHeight));
         draggedTrackDelta = juce::jlimit(-firstDraggedTrack,
-            static_cast<int>(snapshot->tracks.size())-1-lastDraggedTrack, pointedRow-draggedClipTrack);
-        draggedClipPreviewStart=draggedClipStart+constrainedNativeClipMoves(*snapshot,selectedClips,
+            static_cast<int>(snapshot.tracks.size())-1-lastDraggedTrack, pointedRow-draggedClipTrack);
+        draggedClipPreviewStart=draggedClipStart+constrainedNativeClipMoves(snapshot,selectedClips,
             draggedClipPreviewStart-draggedClipStart,draggedTrackDelta);
         if (auto* viewport = findParentComponentOfClass<juce::Viewport>()) {
             const auto p = viewport->getLocalPoint(this, event.getPosition());
             viewport->autoScroll(p.x, p.y, 18, 18);
         }
     }
-    if (draggedClipStretch && (dragMode == DragMode::resizeLeft || dragMode == DragMode::resizeRight))
-        constrainNativeClipResize(snapshot->tracks[static_cast<std::size_t>(draggedClipTrack)], draggedClip,
-            draggedClipPreviewStart, draggedClipPreviewDuration);
     repaint();
 }
 
 void TimelineComponent::mouseUp(const juce::MouseEvent& event)
 {
-    if(dragMode==DragMode::gain && gainValueClick && event.getDistanceFromDragStart()<5)
-    {
-        const auto clipId=draggedClip;
-        draggedClip.clear();dragMode=DragMode::none;gainValueClick=false;
-        setMouseCursor(juce::MouseCursor::NormalCursor);repaint();
-        if(onClipGainRequested)onClipGainRequested(clipId);
-        return;
-    }
-    gainValueClick=false;
     if (draggedEnvelopeClip.isNotEmpty())
     {
         selectedEnvelopeTime = envelopePreview[static_cast<std::size_t>(draggedEnvelopePoint)].timeSeconds;
@@ -1263,19 +1258,24 @@ void TimelineComponent::mouseUp(const juce::MouseEvent& event)
     }
     if (draggedClip.isNotEmpty())
     {
-        if (dragMode == DragMode::gain)
+        if (dragMode == DragMode::gain && clipGestureRevision==model.revisionNumber())
+        {
+            if (gainReadoutClick && !event.mouseWasDraggedSinceMouseDown() && onClipGainRequested)
+            {
+                const auto id=draggedClip;
+                draggedClip.clear();dragMode=DragMode::none;gainReadoutClick=false;
+                setMouseCursor(juce::MouseCursor::NormalCursor);repaint();
+                onClipGainRequested(id);return;
+            }
             model.setClipGain(draggedClip, draggedClipPreviewGain);
+        }
         else if (dragMode == DragMode::fadeIn || dragMode == DragMode::fadeOut)
             model.setClipFades(draggedClip, draggedClipPreviewFadeIn,
                                draggedClipPreviewFadeOut);
         else if (dragMode == DragMode::resizeLeft || dragMode == DragMode::resizeRight)
-        {
-            if (draggedClipStretch)
-                model.resizeClip(draggedClip, draggedClipPreviewStart, draggedClipPreviewDuration);
-            else
-                model.trimClip(draggedClip, draggedClipPreviewStart, draggedClipPreviewDuration);
-        }
-        else if (dragMode == DragMode::move
+            model.trimClip(draggedClip, draggedClipPreviewStart,
+                             draggedClipPreviewDuration);
+        else if (dragMode == DragMode::move&&clipGestureRevision==model.revisionNumber()
             && (draggedTrackDelta != 0 || std::abs(draggedClipPreviewStart - draggedClipStart) > 1.0e-9))
             model.moveClips(selectedClips, draggedClipPreviewStart - draggedClipStart, draggedTrackDelta);
     }

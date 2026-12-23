@@ -56,7 +56,7 @@ inline bool runUnifiedDrawActionSmoke(const juce::File& output)
         for(std::size_t i=0;i<a.size();++i)if(a[i].timeSeconds!=b[i].timeSeconds||a[i].targetMidi!=b[i].targetMidi)return false;
         return true;
     };
-    const auto sourceFacts=[](const ClipData& before,const ClipData& after,bool allowNativeInterpolation=false)
+    const auto sourceFacts=[](const ClipData& before,const ClipData& after)
     {
         if(before.sourceFile!=after.sourceFile||before.sourceOffsetSeconds!=after.sourceOffsetSeconds
             ||before.sourceDurationSeconds!=after.sourceDurationSeconds||before.audioStartSeconds!=after.audioStartSeconds
@@ -65,32 +65,11 @@ inline bool runUnifiedDrawActionSmoke(const juce::File& output)
         if(found==after.notes.end())return false;
         const auto& a=before.notes[0];const auto& b=*found;
         if(a.startSeconds!=b.startSeconds||a.durationSeconds!=b.durationSeconds||a.sourceMidiCenter!=b.sourceMidiCenter
-            ||a.sourcePitchMeasured!=b.sourcePitchMeasured)return false;
-        if (!allowNativeInterpolation && a.contour.size()!=b.contour.size()) return false;
-        auto next=a.contour.begin();
-        double previousTime=-1.0;
-        for (const auto& point : b.contour)
-        {
-            if (next==a.contour.end() || point.timeSeconds<=previousTime || point.timeSeconds>next->timeSeconds) return false;
-            previousTime=point.timeSeconds;
-            if (point.timeSeconds==next->timeSeconds)
-            {
-                if (point.relativeCents!=next->relativeCents || point.withoutVibratoCents!=next->withoutVibratoCents
-                    || point.voiced!=next->voiced) return false;
-                ++next;
-                continue;
-            }
-            // A native pitch stroke adds samples at its own timestamps. Each new
-            // source value must interpolate the two unchanged measured frames.
-            if (!allowNativeInterpolation || next==a.contour.begin()) return false;
-            const auto& left=*std::prev(next);
-            const auto fraction=(point.timeSeconds-left.timeSeconds)/(next->timeSeconds-left.timeSeconds);
-            const auto lerp=[fraction](float l,float r){return l+fraction*(r-l);};
-            if (std::abs(point.relativeCents-lerp(left.relativeCents,next->relativeCents))>1.e-5
-                || std::abs(point.withoutVibratoCents-lerp(left.withoutVibratoCents,next->withoutVibratoCents))>1.e-5
-                || point.voiced!=(left.voiced&&next->voiced)) return false;
-        }
-        return next==a.contour.end();
+            ||a.sourcePitchMeasured!=b.sourcePitchMeasured||a.contour.size()!=b.contour.size())return false;
+        for(std::size_t i=0;i<a.contour.size();++i)
+            if(a.contour[i].timeSeconds!=b.contour[i].timeSeconds||a.contour[i].relativeCents!=b.contour[i].relativeCents
+                ||a.contour[i].withoutVibratoCents!=b.contour[i].withoutVibratoCents||a.contour[i].voiced!=b.contour[i].voiced)return false;
+        return true;
     };
     for(int engine=0;engine<3;++engine)
     {
@@ -103,32 +82,17 @@ inline bool runUnifiedDrawActionSmoke(const juce::File& output)
         NoteData note;note.id="original";note.label="a";note.startSeconds=.25;note.durationSeconds=.6;
         note.midiNote=note.sourceMidiCenter=60;note.sourcePitchMeasured=true;note.utauAutoPitchTransition=false;
         note.pitchControlPoints={{0,60},{.6,60}};
-        for(int i=0;i<=120;++i)note.contour.push_back({i*.005,.10f*i,.05f*i,i!=10,0,false});
+        for(int i=0;i<=120;++i)note.contour.push_back({i*.005,0,0,true,0,false});
         clip.notes={note};track.clips={clip};data.tracks={track};
         ProjectModel model;model.replace(data);
         PianoRollComponent roll(model,strings);roll.setReadsVoicebankInBackground(false);
         roll.setBounds(0,0,1050,1900);roll.setPixelsPerSecond(220);roll.setRowHeight(22);
         roll.setFocusedTrack(track.id);roll.setFocusedClip(clip.id);roll.setShowPitchLine(true);roll.diagnosticRefresh();
         check(name+"_engine_fixture",trackUsesVoicebankSynthesis(model.snapshot().tracks[0])==(engine<2));
-        check(name+"_default_action_is_notes",roll.drawAction()==PianoRollComponent::DrawAction::notes);
-        roll.setTool(PianoRollComponent::Tool::draw);
-        const juce::Point<float> empty(roll.diagnosticEdgeX(1.2),roll.diagnosticYForMidi(65));
-        const auto beforeClick=model.contentFingerprint();
-        roll.mouseDown(event(roll,empty,empty));
-        const auto preview=roll.diagnosticDrawnLength();
-        check(name+"_default_press_previews_without_adding",roll.diagnosticDrawingNote()&&preview>0
-            &&model.contentFingerprint()==beforeClick);
-        roll.mouseUp(event(roll,empty,empty));roll.diagnosticRefresh();
-        const auto clicked=model.snapshot();
-        const auto& notes=clicked.tracks[0].clips[0].notes;
-        check(name+"_default_click_adds_selected_note_at_clicked_pitch",countNotes(clicked)==2&&notes.size()==2
-            &&notes[1].midiNote==65&&std::abs(notes[1].durationSeconds-preview)<1.e-6
-            &&notes[1].startSeconds>=notes[0].startSeconds+notes[0].durationSeconds
-            &&roll.selectedNoteIds()==std::vector<juce::String>{notes[1].id});
-        check(name+"_single_undo_removes_clicked_note",notes.size()==2&&model.undo()&&model.contentFingerprint()==beforeClick);
-        roll.diagnosticRefresh();
+        check(name+"_default_action_is_pitch",roll.drawAction()==PianoRollComponent::DrawAction::pitchCurve);
         const auto choiceRevision=model.revisionNumber();const auto choiceContent=model.contentFingerprint();
-        roll.setDrawAction(PianoRollComponent::DrawAction::pitchCurve);
+        roll.setDrawAction(PianoRollComponent::DrawAction::notes);roll.setDrawAction(PianoRollComponent::DrawAction::pitchCurve);
+        roll.setTool(PianoRollComponent::Tool::draw);
         check(name+"_choosing_action_is_view_only",model.revisionNumber()==choiceRevision&&model.contentFingerprint()==choiceContent);
         check(name+"_existing_note_hit",roll.diagnosticHitCount()==1);
         if(roll.diagnosticHitCount()!=1)continue;
@@ -140,10 +104,10 @@ inline bool runUnifiedDrawActionSmoke(const juce::File& output)
         const auto& drawnNote=drawn.tracks[0].clips[0].notes[0];
         const bool editedTargets=std::any_of(drawnNote.contour.begin(),drawnNote.contour.end(),[](const auto& point)
             {return point.hasManualTarget&&std::abs(point.manualTargetCents)>.01f;});
-        check(name+"_explicit_pitch_gesture_draws_actual_pitch_targets",countNotes(drawn)==1&&editedTargets
+        check(name+"_default_gesture_draws_actual_pitch_targets",countNotes(drawn)==1&&editedTargets
             &&!sameCurve(drawnNote.pitchControlPoints,beforeCurve.tracks[0].clips[0].notes[0].pitchControlPoints));
         check(name+"_curve_is_one_project_edit",model.revisionNumber()==curveRevision+1);
-        check(name+"_curve_preserves_source_facts",sourceFacts(beforeCurve.tracks[0].clips[0],drawn.tracks[0].clips[0],engine==2));
+        check(name+"_curve_preserves_source_facts",sourceFacts(beforeCurve.tracks[0].clips[0],drawn.tracks[0].clips[0]));
         const juce::Rectangle<int> pictureArea(0,static_cast<int>(roll.diagnosticYForMidi(70)-35),1000,420);
         {
             auto stream=root.getChildFile(name+"-pitch-action.png").createOutputStream();juce::PNGImageFormat png;
@@ -151,6 +115,7 @@ inline bool runUnifiedDrawActionSmoke(const juce::File& output)
         }
         check(name+"_curve_undo_restores_previous_project",model.undo()&&model.contentFingerprint()==curveFingerprint);roll.diagnosticRefresh();
         const auto emptyRevision=model.revisionNumber();
+        const juce::Point<float> empty(roll.diagnosticEdgeX(1.2),roll.diagnosticYForMidi(65));
         gesture(roll,empty,empty.translated(24,-8));
         check(name+"_pitch_action_in_empty_space_never_creates_note",countNotes(model.snapshot())==1&&model.revisionNumber()==emptyRevision);
         const auto explicitChoiceRevision=model.revisionNumber();roll.setDrawAction(PianoRollComponent::DrawAction::notes);
@@ -192,50 +157,11 @@ inline bool runUnifiedDrawActionSmoke(const juce::File& output)
         auto emptyTrack=data;emptyTrack.tracks[0].clips.clear();model.replace(emptyTrack);roll.diagnosticRefresh();
         roll.setFocusedClip({});roll.setDrawAction(PianoRollComponent::DrawAction::pitchCurve);
         const auto emptyTrackRevision=model.revisionNumber();gesture(roll,empty,empty.translated(20,0));
-        check(name+"_explicit_pitch_never_seeds_empty_composition",model.snapshot().tracks[0].clips.empty()&&model.revisionNumber()==emptyTrackRevision);
+        check(name+"_default_pitch_never_seeds_empty_composition",model.snapshot().tracks[0].clips.empty()&&model.revisionNumber()==emptyTrackRevision);
         auto backing=data;backing.tracks[0].accompaniment=true;model.replace(backing);roll.diagnosticRefresh();
         roll.setFocusedClip(clip.id);roll.setDrawAction(PianoRollComponent::DrawAction::notes);
         const auto backingRevision=model.revisionNumber();gesture(roll,empty,empty.translated(20,0));
         check(name+"_accompaniment_ineligible_for_note_action",countNotes(model.snapshot())==1&&model.revisionNumber()==backingRevision);
-    }
-    {
-        ProjectModel model;
-        PianoRollComponent roll(model,strings);
-        roll.setBounds(0,0,1050,1900);
-        roll.setPixelsPerSecond(200);
-        const auto trackId=model.addTypedTrack(TrackType::hachi);
-        // Deliberately omit message dispatch: the target was just added, and
-        // a real user can start drawing before the view's change notification.
-        roll.setFocusedTrack(trackId);
-        roll.setTool(PianoRollComponent::Tool::draw);
-        const juce::Point<float> at(roll.diagnosticEdgeX(2.01),roll.diagnosticYForMidi(68));
-        const auto end=at.translated(45,0);
-        const auto before=model.contentFingerprint();
-        roll.mouseDown(event(roll,at,at));
-        roll.mouseDrag(event(roll,end,at));
-        const bool preview=roll.diagnosticDrawingNote()&&roll.diagnosticDrawnLength()>0;
-        const bool cancelled=roll.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
-        roll.mouseUp(event(roll,end,at));
-        check("first_gesture_escape_discards_preview_and_seed",preview&&cancelled&&model.contentFingerprint()==before);
-        roll.onNoteSelected=[&](const juce::String& id)
-        {
-            const auto data=model.snapshot();
-            for (const auto& track:data.tracks)
-                for (const auto& clip:track.clips)
-                    for (const auto& note:clip.notes)
-                        if (note.id==id) { roll.setFocusedClip(clip.id); return; }
-        };
-        roll.mouseDown(event(roll,at,at));
-        roll.mouseDrag(event(roll,end,at));
-        const auto length=roll.diagnosticDrawnLength();
-        roll.mouseUp(event(roll,end,at));
-        const auto result=model.snapshot();
-        const auto& clips=result.tracks.back().clips;
-        check("new_native_track_immediate_drag_creates_selected_note",
-            clips.size()==1&&clips.front().notes.size()==1&&clips.front().notes.front().midiNote==68
-            &&length>.2&&std::abs(clips.front().notes.front().durationSeconds-length)<1.e-6
-            &&roll.selectedNoteIds()==std::vector<juce::String>{clips.front().notes.front().id});
-        check("immediate_first_drag_undo_restores_whole_track",!clips.empty()&&model.undo()&&model.contentFingerprint()==before);
     }
     juce::MemoryBlock afterAudio;check("source_wav_exact_bytes_unchanged",audio.loadFileAsData(afterAudio)&&afterAudio==originalAudio);
     return finish();

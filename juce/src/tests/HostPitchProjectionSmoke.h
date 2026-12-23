@@ -1,5 +1,6 @@
 #pragma once
 #include "../AudioEngine.h"
+#include "../PianoRollComponent.h"
 #include "../backend/UtauRenderer.h"
 #include <algorithm>
 #include <array>
@@ -59,47 +60,61 @@ inline bool runHostPitchProjectionSmoke(const juce::File& output)
     const auto legacy=AudioEngine::projectTrackNotePitch(track,{});const auto* a=find(legacy,"A");const auto* b=find(legacy,"B");
     check("public_bank_independent_projector_contains_all_note_identities",legacy.size()==3&&a&&b&&find(legacy,"C"));
     if(!a||!b)return false;
-    // Update 221: authored endpoints (.8 and 1.1), not the old nominal
-    // boundary +/-20ms, define the transition. Independent cubic oracle.
-    bool leftWire=true,rightWire=true;
-    for(const auto* p:{a,b})
     {
-        const auto values=decode(wire(*p));bool accurate=true;
-        for(size_t i=0;i<values.size();++i)
-        {
+    auto nativeTrack=track;nativeTrack.trackType=TrackType::hachi;nativeTrack.pitchAlgorithm=PitchAlgorithm::mld5;
+    const auto dev=AudioEngine::projectTrackNotePitch(nativeTrack,{});const auto* a=find(dev,"A");const auto* b=find(dev,"B");
+    if(!a||!b)return false;
+    // Frozen decoded integer-cent packet oracle for OWN 5ms base + nominal
+    // 40ms S, sampled endpoints. No duplicate production curve algorithm here.
+    std::vector<int> goldenA(240,775),goldenB(231,75);
+    std::fill(goldenA.begin(),goldenA.begin()+208,25);std::fill(goldenB.begin(),goldenB.begin()+16,-675);
+    const int rampA[]{46,117,232,371,515,643,736,774};const int rampB[]{-654,-583,-468,-329,-185,-57,36,74};
+    for(int i=0;i<8;++i){goldenA[208+i]=rampA[i];goldenB[16+i]=rampB[i];}
+    check("legacy_OWN_nominal_auto_left_packet_is_byte_exact",wire(*a)==encode(goldenA));
+    check("legacy_OWN_nominal_auto_right_packet_is_byte_exact",wire(*b,.1,1.2)==encode(goldenB));
+    check("positive_first_early_last_do_not_define_306ms_auto_bridge",near(sample(a->sampledLocalCents,.5),25)
+        &&near(sample(a->sampledLocalCents,.98),25)&&near(sample(a->sampledLocalCents,1.02),775));
+    check("legacy_auto_extends_only_nominal_seam_support",near(a->supportStartSeconds,0)&&near(a->supportEndSeconds,1.02)
+        &&near(b->supportStartSeconds,.98)&&near(b->supportEndSeconds,2));
+    }
+    for(const auto* p:{a,b}){
+        const auto values=decode(wire(*p));bool accurate=!values.empty();
+        for(size_t i=0;i<values.size();++i){
             const auto t=p->absoluteStartSeconds+i*(60./(120*96))-.1;
             const auto u=std::clamp((t-.8)/.3,0.,1.);
             const auto desired=(60.25+7.5*u*u*(3-2*u)-p->midiNote)*100;
             accurate&=std::abs(values[i]-desired)<.65;
         }
-        if(p==a)leftWire=accurate;else rightWire=accurate;
+        check(p==a?"point_first_left_packet_uses_authored_transition":"point_first_right_packet_uses_same_transition",accurate);
     }
-    check("point_first_left_packet_uses_authored_transition",leftWire);
-    check("point_first_right_packet_uses_same_transition",rightWire);
     check("authored_endpoints_are_on_the_prepared_curve",std::abs(sample(a->sampledLocalCents,.8)-25)<.001
         &&std::abs(sample(b->sampledLocalCents,.1)-75)<.001&&std::abs(sample(a->sampledLocalCents,.95)-400)<.1);
     check("point_first_support_covers_both_transition_endpoints",a->supportEndSeconds>=1.1&&b->supportStartSeconds<=.8);
     {
-        auto spaced = data;
-        auto& clips = spaced.tracks.front().clips;
+        auto spaced=data;auto& clips=spaced.tracks.front().clips;
         clips.push_back(clip("clip-d","D","d",4,65,65));
-        clips.front().notes.front().pitchControlPoints.front().timeSeconds = -.12;
-        clips.back().notes.front().pitchControlPoints.back().timeSeconds = 1.08;
-        ProjectModel displayModel;
-        displayModel.resetDocument(spaced);
-        I18n strings;
-        PianoRollComponent roll(displayModel, strings);
-        roll.setFocusedTrack(track.id);
-        roll.diagnosticRefresh();
-        const auto left = roll.diagnosticPitchLineSpan("A"), tail = roll.diagnosticPitchLineSpan("B");
-        const auto head = roll.diagnosticPitchLineSpan("C"), right = roll.diagnosticPitchLineSpan("D");
-        check("roll_leaves_rest_between_two_point_chains_clear",
-              tail && head && near(tail->second,2.) && near(head->first,3.));
-        check("roll_joins_touching_note_bodies_at_the_musical_boundary",
-              left && tail && head && right && near(left->second,1.) && near(tail->first,1.)
-              && near(head->second,4.) && near(right->first,4.));
-        check("roll_keeps_real_leading_and_trailing_pitch_points",
-              left && right && near(left->first,-.12) && near(right->second,5.08));
+        clips.front().notes.front().pitchControlPoints.front().timeSeconds=-.12;
+        clips.back().notes.front().pitchControlPoints.back().timeSeconds=1.08;
+        ProjectModel ui;ui.resetDocument(spaced);I18n strings;PianoRollComponent roll(ui,strings);roll.setFocusedTrack(track.id);roll.diagnosticRefresh();
+        const auto left=roll.diagnosticPitchLineSpan("A"),tail=roll.diagnosticPitchLineSpan("B");
+        const auto head=roll.diagnosticPitchLineSpan("C"),right=roll.diagnosticPitchLineSpan("D");
+        check("roll_leaves_rest_between_two_point_chains_clear",tail&&head&&near(tail->second,2.)&&near(head->first,3.));
+        check("roll_joins_touching_note_bodies_at_the_musical_boundary",left&&tail&&head&&right&&near(left->second,1.)&&near(tail->first,1.)&&near(head->second,4.)&&near(right->first,4.));
+        check("roll_keeps_real_leading_and_trailing_pitch_points",left&&right&&near(left->first,-.12)&&near(right->second,5.08));
+    }
+    {
+        auto fixture=data;auto& voice=fixture.tracks[0];voice.trackType=TrackType::utau;
+        auto& tail=voice.clips[0].notes.front();auto& next=voice.clips[1].notes.front();
+        tail.pitchControlPoints.back().timeSeconds=2.1;next.pitchControlPoints.clear();
+        ProjectModel ui;ui.resetDocument(fixture);I18n strings;PianoRollComponent roll(ui,strings);roll.setFocusedTrack("host");roll.diagnosticRefresh();
+        check("covered_implicit_handles_removed",roll.diagnosticOfferedPitchAnchors("B").empty());
+        tail.pitchControlPoints.back().timeSeconds=1.2;next.utauPitchAttackOffset=-2.f;
+        ui.resetDocument(fixture);juce::String issue;const auto file=output.getChildFile("pitch-attack.hjpx");ProjectModel cold;
+        check("attack_offset_reopens",ui.save(file,issue)&&cold.load(file,issue)&&cold.snapshot().tracks.front().clips[1].notes.front().utauPitchAttackOffset== -2.f);
+        check("attack_is_pitch_only",AudioEngine::projectTrackNotePitch(voice,{}).size()==3&&AudioEngine::utauRequestNotesForClip(fixture,"clip-b").size()==1);
+        next.utauPitchAttackOffset.reset();tail.pitchControlPoints.back().timeSeconds=9999.;bool rejected=false;
+        try{(void)AudioEngine::projectTrackNotePitch(voice,{});}catch(const std::runtime_error&){rejected=true;}
+        check("joined_support_budget_checked",rejected);
     }
     bool display=true;
     for(const auto& p:legacy)for(const auto t:{-.3,.0,.123456,.987654,1.23456})
@@ -111,6 +126,92 @@ inline bool runHostPitchProjectionSmoke(const juce::File& output)
     if(full.size()==1){auto host=full[0];host.timelinePitchCents={};check("actual_request_prepared_packet_matches_public_UI_projection",
         backend::UtauRenderer::diagnosticPitchbend(host,120,.1,1.25)==wire(*a));}
     check("pure_projection_does_not_mutate_project_or_revision",model.contentFingerprint()==fingerprint&&model.revisionNumber()==revision&&!model.canUndo());
+    {
+        auto score=data;auto& voice=score.tracks.front();voice.trackType=TrackType::utau;voice.utauConsonantVelocity=137;
+        for(auto& part:voice.clips){part.startSeconds+=10;for(auto& note:part.notes){note.utauAutoPitchTransition=false;note.ustSourceSection="[#0001]";}}
+        auto& left=voice.clips[0].notes[0];auto& right=voice.clips[1].notes[0];
+        left.utauConsonantVelocity=inheritedUtauConsonantVelocity;right.utauConsonantVelocity=81;
+        const auto request=[&](const char* c,const char* id){return AudioEngine::diagnosticUtauRequestNotes(score,c,{id});};
+        const auto midi=[](const auto& notes,double time){return notes.size()==1&&notes[0].timelinePitchCents?
+            notes[0].midiNote+notes[0].timelinePitchCents(time)/100.:-1000.;};
+        for(const auto mode:{UtauMode::classic,UtauMode::jie,UtauMode::mou}){
+            voice.utauMode=mode;const auto l=request("clip-a","A"),r=request("clip-b","B");
+            check("selected_head_reads_previous_clip",near(midi(r,-.25),60.25));
+            check("selected_tail_reads_next_clip",near(midi(l,1.25),67.75));
+            check("timeline_seam_owned_by_right_note",near(midi(l,1.),midi(r,0.))&&near(midi(r,0.),67.75));
+            check("velocity_inherit_and_explicit_override",l.size()==1&&r.size()==1&&l[0].consonantVelocity==137&&r[0].consonantVelocity==81);
+        }
+        const auto retained=request("clip-a","A");right.label="RR";
+        check("rest_breaks_timeline",near(midi(request("clip-a","A"),1.25),60.25));
+        right.label="";check("empty_lyric_breaks_timeline",near(midi(request("clip-a","A"),1.25),60.25));
+        check("prior_request_owns_immutable_projection",near(midi(retained,1.25),67.75));
+        right.label="b";voice.clips[1].startSeconds+=.05;
+        check("gap_breaks_timeline",near(midi(request("clip-a","A"),1.25),60.25));
+        voice.clips[1].startSeconds-=.05;voice.trackType=TrackType::diffSinger;
+        check("ds_does_not_inherit_utau_timeline",near(midi(request("clip-a","A"),1.25),60.25));
+        voice.trackType=TrackType::utau;voice.utauMode=UtauMode::classic;voice.chineseCvvc=true;
+        check("cvvc_owns_its_expanded_timeline",near(midi(request("clip-a","A"),1.25),60.25));
+        voice.chineseCvvc=false;
+        auto merged=voice.clips[0];merged.startSeconds=6.;merged.durationSeconds=7.;
+        merged.notes={left,right};merged.notes[0].startSeconds=4.;merged.notes[1].startSeconds=5.;
+        voice.clips={merged};const auto late=request("clip-a","B");
+        check("rebased_selection_keeps_absolute_timeline",late.size()==1&&near(late[0].startSeconds,1.)
+            &&near(midi(late,-.25),60.25)&&near(midi(late,.25),67.75));
+        const auto originalKey=AudioEngine::diagnosticUtauRenderKey(score,"clip-a");
+        voice.utauConsonantVelocity=143;
+        check("track_velocity_invalidation_preserves_explicit_override",originalKey!=AudioEngine::diagnosticUtauRenderKey(score,"clip-a")
+            &&request("clip-a","A").at(0).consonantVelocity==143&&request("clip-a","B").at(0).consonantVelocity==81);
+    }
+    {
+        auto score=data;auto& voice=score.tracks.front();voice.trackType=TrackType::utau;
+        for(auto& c:voice.clips){c.notes.front().utauAutoPitchTransition=false;c.notes.front().ustSourceSection="[#0000]";}
+        auto& lead=voice.clips[1].notes.front();lead.ustSourceSection="[#0001]\nPBS=-250\nPBW=250\n";
+        lead.ustBaseline=R"({"PBS":"-250","PBW":"250"})";
+        lead.pitchControlPoints={{-.25,61},{0,67,PitchCurveShape::linear}};
+        const auto query=[&]{return AudioEngine::projectTrackNotePitch(voice,{});};
+        const auto plan=query();const auto* prior=find(plan,"A");
+        check("mode2_takeover_at_negative_pbs",prior&&prior->ustTakeoverSeconds&&near(*prior->ustTakeoverSeconds,.75));
+        check("mode2_preserves_before_and_replaces_tail",prior&&near(prior->continuousLocalCents(.70),25)&&near(prior->continuousLocalCents(.875),400));
+        const auto selectedTail=AudioEngine::diagnosticUtauRequestNotes(score,"clip-a",{"A"});
+        check("mode2_selected_previous_hears_unselected_bend",selectedTail.size()==1&&near(selectedTail[0].timelinePitchCents(.875),400));
+        ProjectModel display;display.resetDocument(score);I18n strings;PianoRollComponent roll(display,strings);roll.setFocusedTrack("host");roll.diagnosticRefresh();
+        const auto span=roll.diagnosticPitchLineSpan("A");const auto offered=roll.diagnosticOfferedPitchAnchors("A");
+        check("mode2_visible_previous_ends_at_takeover",span&&near(span->second,.75));
+        check("mode2_covered_handle_not_offered",offered.size()==1&&near(offered.front().timeSeconds,.1));
+        const auto key=AudioEngine::diagnosticUtauRenderKey(score,"clip-a");
+        lead.ustBaseline=R"({"Pitches":"0,0"})";
+        check("mode1_negative_support_independent",!find(query(),"A")->ustTakeoverSeconds&&key!=AudioEngine::diagnosticUtauRenderKey(score,"clip-a"));
+        lead.ustBaseline.clear();check("legacy_section_pbw_takeover",find(query(),"A")->ustTakeoverSeconds.has_value());
+        lead.pitchSupportAuthored=true;check("manual_support_not_imported_lead",!find(query(),"A")->ustTakeoverSeconds);
+        lead.pitchSupportAuthored=false;lead.contour.front().hasManualTarget=true;
+        check("manual_contour_not_imported_lead",!find(query(),"A")->ustTakeoverSeconds);
+        lead.contour.front().hasManualTarget=false;voice.clips[1].startSeconds=1.02;
+        check("gap_stops_takeover",!find(query(),"A")->ustTakeoverSeconds);
+        voice.clips[1].startSeconds=1;voice.clips[0].notes[0].label="RR";
+        check("rest_stops_takeover",!find(query(),"A")->ustTakeoverSeconds);
+        voice.clips[0].notes[0].label="a";voice.trackType=TrackType::diffSinger;
+        check("ds_excluded_from_mode2",!find(query(),"A")->ustTakeoverSeconds);
+    }
+    {
+        const auto file=output.getChildFile("mode2-lead.ust");
+        const auto text="[#SETTING]\r\nTempo=120\r\nMode2=True\r\n[#0000]\r\nLength=480\r\nLyric=a\r\nNoteNum=60\r\n"
+            "[#0001]\r\nLength=120\r\nLyric=i\r\nNoteNum=62\r\n[#0002]\r\nLength=480\r\nLyric=u\r\nNoteNum=67\r\nPBS=-250;-70\r\nPBW=250\r\nPBY=0\r\nPBM=s\r\n[#TRACKEND]\r\n";
+        ProjectModel imported;juce::String error;juce::StringArray warnings;
+        const bool parsed=file.replaceWithText(text,false,false,nullptr)&&imported.addUstFile(file,error,warnings,ProjectModel::UstImportMode::replaceProject,nullptr,65001,TrackType::utau);
+        check("mode2_disk_import",parsed);
+        const auto spans=[&](const ProjectData& doc){
+            if(doc.tracks.empty())return false;
+            const auto plans=AudioEngine::projectTrackNotePitch(doc.tracks.front(),doc.nativeConnections);
+            return plans.size()==3&&plans[0].ustTakeoverSeconds&&plans[1].ustTakeoverSeconds
+                &&near(*plans[0].ustTakeoverSeconds,.375)&&near(*plans[1].ustTakeoverSeconds,.375)&&!plans[2].ustTakeoverSeconds;
+        };
+        check("mode2_real_lead_spans_two_notes",spans(imported.snapshot()));
+        const auto saved=output.getChildFile("mode2-lead.hjpx");ProjectModel reopened;
+        check("mode2_takeover_after_reopen",parsed&&imported.save(saved,error)&&reopened.load(saved,error)&&spans(reopened.snapshot()));
+        const auto out=output.getChildFile("unchanged.ust");juce::MemoryBlock src,dst;
+        check("mode2_projection_preserves_original_bytes",parsed&&imported.exportUst(out,imported.snapshot().tracks.front().id,error,warnings)
+            &&file.loadFileAsData(src)&&out.loadFileAsData(dst)&&src==dst);
+    }
     auto bankless=track;bankless.utauMode=UtauMode::classic;bankless.voicebankDirectory=output.getChildFile("not-a-real-bank");
     bankless.clips[0].notes[0].diffSingerPitchOffset={{0,12},{1,12}};
     const auto bankIndependent=AudioEngine::projectTrackNotePitch(bankless,{});
@@ -148,88 +249,6 @@ inline bool runHostPitchProjectionSmoke(const juce::File& output)
     check("explicit_graph_resolves_for_OWN_base_projection",curves.size()==1&&curves[0].active);
     if(curves.size()==1&&curves[0].active)
     {
-        // Compare the actual roll pixels with the pitch layer on and off. A
-        // projection-only check would miss both a paint mask and a second swing.
-        auto view = forced;
-        const auto probeTime = (1.0 + curves.front().toSeconds) * .5;
-        // The graph rejects overlapping note bodies. An independently authored
-        // lead-in can still enter its window from a later note.
-        auto other = clip("independent","third","e",2.125,78,78);
-        auto& third = other.notes.front();
-        third.pitchControlPoints = {{probeTime-other.startSeconds-.05,78.f},{probeTime-other.startSeconds,78.f},{1.,78.f}};
-        view.tracks.front().clips.push_back(other);
-        ProjectModel viewModel;
-        viewModel.resetDocument(view);
-        I18n strings;
-        PianoRollComponent roll(viewModel, strings);
-        roll.setSize(1500,4000);
-        roll.setRowHeight(24);
-        roll.setPixelsPerSecond(500);
-        roll.setFocusedTrack(track.id);
-        roll.setPitchScope(PianoRollComponent::PitchScope::currentTrack);
-        roll.setTool(PianoRollComponent::Tool::note);
-        roll.setShowLyrics(false);
-        roll.setShowNoteLabels(false);
-        roll.diagnosticRefresh();
-        const auto pitchInk = [&](double time,float midi)
-        {
-            juce::Rectangle<int> box(juce::roundToInt(roll.diagnosticEdgeX(time))-2,
-                                     juce::roundToInt(roll.diagnosticYForMidi(midi))-2,5,5);
-            roll.setShowPitchLine(false);
-            const auto off = roll.createComponentSnapshot(box);
-            roll.setShowPitchLine(true);
-            const auto on = roll.createComponentSnapshot(box);
-            for(int y=0;y<on.getHeight();++y) for(int x=0;x<on.getWidth();++x)
-                if(on.getPixelAt(x,y)!=off.getPixelAt(x,y)) return true;
-            return false;
-        };
-        const auto handles = roll.diagnosticOfferedPitchAnchors("third");
-        std::cout<<"overlap probe t="<<probeTime<<" third MIDI="
-                 <<roll.diagnosticPitchLineAt("third",probeTime).value_or(-1.f)
-                 <<" handles="<<handles.size()<<std::endl;
-        check("graph_stays_active_above_an_independent_note",roll.diagnosticConnectionPitchCurves().size()==1);
-        check("graph_window_preserves_independent_note_line",pitchInk(probeTime,78));
-        check("offscreen_note_lead_stays_visible_outside_graph_window",pitchInk(1.22,78));
-        check("graph_window_preserves_independent_note_handle",
-              std::any_of(handles.begin(),handles.end(),[&](const auto& point)
-                 {return near(other.startSeconds+point.timeSeconds,probeTime);}));
-
-        auto vibrato = data;
-        vibrato.tracks.front().clips.resize(1);
-        auto& voice = vibrato.tracks.front().clips.front().notes.front();
-        voice.vibratoEnabled = voice.vibratoRealLine = true;
-        voice.vibratoLengthPercent = 100;
-        voice.vibratoFadeInPercent = voice.vibratoFadeOutPercent = 0;
-        voice.vibratoDepthCents = 100;
-        voice.vibratoCycleMs = 200;
-        viewModel.resetDocument(vibrato);
-        roll.diagnosticRefresh();
-        constexpr double peak = .45;
-        const auto sounding = roll.diagnosticPitchLineAt(voice.id,peak);
-        const auto swing = float(vibratoCentsAt(voice,peak)/100.);
-        check("actual_vibrato_trace_matches_rendered_pitch_once",
-              sounding && std::abs(swing)>.8f && pitchInk(peak,*sounding) && !pitchInk(peak,*sounding+swing));
-
-        voice.vibratoEnabled = false;
-        viewModel.resetDocument(vibrato);
-        roll.diagnosticRefresh();
-        const juce::Point<float> down(roll.diagnosticEdgeX(.35),roll.diagnosticYForMidi(60));
-        const auto dest = down.translated(500,-48);
-        const auto mouse = [&](juce::Point<float> pos)
-        {
-            return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),pos,
-                juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,&roll,&roll,
-                juce::Time::getCurrentTime(),down,juce::Time::getCurrentTime(),1,pos!=down);
-        };
-        roll.createComponentSnapshot(roll.getLocalBounds());
-        roll.mouseDown(mouse(down));
-        roll.mouseDrag(mouse(dest));
-        const auto tailWhileDragging = pitchInk(1.82,62.25f);
-        roll.mouseUp(mouse(dest));
-        roll.diagnosticRefresh();
-        check("moving_note_pitch_tail_tracks_time_and_pitch_before_and_after_release",
-              tailWhileDragging && pitchInk(1.82,62.25f) && near(viewModel.snapshot().tracks[0].clips[0].notes[0].startSeconds,1.));
-
         const auto projected=AudioEngine::projectTrackNotePitch(forced.tracks[0],forced.nativeConnections);
         const auto* pa=find(projected,"A");const auto* pb=find(projected,"B");const auto* ba=find(base,"A");const auto* bb=find(base,"B");
         bool graphAudible=pa&&pb&&ba&&bb,roi=graphAudible;double maximumCentsError=0;

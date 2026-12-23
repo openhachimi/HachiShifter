@@ -2,53 +2,6 @@
 
 namespace hachi
 {
-inline bool MainComponent::diagnosticPanelSplit(bool restore)
-{
-    bool ok = true;
-    const auto check = [&](const char* name, bool passed)
-    {
-        ok &= passed;
-        std::cout << name << '=' << passed << std::endl;
-    };
-    const auto paneSpace = [&] {
-        return pianoViewport.getBottom() - trackViewport.getY() - panelSplitter.getHeight();
-    };
-    const auto matches = [&](double fraction) {
-        return std::abs(trackViewport.getHeight() - paneSpace() * fraction) <= 1.0;
-    };
-    setSize(1500, 1000);
-    if (restore)
-    {
-        check("arrangement_restarts_collapsed", tracksCollapsed);
-        setTracksCollapsed(false);
-        check("reopening_restores_dragged_proportion", matches(.43));
-        setSize(1250, 860);
-        check("proportion_scales_to_other_window_size", matches(.43));
-        return ok;
-    }
-
-    check("fresh_layout_30_percent_arrangement", !tracksCollapsed && matches(.30));
-    const auto revision = project.revisionNumber();
-    const auto down = panelSplitter.getLocalBounds().getCentre().toFloat();
-    const auto event = [&](juce::Point<float> position) {
-        const auto now = juce::Time::getCurrentTime();
-        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), position,
-            juce::ModifierKeys::leftButtonModifier, 1, 0, 0, 0, 0,
-            &panelSplitter, &panelSplitter, now, down, now, 1, position != down);
-    };
-    const int target = juce::roundToInt(.43 * paneSpace());
-    mouseDown(event(down));
-    mouseDrag(event(down.translated(0.f, static_cast<float>(target - trackViewport.getHeight()))));
-    mouseUp(event(down));
-    check("splitter_follows_pointer", trackViewport.getHeight() == target);
-    setSize(900, 560);
-    setSize(1500, 1000);
-    check("small_window_preserves_chosen_split", matches(.43));
-    setTracksCollapsed(true);
-    check("view_changes_leave_project_clean", project.revisionNumber() == revision);
-    return ok;
-}
-
 inline bool MainComponent::diagnosticScrollZoom(const juce::File& directory)
 {
     directory.createDirectory();

@@ -1,6 +1,6 @@
 #pragma once
 #include "../MainComponent.h"
-#include "../OtoWaveformEditorComponent.h"
+#include "../NativeMaterialWaveformEditor.h"
 #include "../OttoMaterialIO.h"
 #include "../backend/AnalysisService.h"
 #include "../backend/NsfHifiganRenderer.h"
@@ -176,10 +176,10 @@ inline bool MainComponent::diagnosticNativeWorkflow(const juce::File& output,con
         ~RestoreCallbacks(){if(manager!=nullptr){manager->onMaterialPreflight=std::move(preflight);manager->onMaterialSaved=std::move(saved);}}
     } restoreCallbacks{assetManager.get(),assetManager->onMaterialPreflight,assetManager->onMaterialSaved};
     check("main_central_publication_callbacks_wired",bool(restoreCallbacks.preflight)&&bool(restoreCallbacks.saved));
-    assetManager->onMaterialPreflight=[&,actual=restoreCallbacks.preflight](const auto& file,const auto& rows,juce::String& reason)
-    {++preflights;return actual&&actual(file,rows,reason);};
-    assetManager->onMaterialSaved=[&,actual=restoreCallbacks.saved](const auto& file,const auto& rows)
-    {++publications;if(actual)actual(file,rows);};
+    assetManager->onMaterialPreflight=[&,actual=restoreCallbacks.preflight](const auto& file,const auto& rows,juce::String& reason,const juce::String& scope)
+    {++preflights;return actual&&actual(file,rows,reason,scope);};
+    assetManager->onMaterialSaved=[&,actual=restoreCallbacks.saved](const auto& file,const auto& rows,const juce::String& scope)
+    {++publications;if(actual)actual(file,rows,scope);};
     const auto folderIndex=assetManager->diagnosticRegisterFolder(bank);
     check("import_folder_through_actual_registration",folderIndex>=0&&assetManager->diagnosticFolderCount()==1
         &&assetManager->diagnosticMembersOf(folderIndex).size()==1);
@@ -190,14 +190,14 @@ inline bool MainComponent::diagnosticNativeWorkflow(const juce::File& output,con
         auto& desktop=juce::Desktop::getInstance();
         for(int i=0;i<desktop.getNumComponents();++i)
             if(auto* window=dynamic_cast<juce::DialogWindow*>(desktop.getComponent(i));window&&window->isVisible())
-                if(auto* editor=dynamic_cast<OtoWaveformEditorComponent*>(window->getContentComponent());
+                if(auto* editor=dynamic_cast<NativeMaterialWaveformEditor*>(window->getContentComponent());
                     editor&&editor->originalEntry().audioFile==source)return window;
         return nullptr;
     };
     assetManager->editMaterial(source);pump();
     juce::Component::SafePointer<juce::DialogWindow> editorWindow(findEditor());
     if(editorWindow!=nullptr)openedWindows.push_back(editorWindow);
-    auto* editor=editorWindow!=nullptr?dynamic_cast<OtoWaveformEditorComponent*>(editorWindow->getContentComponent()):nullptr;
+    auto* editor=editorWindow!=nullptr?dynamic_cast<NativeMaterialWaveformEditor*>(editorWindow->getContentComponent()):nullptr;
     check("actual_precise_factory_opens_native_overview",editor&&editor->diagnosticMaterialOverview());
     check("precise_window_is_modeless",editorWindow!=nullptr&&!editorWindow->isCurrentlyModal()&&!isCurrentlyBlockedByAnotherModalComponent());
     if(!editor)return finish();
@@ -296,7 +296,7 @@ inline bool MainComponent::diagnosticNativeWorkflow(const juce::File& output,con
     // Reopen through the actual manager and save through Main's same callbacks.
     assetManager->editMaterial(source);pump();editorWindow=findEditor();
     if(editorWindow!=nullptr)openedWindows.push_back(editorWindow);
-    editor=editorWindow!=nullptr?dynamic_cast<OtoWaveformEditorComponent*>(editorWindow->getContentComponent()):nullptr;
+    editor=editorWindow!=nullptr?dynamic_cast<NativeMaterialWaveformEditor*>(editorWindow->getContentComponent()):nullptr;
     check("reopen_precise_editor_starts_native_overview",editor&&editor->diagnosticMaterialOverview()
         &&editorWindow!=nullptr&&!editorWindow->isCurrentlyModal());
     if(!editor)return finish();

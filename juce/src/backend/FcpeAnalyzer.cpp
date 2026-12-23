@@ -1,6 +1,6 @@
 #include "SourceVoicing.h"
+#include <juce_cryptography/juce_cryptography.h>
 #include "FcpeAnalyzer.h"
-#include "AnalysisModelIdentity.h"
 #include "AudioFileReader.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
@@ -217,7 +217,7 @@ Ort::Env& environment()
 struct Cache
 {
     std::mutex mutex;
-    juce::String modelHash;
+    juce::String path;
     int threads = 0;
     InferenceBackend inference = InferenceBackend::automatic;
     int deviceIndex = -1;
@@ -235,12 +235,12 @@ std::vector<FcpeFrame> run(const juce::File& modelFile,
                            std::vector<float> mel, std::size_t frames,
                            const OrtExecutionConfig& execution, juce::String& error,
                            NativeAnalyzer::Progress progress,
-                           juce::String* activeInference)
+                           juce::String* activeInference,const juce::String& modelDigest)
 {
     auto& shared = cache();
     std::scoped_lock lock(shared.mutex);
-    const auto modelHash = AnalysisModelIdentity::fileHash(modelFile);
-    if (shared.session == nullptr || modelHash.isEmpty() || shared.modelHash != modelHash
+    const auto path = modelFile.getFullPathName()+"#"+modelDigest;
+    if (shared.session == nullptr || shared.path != path
         || shared.threads != execution.intraOpThreads
         || shared.inference != execution.requested
         || shared.deviceIndex != execution.deviceIndex)
@@ -248,7 +248,7 @@ std::vector<FcpeFrame> run(const juce::File& modelFile,
         auto options = makeOrtSessionOptions(execution, shared.activeInference);
         shared.session = std::make_unique<Ort::Session>(environment(),
             ortPath(modelFile).c_str(), options);
-        shared.modelHash = modelHash;
+        shared.path = path;
         shared.threads = execution.intraOpThreads;
         shared.inference = execution.requested;
         shared.deviceIndex = execution.deviceIndex;
@@ -373,14 +373,35 @@ std::vector<FcpeFrame> FcpeAnalyzer::analyse(const juce::File& audioFile,
             error = "FCPE resampling produced no audio";
             return {};
         }
-        auto [mel, frames] = buildMel(waveform, progress);
+        if(!modelFile.existsAsFile()||modelFile.getSize()<=0){error="FCPE model not found";return {};}
+        const auto digest=juce::SHA256(modelFile).toHexString();
+        acache::Key key("fcpe-f0-v1");key.add(waveform);key.text(digest.toStdString());key.add(execution.requested);
+        key.add(resolvedInferenceBackend(execution.requested));key.add(execution.deviceIndex);key.add(execution.intraOpThreads);
+        const auto expected=std::max<size_t>(1,waveform.size()/hop);
+        const auto load=[&](std::vector<FcpeFrame>& output){
+            acache::Reader r(key);std::vector<char> provider;
+            if(!r.get(provider,128)||r.remaining()!=expected*(sizeof(double)+2*sizeof(float)+1))return false;
+            output.resize(expected);
+            for(auto& f:output){unsigned char voiced=0;
+                if(!r.get(f.timeSeconds)||!r.get(f.midi)||!r.get(f.confidence)||!r.get(voiced)||voiced>1||
+                   !std::isfinite(f.timeSeconds)||!std::isfinite(f.midi)||!std::isfinite(f.confidence))return false;
+                f.voiced=voiced!=0;}
+            if(!r.done())return false;
+            if(activeInference)*activeInference=juce::String::fromUTF8(provider.data(),int(provider.size()));return true;};
+        std::vector<FcpeFrame> existing;
+        if(load(existing)){error.clear();if(progress)progress(1.);return existing;}
+        auto [mel, frames] = buildMel(waveform, progress);juce::String provider;
         auto result = run(modelFile, std::move(mel), frames,
-                          execution, error, progress, activeInference);
+                          execution, error, progress, &provider,digest);
+        if(activeInference)*activeInference=provider;
         const auto voicing = SourceVoicing::analyse(waveform, sampleRate);
         for (auto& frame : result)
             if (voicing.at(frame.timeSeconds) >= .999f)
             { frame.voiced = false; frame.midi = 0; }
         if (result.empty() && error.isEmpty()) error = "FCPE produced no F0 frames";
+        if(key.enabled()&&result.size()==expected&&error.isEmpty()){
+            acache::Writer w;const auto text=provider.toStdString();w.put(std::vector<char>(text.begin(),text.end()));
+            for(auto& f:result){w.put(f.timeSeconds);w.put(f.midi);w.put(f.confidence);w.put(static_cast<unsigned char>(f.voiced));}w.save(key);}
         return result;
     }
     catch (const Ort::Exception& exception)

@@ -59,8 +59,13 @@ inline bool runProjectVoicebankAssetsSmoke(const juce::File& root)
     track.accompaniment = false;
     track.voicebankDirectory = ds;
     track.utauMode = UtauMode::mou;
+    track.trackType = TrackType::diffSinger;
     project.tracks.push_back(track);
-    check("exclude_native_accompaniment_diffsinger", !manager.setProjectVoicebanks(project));
+    check("native_project_material_root_visible_but_accompaniment_and_diffsinger_excluded", manager.setProjectVoicebanks(project)
+        &&manager.diagnosticProjectVoicebanks().size()==3
+        &&manager.diagnosticProjectVoicebanks().contains(manual.getFullPathName())
+        &&!manager.diagnosticProjectVoicebanks().contains(ds.getFullPathName())
+        &&properties.getValue("assets.materialFolders")==registry);
     ProjectModel model;
     model.replace(project);
     juce::String error;
@@ -71,7 +76,7 @@ inline bool runProjectVoicebankAssetsSmoke(const juce::File& root)
     check("new_project_clears_only_automatic", manager.diagnosticFolderCount() == 1
         && manager.diagnosticProjectVoicebanks().isEmpty());
     manager.setProjectVoicebanks(reopened.snapshot());
-    check("reopen_restores_banks", saved && loaded && manager.diagnosticProjectVoicebanks().size() == 2);
+    check("reopen_restores_voicebanks_and_native_material_hint", saved && loaded && manager.diagnosticProjectVoicebanks().size() == 3);
     manager.setSize(720, 350);
     if (auto stream = root.getChildFile("project-assets.png").createOutputStream())
         juce::PNGImageFormat().writeImageToStream(manager.createComponentSnapshot(manager.getLocalBounds()), *stream);
@@ -148,27 +153,35 @@ inline bool runProjectVoicebankAssetsSmoke(const juce::File& root)
     tree.setProjectVoicebanks(ProjectData{});
     check("project_switch_removes_expanded_children", tree.diagnosticTreeRowCount() == 0);
     check("expansion_not_registered_globally", uiProperties.getValue("assets.materialFolders").isEmpty());
-    // Bank identity, rather than selected row/index, owns the import format.
+    // Format follows media on disk. Registration of bare folders may already
+    // have created a native manifest, so use a separate untouched UTAU root.
+    const auto otoBank=uiRoot.getChildFile("oto-bank");
+    if(!otoBank.createDirectory()||!otoBank.getChildFile("oto.ini").replaceWithText("b.wav=b,0,30,-100,10,5\n"))return false;
+    const auto otoHash=juce::SHA256(otoBank.getChildFile("oto.ini")).toHexString();
     juce::PropertiesFile bankProperties(uiRoot.getChildFile("bank-options.xml"), options);
     bankProperties.setValue("assets.otoImportKind", 4);
     AssetManagerComponent perBank(strings, bankProperties);
     perBank.diagnosticRegisterFolder(bankA);
-    perBank.diagnosticRegisterFolder(bankB);
-    check("legacy_oto_choice_initialises_banks", perBank.otoImportKind(bankA) == 4 && perBank.otoImportKind(bankB) == 4);
+    perBank.diagnosticRegisterFolder(otoBank);
+    check("legacy_oto_choice_cannot_override_disk",perBank.otoImportKind(bankA)==1&&perBank.otoImportKind(otoBank)==2);
     perBank.setOtoImportKind(bankA, 3);
-    perBank.setOtoImportKind(bankB, 2);
-    check("bank_formats_are_independent", perBank.otoImportKind(bankA) == 3 && perBank.otoImportKind(bankB) == 2);
-    const auto aFile = bankA.getChildFile("nested/a.wav"), bFile = bankB.getChildFile("b.wav");
-    check("drag_uses_source_bank_not_selected_bank", static_cast<int>(perBank.audioDragDescription(aFile)["otoKind"]) == 3
+    perBank.setOtoImportKind(otoBank, 4);
+    check("bank_formats_are_independent",perBank.otoImportKind(bankA)==1&&perBank.otoImportKind(otoBank)==2);
+    const auto aFile = bankA.getChildFile("nested/a.wav"), bFile = otoBank.getChildFile("b.wav");
+    check("drag_uses_source_bank_not_selected_bank", static_cast<int>(perBank.audioDragDescription(aFile)["otoKind"]) == 1
         && static_cast<int>(perBank.audioDragDescription(bFile)["otoKind"]) == 2
-        && perBank.rootForAudio(aFile) == bankA);
+        && perBank.rootForAudio(aFile) == bankA && perBank.rootForAudio(bFile)==otoBank);
     ProjectData reordered; TrackData bankTrack; bankTrack.pitchAlgorithm = PitchAlgorithm::utau;
-    bankTrack.voicebankDirectory = bankB; reordered.tracks = {bankTrack};
+    bankTrack.voicebankDirectory = otoBank; reordered.tracks = {bankTrack};
     perBank.setProjectVoicebanks(reordered);
-    check("folder_reorder_keeps_oto_choices", perBank.otoImportKind(aFile) == 3 && perBank.otoImportKind(bFile) == 2);
+    check("folder_reorder_keeps_automatic_formats", perBank.otoImportKind(aFile) == 1 && perBank.otoImportKind(bFile) == 2);
+    check("flush_legacy_settings",bankProperties.saveIfNeeded());
     juce::PropertiesFile restartedProperties(uiRoot.getChildFile("bank-options.xml"), options);
     AssetManagerComponent restarted(strings, restartedProperties);
-    check("bank_choices_survive_restart", restarted.otoImportKind(aFile) == 3 && restarted.otoImportKind(bFile) == 2);
+    check("automatic_formats_survive_restart",restartedProperties.getIntValue("assets.otoImportKind",0)==4
+        &&restarted.otoImportKind(aFile)==1&&restarted.otoImportKind(bFile)==2&&restarted.rootForAudio(aFile)==bankA);
+    check("format_checks_never_convert_or_rewrite_oto",!otoBank.getChildFile("otto.ini").exists()
+        &&juce::SHA256(otoBank.getChildFile("oto.ini")).toHexString()==otoHash);
     perBank.setSize(320, 240);
     if (auto stream = root.getChildFile("per-bank-oto.png").createOutputStream())
         juce::PNGImageFormat().writeImageToStream(perBank.createComponentSnapshot(perBank.getLocalBounds()), *stream);
@@ -233,7 +246,7 @@ inline void runAssetSearchSmoke(const juce::File& root, std::function<void(bool)
         state->check("search_result_enter_loads_original",manager.keyPressed(juce::KeyPress(juce::KeyPress::returnKey))&&requested==fileB);
         manager.onLoadAudio=nullptr;
         const auto drag=manager.audioDragDescription(manager.diagnosticSelectedAudio());
-        state->check("search_result_drag_keeps_bank_auto_authority",drag["file"].toString()==fileB.getFullPathName()
+        state->check("search_result_drag_keeps_bank_oto",drag["file"].toString()==fileB.getFullPathName()
             &&drag["root"].toString()==bankB.getFullPathName()&&static_cast<int>(drag["otoKind"])==1);
         if(auto stream=root.getChildFile("search-results.png").createOutputStream())
             juce::PNGImageFormat().writeImageToStream(manager.createComponentSnapshot(manager.getLocalBounds()),*stream);
@@ -246,13 +259,25 @@ inline void runAssetSearchSmoke(const juce::File& root, std::function<void(bool)
         state->check("search_no_results_clears_old_selection",manager.diagnosticTreeRowCount()==0
             &&!manager.keyPressed(juce::KeyPress(juce::KeyPress::returnKey)));
         query("GOU"); manager.setProjectVoicebanks(ProjectData{});
-        state->check("search_project_switch_removes_old_banks",manager.diagnosticTreeRowCount()==0);
-        manager.diagnosticRegisterFolder(fileA.getParentDirectory().getParentDirectory());
+        state->check("search_project_switch_removes_old_banks",manager.diagnosticTreeRowCount()==0
+            &&manager.diagnosticSearchEditor().getText().isEmpty());
+        state->check("register_after_switch",manager.diagnosticRegisterFolder(fileA.getParentDirectory().getParentDirectory())>=0);
         query("GOU");
-        state->check("search_newly_registered_folder_appears",manager.diagnosticSearchLabels().size()==1);
-        query("");
-        state->check("search_clear_restores_collapsed_tree",manager.diagnosticTreeRowCount()==1);
-        completed(state->ok);
+        auto again=std::make_shared<std::function<void()>>();
+        const auto pending=std::weak_ptr<std::function<void()>>(again);
+        *again=[state,completed,pending,start]{
+            auto& browser=*state->manager;
+            if(browser.diagnosticSearchPending()&&juce::Time::getMillisecondCounterHiRes()-start<20000){
+                if(auto next=pending.lock())juce::Timer::callAfterDelay(20,[next]{(*next)();});return;
+            }
+            const auto found=browser.diagnosticSearchLabels();
+            state->check("search_newly_registered_folder_appears",!browser.diagnosticSearchPending()&&found.size()==1
+                &&found[0]==juce::String::fromUTF8("gou.wav（Voice A）"));
+            browser.diagnosticSearchEditor().setText("",false);browser.diagnosticSearchEditor().onTextChange();
+            state->check("search_clear_restores_collapsed_tree",browser.diagnosticTreeRowCount()==1);
+            completed(state->ok);
+        };
+        (*again)();
     };
     juce::Timer::callAfterDelay(20,[poll]{(*poll)();});
 }

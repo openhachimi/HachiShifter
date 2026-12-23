@@ -1,5 +1,4 @@
 #pragma once
-#include "../VoicebankFolderChooser.h"
 
 namespace hachi
 {
@@ -15,28 +14,6 @@ inline bool MainComponent::diagnosticVoicebankSelection(const juce::File& output
         report.add(juce::String(name) + "=" + (pass ? "1" : "0"));
         ok &= pass;
     };
-    const auto library = output.getChildFile(juce::String::fromUTF8("音源库"));
-    const auto singer = library.getChildFile("Singer A");
-    const auto songs = output.getChildFile("songs");
-    singer.createDirectory(); songs.createDirectory();
-    juce::PropertiesFile::Options opts;
-    opts.applicationName = "VoicebankHistorySmoke";
-    const auto historyFile = output.getChildFile("history-" + juce::Uuid().toString() + ".settings");
-    {
-        juce::PropertiesFile settings(historyFile, opts);
-        check("first_open_uses_current_bank", VoicebankFolderChooser::initialDirectory(settings, bank) == bank);
-        VoicebankFolderChooser::rememberChoice(settings, singer);
-        settings.setValue("files.recentProjects", songs.getChildFile("song.hjpx").getFullPathName());
-        VoicebankFolderChooser::rememberChoice(settings, {});
-        check("cancel_keeps_voice_library", VoicebankFolderChooser::initialDirectory(settings, songs) == library);
-        check("project_history_is_separate", settings.getValue("files.recentProjects") == songs.getChildFile("song.hjpx").getFullPathName());
-    }
-    {
-        juce::PropertiesFile restored(historyFile, opts);
-        check("last_library_reopens_after_restart", VoicebankFolderChooser::initialDirectory(restored, bank) == library);
-        restored.setValue("files.voicebankBrowserDirectory", output.getChildFile("missing").getFullPathName());
-        check("missing_library_falls_back_to_current_bank", VoicebankFolderChooser::initialDirectory(restored, bank) == bank);
-    }
     const auto selected = project.addTrack("CVVC selection", true);
     const auto other = project.addTrack("Unchanged track", true);
     project.setTrackPitchAlgorithm(selected, PitchAlgorithm::utau);
@@ -50,7 +27,6 @@ inline bool MainComponent::diagnosticVoicebankSelection(const juce::File& output
     };
     const auto original = state(selected).voicebankDirectory;
     const auto otherOriginal = state(other).voicebankDirectory;
-    const auto defaultBefore = preferences->getValue("algorithm.utauVoicebank");
     const auto revisionBefore = project.revisionNumber();
     const auto waitsBefore = backend::UtauRenderer::diagnosticMessageThreadWaits();
     const auto buildsBefore = backend::UtauRenderer::diagnosticIndexBuilds();
@@ -66,7 +42,7 @@ inline bool MainComponent::diagnosticVoicebankSelection(const juce::File& output
     check("bank_bound", state(selected).voicebankDirectory == bank);
     check("other_track_unchanged", state(other).voicebankDirectory == otherOriginal);
     check("algorithm_preserved", state(selected).pitchAlgorithm == PitchAlgorithm::utau);
-    check("global_default_unchanged", preferences->getValue("algorithm.utauVoicebank") == defaultBefore);
+    check("default_remembered", preferences->getValue("algorithm.utauVoicebank") == bank.getFullPathName());
     check("one_model_edit", project.revisionNumber() == revisionBefore + 1);
     check("no_index_wait_on_message_thread", backend::UtauRenderer::diagnosticMessageThreadWaits() == waitsBefore);
     check("empty_track_needs_no_index", backend::UtauRenderer::diagnosticIndexBuilds() == buildsBefore);
@@ -77,7 +53,8 @@ inline bool MainComponent::diagnosticVoicebankSelection(const juce::File& output
     check("cancel_no_edit", !selectVoicebank(selected, {}) && project.revisionNumber() == revisionAfter);
     check("removed_track_no_edit", !selectVoicebank("missing-track", bank)
         && project.revisionNumber() == revisionAfter);
-    check("other_track_stays_unbound", state(other).voicebankDirectory == otherOriginal);
+    check("default_path_uses_same_binding", bindDefaultUtauVoicebank(other)
+        && state(other).voicebankDirectory == bank);
     const auto text = report.joinIntoString("\n") + "\n";
     std::cout << text << std::flush;
     return output.getChildFile("selection.txt").replaceWithText(text) && ok;

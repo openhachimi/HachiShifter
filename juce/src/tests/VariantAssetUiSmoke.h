@@ -1,7 +1,7 @@
 #pragma once
 #include "../AssetManagerComponent.h"
 #include "../MaterialAnnotationSession.h"
-#include "../OtoWaveformEditorComponent.h"
+#include "../NativeMaterialWaveformEditor.h"
 #include "../OttoMaterialIO.h"
 #include "../Theme.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -103,16 +103,23 @@ inline bool runVariantAssetUiSmoke(const juce::File& output)
     };
     check("tree_capture_written", capture(manager, "variant-registration-tree.png"));
     juce::StringArray editorIds;
-    manager.onConfigureMaterialEditor = [&](OtoWaveformEditorComponent& editor)
+    juce::Component::SafePointer<NativeMaterialWaveformEditor> editorA,editorB;
+    manager.onConfigureMaterialEditor = [&](NativeMaterialWaveformEditor& editor)
     {
         const auto rows = editor.diagnosticMaterialRows();
         const auto id = rows.empty() ? juce::String{} : rows.front().materialAudioId;
+        if(id=="annotation_A")editorA=&editor;else if(id=="annotation_B")editorB=&editor;
         editorIds.add(id); editor.setLookAndFeel(&look); editor.setSize(1000, 740);
         check("precise_editor_capture_written", capture(editor, "variant-editor-" + id + ".png"));
         editor.setLookAndFeel(nullptr);
     };
     manager.editMaterial(audio, "p1", "annotation_A"); manager.editMaterial(audio, "p1", "annotation_B");
     check("precise_editor_windows_bound_to_distinct_ids", editorIds == juce::StringArray{"annotation_A", "annotation_B"});
+    manager.editMaterial(audio,{},"annotation_A",{},Session::EditScope::source,{.45,.55});
+    check("reuse_follows_note_only_in_requested_variant",editorA&&editorB&&editorA->diagnosticOverviewSelectedIds()==std::vector<juce::String>{"p2"}&&editorB->diagnosticMaterialDetail()&&editorIds.size()==2);
+    manager.editMaterial(audio,{},"annotation_A",{},Session::EditScope::source,{.2,.6});
+    const auto preview=editorA?editorA->diagnosticSourcePreviewRange():std::nullopt;
+    check("ambiguous_source_range_does_not_choose_sibling",editorA&&editorA->diagnosticOverviewSelectedIds().empty()&&preview&&preview->first==.2&&preview->second==.6);
     check("ui_browsing_never_publishes", bytes(manifest) == originalManifest);
 
     check("session_idless_ambiguous_reject", !Session::open(audio, manifest, error) && error.containsIgnoreCase("ambiguous"));

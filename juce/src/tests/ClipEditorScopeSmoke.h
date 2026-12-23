@@ -62,22 +62,14 @@ inline bool MainComponent::diagnosticClipEditorScope(const juce::File& folder)
     check("reopened_region_is_independent",pianoRoll.diagnosticHitCount()==2&&selectedClipId==right);
     // Real timeline clicks must retain native clips and cross-region selection,
     // while a note edit still goes to its owning region.
-    // The loaded snapshot already has an explicit track type. Changing the
-    // pitch algorithm or bank on its own no longer switches editor families.
-    auto native=split;native.tracks[0].trackType=TrackType::hachi;
-    native.tracks[0].pitchAlgorithm=PitchAlgorithm::nsfHifigan;
+    auto native=split;native.tracks[0].pitchAlgorithm=PitchAlgorithm::nsfHifigan;
     native.tracks[0].utauMode=UtauMode::classic;
     auto outside=native.tracks[0];outside.id="outside";outside.clips.resize(1);outside.clips[0].id="outside-clip";
     for(auto& n:outside.clips[0].notes)n.id="outside-"+n.id;
     native.tracks.push_back(outside);project.replace(native);project.dispatchPendingMessages();stopTimer();
     click(1.7);check("native_timeline_click_keeps_all_regions",pianoRoll.diagnosticHitCount()==4);
     pianoRoll.selectAllNotes();check("native_select_all_spans_regions",chosen({"n0","n1","n2","n3"}));
-    focusClip(right);
-    check("native_region_switch_retains_visible_selection",pianoRoll.diagnosticHitCount()==4&&chosen({"n0","n1","n2","n3"}));
-    // A timeline click explicitly hands focus back to the clip.
-    click(1.7);
-    check("native_timeline_focus_clears_note_selection_only", selectedClipId=="whole"
-        && pianoRoll.diagnosticHitCount()==4 && pianoRoll.selectedNoteIds().empty());
+    click(3.7);check("native_region_switch_retains_visible_selection",pianoRoll.diagnosticHitCount()==4&&chosen({"n0","n1","n2","n3"}));
     const auto nativeRevision=project.revisionNumber();focusClip("whole");
     check("native_visibility_is_not_a_project_edit",project.revisionNumber()==nativeRevision
         &&!project.snapshot().tracks[0].clips[1].showNormalDisplay);
@@ -109,7 +101,6 @@ inline bool MainComponent::diagnosticClipEditorScope(const juce::File& folder)
     for(int mode=0;mode<5;++mode)
     {
         auto scoped=split;auto& t=scoped.tracks[0];
-        t.trackType=mode==0?TrackType::hachi:mode==4?TrackType::diffSinger:TrackType::utau;
         if(mode==0)t.pitchAlgorithm=PitchAlgorithm::world;
         else t.utauMode=mode==1?UtauMode::classic:mode==2?UtauMode::jie:UtauMode::mou;
         if(mode==4)

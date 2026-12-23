@@ -1,5 +1,7 @@
 #pragma once
 #include "../I18n.h"
+#include "../ProjectModel.h"
+#include "../AboutPanel.h"
 #include <iostream>
 namespace hachi
 {
@@ -12,6 +14,37 @@ inline bool runTranslationFileSmoke(const juce::File& output)
     const auto check=[&](const char* name,bool pass){ok&=pass;log+=juce::String(name)+"="+(pass?"PASS":"FAIL")+" | "+error+"\n";std::cout<<name<<"="<<pass<<std::endl;error.clear();};
     const auto file=root.getChildFile("translations.tsv");
     const auto loaded=I18n::loadTranslations();check("external_shipped_catalog_loads",loaded.loaded&&loaded.rows>1000);
+    {
+        I18n language;const auto original=language.getLanguage();bool complete=true;
+        for(int i=0;i<5;++i){
+            language.setLanguage(I18n::Language(i));
+            for(const auto* kinds:{&flagCurveKinds(),&nativeWcsFlagCurveKinds(),&hifisamplerFlagCurveKinds(),&reFlagCurveKinds(),&diffSingerFlagCurveKinds()})
+                for(const auto& kind:*kinds){const auto caption=I18n::uiText(kind.label);complete&=caption.isNotEmpty()&&!caption.startsWithChar('[');}
+            for(const auto* key:{"nativeWcs.linearFlags","Single syllable / phoneme","Boundary is outside note support","确认删除","删除所选 OTO 条目？"})
+                complete&=!language.text(juce::String::fromUTF8(key)).startsWithChar('[');
+            const auto count=language.text(juce::String::fromUTF8("已将 {n} 个条目设为 {count} 段"));
+            complete&=count.contains("{n}")&&count.contains("{count}")&&!count.startsWithChar('[');
+        }
+        language.setLanguage(original);check("flag_and_oto_five_languages",complete);
+    }
+    {
+        I18n language;const auto original=language.getLanguage();bool localized=true,expandable=true;
+        for(int i=0;i<5;++i)
+        {
+            language.setLanguage(I18n::Language(i));const auto copy=language.text("help.aboutText");
+            localized&=copy.contains("{version}")&&copy.contains("funnymdzz")&&copy.contains("AT-15A")
+                &&(i<2?copy.contains(i==0?juce::String::fromUTF8("飞八分钱"):juce::String::fromUTF8("飛八分錢")):copy.contains("f8fq"))
+                &&language.text("help.aboutDisclaimer").contains("Moresampler/KanruHua");
+            AboutPanel panel(language);auto* button=dynamic_cast<juce::TextButton*>(panel.findChildWithID("about.projects"));
+            auto* list=dynamic_cast<juce::TextEditor*>(panel.findChildWithID("about.credits"));
+            if(!button||!list){expandable=false;continue;}
+            const auto height=panel.getHeight();expandable&=!list->isVisible();
+            button->setToggleState(true,juce::sendNotificationSync);
+            expandable&=list->isVisible()&&panel.getHeight()>height&&list->getText().contains("OpenUtau");
+            button->setToggleState(false,juce::sendNotificationSync);expandable&=!list->isVisible()&&panel.getHeight()==height;
+        }
+        language.setLanguage(original);check("about_five_languages",localized);check("about_expand_and_collapse",expandable);
+    }
     const auto header=juce::String("key\tzh-CN\tzh-TW\tja-JP\tko-KR\ten-US\tnote\taliases\n");
     const auto content=header+"editbar.more\tFILE-ZH\tFILE-TW\tFILE-JA\tFILE-KO\tFILE-EN\t\t[\"More...\",\"更多…\"]\n"
         "material.uses\tZH {count}\tTW {count}\tJA {count}\tKO {count}\tEN {count}\t\t[\"FILE_COUNT {count}\"]\n"
@@ -40,7 +73,15 @@ inline bool runTranslationFileSmoke(const juce::File& output)
     check("missing_file_reports_error_without_compiled_fallback",!absent.loaded&&!absent.problems.isEmpty()&&strings.text("editbar.more")=="FILE-JA");
     file.replaceWithText(header+"same\t\t\tFIRST\t\tEN\t\t[]\nsame\t\t\tSECOND\t\tEN\t\t[]\n");const auto duplicate=I18n::loadTranslations(file);
     check("duplicate_key_first_wins_and_reports",duplicate.loaded&&duplicate.rejected==1&&strings.text("same")=="FIRST");
+    file.replaceWithText(header+"z\tZ\tZ\tLAST\tZ\tZ\t\t[\"shared\",\"a\"]\n"
+        "a\tA\tA\tFIRST\tA\tA\t\t[\"shared\"]\n");
+    const auto overlap=I18n::loadTranslations(file);
+    check("legacy_alias_order_and_explicit_key",overlap.loaded&&strings.text("a")=="FIRST"&&strings.text("shared")=="FIRST"&&strings.text("z")=="LAST");
     const auto restored=I18n::loadTranslations();check("shipped_file_catalog_restored_for_other_UI_tests",restored.loaded&&restored.rows>1000);
+    strings.setLanguage(I18n::Language::zhCN);
+    check("overlap_later_not_recovery_later",strings.text("Later")==strings.text("native.overlapLater")&&strings.text("Later")!=strings.text("recovery.later"));
+    strings.setLanguage(I18n::Language::enUS);
+    check("consonant_and_fixed_distinct",strings.text(juce::String::fromUTF8("辅音"))=="Consonant"&&strings.text("sample.fixed")=="Fixed");
     root.getChildFile("verification.txt").replaceWithText(log);std::cout<<"translation_fixture="<<root.getFullPathName()<<std::endl;return ok;
 }
 inline bool runTranslationNoFileSmoke(const juce::File& output)

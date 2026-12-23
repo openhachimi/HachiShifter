@@ -6,6 +6,48 @@
 
 namespace hachi
 {
+inline bool materialLanguageFixture(const juce::File& root)
+{
+    using IO=OttoMaterialIO;
+    if(root.exists()||root.createDirectory().failed())return false;
+    const auto manifest=root.getChildFile("otto.ini"),file=root.getChildFile("shared.wav");
+    if(!file.replaceWithText("fixture: never decoded"))return false;
+    IO::Document doc;juce::String error,text;bool ok=true;
+    const auto check=[&](const char* name,bool pass){ok&=pass;std::cout<<name<<'='<<pass<<std::endl;};
+    SampleRegionSetting row;row.name="manual";row.additionalAliases.add("custom");row.regionStartSeconds=.1;
+    row.regionEndSeconds=.8;row.alignmentSeconds=.2;row.fixedDurationSeconds=.1;
+    if(!IO::replaceAudio(doc,manifest,file,{row},error,"manual")||!IO::replaceAudio(doc,manifest,file,{row},error,"alternate"))return false;
+    doc.audio[0].analysisCache="opaque-v3";
+    check("legacy_no_language",IO::encode(doc,text,error)&&!text.contains("original-language"));
+    const auto manual=doc.audio[0].rows;
+    check("explicit_variant_only",IO::replaceAudios(doc,manifest,{{file,doc.audio[1].rows,"alternate",std::nullopt,juce::String("ja")}},error)
+        &&doc.audio[0].originalLanguage.isEmpty()&&doc.audio[1].originalLanguage=="ja");
+    check("ambiguous_path_rejected",!IO::replaceAudios(doc,manifest,{{file,{row},{},std::nullopt,juce::String("ja")}},error));
+    check("invalid_language_atomic",!IO::replaceAudios(doc,manifest,{{file,manual,"manual",std::nullopt,juce::String("unknown")}},error)
+        &&doc.audio[0].originalLanguage.isEmpty()&&doc.audio[1].originalLanguage=="ja");
+    check("editor_preserves_language",IO::replaceAudio(doc,manifest,file,doc.audio[1].rows,error,"alternate")&&doc.audio[1].originalLanguage=="ja");
+    std::vector<juce::String> sections;
+    check("independent_witnesses",IO::encodeWitnesses(doc.audio,sections,error,2)&&sections.size()==2&&!sections[0].contains("original-language")
+        &&sections[1].contains(";@hachi-original-language=ja")&&sections[1].contains("version=1"));
+    IO::Document cold;
+    if(!IO::saveDocument(manifest,doc,error)||!IO::loadDocument(manifest,cold,error)||cold.audio.size()!=2)return false;
+    check("cold_variant_ownership",cold.audio[0].originalLanguage.isEmpty()&&cold.audio[1].originalLanguage=="ja"&&cold.audio[0].analysisCache=="opaque-v3");
+    check("manual_alias_and_id_preserved",cold.audio[0].rows.front().name=="manual"&&cold.audio[0].rows.front().additionalAliases==row.additionalAliases
+        &&cold.audio[0].rows.front().materialRegionId==manual.front().materialRegionId);
+    const auto shared=IO::sharedDocument(manifest,error);
+    check("shared_cache_reads_language",shared&&shared->audio[1].originalLanguage=="ja");
+    const auto saved=manifest.loadFileAsString();
+    check("duplicate_rejected",!IO::decode(saved+"\n;@hachi-original-language=ja\n",cold,error,2)&&cold.audio[1].originalLanguage=="ja");
+    check("unsupported_rejected",!IO::decode(saved.replace("original-language=ja","original-language=other"),cold,error));
+    check("misplaced_rejected",!IO::decode(";@hachi-original-language=ja\n"+saved,cold,error));
+    check("explicit_clear",IO::replaceAudios(cold,manifest,{{file,cold.audio[1].rows,"alternate",std::nullopt,juce::String{}}},error)&&IO::saveDocument(manifest,cold,error));
+    const auto updated=IO::sharedDocument(manifest,error);
+    check("cache_republished_without_mutating_reader",updated&&shared&&updated->audio[1].originalLanguage.isEmpty()&&shared->audio[1].originalLanguage=="ja");
+    check("stale_document_cannot_retag",!IO::saveDocument(manifest,doc,error)&&!manifest.loadFileAsString().contains("original-language"));
+    check("recording_untouched",file.loadFileAsString()=="fixture: never decoded");
+    return ok;
+}
+
 inline bool runOttoMaterialSmoke(const juce::File& outputDirectory)
 {
     const auto root = outputDirectory.getChildFile("otto-" + juce::Uuid().toString());

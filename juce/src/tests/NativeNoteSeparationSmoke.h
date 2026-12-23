@@ -52,12 +52,15 @@ inline bool runNativeNoteSeparationSmoke(const juce::File& output)
     juce::String error;
     const auto before=model.contentFingerprint();
     const auto first=model.splitNativeNotesAt({"a"},2.5);
-    check("shared_clock_soft_split",first.size()==1);
+    check("shared_clock_split",first.size()==1);
     if(first.size()!=1)return false;
     const auto b=first.front();
+    check("dev_cut_defaults_hard_and_can_be_softened",!model.setNativeSeparationHard("a",b,true,error)
+        &&model.setNativeSeparationHard("a",b,false,error));
     check("new_seam_can_be_hardened",model.setNativeSeparationHard("a",b,true,error));
     const auto hard=model.snapshot();
     const auto& pair=hard.tracks.front().clips.front().notes;
+    if(pair.size()!=2||pair[0].utauFlagCurves.empty()||pair[1].utauFlagCurves.empty())return false;
     bool flagSame=true;
     for (int i=0;i<=100;++i)
     {
@@ -69,7 +72,8 @@ inline bool runNativeNoteSeparationSmoke(const juce::File& output)
     check("preserves_eased_flag_across_cut",flagSame);
     const auto lines=sharedPitchLines(hard.tracks.front());
     const auto l=lines.memberFor("a"),r=lines.memberFor(b);
-    check("hard_seam_breaks_effective_pitch_curve",l&&r&&l->line!=r->line&&!pair[0].connectedToNext&&!pair[1].connectedToPrevious);
+    // dev stores singleton lines on the notes, not in the shared-line index.
+    check("hard_seam_breaks_effective_pitch_curve",!l&&!r&&!pair[0].connectedToNext&&!pair[1].connectedToPrevious);
     ProjectModel reopen;
     check("hard_seam_persists",model.save(output.getChildFile("separations.hjpx"),error)
         &&reopen.load(output.getChildFile("separations.hjpx"),error)&&reopen.setNativeSeparationHard("a",b,false,error));
@@ -148,12 +152,13 @@ inline bool runNativeNoteSeparationSmoke(const juce::File& output)
     implicitParent.parts[1].sourceTimeMap.clear();
     implicitParent.notes[1].consonantSeconds=.085;
     implicitParent.notes[1].attackSpeed=2.f;
-    const auto originalWarp=nativeAudioSourceTimeMap(expandedClipParts(implicitParent,true)[1]);
+    const auto audioClock=[](const ClipData& c){return nativeSourceTimeMap(c,c.audioLength(),c.audioStartSeconds);};
+    const auto originalWarp=audioClock(expandedClipParts(implicitParent,true)[1]);
     model.resetDocument(implicit);
     const auto editedIds=model.splitNativeNotesAt({"tail"},implicitParent.startSeconds+.8);
     const auto updated=model.snapshot();
     const auto& updatedParent=updated.tracks[0].clips[0];
-    const auto updatedWarp=nativeAudioSourceTimeMap(expandedClipParts(updatedParent,true)[1]);
+    const auto updatedWarp=audioClock(expandedClipParts(updatedParent,true)[1]);
     bool clockPreserved=editedIds.size()==1 && !updatedParent.parts[1].sourceTimeMap.empty()
         && std::abs(nativeSourceTimeAt(originalWarp,.3)-.42)>.015;
     for(int i=0;i<=100;++i)
@@ -175,4 +180,3 @@ inline bool runNativeNoteSeparationSmoke(const juce::File& output)
     return ok;
 }
 }
-

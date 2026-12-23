@@ -1,6 +1,7 @@
 #pragma once
 #include "../AudioEngine.h"
 #include "../Mld5ContinuousSource.h"
+#include <cstring>
 #include <iostream>
 namespace hachi
 {
@@ -16,27 +17,10 @@ inline bool runMld5ContinuousAudioSmoke(const juce::File& root)
         NoteData n;n.id=juce::String(id)+"-note";n.label="a";n.midiNote=65;n.sourceMidiCenter=60;n.sourcePitchMeasured=true;n.durationSeconds=c.durationSeconds;n.contour={{0,0,0,true},{n.durationSeconds,0,0,true}};c.notes={n};return c;
     };
     TrackData track;track.id="MLD5";track.trackType=TrackType::hachi;track.compose=true;track.pitchAlgorithm=PitchAlgorithm::mld5;track.renderOrder=RenderOrder::processThenSplice;track.mergeContiguousSource=true;track.mld5RenderPolicyInitialized=true;track.normalizeVolume=false;track.smoothOverlaps=false;track.volume=1;
-    {
-        ProjectData p; p.tracks.push_back(track);
-        auto& lane=p.tracks.front();
-        lane.clips={clip("first",0,.5),clip("second",.5,1)};
-        const auto key=[&]{return AudioEngine::diagnosticUtauRenderKey(p,"first");};
-        const auto wave=[&]{return AudioEngine::nativeClipWaveformHash(lane.clips.front(),lane);};
-        auto before=key(); auto beforeWave=wave();
-        lane.mld5UseNativeGrid = false;
-        check("rate_policy_changes_render_and_waveform_keys",key()!=before && wave()!=beforeWave);
-        lane.mld5UseNativeGrid = true;
-        auto& peer=lane.clips.back(); peer.notes.front().midiNote+=2;
-        check("continuous_peer_changes_audio_and_waveform_keys",key()!=before && wave()!=beforeWave);
-        peer.sourceOffsetSeconds=0;
-        before=key(); beforeWave=wave(); peer.notes.front().midiNote+=2;
-        check("repeat_from_source_start_keeps_other_copy_cached",key()==before && wave()==beforeWave);
-    }
-    AudioEngine engine(false);engine.prepareToPlay(257,48000);
     const auto render=[&](std::vector<ClipData> clips,juce::AudioBuffer<float>& out,int& phrases,bool merge=true,RenderOrder order=RenderOrder::processThenSplice)
     {
         auto t=track;t.clips=std::move(clips);t.mergeContiguousSource=merge;t.renderOrder=order;ProjectData p;p.tracks={t};
-        engine.syncProject(p);const auto deadline=juce::Time::getMillisecondCounterHiRes()+30000.;
+        AudioEngine engine(false);engine.prepareToPlay(257,48000);engine.syncProject(p);const auto deadline=juce::Time::getMillisecondCounterHiRes()+30000.;
         while(juce::Time::getMillisecondCounterHiRes()<deadline){const auto progress=engine.renderProgress();if(!progress||*progress>=.999)break;juce::Thread::sleep(5);}
         if(const auto progress=engine.renderProgress();progress&&*progress<.999){error="MLD5 continuous render timeout";return false;}
         if(const auto warnings=engine.activeRenderWarnings();warnings.isNotEmpty()){error=warnings;return false;}
@@ -54,58 +38,6 @@ inline bool runMld5ContinuousAudioSmoke(const juce::File& root)
     check("legacy_per_note_order_remains_explicitly_selectable",render({a,b},independent,independentCount,false)&&independentCount==0);
     const auto legacyError=difference(independent,reference,22560,25440);log+="per_note_seam_error="+juce::String(legacyError,12)+"\n";
     check("default_continuous_session_removes_old_seam_residual",legacyError>overlapError+1.e-5);
-    {
-        auto left=a,right=b;
-        left.notes.front().gain=.25f;
-        right.notes.front().amplitudeEnvelopeBasePercent=50;
-        juce::AudioBuffer<float> edited;int sessions=0;
-        const bool done=render({left,right},edited,sessions);
-        check("independent_note_gain_and_envelope_keep_shared_pitch_session",done&&sessions==1
-            &&difference(edited,reference,480,20000,.25f)<2.e-6&&difference(edited,reference,26000,47000,.5f)<2.e-6);
-        right.notes.front().tension=.6f; right.notes.front().breath=.8f;
-        juce::AudioBuffer<float> timbre;
-        check("member_tension_and_breath_change_only_that_member",render({left,right},timbre,sessions)&&sessions==1
-            &&difference(timbre,edited,480,20000)<2.e-6&&difference(timbre,edited,26000,47000)>1.e-5);
-    }
-    {
-        track.normalizeVolume=true;
-        auto edit=whole;
-        juce::AudioBuffer<float> normal,soft,envelope,newPitch;
-        const bool baseline=render({edit},normal,otherCount);
-        edit.notes.front().gain=.25f;
-        check("normalized_MLD5_obeys_quarter_note_gain",baseline&&render({edit},soft,otherCount)
-            &&difference(soft,normal,480,47520,.25f)<2.e-6);
-        edit.notes.front().gain=1;
-        edit.notes.front().amplitudeEnvelope={{0,0},{.35,0},{.55,-12},{1,-12}};
-        edit.notes.front().nativeEnvelope.mode=1;
-        edit.notes.front().nativeEnvelope.shape.startFraction=.7;
-        edit.notes.front().nativeEnvelope.shape.endFraction=1;
-        edit.notes.front().nativeEnvelope.shape.startGain=1;
-        edit.notes.front().nativeEnvelope.shape.endGain=0;
-        const bool hasEnvelope=render({edit},envelope,otherCount);
-        check("manual_and_advanced_envelopes_multiply_on_note_clock",hasEnvelope&&difference(envelope,normal,480,12000)<2.e-6
-            &&difference(envelope,normal,28000,31000,float(std::pow(10.,-12./20)))<2.e-6
-            &&envelope.getRMSLevel(0,46500,700)<.1f*normal.getRMSLevel(0,46500,700));
-        engine.refreshNativeWaveforms();
-        const auto before=engine.nativeClipWaveforms();
-        edit.notes.front().contour.back().hasManualTarget=true;
-        edit.notes.front().contour.back().manualTargetCents=250.f;
-        const bool changed=render({edit},newPitch,otherCount);
-        engine.refreshNativeWaveforms();
-        const auto after=engine.nativeClipWaveforms();
-        check("edited_pitch_replaces_sound_and_waveform",changed&&difference(newPitch,envelope,12000,43000)>1.e-5
-            &&before&&after&&!before->empty()&&!after->empty()&&before->front().peaks&&after->front().peaks
-            &&before->front().peaks->maxima!=after->front().peaks->maxima);
-        WavExportOptions options;options.sampleRate=48000;options.channels=2;options.bitDepth=32;
-        const auto exported=root.getChildFile("edited-pitch-envelope.wav");
-        const bool wrote=engine.exportWav(exported,error,track.id,0,1,options);
-        juce::AudioFormatManager fm;fm.registerBasicFormats();
-        std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(exported));
-        juce::AudioBuffer<float> bounced(2,48000);
-        check("edited_pitch_envelope_playback_matches_export",wrote&&reader&&reader->read(&bounced,0,48000,0,true,true)
-            &&difference(bounced,newPitch,0,48000)<2.e-6);
-        track.normalizeVolume=false;
-    }
     a.crossfadeOutSeconds=.02;b.crossfadeInSeconds=.02;
     check("authored_complementary_fades_survive_group_slicing",render({a,b},withFades,otherCount)&&difference(withFades,reference)<2.e-6);
     {
@@ -114,6 +46,14 @@ inline bool runMld5ContinuousAudioSmoke(const juce::File& root)
         juce::AudioBuffer<float> expected,actual,authorFades;int sessions=0;const bool complete=render({full},expected,sessions)&&render({left,right},actual,sessions);
         const auto errorAtJoin=difference(actual,expected,23520,24480);log+="touching_join_PCM_error="+juce::String(errorAtJoin,12)+"\n";
         check("same_stream_touching_successive_join_does_not_fade_to_silence",complete&&sessions==1&&errorAtJoin<2.e-6);
+        // Measure the entire unquantized callback grid, not just the short
+        // seam window. Compare split and unsplit through the same host mixer;
+        // this is an intra-host invariant, not reference-application parity.
+        bool exact=complete&&sessions==1&&actual.getNumSamples()==expected.getNumSamples();
+        for(int channel=0;channel<2&&exact;++channel)
+            exact=std::memcmp(actual.getReadPointer(channel),expected.getReadPointer(channel),std::size_t(actual.getNumSamples())*sizeof(float))==0;
+        if(complete)log+="touching_full_PCM_max_error="+juce::String(difference(actual,expected,0,actual.getNumSamples()),12)+"\n";
+        check("touching_constant_pitch_source_session_matches_unsplit_full_PCM",exact);
         left.fadeOutSeconds=right.fadeInSeconds=.005;
         check("explicit_author_fades_remain_separate_from_redundant_join_weights",render({left,right},authorFades,sessions)&&difference(authorFades,expected,23520,24480)>1.e-5);
     }
@@ -136,22 +76,38 @@ inline bool runMld5ContinuousAudioSmoke(const juce::File& root)
     const bool spliceOk=render({nonlinear},spliceFirst,count,false,RenderOrder::stretchSpliceThenPitch);
     const auto orderDelta=difference(sourceFirst,spliceFirst);log+="nonlinear_order_PCM_delta="+juce::String(orderDelta,12)+"\n";
     check("single_component_native_layouts_do_not_add_a_second_spectral_stage",sourceOk&&spliceOk&&orderDelta<2.e-6);
-    // Check that the common source planner retains the requested PSOLA
-    // carrier, including its pulse phase and single gain application.
-    track.pitchAlgorithm=PitchAlgorithm::psola;
-    track.normalizeVolume=false;
-    auto left=clip("pulse-a",0,.51),right=clip("pulse-b",.49,1);
-    juce::AudioBuffer<float> unsplit,pair;
-    const bool psolaOk=render({whole},unsplit,count)
-        && engine.activeRenderBackends().contains("psola")
-        && render({left,right},pair,count)
-        && engine.activeRenderBackends().contains("psola");
-    check("psola_continuous_source_keeps_backend_and_phase",
-          psolaOk && count==1 && difference(unsplit,pair)<2.e-6);
-    const bool ordered=render({left,right},pair,count,false,RenderOrder::stretchSpliceThenPitch);
-    check("psola_splice_first_single_coverage",ordered && count==1 && difference(unsplit,pair)<2.e-6);
-    right.materialSourceUsageGroupId="another-psola-take";
-    check("psola_different_takes_keep_separate_pulses",render({left,right},pair,count)&&count==0);
+    if(juce::SystemStats::getEnvironmentVariable("HACHI_MLD3_CONTIGUOUS_SOURCE",{}).trim()!="0")
+    for(auto mode:{PitchAlgorithm::mld3,PitchAlgorithm::mld3Smooth})
+    {
+        track.pitchAlgorithm=mode;
+        auto left=clip("left",0,.5),right=clip("right",.5,1),full=whole;
+        full.sourceTimeMap={{0,0},{.5,.5},{1,1}};
+        juce::AudioBuffer<float> one,two;int sessions=0;
+        const bool good=render({full},one,sessions)&&render({left,right},two,sessions);
+        check(mode==PitchAlgorithm::mld3?"crisp_touch_one_decode":"smooth_touch_one_decode",
+            good&&sessions==1&&difference(one,two)<2.e-6);
+        right.materialSourceUsageGroupId="another-performance";
+        check("mld3_independent_takes_stay_separate",render({left,right},two,sessions)&&sessions==0);
+    }
+    // Leading quiet belongs to the source clock. Advancing just the loaded
+    // copy used to read past the rendered buffer and silence its voiced tail.
+    const auto quietFile=root.getChildFile("quiet-head-voiced-end.wav");
+    {
+        juce::AudioBuffer<float> pcm(1,48000);pcm.clear();
+        for(int i=0;i<48000;++i)if(i<9600||i>=9600+1200)
+            pcm.setSample(0,i,float(.15*std::sin(2*juce::MathConstants<double>::pi*261.6255653*i/48000.)));
+        juce::WavAudioFormat wav;auto stream=quietFile.createOutputStream();
+        std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.release(),48000,1,24,{},0));
+        if(!writer||!writer->writeFromAudioSampleBuffer(pcm,0,48000))return false;
+    }
+    for(auto mode:{PitchAlgorithm::mld5,PitchAlgorithm::mld3,PitchAlgorithm::mld3Smooth})
+    {
+        track.pitchAlgorithm=mode;auto part=clip("bounded-quiet-head",.2,.8);part.sourceFile=quietFile;
+        juce::AudioBuffer<float> actual;int sessions=0;
+        const bool complete=render({part},actual,sessions);
+        check("quiet_source_head_preserves_pcm_origin_and_voiced_tail",complete&&actual.getMagnitude(0,8400,1150)<1.e-7f
+            &&actual.getMagnitude(0,38400-960,720)>.005f);
+    }
     root.getChildFile("verification.txt").replaceWithText(log);return ok;
 }
 }

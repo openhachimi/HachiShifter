@@ -4,7 +4,10 @@ namespace hachi
 {
 inline bool MainComponent::diagnosticUtauSelectionPlayback(const juce::File& folder, const juce::File& probe)
 {
-    folder.createDirectory();
+    if(folder.exists()&&(!folder.isDirectory()||folder.isSymbolicLink()))return false;
+    if(folder.isDirectory())for(const auto& item:folder.findChildFiles(juce::File::findFilesAndDirectories,false,"*"))
+        if(item!=probe)return false;
+    if(folder.createDirectory().failed())return false;
     stopTimer();
     setSize(1280, 850);
     constexpr int rate = 44100;
@@ -45,7 +48,7 @@ inline bool MainComponent::diagnosticUtauSelectionPlayback(const juce::File& fol
         if (space) check("space_handled", keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)));
         else playButton.onClick();
         const auto deadline = juce::Time::getMillisecondCounterHiRes() + 15000.0;
-        while (audio.renderProgress() && juce::Time::getMillisecondCounterHiRes() < deadline)
+        while ((audio.preparationPending()||audio.renderProgress()) && juce::Time::getMillisecondCounterHiRes() < deadline)
             juce::Thread::sleep(10);
         timerCallback();
         stopTimer();
@@ -187,7 +190,7 @@ inline bool MainComponent::diagnosticUtauSelectionPlayback(const juce::File& fol
     check("pending_selection_can_be_restarted", playWhenRenderReady && !audio.isPlaying());
     release.replaceWithText("ready");
     const auto renderDeadline = juce::Time::getMillisecondCounterHiRes() + 15000;
-    while (audio.renderProgress() && juce::Time::getMillisecondCounterHiRes() < renderDeadline)
+    while ((audio.preparationPending()||audio.renderProgress()) && juce::Time::getMillisecondCounterHiRes() < renderDeadline)
         juce::Thread::sleep(10);
     timerCallback();
     stopTimer();

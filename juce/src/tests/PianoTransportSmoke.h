@@ -18,10 +18,10 @@ inline bool MainComponent::diagnosticPianoTransport(const juce::File& folder, co
     const auto wait = [&]
     {
         const auto deadline = juce::Time::getMillisecondCounterHiRes() + 60000;
-        while (audio.renderProgress() && juce::Time::getMillisecondCounterHiRes() < deadline)
+        while ((audio.preparationPending()||audio.renderProgress()) && juce::Time::getMillisecondCounterHiRes() < deadline)
             juce::Thread::sleep(10);
         timerCallback(); stopTimer();
-        check("render_completed", !audio.renderProgress());
+        check("render_completed", !audio.preparationPending()&&!audio.renderProgress());
     };
     const auto read = [&](double at, int channel = 0)
     {
@@ -137,7 +137,7 @@ inline bool MainComponent::diagnosticPianoTransport(const juce::File& folder, co
     auto mixed=project.snapshot();
     for (auto& lane : mixed.tracks) lane.pan=-1;
     auto ds=mixed.tracks.front(); ds.id="ds"; ds.trackType=TrackType::diffSinger;
-    ds.voicebankDirectory={}; ds.clips[0].id="ds-clip";
+    ds.voicebankDirectory=juce::File{}; ds.clips[0].id="ds-clip";
     ds.clips[0].notes.resize(1); ds.clips[0].notes[0].id="ds-note";
     ds.pan=1;
     ds.clips[0].notes[0].startSeconds=.9;
@@ -157,6 +157,7 @@ inline bool MainComponent::diagnosticPianoTransport(const juce::File& folder, co
         ProjectModel original;
         check("actual_project_loaded",original.load(sourceProject,error));
         auto data=original.snapshot();
+        if(data.tracks.empty()||data.tracks.front().clips.empty()||data.tracks.front().clips.front().notes.empty())return false;
         // The saved project may still contain the previous solo setting. Match
         // the user's latest screenshot only in this disposable in-memory copy.
         for(auto& track:data.tracks) track.solo=false;

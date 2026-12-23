@@ -3,7 +3,8 @@ namespace hachi
 {
 inline bool MainComponent::diagnosticTrackReorder(const juce::File& folder)
 {
-    folder.createDirectory();stopTimer();setSize(1400,900);
+    if(folder.exists()||folder.createDirectory().failed())return false;
+    stopTimer();audio.stop();pianoRoll.setReadsVoicebankInBackground(false);setSize(1400,900);
     bool ok=true;int checks=0;
     const auto check=[&](const char* key,bool value){++checks;ok&=value;std::cout<<key<<'='<<value<<std::endl;};
     ProjectData original;
@@ -11,7 +12,7 @@ inline bool MainComponent::diagnosticTrackReorder(const juce::File& folder)
     {
         TrackData track;track.id="t"+juce::String(i);track.name=track.id;
         track.trackType=i==2?TrackType::diffSinger:TrackType::utau;
-        track.pitchAlgorithm=PitchAlgorithm::utau;track.compose=true;
+        track.pitchAlgorithm=PitchAlgorithm::utau;track.compose=false;
         track.volume=.5f+.05f*i;track.pan=.03f*i;track.utauPianoPreview=i%2==0;
         track.utauGlobalFlags="g"+juce::String(i);
         ClipData clip;clip.id="c"+juce::String(i);clip.startSeconds=i*.1;clip.durationSeconds=2;
@@ -42,7 +43,7 @@ inline bool MainComponent::diagnosticTrackReorder(const juce::File& folder)
     trackList.mouseDown(event(title(0),title(0)));
     trackList.mouseDrag(event(gap(3),title(0)));
     check("drag_preview_does_not_edit",project.revisionNumber()==revision&&order().startsWith("t0,t1,t2"));
-    {juce::PNGImageFormat png;auto out=folder.getChildFile("drag-preview.png").createOutputStream();png.writeImageToStream(createComponentSnapshot(getLocalBounds()),*out);}
+    {juce::PNGImageFormat png;auto out=folder.getChildFile("drag-preview.png").createOutputStream();check("preview_written",out&&png.writeImageToStream(createComponentSnapshot(getLocalBounds()),*out));}
     trackList.mouseUp(event(gap(3),title(0),0));flush();
     check("drag_down_reorders",order()=="t1,t2,t0,t3,t4,t5,t6,t7,");
     check("one_undo_transaction",project.revisionNumber()==revision+1);

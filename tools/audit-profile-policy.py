@@ -1,0 +1,61 @@
+"""Offline source-only audit. Never import the packager or open a runtime tree."""
+import ast
+import fnmatch
+import json
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def check(policy):
+    if policy['schema'] != 1 or policy['profiles'] != ['full', 'light'] or policy['version_source'] != 'juce/CMakeLists.txt':
+        raise ValueError('Unexpected profile contract')
+    shared = policy['required_in_both']
+    full = policy['required_in_full']
+    omitted = [entry['path'] for entry in policy['exclude_components_in_light']]
+    for paths in (shared + full, omitted, policy['preserve_model_roots']):
+        if len(set(p.casefold() for p in paths)) != len(paths):
+            raise ValueError('Duplicate policy path')
+        for path in paths:
+            if ':' in path or '\\' in path or any(part in ('', '.', '..') for part in path.split('/')):
+                raise ValueError('Invalid relative path: ' + path)
+    for path in shared + full:
+        parts = path.casefold().split('/')
+        if (any(part in policy['exclude_directory_names'] for part in parts[:-1]) or
+                any(fnmatch.fnmatchcase(parts[-1],p.casefold()) for p in policy['exclude_file_patterns'])):
+            raise ValueError('Required file excluded: ' + path)
+    for entry in omitted:
+        prefix = entry.casefold()
+        if any(p.casefold()==prefix or p.casefold().startswith(prefix+'/') for p in shared):
+            raise ValueError('Shared dependency excluded: ' + entry)
+        if not any(p.casefold()==prefix or p.casefold().startswith(prefix+'/') for p in full):
+            raise ValueError('Optional component has no full requirement: ' + entry)
+    cmake=(ROOT/policy['version_source']).read_text('utf8')
+    ds=set(re.findall(r'\$\{CMAKE_CURRENT_SOURCE_DIR\}/(engines/diffsinger/[^"/]+\.(?:py|txt))"',cmake))
+    if len(ds)<10 or not ds.issubset(shared):
+        raise ValueError('Missing DiffSinger bridge or dependency')
+    for path in shared:
+        if path.startswith('engines/diffsinger/') and not (ROOT/'juce'/path).is_file():
+            raise ValueError('Missing source: ' + path)
+    for name in ('onnxruntime.dll','onnxruntime_providers_shared.dll','DirectML.dll','lang/translations.tsv'):
+        if name not in shared or name not in cmake:raise ValueError('Missing shared resource: '+name)
+    for root in policy['preserve_model_roots']:
+        if root!='models/diffsinger' and not any(p.startswith(root+'/') for p in shared):
+            raise ValueError('Missing model requirement: '+root)
+    model=json.loads((ROOT/'tools/hamood_audio/kara2-model.json').read_text('utf8'))
+    if 'engines/hamood/'+model['file'] not in full:raise ValueError('Missing KARA2 model')
+    return len(shared),len(full),len(omitted),len(ds)
+
+
+if __name__=='__main__':
+    policy=json.loads((ROOT/'packaging/profiles.json').read_text('utf8'))
+    source=ROOT/'tools/package-windows-profiles.py'
+    ast.parse(source.read_text('utf8'),filename=str(source))
+    print('shared, full requirements, light omissions, DS bridge inputs:',check(policy))
+    for key,entry in [('required_in_both','../invalid'),('required_in_full',policy['required_in_both'][0]),
+                      ('exclude_file_patterns','*.onnx'),('exclude_components_in_light',{'path':'engines/diffsinger'})]:
+        try:check({**policy,key:policy[key]+[entry]})
+        except ValueError:continue
+        raise AssertionError('Invalid policy accepted: '+key)
+    print('4 negative policy checks passed')

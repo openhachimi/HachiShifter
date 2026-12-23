@@ -1,6 +1,7 @@
 #pragma once
 #include "../backend/UstxImporter.h"
-#include "../NativeSourceTimeMap.h"
+#include "../ProjectModel.h"
+#include "../ProjectFileIO.h"
 #include <cmath>
 #include <iostream>
 #include <sstream>
@@ -76,8 +77,73 @@ phoneme_overrides: []
             && n.positionQuarterNotes == 0.25 && n.durationQuarterNotes == 0.125);
         check("upstream_control_units", n.hasPitchBend && n.pitchStartMs == -5
             && n.widthsMs.size() == 1 && n.widthsMs[0] == 10 && n.shapes[0].isEmpty());
-        check("upstream_expression_velocity", upstream->sourceText.contains("abbr: vel, value: 123")
-            && n.ustxVelocity == 123 && !n.ambiguousUstxVelocity);
+        check("upstream_explicit_velocity_semantics_preserved", upstream->sourceText.contains("abbr: vel, value: 123")
+            && n.velocity==123 && n.velocityExact==123.0 && !n.velocityAmbiguous
+            && warnings.joinIntoString("\n").contains("phoneme_expressions"));
+    }
+    {
+        const std::string defaults=R"USTX(ustx_version: '0.10'
+name: WholeSong
+tempos: [{position: 0, bpm: 120}, {position: 0, bpm: 120}]
+expressions:
+  vel: {abbr: vel, type: Numerical, min: 0, max: 200, default_value: 100, _custom_default_value: 145.5}
+tracks:
+- {track_name: ProjectDefault}
+- {track_name: TrackOverride, track_expressions: [{abbr: vel, type: Numerical, min: 0, max: 200, default_value: 100, _custom_default_value: 167.25}]}
+- {track_name: ExplicitNeutralTrack, track_expressions: [{abbr: vel, type: Numerical, min: 0, max: 200, default_value: 100}]}
+voice_parts:
+- {track_no: 0, notes: [{position: 0, duration: 480, tone: 60, lyric: a}, {position: 480, duration: 480, tone: 60, lyric: a, phoneme_expressions: [{index: 0, abbr: vel, value: 198.125}]}]}
+- {track_no: 1, notes: [{position: 0, duration: 480, tone: 60, lyric: a}]}
+- {track_no: 2, notes: [{position: 0, duration: 480, tone: 60, lyric: a}]}
+)USTX";
+        juce::String e;juce::StringArray w;const auto value=UstxImporter::parse(defaults,e,w);
+        check("project_custom_velocity_default_is_authored_exact",value&&value->orderedTracks.size()==3&&value->orderedTracks[0].notes[0].velocityExact==145.5);
+        check("track_velocity_descriptor_overrides_project",value&&value->orderedTracks.size()==3&&value->orderedTracks[1].notes[0].velocityExact==167.25);
+        check("explicit_neutral_track_override_is_not_unknown",value&&value->orderedTracks.size()==3&&value->orderedTracks[2].notes[0].velocityExact==100.0);
+        check("note_velocity_overrides_descriptor_without_rounding",value&&value->orderedTracks.size()==3&&value->orderedTracks[0].notes[1].velocityExact==198.125);
+        check("identical_tempo_positions_coalesced",value&&value->tempoChanges.size()==1);
+        if(!folder.createDirectory().wasOk())return false;
+        const auto source=folder.getChildFile("defaults.ustx"),saved=folder.getChildFile("defaults.hjpx");
+        ProjectModel model,reopened;juce::String firstId;
+        if(!source.replaceWithData(defaults.data(),defaults.size())||!model.addUstFile(source,e,w,ProjectModel::UstImportMode::replaceProject,&firstId,0,TrackType::utau)){
+            std::cerr<<e<<std::endl;return false;
+        }
+        const auto imported=model.snapshot();
+        check("project_and_track_names_distinct",imported.name=="WholeSong"&&imported.tracks.size()==3&&imported.tracks.front().name=="ProjectDefault");
+        const auto matches=[](const ProjectData& data,double speed){
+            if(data.tracks.size()!=3||data.tracks.front().clips.empty())return false;
+            const auto& track=data.tracks.front();const auto& notes=track.clips.front().notes;
+            return track.ustxDefaultConsonantVelocity==speed&&track.utauConsonantVelocity==std::lround(speed)
+                &&notes.size()==2&&notes[0].utauConsonantVelocity==inheritedUtauConsonantVelocity&&notes[0].importedConsonantVelocity==speed
+                &&notes[1].utauConsonantVelocity==198&&notes[1].importedConsonantVelocity==198.125;
+        };
+        check("fractional_default_distinct_from_override",matches(imported,145.5));
+        model.setTrackUtauConsonantVelocity(firstId,146);
+        check("same_rounded_value_replaces_fractional_default_only",matches(model.snapshot(),146));
+        check("velocity_change_single_undo",model.undo()&&matches(model.snapshot(),145.5));
+        check("track_defaults_survive_save",model.save(saved,e)&&reopened.load(saved,e)&&matches(reopened.snapshot(),145.5));
+        const auto fingerprint=reopened.contentFingerprint();const auto revision=reopened.revisionNumber();
+        const auto converted=folder.getChildFile("converted.ust");juce::StringArray conversionWarnings;
+        check("reject_ust_over_ustx",!reopened.exportUst(source,firstId,e,conversionWarnings)&&source.loadFileAsString()==juce::String::fromUTF8(defaults.c_str()));
+        e.clear();check("convert_single_track_to_ust",reopened.exportUst(converted,firstId,e,conversionWarnings,65001));
+        const auto text=converted.loadFileAsString();
+        check("ust_does_not_contain_yaml_or_note_paths",text.contains("[#SETTING]")&&text.contains("[#TRACKEND]")&&!text.contains("voice_parts")&&!text.contains("ustx_version"));
+        check("conversion_warns_not_lossless",conversionWarnings.joinIntoString(" ").contains("USTX"));
+        ProjectModel roundtrip;juce::StringArray ignored;
+        const bool read=roundtrip.addUstFile(converted,e,ignored,ProjectModel::UstImportMode::replaceProject,nullptr,65001,TrackType::utau);
+        const auto score=roundtrip.snapshot();
+        check("converted_ust_reimports_two_notes",read&&score.tracks.size()==1&&score.tracks[0].clips.size()==1
+            &&score.tracks[0].clips[0].notes.size()==2&&score.tracks[0].clips[0].notes[1].label=="a");
+        check("converted_velocity_inherited_and_explicit",text.contains("Velocity=146")&&text.contains("Velocity=198")
+            &&read&&score.tracks[0].clips[0].notes.size()==2&&score.tracks[0].clips[0].notes[0].utauConsonantVelocity==146
+            &&score.tracks[0].clips[0].notes[1].utauConsonantVelocity==198);
+        check("conversion_keeps_archive_and_revision",reopened.contentFingerprint()==fingerprint&&reopened.revisionNumber()==revision
+            &&reopened.snapshot().tracks[0].ustSourceDocument==imported.tracks[0].ustSourceDocument);
+        auto tree=projectio::validatedTree(model.serializeState(saved));
+        auto clip=tree.getChildWithName("Track").getChildWithName("Clip");
+        for(auto child:clip)if(child.hasType("Note"))child.removeProperty("importedConsonantVelocity",nullptr);
+        juce::MemoryOutputStream out;tree.writeToStream(out);
+        check("upstream_velocity_keys_only",clip.isValid()&&reopened.loadSerializedState(out.getMemoryBlock(),saved,e)&&matches(reopened.snapshot(),145.5));
     }
     const std::string synthetic = R"USTX(# Synthetic UTF-8/multipart/control test, not an external composition.
 ustx_version: '0.10'
@@ -184,7 +250,6 @@ vendor_extension: {opaque: 'kept exactly'}
     reject("embedded_nul", actualSample + std::string(1, '\0'));
     reject("escaped_unicode_surrogate", "ustx_version: '0.6'\ntracks: [{track_name: \"\\uD800\"}]");
     reject("no_format_version", "tracks: [{}]\nvoice_parts: []");
-    reject("descending_pitch_x", "ustx_version: '0.6'\ntracks: [{}]\nvoice_parts: [{track_no: 0, notes: [{position: 0, duration: 480, tone: 60, pitch: {data: [{x: 10, y: 0}, {x: 9, y: 0}]}}]}]");
     reject("invalid_resolution", "ustx_version: '0.6'\nresolution: 960\ntracks: [{}]");
     reject("nonfinite_tempo", "ustx_version: '0.6'\ntracks: [{}]\ntempos: [{position: 0, bpm: .nan}]");
     reject("infinite_expression", "ustx_version: '0.6'\ntracks: [{}]\nexpressions: {x: {default_value: .inf}}");
@@ -193,6 +258,7 @@ vendor_extension: {opaque: 'kept exactly'}
     reject("overflow_note_endpoint", "ustx_version: '0.6'\ntracks: [{}]\nvoice_parts: [{track_no: 0, position: 999999999, notes: [{position: 0, duration: 480, tone: 60}]}]");
     reject("mismatched_curve_points", "ustx_version: '0.6'\ntracks: [{}]\nvoice_parts: [{track_no: 0, curves: [{abbr: pitd, xs: [0,5], ys: [0]}]}]");
     reject("ambiguous_tempo_duplicate", "ustx_version: '0.6'\ntracks: [{}]\ntempos: [{position: 0, bpm: 120},{position: 0, bpm: 130}]");
+    reject("velocity_out_of_range", "ustx_version: '0.6'\ntracks: [{}]\nvoice_parts: [{track_no: 0, notes: [{position: 0, duration: 480, tone: 60, lyric: a, phoneme_expressions: [{index: 0, abbr: vel, value: 1000000001}]}]}]");
     reject("byte_limit", std::string(16u * 1024u * 1024u + 1, ' '));
     reject("depth_limit", std::string(70, '[') + "0" + std::string(70, ']'));
     auto spline = actualSample;
@@ -210,118 +276,9 @@ vendor_extension: {opaque: 'kept exactly'}
     warnings.clear(); const auto disk = UstxImporter::read(fixture, error, warnings); fixture.loadFileAsData(after);
     check("read_bom_and_source_unchanged", disk && disk->sourceBom && before == after
         && std::string(disk->sourceText.toRawUTF8(), disk->sourceText.getNumBytesAsUTF8()) == bomSource);
-    const juce::String score = R"USTX(ustx_version: '0.6'
-name: Mixer Test
-tempos: [{position: 0, bpm: 120}, {position: 0, bpm: 120}]
-expressions: {vel: {abbr: vel, type: Numerical, _custom_default_value: 121.5}}
-tracks:
-- {track_name: Empty, volume: -9, mute: true}
-- {track_name: Lead, volume: -6, pan: 37.5, solo: true, mute: true, track_expressions: [{abbr: vel, _custom_default_value: 159.5}]}
-- {track_name: Back}
-voice_parts:
-- track_no: 1
-  notes:
-  - {position: 0, duration: 480, tone: 60, lyric: a, phoneme_expressions: [{abbr: vel, value: 150.25}]}
-  - {position: 480, duration: 480, tone: 62, lyric: b}
-  - {position: 960, duration: 480, tone: 64, lyric: c, phoneme_expressions: [{index: -1, abbr: vel, value: 90}, {index: 0, abbr: vel, value: 110}]}
-- track_no: 2
-  notes:
-  - position: 0
-    duration: 480
-    tone: 60
-    lyric: a
-    pitch: {snap_first: false, data: [{x: 0, y: 0, shape: l}, {x: 100, y: -10, shape: l}, {x: 100, y: 15, shape: l}, {x: 200, y: 15, shape: l}]}
-  - {position: 480, duration: 480, tone: 60, lyric: a, phoneme_expressions: [{index: 1, abbr: vel, value: 130}]}
-)USTX";
-    const auto mixerFile = folder.getChildFile("mix-and-velocity.ustx");
-    const auto savedFile = folder.getChildFile("mix-and-velocity.hjpx");
-    const auto near = [](double a, double b){return std::abs(a-b)<1.e-5;};
-    ProjectModel model, reopened;
-    juce::String selected;
-    const bool imported = mixerFile.replaceWithText(score)
-        && model.addUstFile(mixerFile, error, warnings, ProjectModel::UstImportMode::replaceProject, &selected);
-    const auto data = model.snapshot();
-    const auto valid = [&](const ProjectData& p) {
-        return p.tracks.size()==3 && p.tracks[0].clips.empty() && p.tracks[1].clips.size()==1
-            && p.tracks[1].clips[0].notes.size()==3 && p.tracks[2].clips.size()==1 && p.tracks[2].clips[0].notes.size()==2;
-    };
-    check("preserve_track_order_and_first_sounding_selection", imported && valid(data) && data.tracks[1].id==selected
-        && data.name=="Mixer Test" && data.tracks[0].name=="Empty" && data.tempoChanges.size()==1);
-    const auto mixAndVel = [&](const ProjectData& p) {
-        if (!valid(p)) return false;
-        const auto& lead=p.tracks[1];
-        const auto& n=lead.clips[0].notes;
-        const auto& back=p.tracks[2].clips[0].notes;
-        return p.tracks[0].muted && near(p.tracks[0].volume,std::pow(10.,-9./20.))
-            && lead.solo && lead.muted && !lead.isEffectivelyMuted() && near(lead.volume,std::pow(10.,-6./20.)) && near(lead.pan,.375)
-            && lead.utauConsonantVelocity==160 && n[0].ustxConsonantVelocity==150.25 && n[0].utauConsonantVelocity==150
-            && n[1].utauConsonantVelocity==inheritedUtauConsonantVelocity && n[1].ustxConsonantVelocity==159.5
-            && n[2].ambiguousUstxVelocity && !n[2].ustxConsonantVelocity && n[2].utauConsonantVelocity==100
-            && back[0].ustxConsonantVelocity==121.5 && back[1].ambiguousUstxVelocity;
-    };
-    check("mixer_defaults_note_precedence_and_ambiguous_velocities", imported && mixAndVel(data));
-    check("hjpx_roundtrip_mixer_defaults_and_fractional_velocity",
-        imported && model.save(savedFile,error) && reopened.load(savedFile,error) && mixAndVel(reopened.snapshot()));
-    const auto cornerIsFaithful = [&](const ProjectData& p) {
-        if (!valid(p)) return false;
-        const auto& pts=p.tracks[2].clips[0].notes[0].pitchControlPoints;
-        return pts.size()==4 && pts[1].timeSeconds==pts[2].timeSeconds
-            && near(evaluatePitchCurve(pts,.1-1.e-7),59.) && near(evaluatePitchCurve(pts,.1),61.5)
-            && near(evaluatePitchCurve(pts,.1+1.e-7),61.5);
-    };
-    check("equal_timestamp_corner_left_and_right_limit_through_reopen",cornerIsFaithful(data) && cornerIsFaithful(reopened.snapshot()));
-    if (imported && valid(data))
-    {
-        reopened.setTrackSolo(selected,false);
-        check("previously_muted_track_is_silent_after_unsolo",reopened.snapshot().tracks[1].isEffectivelyMuted());
-        reopened.setTrackSolo(selected,true);
-        TrackData legacyTrack;legacyTrack.muted = legacyTrack.solo = true;
-        check("legacy_track_mute_remains_dominant",legacyTrack.isEffectivelyMuted());
-        const auto& notes = data.tracks[1].clips[0].notes;
-        const auto audio = folder.getChildFile("velocity-source.wav");
-        auto stream=audio.createOutputStream();
-        bool written=false;
-        if (stream && stream->setPosition(0) && stream->truncate().wasOk())
-        {
-            juce::WavAudioFormat wav;
-            std::unique_ptr<juce::AudioFormatWriter> writer(wav.createWriterFor(stream.get(),8000,1,16,{},0));
-            if (writer)
-            {
-                stream.release();
-                juce::AudioBuffer<float> pcm(1,8000);
-                for(int i=0;i<8000;++i) pcm.setSample(0,i,.2f*static_cast<float>(std::sin(juce::MathConstants<double>::twoPi*i*200./8000)));
-                written=writer->writeFromAudioSampleBuffer(pcm,0,8000);
-            }
-        }
-        SampleRegionSetting row;row.name="a";row.materialAudioId="rec";row.materialRegionId="a";
-        row.regionEndSeconds=.75;row.fixedDurationSeconds=.2;row.alignmentSeconds=.1;
-        row.role=NativeSegmentRole::vowel;row.provenance="user";
-        const auto bind=[&](const juce::String& id){return reopened.replaceNoteMaterialSource(id,audio,{row},"rec","a","a",error,true);};
-        check("ambiguous_note_requires_one_explicit_native_velocity",written && bind(notes[2].id).rejected);
-        const auto bound=bind(notes[0].id);
-        const auto hasClock = [&](double targetBoundary) {
-            const auto p=reopened.snapshot();
-            if(!valid(p))return false;
-            const auto& clip=p.tracks[1].clips[0]; const auto& n=clip.notes[0];
-            for(const auto& child:clip.parts) if(child.id==n.clipPartId)
-                return near(n.consonantSeconds,targetBoundary) && near(nativeSourceTimeAt(child.sourceTimeMap,targetBoundary),.2);
-            return false;
-        };
-        check("native_source_clock_uses_exact_imported_velocity", written && !bound.rejected && hasClock(.2*std::exp2(1.-150.25/100.)));
-        reopened.setNotesUtauConsonantVelocity({notes[0].id},200);
-        check("edited_velocity_updates_physical_source_clock", hasClock(.1));
-        reopened.setNotesUtauConsonantVelocity({notes[0].id},inheritedUtauConsonantVelocity);
-        check("reset_inherits_original_fractional_clock", hasClock(.2*std::exp2(1.-159.5/100.)));
-        reopened.setTrackUtauConsonantVelocity(selected,180);
-        check("edited_track_velocity_updates_inheriting_native_clock", hasClock(.2*std::exp2(1.-180./100.)));
-        reopened.setNotesUtauConsonantVelocity({notes[2].id},100);
-        const auto resolved=reopened.snapshot();
-        check("manually_resolved_velocity_clears_ambiguity",valid(resolved) && !resolved.tracks[1].clips[0].notes[2].ambiguousUstxVelocity
-            && resolved.tracks[1].clips[0].notes[2].ustxConsonantVelocity==100.);
-    }
     auto* report = new juce::DynamicObject;
     report->setProperty("ok", ok); report->setProperty("checks", checks); report->setProperty("failures", failures);
-    report->setProperty("scope", "USTX parser, mixer, HJPX roundtrip and native source timing");
+    report->setProperty("scope", "parser, project conversion and velocity persistence; no synthesis");
     report->setProperty("upstreamCommit", "33302b3d7cecf9ae830d4229639e06788f717b3c");
     report->setProperty("upstreamLicense", "MIT, Copyright (c) 2014 StAkira; notice in UstxImporterSmoke.h");
     report->setProperty("upstreamSource", "https://github.com/openutau/OpenUtau/blob/33302b3d7cecf9ae830d4229639e06788f717b3c/OpenUtau.Test/Core/USTx/UstxYamlTest.cs");

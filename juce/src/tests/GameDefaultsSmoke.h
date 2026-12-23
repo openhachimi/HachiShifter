@@ -62,9 +62,7 @@ inline bool gameDefaultsSmoke(const juce::File& folder)
     explicitRoot.gameModel = "large";
     check("explicit_folder_reports_actual_medium", AnalysisService::status(explicitRoot).gameModel == "medium");
     auto unavailable = defaults; unavailable.gameModel = "large";
-    const auto missingGame = AnalysisService::status(unavailable);
-    check("missing_game_keeps_fcpe_source_pitch",
-        !missingGame.gameModelReady && missingGame.fcpeModelReady && missingGame.activeBackend == "native-hq+FCPE");
+    check("missing_model_keeps_native_fallback", AnalysisService::status(unavailable).activeBackend == "native-hq");
     auto* report = new juce::DynamicObject();
     report->setProperty("ok", ok); report->setProperty("checks", checks);
     folder.getChildFile("game-defaults.json").replaceWithText(juce::JSON::toString(juce::var(report), true));

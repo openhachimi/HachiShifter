@@ -32,7 +32,10 @@ inline bool MainComponent::diagnosticCrossRegionEditing(const juce::File& folder
     data=make();auto obstacle=data.tracks[0].clips[1].notes[0];obstacle.id="obstacle";obstacle.startSeconds=1.5;data.tracks[0].clips[1].notes.push_back(obstacle);model.resetDocument(data);const auto hash=model.contentFingerprint();juce::String error;
     check("collision_rejects_entire_group_with_explanation",!model.moveUtauNotes({"n0","n1"},1,2,&error)&&error.isNotEmpty()&&model.contentFingerprint()==hash&&!model.canUndo());
     data=make();project.resetDocument(data);project.dispatchPendingMessages();stopTimer();focusClip("c0");pianoRoll.diagnosticRefresh();pianoRoll.setSelectedNoteIds({"n0","n1"});refreshSelectionSummary();
-    check("selection_summary_reports_notes_and_regions",selectionSummaryLabel.getText().contains("2")&&selectionSummaryLabel.getText().contains(juce::String::fromUTF8("区域")));
+    const auto summaryFormat=strings.text("status.selectionSummary");
+    check("selection_summary_reports_notes_and_regions",summaryFormat.contains("{notes}")&&summaryFormat.contains("{regions}")
+        &&project.selectionCounts(pianoRoll.selectedNoteIds())==std::pair{2,2}
+        &&selectionSummaryLabel.getText()==summaryFormat.replace("{notes}","2").replace("{regions}","2"));
     copySelectedNotes(false);check("copy_includes_all_regions_and_absolute_spacing",copiedNotes.size()==2&&std::abs(copiedNotes[1].startSeconds-3.6)<1.e-8&&copiedNotes[1].utauFlags=="g-10B30");
     project.setNotesUtauFlags(pianoRoll.selectedNoteIds(),"B55");check("parameter_edit_includes_all_selected_regions",get(project.snapshot(),"n0").utauFlags=="B55"&&get(project.snapshot(),"n1").utauFlags=="B55"&&get(project.snapshot(),"n2").utauFlags=="g-10B30");project.undo();
     project.transposeNotes(pianoRoll.selectedNoteIds(),3);check("transpose_includes_all_selected_regions",get(project.snapshot(),"n0").midiNote==63&&get(project.snapshot(),"n1").midiNote==65&&get(project.snapshot(),"n2").midiNote==64);project.undo();

@@ -19,7 +19,7 @@ class LinkedChatHistory final
         bool desktop = false;
     };
     std::vector<Entry> messages;
-    S cursor;
+    S cursor,owner;
     static S visibleText(const V& item)
     {
         if ((bool)item["moderation"]["moderated"]) return {};
@@ -47,14 +47,21 @@ class LinkedChatHistory final
 public:
     using Transcript = std::vector<std::pair<S,S>>;
     S nextCursor() const { return cursor; }
-    void clear() { messages.clear(); cursor.clear(); }
+    void clear() { messages.clear(); cursor.clear();owner.clear(); }
 
     // Keep the loaded tail when scrolling backwards. A new first page
     // replaces its own time range so partial turns and rollbacks cannot linger.
     bool merge(const V& result, const S& id, bool older)
     {
+        if(!SharedChatLog::validId(id))return false;
+        return mergePage(result,id,older,SharedChatLog::recent(id,200));
+    }
+    bool mergePage(const V& result,const S& id,bool older,const juce::Array<V>& sidebar)
+    {
+        if(!SharedChatLog::validId(id)||(older&&owner!=id))return false;
         auto* turns = result["data"].getArray();
         if (!turns) return false;
+        if(owner!=id){clear();owner=id;}
         std::vector<Entry> page;
         juce::int64 start = 0;
         for (int t=turns->size(); --t>=0;)
@@ -85,9 +92,11 @@ public:
         for (auto& message : page) indexed[message.id] = message;
         messages.clear();
         for (const auto& [key,message] : indexed) messages.push_back(message);
-        for (const auto& record : SharedChatLog::recent(id,200))
-            messages.push_back({record["id"].toString(),record["role"].toString(),record["text"].toString(),
-                                (juce::int64)record["timestamp_ms"],false});
+        for (const auto& record : sidebar){
+            const auto role=record["role"].toString();
+            if((role!="user"&&role!="assistant")||!record["text"].isString())continue;
+            messages.push_back({record["id"].toString(),role,record["text"].toString(),(juce::int64)record["timestamp_ms"],false});
+        }
         std::stable_sort(messages.begin(),messages.end(),[](const auto& a,const auto& b){ return a.at<b.at; });
         return true;
     }

@@ -9,6 +9,13 @@ inline bool nativePitchIsUnedited(const NoteData& note)
     if (note.nativeUnpitched) return true;
     if (!note.sourcePitchMeasured || note.sourceMidiCenter < 0.0f || note.vibratoEnabled
         || std::abs(note.midiNote - note.sourceMidiCenter) > 1.0e-4f) return false;
+    if (note.nativeMaterialPitchVersion == 1)
+    {
+        const auto targets = renderedContourCents(note);
+        for (std::size_t i = 0; i < targets.size(); ++i)
+            if (note.contour[i].voiced && std::abs(targets[i] - note.contour[i].relativeCents) >= .01f) return false;
+        return true;
+    }
     return std::all_of(note.contour.begin(), note.contour.end(), [&](const auto& point)
     { return !point.voiced || std::abs(renderedPitchCents(note, point) - point.relativeCents) < .01f; });
 }
@@ -35,15 +42,5 @@ inline bool nativePendingPitchIsNeutral(const NoteData& note)
         && std::all_of(note.contour.begin(), note.contour.end(), [](const auto& point)
         { return !point.hasManualTarget && point.voiced
             && point.relativeCents == 0.f && point.withoutVibratoCents == 0.f; });
-}
-
-// A timing annotation can supply boundaries before any F0 is measured.
-// Keep authored score pitches (including an explicitly chosen C4) visible.
-inline bool nativeTimingOnlyPitchPlaceholder(const NoteData& note)
-{
-    return !note.materialTargetPitchLocked && !note.nativePitchHandlesPlaced
-        && !note.nativeSparsePitchControls && !note.nativeIndependentPitch
-        && (note.materialRegionId.isNotEmpty() || !note.nativeSegments.empty())
-        && nativePendingPitchIsNeutral(note);
 }
 }

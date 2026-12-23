@@ -29,11 +29,12 @@ inline bool assetContextSmoke(const juce::File& folder)
     I18n strings;
     ProjectData project; TrackData track; track.id = "bank-track"; track.voicebankDirectory = bank;
     track.compose = true; track.pitchAlgorithm = PitchAlgorithm::utau; track.trackType = TrackType::utau;
-    project.tracks.push_back(track);
+    project.tracks.push_back(track);project.materialBrowserSessionId="asset-context";
+    const auto save=[&](const auto& state,const auto& session){if(session!=project.materialBrowserSessionId)return false;project.materialBrowserState=state;return true;};
     {
         juce::PropertiesFile props(settings, options);
         AssetManagerComponent manager(strings, props);
-        manager.onBrowserStateChanged = [&](const auto& state, const auto&) { project.materialBrowserState = state; };
+        manager.onBrowserStateChanged=save;
         manager.setProjectVoicebanks(project);
         juce::Component parent; parent.setBounds(100, 60, 1300, 800);
         parent.addAndMakeVisible(manager); manager.setBounds(900, 80, 300, 600);
@@ -66,11 +67,11 @@ inline bool assetContextSmoke(const juce::File& folder)
     {
         juce::PropertiesFile props(settings, options);
         AssetManagerComponent manager(strings, props);
-        manager.onBrowserStateChanged = [&](const auto& state, const auto&) { project.materialBrowserState = state; };
+        manager.onBrowserStateChanged=save;
         manager.setProjectVoicebanks(project);
         manager.setProjectVoicebanks(project);
         check("removed_bank_stays_removed_after_reopen", manager.diagnosticTreeRowCount() == 0);
-        check("explicit_reimport_succeeds", manager.diagnosticRegisterFolder(bank) >= 0);
+        check("explicit_reimport_succeeds", manager.restoreHiddenMaterials());
         manager.diagnosticSearchEditor().setText(".wav", false);
         manager.diagnosticSearchEditor().onTextChange();
         check("explicit_reimport_restores_recordings", manager.diagnosticSearchLabels().size() == 2);
@@ -79,7 +80,7 @@ inline bool assetContextSmoke(const juce::File& folder)
     {
         juce::PropertiesFile props(settings, options);
         AssetManagerComponent manager(strings, props);
-        manager.onBrowserStateChanged = [&](const auto& state, const auto&) { project.materialBrowserState = state; };
+        manager.onBrowserStateChanged=save;
         manager.setProjectVoicebanks(project);
         manager.diagnosticSearchEditor().setText(".wav", false);
         manager.diagnosticSearchEditor().onTextChange();
@@ -93,41 +94,4 @@ inline bool assetContextSmoke(const juce::File& folder)
     return ok;
 }
 
-inline bool pianoProjectInspection(const juce::File& file, const juce::File& folder)
-{
-    folder.createDirectory();
-    const auto originalHash = juce::SHA256(file).toHexString();
-    ProjectModel model; juce::String error;
-    if (!model.load(file, error)) { std::cout << error << std::endl; return false; }
-    auto data = model.snapshot();
-    const auto measure = [&](const ProjectData& project)
-    {
-        AudioEngine audio(false); audio.prepareToPlay(512, 44100);
-        // Only request the initial note of each track; retain the real project
-        // routing, note times, volume, solo, voicebank and engine settings.
-        std::vector<juce::String> selected;
-        for (const auto& track : project.tracks)
-            for (const auto& clip : track.clips)
-                if (!clip.notes.empty()) selected.push_back(clip.notes.front().id);
-        audio.setUtauRenderNoteSelection(selected); audio.syncProject(project);
-        const auto deadline = juce::Time::getMillisecondCounter() + 60000;
-        while (audio.renderProgress() && juce::Time::getMillisecondCounter() < deadline) juce::Thread::sleep(10);
-        audio.setPosition(16.8); audio.play();
-        juce::AudioBuffer<float> samples(2, 22050); samples.clear();
-        for (int p = 0; p < samples.getNumSamples(); p += 512)
-        {
-            juce::AudioSourceChannelInfo block(&samples, p, std::min(512, samples.getNumSamples() - p));
-            audio.getNextAudioBlock(block);
-        }
-        audio.stop();
-        std::cout << "warnings=" << audio.activeRenderWarnings() << std::endl;
-        return samples.getRMSLevel(0, 0, samples.getNumSamples());
-    };
-    const auto originalRms = measure(data);
-    for (auto& track : data.tracks) track.solo = false;
-    const auto withoutSoloRms = measure(data);
-    const auto untouched = originalHash == juce::SHA256(file).toHexString();
-    std::cout << "saved_project_rms=" << originalRms << "|without_solo_rms=" << withoutSoloRms << "|original_untouched=" << untouched << std::endl;
-    return originalRms == 0 && withoutSoloRms > .001f && untouched;
-}
 }

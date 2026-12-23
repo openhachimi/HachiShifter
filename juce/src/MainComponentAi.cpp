@@ -1,5 +1,6 @@
 #include "MainComponent.h"
 #include "AiChatPanel.h"
+#include "LocalAiPanel.h"
 #include "backend/CodexChatTransport.h"
 #include "backend/LinkedChatHistory.h"
 #include <deque>
@@ -28,7 +29,7 @@ enum class Access { unavailable, inspect, selectedTuning, confirm };
 Access accessFor(const S& name)
 {
     if (listed(name, "editor_status editor_query editor_selection native_workflow_status native_tuning_inspect "
-        "native_tuning_preview native_curve_preview native_glide_preview native_engine_preview native_tuning_audition "
+        "native_tuning_preview native_curve_preview native_glide_preview native_engine_preview native_expression_preview native_tuning_audition "
         "material_collection_list native_material_picker native_material_candidates "
         "transport_status render_status analysis_status ds_query_phonemes ds_capabilities")) return Access::inspect;
     if (listed(name, "native_tuning_commit edit_notes_pitch transpose_note set_pitch_curve set_notes_portamento")) return Access::selectedTuning;
@@ -39,6 +40,21 @@ Access accessFor(const S& name)
     return Access::unavailable;
 }
 const char* guards[] { "session_id", "document_id", "expected_revision" };
+
+bool requiresTurnApproval(const S& name,const S& preview)
+{
+    return name=="native_tuning_commit"&&listed(preview,"native_engine_preview native_expression_preview");
+}
+
+void bindEditorRequest(V& args,const V& context,const S& name,const S& preview,bool approved)
+{
+    put(args,"session_id",context["session_id"]);put(args,"document_id",context["document_id"]);
+    put(args,"expected_revision",context["revision"]);
+    if(name=="native_tuning_commit"){
+        args.getDynamicObject()->removeProperty("confirmed");
+        if(approved&&requiresTurnApproval(name,preview))put(args,"confirmed",true);
+    }
+}
 
 V call(MainComponent& owner, const S& name, const V& args)
 {
@@ -63,9 +79,7 @@ V capabilities(MainComponent& owner)
             props.getDynamicObject()->removeProperty(key);
             if (auto* required = schema["required"].getArray()) required->removeFirstMatchingValue(V(key));
         }
-        // Some older tool schemas use untyped objects for note IDs.
-        if (props.hasProperty("note_ids"))
-            put(props,"note_ids",object({{"type","array"},{"items",object({{"type","string"}})}}));
+        if(name=="native_tuning_commit")props.getDynamicObject()->removeProperty("confirmed");
         tools.add(object({{"type","function"},{"name",name},{"description",item["description"]},
                           {"inputSchema",schema},{"deferLoading",false}}));
     }
@@ -121,7 +135,7 @@ public:
     void visibilityChanged() { link.visibilityChanged(); }
     ~AiChatSession() override { stopTimer(); }
 
-    void send(const S& prompt)
+    void send(const S& prompt,const S& chosen,const S& guidedText)
     {
         if (busy || prompt.trim().isEmpty()) return;
         auto now = editor.liveMcpStatus();
@@ -135,6 +149,7 @@ public:
         busy = true;
         answered = false;
         userText = prompt;
+        turnModel=chosen;turnText=guidedText;
         view.setBusy(true);
         link.beforeSending();
     }
@@ -147,7 +162,7 @@ public:
         {
             pipe = std::make_unique<Pipe>();
             view.setStatus(tr("connecting"));
-            request(1,"initialize",object({{"clientInfo",object({{"name","hachishifter"},{"title","HachiShifter"},{"version","0.31"}})},
+            request(1,"initialize",object({{"clientInfo",object({{"name","hachishifter"},{"title","HachiShifter"},{"version","dev"}})},
                 {"capabilities",object({{"experimentalApi",true},{"explicitGatewayOauth",true}})}}));
         }
         else startTurn();
@@ -162,7 +177,9 @@ public:
         auto msg = pending;
         pending = V();
         heartbeat = juce::Time::getMillisecondCounterHiRes();
-        if (choice != AiChatPanel::Approval::reject) execute(msg,true);
+        // A change of the general permission toggle is not a one-shot
+        // confirmation for an engine switch or an auditioned expression.
+        if (choice != AiChatPanel::Approval::reject) execute(msg,choice==AiChatPanel::Approval::once);
         else reply(msg,false,"User declined. Do not retry or achieve the same change another way.");
     }
     void cancel()
@@ -189,7 +206,7 @@ private:
     V lookup;
     std::unique_ptr<Pipe> pipe;
     V context, pending, running, previewArgs;
-    S thread, turn, userText, job, previewId, previewText, previewName;
+    S thread, turn, userText, turnText, turnModel, job, previewId, previewText, previewName;
     std::set<S> initialIds;
     std::deque<V> queue;
     bool busy = false, direct = false, answered = false;
@@ -235,8 +252,8 @@ private:
             "编辑器自动校验并注入窗口、工程、修订号，自动等待 job。只在用户要求修改时做对应修改。"
             "原生调音优先使用 native_tuning_preview、native_curve_preview 或 native_glide_preview；"
             "需要应用时调用 native_tuning_commit，由侧栏按照用户勾选的权限执行或显示确认，不用额外问一遍。"
-            "切换变调算法时先查 native_workflow_status，使用 native_engine_preview，PSOLA 的键是 psola。"
-            "选区只限定试听范围，应用会切换整条原生轨。只有明确要求切换整轨时才提交，按侧栏授权处理。"
+            "使用 native_engine_preview 比较内置引擎，选区仅限定试听，应用影响整轨。只在用户要求切换整轨时请求应用。"
+            "使用 native_expression_preview 后先完成对比试听。整轨引擎与表情应用均由侧栏单独确认，不可自行声明已批准。不可调用工具列表中不存在的接口。"
             "仅请求建议、预览、比较时不提交。拒绝、过期和错误均不得声称已修改或自行绕过。"
             "可比较曲线和渲染指标，无法听取音频时如实说明。不要显示内部 ID，除非用户询问。"
             "用户要求对比试听时，在提供预览后调用 native_tuning_audition，成功后提醒点击侧栏中的调整前和调整后按钮。"
@@ -259,8 +276,9 @@ private:
     void startTurn()
     {
         view.setStatus(tr("thinking"));
-        auto input = object({{"type","text"},{"text",userText}});
+        auto input = object({{"type","text"},{"text",turnText}});
         V params=object({{"threadId",thread},{"input",juce::Array<V>{input}},{"environments",juce::Array<V>()}});
+        if(turnModel.isNotEmpty())put(params,"model",turnModel);
         if (link.linked()) put(params,"additionalContext",link.turnContext());
         request(6,"turn/start",params);
     }
@@ -281,7 +299,7 @@ private:
         if (!direct || initialIds.empty() || accessFor(tool) != Access::selectedTuning) return false;
         if (tool == "native_tuning_commit")
         {
-            if (previewName == "native_engine_preview" || previewId.isEmpty() || args["preview_id"].toString() != previewId
+            if (requiresTurnApproval(tool,previewName) || previewId.isEmpty() || args["preview_id"].toString() != previewId
                 || (bool)previewArgs["replace_controls"]) return false;
             // Native previews already require exactly the same GUI selection.
             const auto* selected = context["selected_note_ids"].getArray();
@@ -333,7 +351,7 @@ private:
         if (name == "native_tuning_commit" && (previewId.isEmpty() || previewId != args["preview_id"].toString()))
             return reply(msg,false,"No matching preview from this chat");
         // Decide at dispatch so queued tools observe revocation immediately.
-        if (!approved && mode != Access::inspect && !view.allowsAll() && !isSelectedEdit(name,args))
+        if (!approved && (requiresTurnApproval(name,previewName)||(mode != Access::inspect && !view.allowsAll() && !isSelectedEdit(name,args))))
         {
             pending = msg;
             view.setStatus(tr("confirm"));
@@ -341,20 +359,19 @@ private:
             return;
         }
         view.setStatus(tr("working") + " · " + name);
-        put(args,"session_id",context["session_id"]); put(args,"document_id",context["document_id"]);
-        put(args,"expected_revision",context["revision"]);
+        bindEditorRequest(args,context,name,previewName,approved);
         const auto result = call(editor,name,args);
         if (result.isVoid()) return reply(msg,false,"No response from editor");
         auto text = resultText(result);
         const auto data = juce::JSON::parse(text);
         if (!(bool)result["isError"])
         {
-            if (listed(name,"native_tuning_preview native_curve_preview native_glide_preview native_engine_preview"))
+            if (listed(name,"native_tuning_preview native_curve_preview native_glide_preview native_engine_preview native_expression_preview"))
             {
                 view.setAuditions();
                 previewId = data["preview_id"].toString();
                 previewName = name;
-                previewArgs = params["arguments"];
+                previewArgs = args;
                 if (name == "native_engine_preview")
                 {
                     const auto row = data["changes"][0];
@@ -401,7 +418,7 @@ private:
     }
     void pollJob()
     {
-        auto response = call(editor,"editor_job_status",object({{"job_id",job},{"document_id",context["document_id"]}}));
+        auto response = call(editor,"editor_job_status",object({{"job_id",job},{"document_id",context["document_id"]},{"session_id",context["session_id"]}}));
         auto data = juce::JSON::parse(resultText(response));
         if (data["state"].toString() == "running") return;
         const auto msg = running;
@@ -508,9 +525,152 @@ private:
     }
 };
 
+bool MainComponent::diagnosticAiToolContract(const juce::File& out)
+{
+    // Offline panels and synthetic pages only; no discovery, provider or audio jobs.
+    if(out.createDirectory().failed()||juce::SystemStats::getEnvironmentVariable("HACHI_TEST_SETTINGS_DIR",{}).isEmpty())return false;
+    bool pass=true;S report;
+    const auto check=[&](const S& label,bool value){pass&=value;report<<label<<"="<<(value?"PASS":"FAIL")<<"\n";};
+    {
+        using Program=backend::TuningProgram;
+        const auto root=out.getChildFile("mock programs");if(root.exists())return false;
+        const auto npm=root.getChildFile("npm path"),runtime=root.getChildFile("node path");
+        const auto js=npm.getChildFile("node_modules/@openai/codex/bin/codex.js"),node=runtime.getChildFile("node.exe");
+        const auto package=root.getChildFile("store/app/resources/codex.exe"),native=root.getChildFile("local/codex.exe");
+        const juce::StringArray paths{npm.getFullPathName(),runtime.getFullPathName(),native.getParentDirectory().getFullPathName()};
+        if(js.create().failed()||npm.getChildFile("codex.cmd").create().failed())return false;
+        check("no_node_no_shell_fallback",Program::resolve({},paths).commandPrefix().isEmpty());
+        if(node.create().failed())return false;
+        const auto entry=Program::resolve({},paths);
+        check("npm_runtime_pair",entry.script==js&&entry.executable==node&&entry.commandPrefix()==node.getFullPathName().quoted()+" "+js.getFullPathName().quoted());
+        if(native.create().failed()||package.create().failed())return false;
+        check("native_before_script",Program::resolve({},paths).executable==native);
+        check("package_before_local",Program::resolve(package,paths).executable==package);
+        check("reject_relative_search",Program::resolve({}, {".","../local","%PATH%",root.getFullPathName()+"/npm path/../local"}).commandPrefix().isEmpty());
+        check("reject_wrong_program",Program{node,{}}.commandPrefix().isEmpty()&&Program{native,js}.commandPrefix().isEmpty());
+    }
+    const auto tools=capabilities(*this);std::set<S> names;bool restricted=true;
+    for(const auto& tool:*tools.getArray()){
+        const auto name=tool["name"].toString();const auto props=tool["inputSchema"]["properties"];
+        restricted&=names.insert(name).second&&accessFor(name)!=Access::unavailable;
+        for(const auto* key:guards)restricted&=!props.hasProperty(key);
+        if(name=="native_tuning_commit")restricted&=!props.hasProperty("confirmed");
+    }
+    check("sidebar_no_assertions",restricted&&!names.contains("read_file")&&!names.contains("project_open")&&!names.contains("editor_batch"));
+    check("native_previews",names.contains("native_engine_preview")&&names.contains("native_expression_preview")&&names.contains("native_tuning_commit"));
+    auto context=object({{"session_id","window"},{"document_id","song"},{"revision",42},{"selected_track_id","lane"}});
+    auto args=object({{"session_id","other"},{"document_id","other"},{"expected_revision",1},{"confirmed",true}});
+    bindEditorRequest(args,context,"native_engine_preview",{},false);
+    check("trusted_identity",args["document_id"].toString()=="song"&&args["session_id"].toString()=="window"&&int(args["expected_revision"])==42);
+    for(const auto* kind:{"native_engine_preview","native_expression_preview"}){
+        bindEditorRequest(args,context,"native_tuning_commit",kind,false);
+        check(S(kind)+"_no_self_approval",requiresTurnApproval("native_tuning_commit",kind)&&!args.hasProperty("confirmed"));
+        bindEditorRequest(args,context,"native_tuning_commit",kind,true);
+        check(S(kind)+"_explicit_approval",bool(args["confirmed"]));
+    }
+    auto changed=context.clone();put(changed,"selected_track_id","different");check("selection_guard",!sameContext(context,changed));
+    changed=context.clone();put(changed,"document_id","replacement");check("document_guard",!sameContext(context,changed));
+    check("isolated",!aiSession&&!aiDock&&!aiChat);
+    {
+        backend::LinkedChatHistory history;const auto first=juce::Uuid().toDashedString(),second=juce::Uuid().toDashedString();
+        const auto page=juce::JSON::parse(R"({"data":[{"id":"turn","startedAt":1,"status":"completed","items":[{"type":"userMessage","content":[{"type":"text","text":"fixture question"}]},{"type":"agentMessage","phase":"final_answer","text":"fixture answer"},{"type":"commandExecution","text":"excluded"},{"type":"agentMessage","phase":"commentary","text":"excluded"}]}],"nextCursor":"older"})");
+        const auto other=juce::JSON::parse(R"({"data":[{"id":"new","startedAt":2,"status":"completed","items":[{"type":"agentMessage","phase":"final_answer","text":"other thread"}]}]})");
+        check("public_projection",history.mergePage(page,first,false,{})&&history.transcript().size()==2&&!history.context().contains("excluded"));
+        check("thread_switch_discards_old_page",history.mergePage(other,second,false,{})&&history.transcript().size()==1&&!history.context().contains("fixture")&&history.nextCursor().isEmpty());
+        check("late_page_refused",!history.mergePage(page,first,true,{})&&history.context().contains("other thread"));
+        history.clear();check("cleared_owner_rejects_pending_page",!history.mergePage(page,second,true,{})&&history.transcript().empty());
+        AiChatPanel panel(strings);LocalAiPanel dock(strings,panel,out,1,*preferences,true);
+        auto* provider=dynamic_cast<juce::ComboBox*>(dock.findChildWithID("localAi.provider"));
+        auto* draft=dynamic_cast<juce::TextEditor*>(dock.findChildWithID("localAi.input"));
+        if(!provider||!draft)return false;
+        panel.replaceTranscript({{"user","fixture"},{"assistant","reply"}});
+        panel.setAuditions(out.getChildFile("before.wav"),out.getChildFile("after.wav"));panel.requestApproval("fixture approval");
+        for(const auto size:{juce::Point<int>{340,433},juce::Point<int>{410,459},juce::Point<int>{640,850}}){
+            dock.setSize(size.x,size.y);bool inside=true;std::vector<juce::Rectangle<int>> boxes;
+            for(const auto* id:{"history","input","summary","approve","reject","before","after","listenStop","allowAll"}){
+                auto* item=panel.findChildWithID("aiChat."+S(id));
+                if(!item||!item->isVisible()||item->getHeight()<20||!panel.getLocalBounds().contains(item->getBounds())){inside=false;continue;}
+                for(const auto& box:boxes)inside&=!box.intersects(item->getBounds());boxes.push_back(item->getBounds());
+            }
+            check("approval_and_audition_"+S(size.x)+"x"+S(size.y),inside);
+        }
+        panel.setBusy(false);dock.setSize(340,433);
+        for(int mode=2;mode<=5;++mode){provider->setSelectedId(mode,juce::sendNotificationSync);
+            check("draft_starts_private_"+S(mode),draft->getText().isEmpty()&&!panel.isVisible());draft->setText("local-"+S(mode),false);}
+        for(int mode=2;mode<=5;++mode){provider->setSelectedId(mode,juce::sendNotificationSync);check("draft_restored_"+S(mode),draft->getText()=="local-"+S(mode));}
+        provider->setSelectedId(1,juce::sendNotificationSync);check("tuning_separate",panel.isVisible()&&!draft->isVisible()&&!aiSession);
+    }
+    return out.getChildFile("verification.txt").replaceWithText(report)&&pass;
+}
+
+bool MainComponent::diagnosticLocalAi(const juce::File& out)
+{
+    if(out.createDirectory().failed()||juce::SystemStats::getEnvironmentVariable("HACHI_TEST_SETTINGS_DIR",{}).isEmpty())return false;
+    bool pass=true;S report;
+    const auto check=[&](const S& name,bool ok){pass&=ok;report<<name<<"="<<(ok?"PASS":"FAIL")<<"\n";};
+    stopTimer();setSize(1400,880);preferences->setValue("ui.aiProvider",1);toggleAiChat();
+    check("sidebar",aiDock&&aiDock->isVisible()&&aiChat->isVisible()&&aiDock->getWidth()>=340);
+    check("translated",!strings.text("localAi.title").startsWithChar('[')&&!strings.text("aiChat.panel.send").startsWithChar('['));
+    auto* mode=dynamic_cast<juce::ComboBox*>(aiDock->findChildWithID("localAi.provider"));
+    check("five_modes",mode&&mode->getNumItems()==5);
+    auto* selector=dynamic_cast<juce::ComboBox*>(aiDock->findChildWithID("localAi.model"));
+    check("model_default",selector&&selector->isVisible()&&selector->getNumItems()>1&&aiDock->selectedModel().isEmpty());
+    if(selector)selector->setText("test-model",juce::sendNotificationSync);
+    check("model_persist",preferences->getValue("ui.aiModel.tuning")=="test-model");
+    check("guide_default_off",aiDock->guided("test")=="test");
+    preferences->setValue("ui.injectAiGuide",true);preferences->setValue("ui.showAiButton",false);applyPreferences();
+    check("guide_and_hidden",aiDock->guided("test").contains("native_tuning_inspect")&&!aiChatButton.isVisible()&&aiDock->isVisible());
+    preferences->setValue("ui.injectAiGuide",false);preferences->setValue("ui.showAiButton",true);applyPreferences();
+    check("guide_and_visible",aiDock->guided("test")=="test"&&aiChatButton.isVisible());
+    const auto capture=[&](const S& name){auto stream=out.getChildFile(name+".png").createOutputStream();
+        return stream&&juce::PNGImageFormat().writeImageToStream(aiDock->createComponentSnapshot(aiDock->getLocalBounds()),*stream);};
+    AiChatPanel blank(strings);blank.setBounds(aiChat->getBounds());
+    auto image=out.getChildFile("tuning.png").createOutputStream();
+    check("tuning_image",image&&juce::PNGImageFormat().writeImageToStream(blank.createComponentSnapshot(blank.getLocalBounds()),*image));
+    const auto tools=capabilities(*this);bool inspect=false,commit=false,restricted=true;
+    if(auto* list=tools.getArray())for(const auto& t:*list){auto name=t["name"].toString();inspect|=name=="native_tuning_inspect";commit|=name=="native_tuning_commit";restricted&=accessFor(name)!=Access::unavailable&&!t["inputSchema"]["properties"].hasProperty("session_id");}
+    check("editor_tools",inspect&&commit&&restricted);
+    if(mode)mode->setSelectedId(2,juce::sendNotificationSync);
+    check("independent_models",aiDock->selectedModel().isEmpty());
+    check("cli_mode",!aiChat->isVisible()&&aiDock->findChildWithID("localAi.id")->isVisible());
+    check("cli_image",capture("cli"));
+    toggleAiChat();check("close",!aiDock->isVisible());toggleAiChat();check("reopen",aiDock->isVisible());
+    std::atomic_bool cancel{false};
+    for(S p:{"codex","claude","opencode","dsh"})
+    {
+        const auto executable=backend::localAiExecutablePath(p);
+        report<<p<<" resolved="<<executable<<"\n";
+        check(p+" discovered",juce::File::isAbsolutePath(executable)&&juce::File(executable).existsAsFile());
+        const auto rows=backend::listLocalAiSessions(p,cancel);report<<p<<" count="<<int(rows.size())<<"\n";
+        S transcript;check(p+" unknown",backend::readLocalAiSession(p,"bad-id",transcript,cancel).id.isEmpty()&&transcript.isEmpty());
+        if(!rows.empty()){
+            const auto entry=backend::readLocalAiSession(p,rows.front().id,transcript,cancel);
+            check(p+" exact",entry.id==rows.front().id&&entry.cwd.isNotEmpty());report<<p<<" public_text="<<int(transcript.isNotEmpty())<<"\n";
+        }
+        check(p+" reject",backend::runLocalAiTurn(p,"&wrong",out,"test",cancel).error.isNotEmpty());
+        const auto mock=out.getSiblingFile("mockbin");
+        if(juce::SystemStats::getEnvironmentVariable("HACHI_AI_MOCK_TEST",{})=="1"
+            &&juce::SystemStats::getEnvironmentVariable("PATH",{}).startsWithIgnoreCase(mock.getFullPathName()+";")
+            &&mock.getChildFile(p+".exe").existsAsFile())
+        {
+            const auto draft=S::fromUTF8("中文 & \"quoted\"\nline two");
+            auto first=backend::runLocalAiTurn(p,{},out,draft,cancel,p=="opencode"||p=="dsh"?"test/model":"test-model");
+            check(p+" reject_model",backend::runLocalAiTurn(p,{},out,draft,cancel,"x --untrusted").error.isNotEmpty());
+            check(p+" new",first.id.isNotEmpty()&&first.text==draft);
+            if(first.id.isNotEmpty()){
+                auto second=backend::runLocalAiTurn(p,first.id,out,"resume",cancel);
+                check(p+" resume",second.id==first.id&&second.text=="resume");
+                check(p+" mismatch",backend::runLocalAiTurn(p,first.id,out,"mismatch",cancel).error.isNotEmpty());
+            }
+        }
+    }
+    return out.getChildFile("verification.txt").replaceWithText(report)&&pass;
+}
+
 void MainComponent::resetAiConversation()
 {
-    if (playingAiAudition) stopCollectionPreview();
+    if(aiChat&&sourcePreviewOwner.getComponent()==aiChat.get())stopSourcePreview();
+    if(aiDock)aiDock->documentChanged();
     if (aiSession) aiSession->reset();
 }
 
@@ -520,7 +680,7 @@ void MainComponent::toggleAiChat()
     {
         aiChat = std::make_unique<AiChatPanel>(strings);
         aiSession = std::make_shared<AiChatSession>(*this,*aiChat,strings);
-        aiChat->onSend = [this](const S& message){ aiSession->send(message); };
+        aiChat->onSend = [this](const S& message){ aiSession->send(message,aiDock->selectedModel(),aiDock->guided(message)); };
         aiChat->onCancel = [this]{ aiSession->cancel(); };
         aiChat->onApproval = [this](AiChatPanel::Approval choice){ aiSession->approve(choice); };
         aiChat->onNewChat = [this]{ resetAiConversation(); };
@@ -528,35 +688,43 @@ void MainComponent::toggleAiChat()
         {
             if (wav == juce::File())
             {
-                if (playingAiAudition) stopCollectionPreview();
+                stopSourcePreview(aiChat.get());
                 return;
             }
             if (sourceEditActive || !wav.existsAsFile())
                 return aiChat->appendError(strings.text("aiChat.previewError"));
-            stopPlayback();
-            stopOtoPreviews();
-            if (!audio.setAuditionFile(wav)) return aiChat->appendError(strings.text("aiChat.previewError"));
-            playingAiAudition = true;
-            audio.play();
+            if(!startSourcePreview(aiChat.get(),wav,0.,-1.))aiChat->appendError(strings.text("aiChat.previewError"));
         };
         aiChat->onClose = [this]{ toggleAiChat(); };
-        if (preferences) aiChatWidth = juce::jlimit(324,640,preferences->getIntValue("ui.aiChatWidth",380));
-        aiChatConstrainer.setMinimumWidth(324);
+        auto base=juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("HachiShifter/AI/workspace");
+        base.createDirectory();
+        aiDock=std::make_unique<LocalAiPanel>(strings,*aiChat,base,preferences->getIntValue("ui.aiProvider",2),*preferences);
+        aiDock->onClose=aiChat->onClose;
+        aiDock->onMode=[this](int mode){if(preferences)preferences->setValue("ui.aiProvider",mode);aiSession->visibilityChanged();};
+        aiDock->selection=[this]{
+            auto notes=liveMcpNotes(object({{"limit",64}}),true);juce::Array<V> summary;
+            if(auto* rows=notes["notes"].getArray())for(const auto& row:*rows){auto item=object();
+                for(auto* name:{"lyric","midi","project_start_seconds","duration_seconds","gain","modulation","drift","transition"})put(item,name,row[name]);
+                summary.add(item);}
+            return summary.isEmpty()?S{}:json(object({{"total",notes["total"]},{"notes",summary}}));
+        };
+        if (preferences) aiChatWidth = juce::jlimit(340,640,preferences->getIntValue("ui.aiChatWidth",410));
+        aiChatConstrainer.setMinimumWidth(340);
         aiChatConstrainer.setMaximumWidth(640);
         aiChatConstrainer.onWidth = [this](int width)
         {
-            aiChatWidth = juce::jlimit(324,640,width);
+            aiChatWidth = juce::jlimit(340,640,width);
             if (preferences) preferences->setValue("ui.aiChatWidth",aiChatWidth);
             resized();
         };
-        aiChatResizer = std::make_unique<juce::ResizableEdgeComponent>(aiChat.get(),&aiChatConstrainer,
+        aiChatResizer = std::make_unique<juce::ResizableEdgeComponent>(aiDock.get(),&aiChatConstrainer,
                                                                        juce::ResizableEdgeComponent::leftEdge);
-        addChildComponent(aiChat.get());
+        addChildComponent(aiDock.get());
         addChildComponent(aiChatResizer.get());
     }
-    bool show = !aiChat->isVisible();
-    if (!show && aiChat->hasKeyboardFocus(true)) aiChat->giveAwayKeyboardFocus();
-    aiChat->setVisible(show);
+    bool show = !aiDock->isVisible();
+    if (!show && aiDock->hasKeyboardFocus(true)) aiDock->giveAwayKeyboardFocus();
+    aiDock->setVisible(show);
     aiChatResizer->setVisible(show);
     aiChatButton.setToggleState(show,juce::dontSendNotification);
     aiSession->visibilityChanged();

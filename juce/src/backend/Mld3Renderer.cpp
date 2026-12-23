@@ -1,6 +1,6 @@
 #include "Mld3Renderer.h"
-#include "Mld5SourcePitchRecovery.h"
-#include "MldUnvoicedStretch.h"
+#include "NativeAnalysisCache.h"
+#include "MldUvTransport.h"
 #include "../../third_party/mld3-melodic/m3_periodic_renderer.h"
 
 namespace hachi::backend
@@ -16,9 +16,8 @@ double lane(const std::vector<float>& v,double p,double fallback,bool voiced=fal
 }
 }
 
-juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& inputRequest) const
+juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& r) const
 {
-    auto r = inputRequest; // PCM-backed repairs are local to this render.
     if(!r.input||r.input->getNumSamples()<1||r.input->getNumChannels()<1
         ||!std::isfinite(r.sampleRate)||r.sampleRate<8000||r.sampleRate>384000
         ||!(r.framePeriodMs>=.1&&r.framePeriodMs<=1000)||!(r.referencePitchHz>=300&&r.referencePitchHz<=600))return {};
@@ -44,11 +43,6 @@ juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& inputRequ
         if(b==map.end())return y(map.back());
         const auto a=std::prev(b);return y(*a)+(t-x(*a))*(y(*b)-y(*a))/(x(*b)-x(*a));
     };
-    const auto sourceAt = [&](double t) { return at(t, false); };
-    // Rapid transitions may be shorter than 40 ms. The short analysis still
-    // requires four full candidate periods and the same local PCM checks.
-    const auto recovered = Mld5SourcePitchRecovery::recoverForRender(r, dt, sourceAt, true, r.referencePitchHz);
-    if (r.sourceRecoveryObserver) r.sourceRecoveryObserver(recovered);
     auto hz=[&](double m){return std::clamp(r.referencePitchHz*std::exp2((m-69.)/12.),20.,std::min(4000.,rate*.49));};
     const auto voiced=[&](double t){const auto s=lane(r.sourceMidi,t/dt,0.,true);return s>0&&lane(r.targetMidi,t/dt,s,true)>0;};
     std::vector<float> mask(static_cast<std::size_t>(count));
@@ -69,6 +63,14 @@ juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& inputRequ
         std::size_t countRows=std::size_t(cells)+1;
         c.time_map.resize(countRows);c.gains.assign(countRows,1.f);
         c.frequencies.resize(countRows);c.source_periods.resize(countRows);c.alternate_periods.resize(countRows);
+        // Both MLD3 kernels consume the same source P table. Holding across
+        // an unvoiced target depends on its mask, not its pitch magnitude.
+        acache::Key key("mld3-period-v1");key.add(n);key.add(count);key.add(rate);key.add(dt);key.add(r.referencePitchHz);key.add(r.sourceMidi);
+        for(auto& point:map){key.add(point.targetSeconds);key.add(point.sourceSeconds);}
+        std::vector<unsigned char> mask;mask.reserve(r.targetMidi.size());for(float m:r.targetMidi)mask.push_back(m>0);key.add(mask);
+        acache::Reader reader(key);
+        const bool cached=reader.raw(c.source_periods.data(),countRows*sizeof(float))&&reader.done()&&
+            std::all_of(c.source_periods.begin(),c.source_periods.end(),[&](float p){return p>=1&&p<=rate/20.+.001;});
         double lastSource=69.,lastTarget=69.;
         for(std::size_t j=0;j<countRows;++j)
         {
@@ -77,10 +79,13 @@ juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& inputRequ
             const double t=std::clamp(at(u*sourceDuration,true),0.,duration),p=t/dt;
             const double s=lane(r.sourceMidi,p,0.,true),q=lane(r.targetMidi,p,s,true);
             if(s>0&&q>0){lastSource=s;lastTarget=q;}
-            c.source_periods[j]=float(rate/hz(lastSource));
+            if(!cached)c.source_periods[j]=float(rate/hz(lastSource));
             c.frequencies[j]=float(hz(lastTarget));
             c.alternate_periods[j]=c.source_periods[j]*float(std::exp2(-std::clamp(lane(r.formantSemitones,p,0.),-36.,36.)/12.));
         }
+        // Cache before the leading UV fill: alternate_periods must use the
+        // original per-row source even when formants change on the next edit.
+        if(!cached&&key.enabled()){acache::Writer w;w.raw(c.source_periods.data(),countRows*sizeof(float));w.save(key);}
         const auto first=std::find_if(r.sourceMidi.begin(),r.sourceMidi.end(),[](float x){return x>0;});
         if(first!=r.sourceMidi.end())
         {
@@ -90,12 +95,28 @@ juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& inputRequ
             for(std::size_t j=0;j<end;++j){c.source_periods[j]=p;c.frequencies[j]=f;c.alternate_periods[j]=q;}
         }
     }
+    // Mix exactly once. Smoothing the wet gain must not replace the UV read clock.
+    const auto gateSetting=juce::SystemStats::getEnvironmentVariable("HACHI_MLD3_TEST_GATE_MS",{});
+    const bool smoothMix=hasWet&&(r.exportMix||gateSetting.isNotEmpty())&&gateSetting.trim()!="0";
+    const auto rawMs=gateSetting.getDoubleValue();
+    const auto ms=std::clamp(rawMs>0.0?rawMs:8.0,1.0,50.0);
+    const auto slowAlpha=1.0-std::exp(-1.0/(rate*ms*.001));
+    const auto fastAlpha=1.0-std::exp(-1.0/(rate*.001));
+    const auto uvMode=juce::SystemStats::getEnvironmentVariable("HACHI_MLD_UV_TRANSPORT",{}).trim();
+    const bool separateUv=(uvMode.isEmpty()||uvMode=="2")
+        &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_UV_NORESAMPLE",{}).trim()!="0"
+        &&(r.forceUvClock||std::any_of(map.begin(),map.end(),[](const auto& p){return p.sourceSeconds!=p.targetSeconds;}))
+        &&(!hasWet||std::any_of(mask.begin(),mask.end(),[](float g){return g==0.f;}));
+    const bool boundedUv=uvMode=="1"
+        &&juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_UV_NORESAMPLE",{}).trim()!="0";
+    const bool protectDry=!boundedUv&&juce::SystemStats::getEnvironmentVariable("HACHI_MLD5_UV_NORESAMPLE",{}).trim()!="0"
+        &&(!smoothMix||juce::SystemStats::getEnvironmentVariable("HACHI_MLD3_UV_SMOOTH_CLOCK",{}).trim()=="1");
     juce::AudioBuffer<float> result(r.input->getNumChannels(),count);
     try
     {
         for(int ch=0;ch<result.getNumChannels();++ch)
         {
-            const auto* in=r.input->getReadPointer(ch);
+            const auto* in=r.input->getReadPointer(ch);auto* out=result.getWritePointer(ch);
             if(!std::all_of(in,in+n,[](float v){return std::isfinite(v);}))return {};
             std::vector<float> wet;
             if(hasWet)
@@ -105,38 +126,85 @@ juce::AudioBuffer<float> Mld3Renderer::render(const Mld3RenderRequest& inputRequ
                     ?mld::render_case6(pcm,c,true,{0.,std::size_t(count),rate,1.,1024})
                     :mld::render_case5(pcm,c,true,false,mld::Case5ExportRange{0.,std::size_t(count),rate,1.,1024});
                 if(wet.size()!=std::size_t(count))return {};
-                result.copyFrom(ch, 0, wet.data(), count);
             }
-            else result.clear(ch, 0, count);
-        }
-        const bool identity = std::all_of(map.begin(), map.end(),
-            [](const auto& p) { return p.targetSeconds == p.sourceSeconds; })
-            && map.front().targetSeconds <= 0 && map.back().targetSeconds >= duration;
-        const auto read = [&](int ch, double pos)
-        {
-            const auto* in = r.input->getReadPointer(ch);
-            pos = std::clamp(pos, 0., double(n-1));
-            if (identity) return in[int(std::round(pos))];
-            const auto a = int(pos);
-            return in[a] + float(pos-a)*(in[std::min(a+1, n-1)]-in[a]);
-        };
-        mixMldUnvoiced(*r.input, rate, rate, count, sourceAt, [&](int i){return mask[i];}, read,
-            [&](int ch, int i, float dry, float gate)
+            if(separateUv)
             {
-                result.setSample(ch, i, gate > 0.f ? dry + gate*(result.getSample(ch,i)-dry) : dry);
-            });
-        for (int i = 0; i < count; ++i)
-        {
-            const auto gain = float(std::clamp(lane(r.noteGain, double(i)/rate/dt, 1.), 0., 4.));
-            for (int ch = 0; ch < result.getNumChannels(); ++ch)
+                if(hasWet)std::copy(wet.begin(),wet.end(),out);else std::fill_n(out,count,0.f);
+                continue;
+            }
+            float smoothed=mask.front();
+            MldUvTransport transport;
+            int uvEnd=0,returnSamples=0;
+            double m3DryAnchor=0.;double m3DryAnchorTime=0.;bool m3WasUv=false;
+            for(int i=0;i<count;++i)
             {
-                const float value = result.getSample(ch, i)*gain;
-                if (!std::isfinite(value)) return {};
-                result.setSample(ch, i, value);
+                const auto t=double(i)/rate,x=std::clamp(at(t,false)*rate,0.,double(n-1));
+                double readPosition=x;
+                if(protectDry)
+                {
+                    const bool uv=mask[i]<=0.f;
+                    if(uv&&!m3WasUv)
+                    {
+                        m3DryAnchor=x;m3DryAnchorTime=t;
+                        if(smoothMix)
+                        {
+                            uvEnd=i+1;
+                            while(uvEnd<count&&mask[uvEnd]<=0.f)++uvEnd;
+                            returnSamples=uvEnd<count?std::min((uvEnd-i)/2,std::max(2,int(rate*.004))):0;
+                        }
+                    }
+                    else if(uv)readPosition=std::clamp(m3DryAnchor+(t-m3DryAnchorTime)*rate,0.,double(n-1));
+                    m3WasUv=uv;
+                }
+                const int ra=int(readPosition),rb=std::min(ra+1,n-1);
+                float dry=in[ra]+float(readPosition-ra)*(in[rb]-in[ra]);
+                if(boundedUv&&mask[i]==0.f)
+                    dry=transport.read(i,count,n,rate,[&](int j){return at(double(j)/rate,false)*rate;},
+                        [&](int j){return mask[j]==0.f;}).sample(in);
+                // The smoothed gate still contains dry PCM at voiced re-entry.
+                // Crossfade the two reads, never accelerate the anchor to catch up.
+                if(returnSamples>0&&i<uvEnd&&uvEnd-i<=returnSamples)
+                {
+                    const int a=int(x),b=std::min(a+1,n-1);
+                    const float mapped=in[a]+float(x-a)*(in[b]-in[a]);
+                    const float u=float(uvEnd-i-1)/float(returnSamples);
+                    dry=mapped+(dry-mapped)*(u*u*(3.f-2.f*u));
+                }
+                static const bool eqGate3=[]{
+                    const auto text=juce::SystemStats::getEnvironmentVariable("HACHI_MLD3_TEST_EQGATE",{});
+                    return text.trim()=="1";
+                }();
+                if(smoothMix)
+                {
+                    const auto alpha=mask[i]>=smoothed?fastAlpha:slowAlpha;
+                    smoothed=float(double(smoothed)+(double(mask[i])-double(smoothed))*alpha);
+                }
+                const float signal=smoothMix?dry+smoothed*(wet[i]-dry):eqGate3&&mask[i]>0.f
+                    ?dry*std::cos(mask[i]*1.5707963267948966f)+wet[i]*std::sin(mask[i]*1.5707963267948966f)
+                    :(mask[i]>0.f?dry+mask[i]*(wet[i]-dry):dry);
+                out[i]=signal*float(std::clamp(lane(r.noteGain,t/dt,1.),0.,4.));
+                if(!std::isfinite(out[i]))return {};
             }
         }
     }
     catch(const std::exception&){return {};}
+    if(separateUv)
+    {
+        mixMldUvSpans(result,*r.input,rate,[&](int j){return at(double(j)/rate,false)*rate;},
+            [&](int j){return hasWet&&voiced(double(j)/rate);},
+            juce::SystemStats::getEnvironmentVariable("HACHI_MLD_UV_RELEASE",{}).trim()=="1",
+            juce::SystemStats::getEnvironmentVariable("HACHI_MLD_UV_POWER",{}).trim()=="1");
+        for(int i=0;i<count;++i)
+        {
+            const float gain=float(std::clamp(lane(r.noteGain,double(i)/rate/dt,1.),0.,4.));
+            for(int ch=0;ch<result.getNumChannels();++ch)
+            {
+                const float v=result.getSample(ch,i)*gain;
+                if(!std::isfinite(v))return {};
+                result.setSample(ch,i,v);
+            }
+        }
+    }
     return result;
 }
 }

@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
 
-# Public version changes require an explicit user request; small updates use docs/updates.md.
-project(HachiShifterNext VERSION 0.31 LANGUAGES C CXX)
+# The owner designated this rolling development build "dev" (2026-10-27).
+# CMake/Windows retain a legal numeric tuple; every public version string is dev.
+project(HachiShifterNext VERSION 0.0.0 LANGUAGES C CXX)
+set(HACHI_DISPLAY_VERSION "dev" CACHE STRING "Public rolling development version label")
 
 option(HACHI_ENABLE_ASAN "Enable AddressSanitizer for native crash diagnosis" OFF)
 
@@ -82,19 +84,30 @@ if(WIN32)
 endif()
 add_subdirectory("${juce_SOURCE_DIR}" "${juce_BINARY_DIR}" EXCLUDE_FROM_ALL)
 
-# JUCE 8.0.8 creates Windows peers with Direct2D before application code can
-# choose an engine. Start with software rendering to avoid driver-dependent
-# hangs during DocumentWindow construction (reproduced with Wine/WSLg).
+# Initial Windows peer engine; MainComponent::applyRenderingPreference also
+# selects the runtime engine after peer creation. This is not performance proof:
+# CPU-side curve planning must be measured separately from native GPU painting.
 if(WIN32)
     set(HACHI_WINDOWING_FILE "${juce_SOURCE_DIR}/modules/juce_gui_basics/native/juce_Windowing_windows.cpp")
     file(READ "${HACHI_WINDOWING_FILE}" HACHI_WINDOWING_SOURCE)
     set(HACHI_WINDOWING_ORIGINAL "${HACHI_WINDOWING_SOURCE}")
-    string(REPLACE
-        "new HWNDComponentPeer { *this, styleFlags, (HWND) parentHWND, false, 1 }"
-        "new HWNDComponentPeer { *this, styleFlags, (HWND) parentHWND, false, 0 }"
-        HACHI_WINDOWING_SOURCE "${HACHI_WINDOWING_SOURCE}")
-    if(NOT HACHI_WINDOWING_SOURCE MATCHES "parentHWND, false, 0")
-        message(FATAL_ERROR "JUCE Windows software-peer patch no longer matches")
+    # Engine 1 is Direct2D, engine 0 is GDI on this pinned JUCE version.
+    # Keep an explicit software startup escape hatch for driver/headless issues.
+    # No Windows engine index is applied to Linux/macOS/Android peers.
+    set(HACHI_WINDOWS_START_ENGINE 1 CACHE STRING "Windows starting rendering engine (1=Direct2D, 0=GDI software)")
+    set_property(CACHE HACHI_WINDOWS_START_ENGINE PROPERTY STRINGS 0 1)
+    if(NOT HACHI_WINDOWS_START_ENGINE MATCHES "^[01]$")
+        message(FATAL_ERROR "HACHI_WINDOWS_START_ENGINE must be 0 or 1")
+    endif()
+    # Accept pristine JUCE and a cache patched by either earlier engine choice.
+    foreach(HACHI_PREVIOUS_ENGINE IN ITEMS 0 1)
+        string(REPLACE
+            "new HWNDComponentPeer { *this, styleFlags, (HWND) parentHWND, false, ${HACHI_PREVIOUS_ENGINE} }"
+            "new HWNDComponentPeer { *this, styleFlags, (HWND) parentHWND, false, ${HACHI_WINDOWS_START_ENGINE} }"
+            HACHI_WINDOWING_SOURCE "${HACHI_WINDOWING_SOURCE}")
+    endforeach()
+    if(NOT HACHI_WINDOWING_SOURCE MATCHES "parentHWND, false, ${HACHI_WINDOWS_START_ENGINE}")
+        message(FATAL_ERROR "JUCE Windows peer-engine patch no longer matches")
     endif()
     # Restore the original site in caches patched by older releases, then
     # subscribe only Direct2D peers. Software fallback must not wait on DXGI.
@@ -201,6 +214,8 @@ add_subdirectory(third_party/world EXCLUDE_FROM_ALL)
 # moresampler command-line frontend is built or packaged.
 add_subdirectory(third_party/ciglet EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/libllsm2 EXCLUDE_FROM_ALL)
+add_subdirectory(third_party/wcs_k0 EXCLUDE_FROM_ALL)
+add_subdirectory(third_party/wcs_k1 EXCLUDE_FROM_ALL)
 target_compile_definitions(ciglet PUBLIC FP_TYPE=float)
 target_compile_definitions(llsm PUBLIC FP_TYPE=float)
 
@@ -220,6 +235,14 @@ juce_add_gui_app(HachiShifterNext
 if(WIN32)
     get_target_property(HACHI_JUCE_CODE HachiShifterNext JUCE_GENERATED_SOURCES_DIRECTORY)
     get_target_property(HACHI_JUCE_INFO HachiShifterNext JUCE_INFO_FILE)
+    # JUCE's numeric VERSION is required for legal CMake/Windows tuples. Its
+    # generated resource supports replacing only VERSIONINFO while retaining icons.
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/resources/windows/HachiVersion.rc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/HachiVersion.rc" @ONLY)
+    target_compile_definitions(HachiShifterNext PRIVATE
+        JUCE_USER_DEFINED_RC_FILE="${CMAKE_CURRENT_BINARY_DIR}/HachiVersion.rc")
+    set_property(SOURCE "${HACHI_JUCE_CODE}/HachiShifterNext_resources.rc"
+        APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/HachiVersion.rc")
     add_custom_command(OUTPUT "${HACHI_JUCE_CODE}/HachiShifterNext_resources.rc"
         APPEND DEPENDS "${HACHI_JUCE_INFO}")
 endif()
@@ -237,29 +260,6 @@ target_link_libraries(HachiShifterNext PRIVATE NoteDanceAssets)
 
 target_sources(HachiShifterNext PRIVATE
     src/Main.cpp
-    src/cli/CommandLine.h
-    src/cli/CommandLine.cpp
-    src/tests/SmokeCommand.h
-    src/cli/ApplicationCommands.cpp
-    src/tests/LibraryCommands.cpp
-    src/tests/EditorCommands.cpp
-    src/tests/SynthesisCommands.cpp
-    src/tests/NativeCommands.cpp
-    src/tests/OtoCommands.cpp
-    src/tests/EnvelopeCommands.cpp
-    src/tests/NoteCommands.cpp
-    src/tests/AudioCommands.cpp
-    src/tests/PitchCommands.cpp
-    src/tests/VoicebankCommands.cpp
-    src/tests/InterchangeCommands.cpp
-    src/tests/TimelineCommands.cpp
-    src/MainJapaneseAutoAnnotation.cpp
-    src/JapaneseAutoAnnotation.cpp
-    src/JapaneseAnnotationBatch.cpp
-    src/JapaneseAutoAnnotationDialog.cpp
-    src/backend/JapaneseAnnotationAudio.cpp
-    src/backend/JapanesePhonemeAsr.cpp
-    src/backend/TifaJapaneseAligner.cpp
     src/MainComponent.cpp
     src/MainProjectMaterialRegistration.cpp
     src/AccompanimentTempo.cpp
@@ -270,18 +270,11 @@ target_sources(HachiShifterNext PRIVATE
     src/MainComponentMcp.cpp
     src/MainComponentAi.cpp
     src/backend/CodexChatTransport.cpp
+    src/backend/LocalAiHistory.cpp
+    src/backend/LocalAiTurn.cpp
     src/backend/LiveMcpBridge.cpp
     src/MainComponentDiffSinger.cpp
-    src/MainTrackEditorView.cpp
-    src/tests/TrackEditorViewSmoke.cpp
     src/MainComponent.h
-    src/tests/NativeRenderedWaveformSmoke.cpp
-    src/tests/TtsPluginSmoke.cpp
-    src/tests/MaterialSourceAnalysisCacheSmoke.cpp
-    src/tests/WcsNativeSmoke.cpp
-    src/tests/NativeVirtualGroupSmoke.cpp
-    src/NativeVirtualConnectionPlan.h
-    src/NativeVirtualPitchLine.h
     src/AudioEngine.cpp
     src/AudioEngine.h
     src/ProjectModel.cpp
@@ -304,23 +297,68 @@ target_sources(HachiShifterNext PRIVATE
     src/Pinyin.h
     src/PinyinTable.inc
     src/SettingsComponent.cpp
-    src/VoicebankFolderChooser.cpp
     src/SettingsComponent.h
     src/SampleSettings.cpp
     src/PronunciationTiming.cpp
+    src/CvvcPosition.cpp
+    src/CvvcPosition.h
+    src/MelodyneWorkflow.cpp
+    src/MelodyneWorkflow.h
+    src/MainMelodyneWorkflow.cpp
     src/PronunciationTiming.h
+    src/NativeSourceEdgePlan.cpp
+    src/NativeSourceEdgePlan.h
     src/OttoMaterialIO.cpp
     src/OttoMaterialIO.h
+    src/MaterialSourceAnalysisCache.cpp
+    src/MaterialSourceAnalysisCache.h
+    src/MaterialRegistrationAnalysis.cpp
+    src/MaterialRegistrationAnalysis.h
     src/OttoMaterialMigration.cpp
     src/OttoMaterialMigration.h
     src/MaterialPronunciationCatalog.cpp
-    src/MaterialSourceAnalysisCache.cpp
     src/MaterialPronunciationCatalog.h
     src/CommunityDatasetIO.cpp
     src/CommunityDatasetIO.h
-    src/MainCommunityDatasetImport.cpp
+    src/NativeDatasetAnnotation.h
+    src/NativeContextMaterialViews.cpp
+    src/NativeContextMaterialViews.h
+    src/NativeAutoMaterialPlan.h
+    src/NativeAutoMaterialIndex.cpp
+    src/NativeAutoMaterialIndex.h
+    src/NativeManualMaterialBridge.cpp
+    src/NativeManualMaterialBridge.h
+    src/NativeAutoMaterialDiagnostics.cpp
+    src/NativeAutoMaterialDiagnostics.h
+    src/NativeSeamDiagnostics.cpp
+    src/NativeSeamDiagnostics.h
+    src/NativeAutoMaterialPitchModes.cpp
+    src/NativeAutoMaterialPitchModes.h
+    src/NativeAutoMaterialProjectBuilder.cpp
+    src/NativeAutoMaterialProjectBuilder.h
     src/CommunityDatasetImportDialog.cpp
     src/CommunityDatasetImportDialog.h
+    src/MainCommunityDatasetImport.cpp
+    src/MainAutoMaterialSelection.cpp
+    src/JapanesePronunciation.cpp
+    src/JapanesePronunciation.h
+    src/MainJapanesePronunciation.cpp
+    src/JapaneseAutoAnnotation.cpp
+    src/JapaneseAutoAnnotation.h
+    src/JapaneseAnnotationBatch.cpp
+    src/JapaneseAnnotationBatch.h
+    src/JapaneseAutoAnnotationDialog.cpp
+    src/JapaneseAutoAnnotationDialog.h
+    src/MainJapaneseAutoAnnotation.cpp
+    src/MaterialJapaneseLanguage.h
+    src/backend/JapaneseNoteAsr.h
+    src/backend/JapaneseAnnotationAudio.cpp
+    src/backend/JapaneseAnnotationAudio.h
+    src/backend/JapanesePhonemeAsr.cpp
+    src/backend/JapanesePhonemeAsr.h
+    src/backend/TifaJapaneseAligner.cpp
+    src/backend/TifaJapaneseAligner.h
+    src/backend/AnnotationOrtCancellation.h
     src/ProjectMaterialRegistration.cpp
     src/ProjectMaterialRegistration.h
     src/ProjectMaterialRegistrationFacts.cpp
@@ -334,18 +372,20 @@ target_sources(HachiShifterNext PRIVATE
     src/PronunciationCandidateBox.cpp
     src/PronunciationCandidateBox.h
     src/VoicebankSettingsComponent.cpp
+    src/VoicebankFolderChooser.cpp
+    src/VoiceRecordingCache.cpp
+    src/backend/AnalysisModelIdentity.cpp
+    src/NativeMaterialWaveformEditor.cpp
     src/OtoWaveformEditorComponent.cpp
     src/SampleSettings.h
-    src/TtsGeneratorPlugin.cpp
-    src/TtsGeneratorPlugin.h
     src/AssetManagerComponent.cpp
     src/AssetManagerComponent.h
     src/backend/Mld5Renderer.cpp
     src/backend/Mld5Renderer.h
     src/backend/Mld3Renderer.cpp
     src/backend/Mld3Renderer.h
-    src/backend/PsolaRenderer.cpp
-    src/backend/PsolaRenderer.h
+    src/backend/Mld3SourceFrontend.cpp
+    src/backend/Mld3SourceFrontend.h
     src/backend/MelodyneImporter.cpp
     src/backend/MelodyneProvider.cpp
     src/backend/UstImporter.cpp
@@ -368,21 +408,22 @@ target_sources(HachiShifterNext PRIVATE
     src/backend/AudioFileReader.cpp
     src/backend/AudioFileReader.h
     src/backend/NativeAnalyzer.cpp
+    src/backend/NativeAnalysisCache.cpp
+    src/backend/NativeAnalysisCache.h
     src/backend/NativeAnalyzer.h
     src/backend/AnalysisService.cpp
     src/backend/OtoAudioAnalysis.cpp
     src/backend/AnalysisService.h
     src/backend/GameAnalyzer.cpp
-    src/backend/AnalysisModelIdentity.cpp
     src/backend/GameAnalyzer.h
     src/backend/FcpeAnalyzer.cpp
     src/backend/FcpeAnalyzer.h
     src/backend/NsfHifiganRenderer.cpp
     src/backend/NsfHifiganRenderer.h
-    src/backend/Llsm2Renderer.cpp
-    src/backend/Llsm2Renderer.h
     src/backend/WcsNativeRenderer.cpp
     src/backend/WcsNativeRenderer.h
+    src/backend/WcsTone.h
+    third_party/wcs_native/native_dsp.c
     src/backend/WcsNonLoopFeatures.cpp
     src/backend/WcsNonLoopFeatures.h
     src/backend/OrtExecution.cpp
@@ -406,7 +447,7 @@ endif()
 
 target_compile_definitions(HachiShifterNext PRIVATE
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:HachiShifterNext,JUCE_PRODUCT_NAME>"
-    JUCE_APPLICATION_VERSION_STRING="${PROJECT_VERSION}"
+    JUCE_APPLICATION_VERSION_STRING="${HACHI_DISPLAY_VERSION}"
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_REPORT_APP_USAGE=0
     JUCE_USE_CURL=0
@@ -436,6 +477,8 @@ else()
 endif()
 
 target_link_libraries(HachiShifterNext PRIVATE
+    hachi_wcs_k0
+    hachi_wcs_k1
     hachi_mld5_re
     yaml-cpp::yaml-cpp
     juce::juce_audio_formats
@@ -449,6 +492,10 @@ target_link_libraries(HachiShifterNext PRIVATE
     world::core
     llsm
 )
+
+if(WIN32)
+    target_link_libraries(HachiShifterNext PRIVATE ole32 oleaut32)
+endif()
 
 if(TARGET hachi_onnxruntime)
     target_link_libraries(HachiShifterNext PRIVATE hachi_onnxruntime)
@@ -480,14 +527,6 @@ else()
     target_compile_definitions(HachiShifterNext PRIVATE HACHI_HAS_ONNX_ANALYSIS=0 HACHI_HAS_ORT_DML=0)
 endif()
 
-# All five UI languages are external data; rebuilds also copy catalog-only edits.
-add_custom_target(HachiTranslations ALL
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HachiShifterNext>/lang"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/resources/lang/translations.tsv"
-        "$<TARGET_FILE_DIR:HachiShifterNext>/lang/translations.tsv")
-add_dependencies(HachiShifterNext HachiTranslations)
-
 add_custom_command(TARGET HachiShifterNext POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HachiShifterNext>/engines/diffsinger"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -502,6 +541,16 @@ add_custom_command(TARGET HachiShifterNext POST_BUILD
         "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/english_g2p.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/requirements.txt"
         "$<TARGET_FILE_DIR:HachiShifterNext>/engines/diffsinger")
+
+# Translations are external runtime data, never compiled into the executable.
+# Use a dependency-tracked target so TSV-only edits also reach local builds.
+add_custom_target(HachiTranslations ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HachiShifterNext>/lang"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/../resources/lang/translations.tsv"
+        "$<TARGET_FILE_DIR:HachiShifterNext>/lang/translations.tsv"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../resources/lang/translations.tsv")
+add_dependencies(HachiShifterNext HachiTranslations)
 
 # Keep locally prepared analysis weights beside the binary, so builds and
 # portable packages use the same default without absolute machine paths.

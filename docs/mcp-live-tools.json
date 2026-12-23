@@ -426,7 +426,7 @@
   },
   {
     "name": "native_materialize_reference",
-    "description": "Create or reuse tuning targets for explicitly listed notes on a different source track. The first call pairs the native target lane with that source. One undo; reference never edited. Does not choose a recording.",
+    "description": "Create or reuse tuning targets for explicitly listed score reference notes on a paired native tuning track. One undo; reference never edited. Does not choose a recording.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -436,7 +436,7 @@
         },
         "track_id": {
           "type": "string",
-          "description": "Editable native destination track, never the source lane"
+          "description": "Paired tuning track, NOT reference track"
         },
         "note_ids": {
           "type": "array",
@@ -461,50 +461,6 @@
         "document_id",
         "track_id",
         "note_ids"
-      ]
-    }
-  },
-  {
-    "name": "native_engine_preview",
-    "description": "Preview a WHOLE editable native track pitch-engine change. Selected notes limit only the A/B audio range. With no notes selected, specify the focused native track. Commit only with explicit approval.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "document_id": {
-          "type": "string",
-          "description": "Current document ID"
-        },
-        "track_id": {
-          "type": "string",
-          "description": "Exact native tuning track ID from native_workflow_status"
-        },
-        "pitch_algorithm": {
-          "type": "string",
-          "description": "Built-in native pitch algorithm. psola uses pitch-synchronous waveform grains.",
-          "enum": [
-            "psola",
-            "mld5",
-            "mld3",
-            "mld3-smooth",
-            "llsm2",
-            "world"
-          ]
-        },
-        "expected_revision": {
-          "type": "integer",
-          "description": "Required for live edits: revision read from editor_status/editor_query"
-        },
-        "session_id": {
-          "type": "string",
-          "description": "Optional assertion of the connected window session ID"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "expected_revision",
-        "document_id",
-        "track_id",
-        "pitch_algorithm"
       ]
     }
   },
@@ -564,6 +520,12 @@
                 "description": "Absolute value (gain is linear; modulation/drift: 1 = 100%)",
                 "minimum": 0,
                 "maximum": 2
+              },
+              "body_residual_scale": {
+                "type": "number",
+                "description": "Absolute value (gain is linear; modulation/drift: 1 = 100%)",
+                "minimum": 0,
+                "maximum": 1
               }
             },
             "required": [
@@ -592,8 +554,156 @@
     }
   },
   {
+    "name": "native_expression_preview",
+    "description": "Natural language assistant: interpret the request first, then give relative changes and optional end changes interpolated by chronological note onset. No automatic keyword guessing. Preserves lyrics, recordings, timing and manual pitch. Report skipped notes and audition before asking for approval.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "request": {
+          "type": "string",
+          "description": "Original musical request, no file instructions"
+        },
+        "start": {
+          "type": "object",
+          "description": "Relative changes chosen by the assistant from the user's phrase. Omit anything the user wants preserved.",
+          "properties": {
+            "gain_db": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "breath": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "tension": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "formant_semitones": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "modulation": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "drift": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            }
+          },
+          "additionalProperties": false
+        },
+        "end": {
+          "type": "object",
+          "description": "Relative changes chosen by the assistant from the user's phrase. Omit anything the user wants preserved.",
+          "properties": {
+            "gain_db": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "breath": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "tension": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "formant_semitones": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "modulation": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "drift": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            }
+          },
+          "additionalProperties": false
+        },
+        "targets": {
+          "type": "array",
+          "description": "Explicit subset of current selection, in any order. Omit to use all selected sung notes.",
+          "items": {
+            "type": "string",
+            "description": "Selected note ID"
+          }
+        },
+        "preserve_pitch": {
+          "type": "boolean",
+          "description": "Default true. Only disable for explicit pitch expression edits."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "request",
+        "start"
+      ]
+    }
+  },
+  {
+    "name": "native_engine_preview",
+    "description": "Preview one whole native track engine change without editing. Selection limits only audition. Focus the track; obtain approval before commit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document ID"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Focused editable native track ID"
+        },
+        "pitch_algorithm": {
+          "type": "string",
+          "description": "Built-in native pitch engine; the change affects the whole track",
+          "enum": [
+            "mld5",
+            "mld3",
+            "mld3-smooth",
+            "world"
+          ]
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "track_id",
+        "pitch_algorithm"
+      ]
+    }
+  },
+  {
     "name": "native_tuning_commit",
-    "description": "Commit the last native parameter, curve or whole-track engine preview in this window as one Undo. Refuses changed document, revision or selection.",
+    "description": "Commit the last native parameter, curve or whole-track engine preview as one Undo. Refuses changed document, revision or selection.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -604,6 +714,10 @@
         "preview_id": {
           "type": "string",
           "description": "Token from preview"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "Required after explicit approval for engine and expression changes. Expressions also require successful audition."
         },
         "expected_revision": {
           "type": "integer",
@@ -624,7 +738,7 @@
   },
   {
     "name": "native_tuning_audition",
-    "description": "Render before and proposed WAVs in a new temporary folder without modifying the live project. One editable native track with recordings, maximum 30 seconds. Poll editor_job_status.",
+    "description": "Render before and proposed WAVs without modifying the project. One native track, up to 30 seconds. Engine previews use selected notes or the whole short track. Poll editor_job_status.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -719,12 +833,12 @@
                 "description": "2..256 [seconds, absolute MIDI] points. Local stroke with preserved edge values; marks pitch user-authored.",
                 "items": {
                   "type": "array",
-                  "description": "[note seconds, value]",
+                  "description": "[note-local seconds, value]",
                   "minItems": 2,
                   "maxItems": 2,
                   "items": {
                     "type": "number",
-                    "description": "Finite number"
+                    "description": "Finite coordinate"
                   }
                 },
                 "minItems": 2,
@@ -735,12 +849,12 @@
                 "description": "2..256 [seconds, gain dB -60..12] points. Replaces the note gain envelope.",
                 "items": {
                   "type": "array",
-                  "description": "[note seconds, value]",
+                  "description": "[note-local seconds, value]",
                   "minItems": 2,
                   "maxItems": 2,
                   "items": {
                     "type": "number",
-                    "description": "Finite number"
+                    "description": "Finite coordinate"
                   }
                 },
                 "minItems": 2,
@@ -772,7 +886,7 @@
   },
   {
     "name": "native_glide_preview",
-    "description": "Plan pitch transitions for one existing enabled virtual group. Select every member including VC first. Uses note-local pitch strokes across adjacent members. Timing and bindings stay intact. Audition then commit the token.",
+    "description": "Plan pitch transitions for one existing enabled virtual group. Select every member including VC first. Does not rewrite timing or source bindings. Audition then commit the token.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -790,7 +904,7 @@
         },
         "replace_controls": {
           "type": "boolean",
-          "description": "Only true after explicit approval to overwrite manually edited pitch controls"
+          "description": "Only true after explicit approval to overwrite existing group controls"
         },
         "expected_revision": {
           "type": "integer",
@@ -810,8 +924,103 @@
     }
   },
   {
+    "name": "editor_query",
+    "description": "Read selected notes by default; scope=project with note_ids reads exact IDs across tracks. Ranges use absolute project seconds; curves are opt-in",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_ids": {
+          "type": "array",
+          "description": "Exact note IDs; editor_select accepts [] to clear selection",
+          "items": {
+            "type": "string",
+            "description": "Stable note ID"
+          }
+        },
+        "scope": {
+          "type": "string",
+          "description": "selection (default) or project"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Optional track filter"
+        },
+        "from_seconds": {
+          "type": "number",
+          "description": "Range start on project timeline"
+        },
+        "to_seconds": {
+          "type": "number",
+          "description": "Range end on project timeline"
+        },
+        "include_curves": {
+          "type": "boolean",
+          "description": "Include dense pitch, references and FLAG curves, default false"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Pagination start, default 0"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Notes per page, 1..256, default 64"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "editor_select",
+    "description": "Change real GUI selection and focus; [] clears it",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_ids": {
+          "type": "array",
+          "description": "Exact note IDs; editor_select accepts [] to clear selection",
+          "items": {
+            "type": "string",
+            "description": "Stable note ID"
+          }
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Focus this track"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
     "name": "native_material_picker",
-    "description": "Open the native picker for one selected tuning note. Default same sound. An explicit query searches other pronunciations without editing the lyric. Does not apply a recording.",
+    "description": "Search without a popup for one selected native tuning note. Poll native_material_candidates. An alternate pronunciation does not edit the lyric or apply a recording.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -902,16 +1111,17 @@
         },
         "action": {
           "type": "string",
-          "description": "audition toggles raw preview; choose submits for verified binding; close dismisses an idle picker",
+          "description": "audition plays raw audio; context renders a temporary WAV in the melody without committing. Poll native_material_candidates for context_state and context_wav. Only choose after user approval; close cancels.",
           "enum": [
             "audition",
+            "context",
             "choose",
             "close"
           ]
         },
         "candidate_id": {
           "type": "string",
-          "description": "Required for audition and choose"
+          "description": "Required for audition, context and choose"
         },
         "expected_revision": {
           "type": "integer",
@@ -973,101 +1183,6 @@
     }
   },
   {
-    "name": "editor_query",
-    "description": "Read selected notes by default. To compare exact notes across tracks use scope=project and note_ids. Ranges use absolute project seconds.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "note_ids": {
-          "type": "array",
-          "description": "Exact note IDs; editor_select accepts [] to clear selection",
-          "items": {
-            "type": "string",
-            "description": "Stable note ID"
-          }
-        },
-        "scope": {
-          "type": "string",
-          "description": "selection (default) or project"
-        },
-        "track_id": {
-          "type": "string",
-          "description": "Optional track filter"
-        },
-        "from_seconds": {
-          "type": "number",
-          "description": "Range start on project timeline"
-        },
-        "to_seconds": {
-          "type": "number",
-          "description": "Range end on project timeline"
-        },
-        "include_curves": {
-          "type": "boolean",
-          "description": "Include dense pitch, references and FLAG curves, default false"
-        },
-        "offset": {
-          "type": "integer",
-          "description": "Pagination start, default 0"
-        },
-        "limit": {
-          "type": "integer",
-          "description": "Notes per page, 1..256, default 64"
-        },
-        "expected_revision": {
-          "type": "integer",
-          "description": "Required for live edits: revision read from editor_status/editor_query"
-        },
-        "session_id": {
-          "type": "string",
-          "description": "Optional assertion of the connected window session ID"
-        },
-        "document_id": {
-          "type": "string",
-          "description": "Optional guard from editor_status; rejects a switched document"
-        }
-      },
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "editor_select",
-    "description": "Change the real GUI selection on one visible track; [] clears it. Use editor_query for cross-track reads.",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "note_ids": {
-          "type": "array",
-          "description": "Exact note IDs; editor_select accepts [] to clear selection",
-          "items": {
-            "type": "string",
-            "description": "Stable note ID"
-          }
-        },
-        "track_id": {
-          "type": "string",
-          "description": "Focus this track"
-        },
-        "expected_revision": {
-          "type": "integer",
-          "description": "Required for live edits: revision read from editor_status/editor_query"
-        },
-        "session_id": {
-          "type": "string",
-          "description": "Optional assertion of the connected window session ID"
-        },
-        "document_id": {
-          "type": "string",
-          "description": "Optional guard from editor_status; rejects a switched document"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "expected_revision"
-      ]
-    }
-  },
-  {
     "name": "editor_batch",
     "description": "Apply up to 128 project edit commands atomically with one Undo; imports, file and transport commands are excluded",
     "inputSchema": {
@@ -1075,7 +1190,52 @@
       "properties": {
         "commands": {
           "type": "array",
-          "description": "[{name: tool_name, arguments: {...}}, ...]"
+          "description": "Ordered edits; pass revision and session only on the outer request",
+          "items": {
+            "type": "object",
+            "description": "One project edit",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Allowed edit tool",
+                "enum": [
+                  "add_track",
+                  "set_track",
+                  "set_clip",
+                  "move_clip",
+                  "resize_clip",
+                  "duplicate_clip",
+                  "transpose_note",
+                  "edit_notes_pitch",
+                  "duplicate_notes",
+                  "resize_note",
+                  "set_note",
+                  "set_pitch_curve",
+                  "add_note",
+                  "remove_note",
+                  "toggle_note_connection",
+                  "remove_clip",
+                  "remove_track",
+                  "set_tempo",
+                  "ds_set_pitch_offset",
+                  "ds_set_parameter",
+                  "ds_set_pronunciation",
+                  "ds_set_timing"
+                ]
+              },
+              "arguments": {
+                "type": "object",
+                "description": "Tool-specific fields without expected_revision or session_id"
+              }
+            },
+            "required": [
+              "name",
+              "arguments"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 128
         },
         "expected_revision": {
           "type": "integer",
@@ -1092,6 +1252,7 @@
       },
       "additionalProperties": false,
       "required": [
+        "commands",
         "expected_revision"
       ]
     }
@@ -1119,7 +1280,10 @@
           "description": "Optional guard from editor_status; rejects a switched document"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "job_id"
+      ]
     }
   },
   {
@@ -1145,7 +1309,10 @@
           "description": "Optional guard from editor_status; rejects a switched document"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "required": [
+        "job_id"
+      ]
     }
   },
   {
@@ -1157,6 +1324,12 @@
         "whole_track": {
           "type": "boolean",
           "description": "Explicitly regenerate entire focused track, default false"
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "description": "Cancellation deadline, 1..3600 seconds, default 300",
+          "minimum": 1,
+          "maximum": 3600
         },
         "expected_revision": {
           "type": "integer",
@@ -1187,6 +1360,12 @@
           "type": "boolean",
           "description": "Explicitly regenerate entire focused track, default false"
         },
+        "timeout_seconds": {
+          "type": "number",
+          "description": "Cancellation deadline, 1..3600 seconds, default 300",
+          "minimum": 1,
+          "maximum": 3600
+        },
         "expected_revision": {
           "type": "integer",
           "description": "Required for live edits: revision read from editor_status/editor_query"
@@ -1216,6 +1395,12 @@
           "type": "boolean",
           "description": "Return entire focused track instead of selection"
         },
+        "timeout_seconds": {
+          "type": "number",
+          "description": "Cancellation deadline, 1..3600 seconds, default 300",
+          "minimum": 1,
+          "maximum": 3600
+        },
         "expected_revision": {
           "type": "integer",
           "description": "Required for live edits: revision read from editor_status/editor_query"
@@ -1238,6 +1423,12 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "timeout_seconds": {
+          "type": "number",
+          "description": "Cancellation deadline, 1..3600 seconds, default 300",
+          "minimum": 1,
+          "maximum": 3600
+        },
         "expected_revision": {
           "type": "integer",
           "description": "Required for live edits: revision read from editor_status/editor_query"
@@ -1827,6 +2018,22 @@
           "type": "string",
           "description": "The file to open: .hjpx, .hspx, .mpd, .mid or a recording.  A recording is analysed as it comes in."
         },
+        "auto_merge_consonants": {
+          "type": "boolean",
+          "description": "MPD only. Same-source sibilant merge with durable restore. Default false."
+        },
+        "auto_virtual_connections": {
+          "type": "boolean",
+          "description": "MPD only. Discover cross-source virtual routes. Default false."
+        },
+        "auto_virtual_pitch": {
+          "type": "boolean",
+          "description": "MPD only. Generate local glides on newly created routes. Default false."
+        },
+        "auto_register_transitions": {
+          "type": "boolean",
+          "description": "MPD annotation policy. Default true; does not enable audio optimization."
+        },
         "game_model_dir": {
           "type": "string",
           "description": "Folder holding the GAME model, instead of the configured one"
@@ -1937,7 +2144,7 @@
   },
   {
     "name": "import_audio",
-    "description": "Import an audio file at start_seconds / 导入音频",
+    "description": "Import audio at start_seconds. Accompaniment tracks keep raw audio without vocal analysis / 伴奏轨直接导入，不分析人声",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2288,6 +2495,22 @@
             "game+fcpe"
           ]
         },
+        "auto_merge_consonants": {
+          "type": "boolean",
+          "description": "MPD only. Same-source sibilant merge with durable restore. Default false."
+        },
+        "auto_virtual_connections": {
+          "type": "boolean",
+          "description": "MPD only. Discover cross-source virtual routes. Default false."
+        },
+        "auto_virtual_pitch": {
+          "type": "boolean",
+          "description": "MPD only. Generate local glides on newly created routes. Default false."
+        },
+        "auto_register_transitions": {
+          "type": "boolean",
+          "description": "MPD annotation policy. Default true; does not enable audio optimization."
+        },
         "game_model_dir": {
           "type": "string",
           "description": "Folder holding the GAME model, instead of the configured one"
@@ -2339,6 +2562,40 @@
       },
       "required": [
         "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "restore_merged_consonant",
+    "description": "Restore archived original consonant/vowel fragments through the common Model authority",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "Merged note ID"
+        },
+        "discard_merged_edits": {
+          "type": "boolean",
+          "description": "Explicitly discard edits made after merging. Default false."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "note_id",
         "expected_revision"
       ],
       "additionalProperties": true
@@ -2470,20 +2727,22 @@
         },
         "pitch_algorithm": {
           "type": "string",
-          "description": "Native psola uses pulse-synchronous pitch shifting. utau is a plain UTAU track; utau4 (jie) and utaumou (mou) are the four-region modes.",
+          "description": "What sings the notes. mld3 selects MLD3 Crisp; mld3-smooth selects MLD3 Smooth. utau is a plain UTAU track; utau4 (jie) and utaumou (mou) are the four-region modes.",
           "enum": [
             "mld5",
             "mld3",
             "mld3-smooth",
-            "psola",
-            "llsm2",
+            "wcsndm-k2",
+            "wcsndm-pk",
+            "wcsndm-k0",
+            "wcsndm-k1",
+            "wcsndm-v1",
+            "wcsndm-v2",
+            "wcsndm-hf",
+            "wcsndm-hn",
             "world",
             "vslib",
             "nsf-hifigan",
-            "wcsndm-k0",
-            "wcsndm-k1",
-            "wcsndm-k2",
-            "wcsndm-hf",
             "utau",
             "utau4",
             "jie",
@@ -2531,7 +2790,7 @@
         },
         "merge_contiguous_source": {
           "type": "boolean",
-          "description": "Decode explicitly connected same-source clips together, including process order; default false."
+          "description": "Render proven continuous same-source material as one session before slicing; new MLD5 selections default true, NSF keeps its existing false default. Combine process-then-splice with false for independent per-clip rendering, or true for source-continuous rendering."
         },
         "utau_global_flags": {
           "type": "string",
@@ -2764,9 +3023,7 @@
           "type": "array",
           "description": "The notes to change",
           "items": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": true
+            "type": "string"
           }
         },
         "note_id": {
@@ -2824,9 +3081,7 @@
           "type": "array",
           "description": "The notes to copy",
           "items": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": true
+            "type": "string"
           }
         },
         "note_id": {
@@ -2952,7 +3207,15 @@
         },
         "amplitude_envelope": {
           "type": "array",
-          "description": "[[seconds, dB], ...] from the note's start; negative seconds reach into the preutterance"
+          "description": "[[seconds, dB], ...] from the note's start; negative seconds reach into the preutterance",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          }
         },
         "tail_fade": {
           "type": "string",
@@ -3076,9 +3339,7 @@
           "type": "array",
           "description": "Flags per region, as [\"f1\",\"f2\",\"f3\",\"f4\"]; an empty entry leaves that region on the note's own flags",
           "items": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": true
+            "type": "string"
           }
         },
         "flag_split": {
@@ -3098,15 +3359,28 @@
             },
             "points": {
               "type": "array",
-              "description": "[[seconds, value], ...] measured from the note's start.  Seconds may be negative, which reaches into the preutterance.  A third entry names the shape of the segment arriving there: linear, smooth, ease-in, ease-out or custom-bezier.  An empty list drops this flag's curve and leaves the others."
+              "description": "[[seconds, value], ...] measured from the note's start.  Seconds may be negative, which reaches into the preutterance.  A third entry names the shape of the segment arriving there: linear, smooth, ease-in, ease-out or custom-bezier.  An empty list drops this flag's curve and leaves the others.",
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 3
+              }
             }
           },
+          "required": [
+            "points"
+          ],
           "additionalProperties": true,
-          "description": "One flag's curve in note-local seconds. Native WCSNDM keys: WCS:g, WCS:Mo, WCS:ME, WCS:Mr, WCS:NA, WCS:Mt, WCS:Mb, WCS:MO, WCS:MT, WCS:MB, WCS:Mg, WCS:Mc, WCS:MG, WCS:MC. HiFisampler keys: HIFI:g, HIFI:Hb, HIFI:Hv, HIFI:Ht, HIFI:HG, HIFI:P, HIFI:t, HIFI:A."
+          "description": "One flag's curve across the note. HiFisampler keys are HIFI:g, HIFI:Hb, HIFI:Hv, HIFI:Ht, HIFI:HG, HIFI:P, HIFI:t, HIFI:A; these preserve the native flag units."
         },
         "flag_curve_g": {
           "type": "array",
-          "description": "The g curve on its own, as [[seconds, value], ...]; an empty list drops it"
+          "description": "The g curve on its own, as [[seconds, value], ...]; an empty list drops it",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3
+          }
         },
         "expected_revision": {
           "type": "integer",
@@ -3294,9 +3568,7 @@
           "type": "array",
           "description": "Consecutive voiced notes on one track",
           "items": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": true
+            "type": "string"
           }
         },
         "enabled": {

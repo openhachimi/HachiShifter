@@ -107,6 +107,8 @@ inline bool runDiffSingerParametersSmoke(const juce::File& output, const juce::F
     check("release_frozen_prediction",sampleDiffSingerFlagCurves(current()).empty());
     ProjectModel defaults;auto plain=data;plain.tracks[0].voicebankDirectory=juce::File{};defaults.replace(plain);
     defaults.setTrackVoicebankDirectory("ds",bank);
+    check("bank_change_is_not_conversion",!trackIsDiffSinger(defaults.snapshot().tracks[0]));
+    defaults.setTrackEditingType("ds",TrackType::diffSinger);
     check("enter_DS_enables_existing_notes",defaults.snapshot().tracks[0].clips[0].notes[0].utauFlagCurveEnabled);
     const auto added=defaults.addNote("clip",2.6,.3,60);
     const auto findAdded=[&](const ProjectData& d){for(const auto& note:d.tracks[0].clips[0].notes)if(note.id==added)return note;return NoteData{};};
@@ -159,6 +161,31 @@ inline bool runDiffSingerParametersSmoke(const juce::File& output, const juce::F
     auto newer=remembered; for(auto& p:newer[1].points)p.value+=2;
     reopened.rememberDiffSingerParameters({{"n",newer}});
     check("automatic_result_preserves_manual_base",flagCurvePointsFor(reopened.snapshot().tracks[0].clips[0].notes[0],"DS:ABS:BREC")[0].value==editedBase[0].value);
+    {
+        auto seed=reopened.snapshot();auto& note=seed.tracks.front().clips.front().notes.front();
+        note.utauFlagCurveEnabled=true;note.utauFlagCurves.push_back({"DS:BREC",{{0,7}}});
+        note.utauFlagCurves.push_back({"WCS:BRE",{{0,12}}});
+        ProjectModel local;local.resetDocument(seed);const auto key=local.contentFingerprint();const auto rev=local.revisionNumber();
+        FlagCurve energy{"DS:REF:ENE",{{-.1,-45},{.9,-34}}};
+        check("unknown_target_rejects_whole_retake",!local.applyDiffSingerParameters(rev,{{"n",{energy}},{"missing",{ref}}}));
+        check("duplicate_channel_rejected",!local.applyDiffSingerParameters(rev,{{"n",{energy,energy}}}));
+        check("immutable_prediction_layers",!local.setDiffSingerParameterCurve("n","DS:REF:BREC",editAuto)
+            &&!local.setNoteUtauFlagCurve("n","DS:AUTO:BREC",editAuto)&&!local.resetNotesUtauFlagCurve({"n"},"DS:AUTO:BREC"));
+        check("rejections_no_undo",local.revisionNumber()==rev&&!local.canUndo()&&local.contentFingerprint()==key);
+        check("partial_energy_retake",local.applyDiffSingerParameters(rev,{{"n",{energy}}}));
+        const auto currentNote=[&]{return local.snapshot().tracks.front().clips.front().notes.front();};
+        const auto after=currentNote();const auto base=flagCurvePointsFor(after,"DS:ABS:BREC");
+        check("retake_keeps_other_manual_channel",base.size()==editedBase.size()&&std::equal(base.begin(),base.end(),editedBase.begin(),
+            [](auto a,auto b){return a.timeSeconds==b.timeSeconds&&a.value==b.value;})&&diffSingerParameterHandles(after,"DS:ABS:BREC").size()==editAuto.size());
+        check("retake_keeps_offset_and_foreign_lane",flagCurvePointsFor(after,"DS:BREC").size()==1&&flagCurvePointsFor(after,"WCS:BRE").size()==1);
+        check("retake_atomic_undo_redo",local.undo()&&local.contentFingerprint()==key&&local.redo());
+        check("flag_reset_scoped_to_ds",local.resetNotesUtauFlagCurves({"n"})&&flagCurvePointsFor(currentNote(),"DS:BREC").empty()
+            &&flagCurvePointsFor(currentNote(),"WCS:BRE").size()==1&&!flagCurvePointsFor(currentNote(),"DS:ABS:BREC").empty());
+        check("second_reset_is_noop",!local.resetNotesUtauFlagCurves({"n"}));
+        seed.tracks.front().scoreReferenceOnly=true;local.resetDocument(seed);
+        check("reference_track_rejects_prediction_and_edits",!local.applyDiffSingerParameters(local.revisionNumber(),{{"n",{ref}}})
+            &&!local.setDiffSingerParameterCurve("n","DS:ABS:BREC",{})&&!local.resetNotesUtauFlagCurves({"n"})&&!local.canUndo());
+    }
     if (realBank.isDirectory()) {
         auto real=data;real.tracks[0].voicebankDirectory=realBank;
         backend::DiffSingerOptions options;options.backend=2;options.preview=1;backend::DiffSingerRenderer::configure(options);

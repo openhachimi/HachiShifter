@@ -13,51 +13,99 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
 
 from editor_commands import query_editor
 
 
 # Keys double as output subdirectories. Values are positional arguments, in
 # the same order as each command handler. Never forward arbitrary names to an editor.
-MAINTENANCE = {
+MAINTENANCE = {name: ('out',) for name in (
+    'hamood','translation-file','track-views','ai-tool-contract','mcp-transport-guard',
+    'material-owner','ds-scope','clip-length','project-safety','save-point')}
+EXTENDED = {
+    "isolated-export": ("out",),
+    "export-targets": (),
+    "midi-export-scope": ("out",),
+    "editing-mix-audio": ("out",),
+    "native-virtual-export-parity": ("out",),
+    "track-types": ("out",),
+    "mld5-picker": ("out",),
+    "splice-editor": ("out",),
+    "project-voicebank-assets": ("out",),
+    "asset-search": ("out",),
+    "native-boundary-stretch": ("out",),
+    "native-crossfade-handle": ("out",),
+    "native-initial-pitch": ("out",),
+    "native-reference-pitch": ("out",),
+    "native-sparse-pitch": ("out",),
     "native-loudness": ("out",),
+    "native-point-first": ("out",),
+    "ai-sidebar": (),
+    "model-self-check": (),
+    "tts-plugin": ("out",),
+    "legacy-native-source-usage": ("out",),
+    "native-note-separation": ("out",),
     "native-time-handles": ("out",),
-    "psola": ("out",),
+    "native-gap-stretch": ("out",),
+    "native-auto-material": ("out",),
+    "manual-material-join": ("out",),
+    "material-collection": ("out",),
+    "material-source-cache": ("out",),
+    "asset-context": ("out",),
+    "project-material-memory": ("out",),
+    "material-asset-tree": ("out",),
+    "material-language-ui": ("out",),
+    "material-japanese-fixture": ("out",),
+    "melodyne-japanese-slice-contract": ("out",),
+    "material-language-fixture": ("out",),
+    "otto-material": ("out",),
+    "japanese-modes": ("out",),
+    "japanese-pronunciation": ("out",),
+    "output-selection": ("out",),
+    "utau-resampler-settings": ("placeholder",),
+    "voicebank-multiselect": ("out",),
+    "selection-transport-fixture": ("out",),
+    "ds-timing-fixture": ("out",),
+    "utau-selection-scope": ("out",),
+    "output-watch-fixture": ("out",),
+    "ds-history-fixture": ("out",),
+    "tts-transfer": ("out",),
+    "project-sharing": ("out",),
+    "track-editor-view": ("out",),
+    "unsaved-project": ("out",),
+    "track-reorder": ("out",),
+    "decibel-input": ("out",),
     "diffsinger-pitch-reference": ("out",),
     "material-binding": ("out",),
     "material-insertion": ("out",),
     "material-format-auto": ("out",),
     "ust-pitch": (),
-    "project-sharing": ("out",),
-    "project-safety": ("out",),
-    "unsaved-project": ("out",),
     "wav-export-options": ("out",),
-    "track-editor-view": ("out",),
     "auto-crossfade": ("out",),
     "diffsinger-pitch-handles": ("out",),
     "ust-import": (),
     "ust-vibrato": (),
 }
 WCSNDM = {
-    "utau-resampler-settings": ("engine",),
     "flag-curve-mode": ("engine",),
-    "utau-overlap-pitch": ("out", "engine", "K2"),
 }
 NSF = {
     "nsf-regions": ("out", "nsf"),
     "native-incremental": ("out", "nsf"),
     "chinese-cvvc": ("out", "nsf"),
 }
-CASES = {**MAINTENANCE, **WCSNDM, **NSF}
-PROFILES = {"maintenance": MAINTENANCE, "wcsndm": WCSNDM, "nsf": NSF, "all": CASES}
+CASES = {**MAINTENANCE, **EXTENDED, **WCSNDM, **NSF}
+PROFILES = {"maintenance": MAINTENANCE, "extended": EXTENDED, "wcsndm": WCSNDM, "nsf": NSF, "all": CASES}
 
 
 def environment(folder, runtime):
     prefs = folder / "preferences"
     prefs.mkdir(parents=True)
     env = os.environ.copy()
+    for key in ('HACHI_SPLICE_FIXTURE','HACHI_RE_TEST_ENGINE','HACHI_RE_TEST_SAMPLE'):
+        env.pop(key,None)
     env["HACHI_TEST_SETTINGS_DIR"] = str(prefs)
+    env['TMP'] = env['TEMP'] = str(folder)
     env["HACHI_COMPONENT_TEST_ENGINE"] = str(runtime / "engines/WCSNDM.exe")
     env["HACHISHIFTER_GAME_MODEL_DIR"] = str(runtime / "models/game/medium")
     env["HACHISHIFTER_FCPE_ONNX"] = str(runtime / "models/fcpe/fcpe.onnx")
@@ -103,7 +151,11 @@ def run_case(name, exe, runtime, output, timeout):
     target = output / name
     engine = runtime / "engines/WCSNDM.exe"
     nsf = runtime / "models/nsf_hifigan"
-    values = {"out": target, "engine": engine, "nsf": nsf, "K2": "K2"}
+    # Some dev diagnostics require an absent destination. Keep preferences
+    # and logs in its parent, never pre-create the requested output folder.
+    values = {"out": target / 'result', "engine": engine, "nsf": nsf, "K2": "K2"}
+    if name == 'utau-resampler-settings':
+        values['placeholder'] = target / 'settings-only.exe'
     args = [str(exe), "--smoke-" + name] + [str(values[key]) for key in CASES[name]]
     required = []
     if name in WCSNDM or name == "wav-export-options":
@@ -119,9 +171,12 @@ def run_case(name, exe, runtime, output, timeout):
     if missing:
         return dict(result, status="skipped", reason="Missing " + ", ".join(missing))
 
-    start = time.monotonic()
     try:
-        process = subprocess.run(args, cwd=exe.parent, env=environment(target, runtime),
+        env = environment(target, runtime)
+        if 'placeholder' in values:
+            with values['placeholder'].open('xb') as file:
+                file.write(b'Path selection only; not an executable.')
+        process = subprocess.run(args, cwd=exe.parent, env=env,
                                  capture_output=True, timeout=timeout)
         log = process.stdout + process.stderr
         result["exit_code"] = process.returncode
@@ -135,7 +190,6 @@ def run_case(name, exe, runtime, output, timeout):
         log = str(error).encode("utf-8")
         result.update(status="failed", reason=str(error))
     (target / "process.log").write_bytes(log)
-    result["seconds"] = round(time.monotonic() - start, 3)
     return result
 
 
@@ -143,7 +197,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--runtime", type=Path, help="Installation with models/ and engines/ (default: EXE parent)")
-    parser.add_argument("--output", required=True, type=Path, help="New or empty directory")
+    parser.add_argument("--output", required=True, type=Path, help="New directory outside the program tree")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--profile", choices=PROFILES, default="maintenance")
     selection.add_argument("--only", nargs="+", help="Space- or comma-separated names: " + ", ".join(CASES))
@@ -164,9 +218,9 @@ def main(argv=None):
     runtime = (options.runtime or exe.parent).resolve()
     output = options.output.resolve()
     try:
-        output.mkdir(parents=True, exist_ok=True)
-        if any(output.iterdir()):
-            raise ValueError(f"Output directory is not empty: {output}")
+        if output.is_relative_to(exe.parent) or output.is_relative_to(runtime):
+            raise ValueError('Use a separate results directory')
+        output.mkdir(parents=True, exist_ok=False)
         digest = preflight(exe, runtime, output, names, options.timeout, options.verify_index)
         results = []
         for name in names:

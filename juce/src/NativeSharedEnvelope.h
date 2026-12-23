@@ -29,6 +29,7 @@ struct NativeSharedEnvelopeMember
     }
 };
 using NativeSharedEnvelopes = std::map<juce::String, NativeSharedEnvelopeMember>;
+SharedPitchLines nativeEnvelopeMembership(const TrackData&);
 
 // Use exactly the pitch-line membership rules: same recording splits and
 // explicit linked material, with independent overlapping voices excluded.
@@ -36,15 +37,17 @@ inline NativeSharedEnvelopes nativeSharedEnvelopes(const TrackData& track)
 {
     if (!trackShowsAllNativeRegions(track)) return {};
     // Pitch independence must not cut the shared gain curve or change levels.
-    const auto lines = sharedPitchLines(track, {}, nullptr, true);
-    struct Entry { NoteData note; double start, end; };
+    const auto lines = nativeEnvelopeMembership(track);
+    struct Entry { juce::String id;std::vector<AmplitudeEnvelopePoint> envelope;double start,end,duration;decltype(NoteData::amplitudeEnvelopeBasePercent) level; };
     std::map<const SharedPitchLine*, std::vector<Entry>> groups;
-    for (const auto& parent : track.clips)
-        for (const auto& clip : expandedClipParts(parent))
+    const auto collect=[&](const ClipData& clip){
             for (const auto& note : clip.notes)
                 if (const auto* member = lines.memberFor(note.id); member && member->nativeSharedCurve)
-                    groups[member->line.get()].push_back({note, clip.startSeconds + note.startSeconds,
-                        clip.startSeconds + note.startSeconds + note.durationSeconds});
+                    groups[member->line.get()].push_back({note.id,note.amplitudeEnvelope,clip.startSeconds + note.startSeconds,
+                        clip.startSeconds + note.startSeconds + note.durationSeconds,note.durationSeconds,note.amplitudeEnvelopeBasePercent});
+    };
+    for(const auto& parent:track.clips)
+        if(parent.parts.empty())collect(parent);else for(const auto& clip:expandedClipParts(parent))collect(clip);
     NativeSharedEnvelopes result;
     for (auto& [key, notes] : groups)
     {
@@ -54,15 +57,15 @@ inline NativeSharedEnvelopes nativeSharedEnvelopes(const TrackData& track)
         for (std::size_t i = 0; i < notes.size(); ++i)
         {
             const auto& entry = notes[i];
-            auto own = entry.note.amplitudeEnvelope;
-            if (own.empty()) own = {{0, 0, true}, {entry.note.durationSeconds, 0, true}};
-            own = scaledAmplitudeEnvelope(own, entry.note.amplitudeEnvelopeBasePercent);
+            auto own = entry.envelope;
+            if (own.empty()) own = {{0, 0, true}, {entry.duration, 0, true}};
+            own = scaledAmplitudeEnvelope(own, entry.level);
             for (auto point : own)
             {
                 // Nominal cut endpoints are not independent attacks/releases.
                 // A deliberately inserted control point on a seam is retained.
                 if (!point.nativeSeamAnchor && ((i > 0 && std::abs(point.timeSeconds) < 1.e-7)
-                    || (i + 1 < notes.size() && std::abs(point.timeSeconds - entry.note.durationSeconds) < 1.e-7))) continue;
+                    || (i + 1 < notes.size() && std::abs(point.timeSeconds - entry.duration) < 1.e-7))) continue;
                 point.timeSeconds += entry.start; curve->push_back(point);
             }
         }
@@ -74,7 +77,7 @@ inline NativeSharedEnvelopes nativeSharedEnvelopes(const TrackData& track)
             else unique.push_back(point);
         *curve = std::move(unique);
         if (curve->size() < 2) continue;
-        for (const auto& entry : notes) result[entry.note.id] = {entry.start, entry.end, curve};
+        for (const auto& entry : notes) result[entry.id] = {entry.start, entry.end, curve};
     }
     return result;
 }

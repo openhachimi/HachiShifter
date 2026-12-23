@@ -4,6 +4,30 @@
 
 namespace hachi
 {
+inline bool outputWatchFixture()
+{
+    using Watch=AudioEngine::OutputWatch;using Action=Watch::Action;
+    Watch watch;bool ok=true;
+    const auto check=[&](const char* name,bool value){ok&=value;std::cout<<name<<'='<<value<<std::endl;};
+    check("start_grace",watch.observe(0,10,0,0,0,1)==Action::normal);
+    check("media_wait_with_callbacks",watch.observe(900,10,1,1,0,1)==Action::normal);
+    check("no_callbacks_after_wait",watch.observe(1800,10,1,1,0,1)==Action::retry);
+    check("seek_not_progress",watch.observe(1900,10,1,1,0,1)==Action::waiting);
+    check("retry_grace",watch.observe(2000,10,2,1,0,1)==Action::waiting);
+    check("resumed_callback",watch.observe(2100,10,3,1,1,1)==Action::normal&&watch.attempts==0);
+    check("stuck_with_pulls",watch.observe(3000,10,4,1,1,1)==Action::retry);
+    check("second_retry",watch.observe(4700,10,4,1,1,1)==Action::retry);
+    check("third_retry",watch.observe(7200,10,4,1,1,1)==Action::retry);
+    check("bounded_failure",watch.observe(10500,10,4,1,1,1)==Action::fail);
+    check("new_run_resets",watch.observe(11000,10,4,1,1,2)==Action::normal&&watch.attempts==0);
+    check("large_buffer_grace",watch.observe(12000,400,4,1,1,2)==Action::normal);
+    AudioEngine engine(false);engine.prepareToPlay(512,48000);engine.setPosition(1.125);
+    engine.projectTimelineSample.store(24000);engine.setPlayUntil(2.5);engine.prepareToPlay(512,44100);
+    check("both_clocks_rebased",std::abs(engine.position()-1.125)<1./44100&&engine.projectTimelineSample.load()==22050&&engine.playUntilSeconds.load()==2.5);
+    check("paused_no_device",engine.pollPlaybackOutput()==AudioEngine::OutputState::normal&&!engine.devices().getCurrentAudioDevice());
+    return ok;
+}
+
 // A real output stream in the test process only. Silence the source player
 // before the first transport start. Never change the OS volume or devices.
 inline bool playbackRecoverySmoke(const juce::File& file, const juce::File& resampler)
@@ -52,6 +76,7 @@ inline bool playbackRecoverySmoke(const juce::File& file, const juce::File& resa
     engine.setPosition(start);
     engine.setPlayUntil(until);
     engine.play();
+    (void)engine.pollPlaybackOutput();
     const auto simulateTimeout = [&]
     {
         engine.outputWatch.lastAdvanceMs -= 30000.;
@@ -61,12 +86,11 @@ inline bool playbackRecoverySmoke(const juce::File& file, const juce::File& resa
     // be mistaken for stalled audio. The next lost callback must be noticed.
     juce::AudioBuffer<float> scratch(2, 512);
     auto pull = [&] { engine.getNextAudioBlock({ &scratch, 0, 512 }); };
-    engine.playbackWaiting = true;
+    // Represent the same pending-media notification produced by the dev callback.
     simulateTimeout();
-    pull();
+    ++engine.outputPulls;++engine.mediaWaits;
     check("media_wait_exempt", engine.pollPlaybackOutput() == State::normal
           && std::abs(engine.position() - start) < 0.0001);
-    engine.playbackWaiting = false;
     check("grace_period", engine.pollPlaybackOutput() == State::normal);
     const auto finish = [&]
     {
@@ -89,9 +113,10 @@ inline bool playbackRecoverySmoke(const juce::File& file, const juce::File& resa
     engine.setPosition(start + (until - start) * 0.4);
     engine.play();
     const auto middle = engine.position();
-    engine.playbackComponent = WavExportComponent::breath;
+    (void)engine.pollPlaybackOutput();
+    engine.renderComponent = WavExportComponent::breath;
     pull(); // a callback arrives, but the project cursor did not move
-    engine.playbackComponent = WavExportComponent::full;
+    engine.renderComponent = WavExportComponent::full;
     simulateTimeout();
     check("stuck_cursor_detected", engine.pollPlaybackOutput() == State::reconnecting);
     check("no_rewind", engine.position() >= middle - 0.0001);
@@ -108,6 +133,7 @@ inline bool playbackRecoverySmoke(const juce::File& file, const juce::File& resa
     check("paused_stays_paused", retry() == State::normal && !devices.getCurrentAudioDevice());
     engine.lastOutputSetup->outputDeviceName = "HachiShifter absent test endpoint 358";
     engine.play();
+    (void)engine.pollPlaybackOutput();
     check("first_retry", retry() == State::reconnecting);
     engine.setPosition(middle - 0.1);
     check("seeking_is_not_recovery", engine.pollPlaybackOutput() == State::reconnecting);
@@ -117,6 +143,7 @@ inline bool playbackRecoverySmoke(const juce::File& file, const juce::File& resa
     engine.stop();
     check("stop_cancels_retry", retry() == State::normal && !engine.isPlaying());
     engine.play();
+    (void)engine.pollPlaybackOutput();
     for (int n = 0; n < 3; ++n) check("retry_missing_endpoint", retry() == State::reconnecting);
     check("failure_pauses_once", retry() == State::failed && !engine.isPlaying()
         && engine.playUntilSeconds.load() == 0. && retry() == State::normal);

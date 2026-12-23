@@ -1,4 +1,5 @@
 #pragma once
+#include "NativeAnalysisCache.h"
 #include <juce_dsp/juce_dsp.h>
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,12 @@ struct SourceVoicing
         const auto duration = double(source.size()) / rate;
         // Short transients cannot support a reliable periodicity decision.
         if (duration < .02) return result;
+        if(checkCancellation)checkCancellation();
+        const auto count = std::size_t(std::ceil(duration/period))+1;
+        acache::Key key("source-uv-v1");key.add(source);key.add(rate);key.add(period);
+        acache::Reader reader(key);
+        if(reader.get(result.unvoiced,count)&&result.unvoiced.size()==count&&reader.done()
+            &&std::all_of(result.unvoiced.begin(),result.unvoiced.end(),[](float v){return v==0||v==1;}))return result;
         std::vector<float> mono(std::size_t(std::ceil(duration*analysisRate)));
         for (std::size_t i=0; i<mono.size(); ++i)
         {
@@ -44,7 +51,6 @@ struct SourceVoicing
         juce::dsp::FFT fft(11);
         std::vector<std::complex<float>> input(fftSize), spectrum(fftSize);
         std::vector<double> energy(window+1);
-        const auto count = std::size_t(std::ceil(duration/period))+1;
         std::vector<bool> noise(count);
         result.unvoiced.assign(count,0);
         for (std::size_t frame=0; frame<count; ++frame)
@@ -99,6 +105,7 @@ struct SourceVoicing
         for(std::size_t i=0;i<count;++i)
             if(noise[i] && ((i>0 && noise[i-1]) || (i+1<count && noise[i+1])))
                 result.unvoiced[i]=1;
+        if(key.enabled()){acache::Writer w;w.put(result.unvoiced);w.save(key);}
         return result;
     }
 };

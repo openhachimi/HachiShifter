@@ -14,17 +14,19 @@ public:
         int intraOpThreads = 0;
         InferenceBackend inference = InferenceBackend::automatic;
         int deviceIndex = -1;
+        bool preserveFullSourcePitch = false; // explicit native-source facts only
     };
 
     struct Result
     {
         std::vector<NoteData> notes;
-        // Full source-clock FCPE frames, independent of GAME note boundaries.
-        NativeSourcePitchReference sourcePitch;
-        bool usedGameRegions = false;
-        bool gameCompleted = false;
+        bool fcpeUsed = false;
         juce::String activeInference { "cpu" };
         juce::String warning;
+        // Acoustic facts from the already-computed full-file FCPE output;
+        // independent of GAME's semantic presence/rest regions, never score rows.
+        std::vector<NoteData> sourcePitchNotes;
+        std::size_t sourcePitchVoicedPoints = 0;
     };
 
     static bool runtimeAvailable();

@@ -1,6 +1,6 @@
 #pragma once
 #include "../MaterialAnnotationSession.h"
-#include "../OtoWaveformEditorComponent.h"
+#include "../NativeMaterialWaveformEditor.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <iostream>
 
@@ -78,7 +78,11 @@ inline bool runLocalMaterialScopeSmoke(const juce::File& output)
     check("same_named_vowel_planner", session->splitVowel("p1", vowel, .35, "an", "ng", error)
         && session->rows().front().vowelSplitsExplicit && session->rows().front().segments.size() == 3);
     auto edited = session->rows().front();
-    edited.simplifiedConsonant = true; edited.pronunciationKind = PronunciationKind::transition;
+    auto transition=edited;transition.pronunciationKind=PronunciationKind::transition;
+    transition.simplifiedConsonant=true;
+    check("VC_cannot_inherit_normal_C_or_P",applyPronunciationTiming(transition,pronunciationTimingFor(transition),error)
+        &&!transition.simplifiedConsonant&&transition.fixedDurationSeconds==0&&transition.alignmentSeconds==transition.regionStartSeconds);
+    edited.simplifiedConsonant = true; edited.pronunciationKind = PronunciationKind::normal;
     check("same_C_P_and_kind_planner", session->setRow("p1", edited, error));
     check("same_local_draft_undo_redo", session->undo() && !session->rows().front().simplifiedConsonant
         && session->redo() && session->rows().front().simplifiedConsonant && unchanged());
@@ -91,7 +95,7 @@ inline bool runLocalMaterialScopeSmoke(const juce::File& output)
     check("local_save_full_row_no_source_path", session->save(error) && applies == 1 && sourcePreflights == 0
         && applied.vowelSplitsExplicit && applied.segments.size() == 3
         && applied.segments[1].alias == "an" && applied.segments[2].alias == "ng"
-        && applied.simplifiedConsonant && applied.pronunciationKind == PronunciationKind::transition
+        && applied.simplifiedConsonant && applied.pronunciationKind == PronunciationKind::normal
         && applied.connectedNextRegionId == "p2" && unchanged() && !session->dirty());
     check("source_switch_reloads_not_private_snapshot", session->setEditScope(Scope::source, error)
         && session->rows().size() == 2 && !session->rows().front().vowelSplitsExplicit && unchanged());
@@ -112,14 +116,15 @@ inline bool runLocalMaterialScopeSmoke(const juce::File& output)
 
     I18n strings; strings.setLanguage(I18n::Language::enUS);
     int sourcePublications = 0;
-    auto editor = OtoWaveformEditorComponent::forMaterial(audio, manifest, strings,
+    auto editor = NativeMaterialWaveformEditor::forMaterial(audio, manifest, strings,
         [&](const auto&) { ++sourcePublications; }, true, &error);
     check("one_component_default_native_overview", editor && editor->diagnosticMaterialOverview());
     if (!editor) return finish();
     binding.projectRevision = liveRevision; binding.localRow = sourceRow;
     check("same_component_enables_note_destination", editor->enableNoteScope(binding, Scope::thisNote, error)
         && !editor->diagnosticMaterialOverview() && editor->editScope() == Scope::thisNote
-        && editor->diagnosticSaveCaption() == "Apply to this note");
+        && editor->diagnosticSaveCaption() == strings.text("Apply to this note")
+        && !editor->diagnosticSaveCaption().startsWith("["));
     check("local_has_no_source_overview_backdoor", !editor->diagnosticMaterialBack());
     editor->diagnosticPronunciationKind(3);
     editor->diagnosticSave();

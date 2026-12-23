@@ -45,14 +45,16 @@ bool smooth_pitch_cache_mode1(std::vector<float>& a,float c,std::string& error,
     for(auto i=a.rbegin();i!=a.rend();++i){state=recurrence(state,*i,c);*i=state;}
     return true;
 }
-PitchCacheResult build_pitch_cache_unit_factors(const std::vector<float>& periods,
-    const std::vector<float>& amplitude,const PitchCacheParameters& p,const PitchCacheMath& supplied) {
+static PitchCacheResult build_pitch_cache(const std::vector<float>& periods,
+    const std::vector<float>& amplitude,const PitchCacheParameters& p,const PitchCacheMath& supplied,
+    bool referenceOrder) {
     PitchCacheResult out;
     auto fail=[&](const char* s){out.error=s;return out;};
     if(periods.empty()||periods.size()>1000000||(!amplitude.empty()&&amplitude.size()!=periods.size()))
         return fail("invalid period/amplitude lengths");
-    if(p.has_join||p.drift_factor!=1.f||p.modulation_factor!=1.f)
-        return fail("only no-join unit drift/modulation builder admitted");
+    if(p.has_join||(!referenceOrder&&(p.drift_factor!=1.f||p.modulation_factor!=1.f)))
+        return fail("joined or unsupported legacy pitch cache");
+    if(!std::isfinite(p.drift_factor)||!std::isfinite(p.modulation_factor))return fail("invalid pitch-cache factors");
     if(!std::isfinite(p.source_sample_rate)||p.source_sample_rate<=0||
        !std::isfinite(p.control_resolution)||p.control_resolution<=0||
        !std::isfinite(p.source_duration)||p.source_duration<=0||
@@ -77,44 +79,52 @@ PitchCacheResult build_pitch_cache_unit_factors(const std::vector<float>& period
     }
     // Native uses float(resolution)/441 then separate float multipliers4/150.
     const float scale=div(static_cast<float>(p.control_resolution),441.f);
-    const float drift_arg=mul(scale,4.f),modulation_arg=mul(scale,150.f);
+    const float fast_arg=mul(scale,4.f),slow_arg=mul(scale,150.f);
+    auto& fast=referenceOrder?out.modulation_smooth:out.drift_smooth;
+    auto& slow=referenceOrder?out.drift_smooth:out.modulation_smooth;
+    const float fastFactor=referenceOrder?p.modulation_factor:p.drift_factor;
+    const float slowFactor=referenceOrder?p.drift_factor:p.modulation_factor;
     auto smooth=[&](std::vector<float>& values,float arg)->bool {
         if(arg<std::numeric_limits<float>::min())return true;
         const float coefficient=expf(div(-2.5f,arg));
         if(coefficient<std::numeric_limits<float>::min())return true;
         return smooth_pitch_cache_mode1(values,coefficient,out.error,logd);
     };
-    out.drift_smooth=out.display_pitch;
-    if(!smooth(out.drift_smooth,drift_arg))return out;
-    for(std::size_t i=0;i<periods.size();++i){
-        const float a=add(mul(sub(out.drift_smooth[i],p.element_pitch_center),p.drift_factor),p.element_pitch_center);
-        out.display_pitch[i]=add(a,sub(out.display_pitch[i],out.drift_smooth[i]));
-    }
-    out.modulation_smooth=out.display_pitch;
+    fast=out.display_pitch;
+    if(!smooth(fast,fast_arg))return out;
+    const auto scaleAboutCentre=[&](float baseline,float reference,float factor){
+        const float a=add(mul(sub(reference,p.element_pitch_center),factor),p.element_pitch_center);
+        return add(a,sub(baseline,reference));
+    };
+    for(std::size_t i=0;i<periods.size();++i)
+        out.display_pitch[i]=scaleAboutCentre(out.display_pitch[i],fast[i],fastFactor);
+    slow=out.display_pitch;
     const float width=std::fmin(mul(static_cast<float>(p.source_duration),.5f),.1f);
     const double raw_count=static_cast<double>(width)*p.control_resolution;
-    if(!std::isfinite(raw_count)||raw_count<0||raw_count>static_cast<double>(periods.size()/2))
+    if(!std::isfinite(raw_count)||raw_count<0||(referenceOrder?std::floor(raw_count):raw_count)>static_cast<double>(periods.size()/2))
         return fail("endpoint taper exceeds admitted nonoverlapping array support");
     const int taper_count=static_cast<int>(raw_count);
-    const float inverse_count=div(1.f,static_cast<float>(taper_count));
+    const float inverse_count=taper_count>0?div(1.f,static_cast<float>(taper_count)):0.f;
     for(int j=0;j<taper_count;++j){
         const float fraction=mul(static_cast<float>(j),inverse_count);
         const float common=mul(sub(1.f,fraction),p.element_pitch_center);
         const auto lo=static_cast<std::size_t>(j),hi=periods.size()-1-lo;
-        out.modulation_smooth[lo]=add(common,mul(fraction,out.modulation_smooth[lo]));
-        out.modulation_smooth[hi]=add(common,mul(fraction,out.modulation_smooth[hi]));
+        slow[lo]=add(common,mul(fraction,slow[lo]));
+        slow[hi]=add(common,mul(fraction,slow[hi]));
     }
     if(!amplitude.empty())for(std::size_t i=0;i<periods.size();++i){
         if(!std::isfinite(amplitude[i]))return fail("nonfinite amplitude envelope");
-        if(amplitude[i]<.000001f)out.modulation_smooth[i]=p.element_pitch_center;
+        if(amplitude[i]<.000001f)slow[i]=p.element_pitch_center;
     }
-    if(!smooth(out.modulation_smooth,modulation_arg))return out;
+    if(!smooth(slow,slow_arg))return out;
     out.playback_ratio.reserve(periods.size());
+    const float low=referenceOrder?mul(logf(2.0793076f),cents_factor):3000.f;
+    const float high=referenceOrder?mul(logf(2079.3074f),cents_factor):10000.f;
     for(std::size_t i=0;i<periods.size();++i){
-        const float a=add(mul(sub(out.modulation_smooth[i],p.element_pitch_center),p.modulation_factor),p.element_pitch_center);
-        out.display_pitch[i]=add(a,sub(out.display_pitch[i],out.modulation_smooth[i]));
-        if(!std::isfinite(out.display_pitch[i])||out.display_pitch[i]<3000.f||out.display_pitch[i]>10000.f)
-            return fail("processed pitch outside admitted unclamped interior");
+        auto pitch=scaleAboutCentre(out.display_pitch[i],slow[i],slowFactor);
+        if(!std::isfinite(pitch)||(!referenceOrder&&(pitch<low||pitch>high)))
+            return fail("processed pitch outside admitted range");
+        out.display_pitch[i]=std::clamp(pitch,low,high);
         // Original recomputes logf from original period, rather than using its
         // first cents temporary. Preserve that second call for explicit math.
         const float cents=mul(logf(mul(div(fs,periods[i]),frequency_factor)),cents_factor);
@@ -123,5 +133,13 @@ PitchCacheResult build_pitch_cache_unit_factors(const std::vector<float>& period
         out.playback_ratio.push_back(ratio);
     }
     out.resolution=p.control_resolution;out.ok=true;return out;
+}
+PitchCacheResult build_pitch_cache_unit_factors(const std::vector<float>& periods,
+    const std::vector<float>& amplitude,const PitchCacheParameters& parameters,const PitchCacheMath& math) {
+    return build_pitch_cache(periods,amplitude,parameters,math,false);
+}
+PitchCacheResult build_pitch_cache_reference_unjoined(const std::vector<float>& periods,
+    const std::vector<float>& amplitude,const PitchCacheParameters& parameters,const PitchCacheMath& math) {
+    return build_pitch_cache(periods,amplitude,parameters,math,true);
 }
 } // namespace melodyne_re

@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <algorithm>
+#include <cmath>
 
 namespace hachi::windowLayout
 {
@@ -10,6 +11,8 @@ using Bounds = juce::Rectangle<int>;
 // The native frame follows the OS scale, independently of the editor's UI zoom.
 inline Bounds clientArea(Bounds work, juce::BorderSize<int> frame, float zoom)
 {
+    if(work.isEmpty())return work;
+    if(!std::isfinite(zoom)||zoom<=0.f)zoom=1.f;
     const auto area = frame.multipliedBy(1.0 / zoom).subtractedFrom(work.reduced(8));
     return area.isEmpty() ? work : area;
 }
@@ -33,9 +36,23 @@ inline Bounds fit(Bounds wanted, Bounds area, bool centre)
 
 inline float dialogScale(Bounds content, Bounds available, float requested)
 {
+    if(!std::isfinite(requested)||requested<=0.f)requested=1.f;
     if (content.isEmpty() || available.isEmpty()) return requested;
     return std::min({requested, float(available.getWidth()) / content.getWidth(),
                      float(available.getHeight()) / content.getHeight()});
+}
+
+// Transform the two edges separately, rounding towards the work area. Rounding
+// a width independently of a negative origin can push a nested dialog offscreen.
+inline Bounds dialogBounds(Bounds content,Bounds available,float scale,juce::Point<int> centre)
+{
+    if(available.isEmpty()||!std::isfinite(scale)||scale<=0.f)return content;
+    const auto left=int(std::ceil(available.getX()/double(scale)));
+    const auto top=int(std::ceil(available.getY()/double(scale)));
+    const auto right=int(std::floor(available.getRight()/double(scale)));
+    const auto bottom=int(std::floor(available.getBottom()/double(scale)));
+    const Bounds area(left,top,std::max(1,right-left),std::max(1,bottom-top));
+    return fit(content.withCentre(centre/scale),area,false);
 }
 
 // Keep the original panel (including fixed-height controls and the action row)
@@ -66,19 +83,19 @@ inline juce::DialogWindow* createDialog(juce::DialogWindow::LaunchOptions& optio
     auto& desktop = juce::Desktop::getInstance();
     const auto& displays = desktop.getDisplays();
     const auto* display = anchor ? displays.getDisplayForRect(anchor->getScreenBounds()) : displays.getPrimaryDisplay();
-    if (!display || !options.useNativeTitleBar) return options.create();
+    if (!display || display->userArea.isEmpty() || !options.useNativeTitleBar) return options.create();
 
     const auto zoom = desktop.getGlobalScaleFactor();
     const auto work = display->userArea;
-    const auto available = clientArea(work, {32, 8, 8, 8}, zoom);
+    const auto available = clientArea(work, anchor?nativeFrame(*anchor):juce::BorderSize<int>(32,8,8,8), zoom);
     const auto requested = options.componentToCentreAround
         ? juce::Component::getApproximateScaleFactorForComponent(options.componentToCentreAround) : 1.0f;
     const auto content = options.content->getLocalBounds();
-    const auto scale = dialogScale(content, available, requested);
+    const auto scale = dialogScale(content, available.reduced(1), requested);
     auto* dialog = scale < requested ? new FittedDialog(options, scale) : options.create();
-    const auto area = clientArea(work, nativeFrame(*dialog), zoom) / scale;
-    const auto centre = anchor ? anchor->getScreenBounds().getCentre() / scale : area.getCentre();
-    dialog->setBounds(fit(content.withCentre(centre), area, false));
+    const auto area = clientArea(work, nativeFrame(*dialog), zoom);
+    const auto centre = anchor ? anchor->getScreenBounds().getCentre() : area.getCentre();
+    dialog->setBounds(dialogBounds(content,area,scale,centre));
     return dialog;
 }
 

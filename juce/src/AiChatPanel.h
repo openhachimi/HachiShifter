@@ -245,9 +245,11 @@ public:
     void appendAssistant(const juce::String& text) { append("Codex", text, Palette::accentLight); }
     void appendError(const juce::String& text)     { append(strings.text("aiChat.panel.error"), text, Palette::warning); }
 
+    std::function<void(bool)> busyChanged;
     void setBusy(bool running)
     {
         busy = running;
+        if(busyChanged)busyChanged(busy);
         if (!running) dismissApproval();
         updateControls();
     }
@@ -328,8 +330,9 @@ public:
 
     void resized() override
     {
-        auto area = getLocalBounds().reduced(12, 8);
-        auto top = area.removeFromTop(30);
+        const bool compact=getHeight()<475;
+        auto area = getLocalBounds().reduced(12,compact?3:8);
+        auto top = area.removeFromTop(compact?24:30);
         close.setBounds(top.removeFromRight(30));
         top.removeFromRight(4);
         newChat.setBounds(top.removeFromRight(88));
@@ -340,28 +343,28 @@ public:
             layoutLinkPage(area);
             return;
         }
-        area.removeFromTop(5);
-        auto actions = area.removeFromTop(27);
+        area.removeFromTop(compact?2:5);
+        auto actions = area.removeFromTop(compact?24:27);
         if (older.isVisible())
         {
             older.setBounds(actions.removeFromRight(105));
             actions.removeFromRight(5);
         }
         openLink.setBounds(actions);
-        statusBounds = area.removeFromTop(32);
-        area.removeFromTop(8);
-        notice = area.removeFromBottom(40);
-        composer = area.removeFromBottom(juce::jlimit(94, 138, getHeight() / 6));
+        statusBounds = area.removeFromTop(compact?22:32);
+        area.removeFromTop(compact?2:8);
+        notice = area.removeFromBottom(compact?30:40);
+        composer = area.removeFromBottom(compact?72:juce::jlimit(94, 138, getHeight() / 6));
         auto draft = composer.reduced(7);
         auto row = draft.removeFromBottom(30);
         send.setBounds(row.removeFromRight(72));
         stop.setBounds(send.getBounds());
         autoTune.setBounds(row.removeFromLeft(182));
         input.setBounds(draft);
-        area.removeFromBottom(8);
+        area.removeFromBottom(compact?2:8);
         if (pending)
         {
-            approval = area.removeFromBottom(juce::jlimit(116, 202, getHeight() / 4) + 28);
+            approval = area.removeFromBottom(compact?121:juce::jlimit(116, 202, getHeight() / 4) + 28);
             auto body = approval.reduced(8, 6);
             confirmation = body.removeFromTop(20);
             allowAll.setBounds(body.removeFromBottom(28));
@@ -370,7 +373,7 @@ public:
             buttons.removeFromRight(6);
             reject.setBounds(buttons.removeFromRight(82));
             summary.setBounds(body.reduced(0, 3));
-            area.removeFromBottom(8);
+            area.removeFromBottom(compact?2:8);
         }
         else
         {
@@ -379,7 +382,7 @@ public:
         }
         if (listenA.isVisible())
         {
-            auto controls = area.removeFromBottom(32);
+            auto controls = area.removeFromBottom(compact?26:32);
             listenStop.setBounds(controls.removeFromRight(72).reduced(2,0));
             listenA.setBounds(controls.removeFromLeft(controls.getWidth()/2).reduced(2,0));
             listenB.setBounds(controls.reduced(2,0));

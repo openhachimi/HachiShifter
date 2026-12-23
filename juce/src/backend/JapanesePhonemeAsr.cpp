@@ -9,69 +9,71 @@ bool JapanesePhonemeAsr::transcribe(const AnnotationAudio& audio, const juce::Fi
     const OrtExecutionConfig& execution, JapaneseAsrResult& result, juce::String& error,
     const AnnotationCancel& cancel)
 {
-    JapaneseNoteAsr recognizer(directory, execution);
-    return recognizer.transcribe(audio, result, error, cancel, false) && recognizer.verify(error);
+    JapaneseNoteAsr session(directory,execution);
+    JapaneseAsrResult staged;
+    if(!session.transcribe(audio,staged,error,cancel,false)||!session.verify(error))return false;
+    result=std::move(staged);return true;
 }
 
 bool JapaneseNoteAsr::verify(juce::String& error) const
 {
-    if (modelHash.isEmpty()) return true;
-    if (modelHash == juce::SHA256(directory.getChildFile("model.onnx")).toHexString()
-        && vocabHash == juce::SHA256(directory.getChildFile("phoneme_vocab.json")).toHexString()
-        && metadataHash == juce::SHA256(directory.getChildFile("model.meta.json")).toHexString()) return true;
-    error = "Japanese ASR model pack changed during recognition"; return false;
+    if(modelHash.isEmpty())return true;
+    if(modelHash==juce::SHA256(directory.getChildFile("model.onnx")).toHexString()
+        &&vocabHash==juce::SHA256(directory.getChildFile("phoneme_vocab.json")).toHexString()
+        &&metadataHash==juce::SHA256(directory.getChildFile("model.meta.json")).toHexString())return true;
+    error="Japanese ASR model pack changed during recognition";return false;
 }
 
-bool JapaneseNoteAsr::transcribe(const AnnotationAudio& audio, JapaneseAsrResult& result,
-    juce::String& error, const AnnotationCancel& cancel, bool isolatedNote)
+bool JapaneseNoteAsr::transcribe(const AnnotationAudio& audio,JapaneseAsrResult& result,
+    juce::String& error,const AnnotationCancel& cancel,bool isolatedNote)
 {
     error.clear();
 #if defined(HACHI_HAS_ONNX_ANALYSIS) && HACHI_HAS_ONNX_ANALYSIS
-    std::vector<float> input;
-    if (!audio.resample(16000, input, error, cancel)) return false;
-    if (input.empty()) { error = "No Japanese phonemes were recognized; empty physical slice"; return false; }
-    if (isolatedNote)
-    {
-        // Give CTC blank context around tightly cut sustained vowels without reading adjacent notes.
-        constexpr int margin = 1920; // 120 ms at 16 kHz
-        std::vector<float> padded(input.size() + 2 * margin, 0.0f);
-        std::copy(input.begin(), input.end(), padded.begin() + margin);
-        input = std::move(padded);
-    }
-    if (cancel && cancel()) { error = "Annotation cancelled"; return false; }
+    if(cancel&&cancel()){error="Annotation cancelled";return false;}
     try
     {
-        if (!session)
+    if(!session){
+    const auto model = directory.getChildFile("model.onnx");
+    const auto vocab = directory.getChildFile("phoneme_vocab.json");
+    const auto metadata = directory.getChildFile("model.meta.json");
+    if (!model.existsAsFile() || !vocab.existsAsFile() || !metadata.existsAsFile())
+    { error = "Japanese ASR pack is incomplete: model.onnx, phoneme_vocab.json and model.meta.json are required"; return false; }
+    modelHash=juce::SHA256(model).toHexString();
+    vocabHash=juce::SHA256(vocab).toHexString();
+    metadataHash=juce::SHA256(metadata).toHexString();
+    const auto config = juce::JSON::parse(metadata);
+    if (int(config["sample_rate"]) != 16000 || int(config["blank_id"]) != 0
+        || config["export_mode"].toString() != "minimal_pred_ids")
+    { error = "Unsupported Japanese ASR metadata; this adapter requires the 16 kHz phoneme pred_ids model"; return false; }
+    const auto vocabulary = juce::JSON::parse(vocab);
+    symbols.clear();
+    if (const auto* object = vocabulary.getDynamicObject())
+        for (const auto& property : object->getProperties())
         {
-            const auto model = directory.getChildFile("model.onnx");
-            const auto vocab = directory.getChildFile("phoneme_vocab.json");
-            const auto metadata = directory.getChildFile("model.meta.json");
-            if (!model.existsAsFile() || !vocab.existsAsFile() || !metadata.existsAsFile())
-            { error = "Japanese ASR pack is incomplete: model.onnx, phoneme_vocab.json and model.meta.json are required"; return false; }
-            const auto config = juce::JSON::parse(metadata);
-            if (int(config["sample_rate"]) != 16000 || int(config["blank_id"]) != 0
-                || config["export_mode"].toString() != "minimal_pred_ids")
-            { error = "Unsupported Japanese ASR metadata; this adapter requires the 16 kHz phoneme pred_ids model"; return false; }
-            const auto vocabulary = juce::JSON::parse(vocab);
-            symbols.clear();
-            if (const auto* object = vocabulary.getDynamicObject())
-                for (const auto& property : object->getProperties())
-                {
-                    const auto id = std::int64_t(property.value);
-                    if (id < 0 || symbols.contains(id)) { error = "Malformed Japanese ASR vocabulary"; return false; }
-                    symbols.emplace(id, property.name.toString());
-                }
-            if (!symbols.contains(0) || symbols.at(0) != "<blank>" || symbols.size() < 5)
-            { error = "Japanese ASR vocabulary has no valid blank token"; return false; }
-            modelHash = juce::SHA256(model).toHexString();
-            vocabHash = juce::SHA256(vocab).toHexString();
-            metadataHash = juce::SHA256(metadata).toHexString();
-            static Ort::Env environment(ORT_LOGGING_LEVEL_WARNING, "hachi-japanese-asr");
-            auto options = makeOrtSessionOptions(execution, activeBackend);
-            session = std::make_unique<Ort::Session>(environment, model.getFullPathName().toWideCharPointer(), options);
+            const auto id = std::int64_t(property.value);
+            if (id < 0 || symbols.contains(id)) { error = "Malformed Japanese ASR vocabulary"; return false; }
+            symbols.emplace(id, property.name.toString());
         }
+    if (!symbols.contains(0) || symbols.at(0) != "<blank>" || symbols.size() < 5)
+    { error = "Japanese ASR vocabulary has no valid blank token"; return false; }
+    static Ort::Env environment(ORT_LOGGING_LEVEL_WARNING,"hachi-japanese-asr");
+    auto options=makeOrtSessionOptions(execution,activeBackend);
+    session=std::make_unique<Ort::Session>(environment,model.getFullPathName().toWideCharPointer(),options);
+    }
+    std::vector<float> input;
+    if (!audio.resample(16000, input, error, cancel)) return false;
+    if(input.empty()){error="No Japanese phonemes were recognized; empty physical slice";return false;}
+    // Very short Melodyne cuts can be shorter than the model's convolution
+    // receptive field. Silence padding is inference-only, never neighbouring
+    // audio, an OTO boundary, or a manufactured pronunciation.
+    if(isolatedNote){
+        constexpr int margin=1920;
+        std::vector<float> padded(input.size()+2*margin,0.f);
+        std::copy(input.begin(),input.end(),padded.begin()+margin);input=std::move(padded);
+    }else if(input.size()<1600){std::vector<float> padded(1600,0.f);std::copy(input.begin(),input.end(),padded.begin()+std::ptrdiff_t((1600-input.size())/2));input=std::move(padded);}
+    if (cancel && cancel()) { error = "Annotation cancelled"; return false; }
         JapaneseAsrResult decoded;
-        decoded.activeBackend = activeBackend;
+        decoded.activeBackend=activeBackend;
         if (session->GetInputCount() != 1 || session->GetOutputCount() != 1)
         { error = "Unexpected Japanese ASR tensor count"; return false; }
         const auto inputInfo = session->GetInputTypeInfo(0);

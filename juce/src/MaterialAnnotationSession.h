@@ -10,6 +10,8 @@ namespace hachi
 class MaterialAnnotationSession final
 {
 public:
+    // Source seconds, within this variant only. Never pick the first tie.
+    juce::String uniqueRegionForRange(juce::Range<double>) const;
     static std::unique_ptr<MaterialAnnotationSession> open(const juce::File& audio,
         const juce::File& manifest, juce::String& error,
         const juce::String& selectedAudioId = {});
@@ -45,6 +47,10 @@ public:
     bool canRestoreLocal() const { return static_cast<bool>(noteBinding.restore); }
     const NoteScopeBinding& noteScopeBinding() const { return noteBinding; }
     bool dirty() const;
+    // Provisional regions are not edits: opening then leaving writes nothing.
+    bool suggestBasicRegions(std::vector<SampleRegionSetting>,juce::String& error);
+    bool provisional() const {return suggested;}
+    bool placementPending=false; // existing registration not yet applied to this raw clip
     const std::vector<SampleRegionSetting>& rows() const { return draft; }
     double durationSeconds() const { return duration; }
     const juce::String& normalizationSummary() const { return normalizationMessage; }
@@ -71,6 +77,7 @@ public:
     static bool planMergeVowels(SampleRegionSetting&, const juce::String& leftSegmentId, juce::String& error);
     bool moveBoundary(const juce::String& leftRegionId, double sourceSeconds, juce::String& error);
     bool rename(const juce::StringArray& orderedAliases, juce::String& error);
+    bool nameSelection(const std::vector<juce::String>& ids,const juce::String& text,juce::String& error);
     bool setRow(const juce::String& regionId, const SampleRegionSetting&, juce::String& error);
     bool merge(const std::vector<juce::String>& regionIds, juce::String& error);
     bool erase(const std::vector<juce::String>& regionIds, juce::String& error);
@@ -79,6 +86,8 @@ public:
     bool canRedo() const { return !redoStates.empty(); }
     bool save(juce::String& error);
     const juce::File& sourceAudio() const { return audioFile; }
+    const juce::String& audioVariantId() const { return audioId; }
+    bool hasPublishedAudioVariant() const { return publishedAudioVariant; }
     const juce::File& manifestFile() const { return manifest; }
     const juce::String& revisionToken() const { return fingerprint; }
     // Called before publication, e.g. to reject an unsafe project remapping.
@@ -92,10 +101,13 @@ private:
     bool switchScope(EditScope, bool discard, juce::String& error);
     EditScope scope = EditScope::source;
     NoteScopeBinding noteBinding;
+    mutable std::optional<bool> dirtyCache;
     std::vector<SampleRegionSetting> cleanDraft;
     juce::File audioFile, manifest;
     juce::String audioId, fingerprint, normalizationMessage, noteScopeRefreshError;
     bool unpublishedEmptySource = false;
+    bool suggested=false;
+    bool publishedAudioVariant = false;
     double duration = 0;
     std::vector<SampleRegionSetting> draft;
     std::vector<std::vector<SampleRegionSetting>> undoStates, redoStates;

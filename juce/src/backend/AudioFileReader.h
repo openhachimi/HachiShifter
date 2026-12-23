@@ -15,6 +15,9 @@ struct SharedPcm;
 [[nodiscard]] const SharedPcm* sharedPcm(const juce::AudioFormatReader&) noexcept;
 [[nodiscard]] bool audioReaderPending(const juce::AudioFormatReader&) noexcept;
 [[nodiscard]] bool audioReaderFailed(const juce::AudioFormatReader&) noexcept;
+// Transport and thumbnail setup must never launch a synchronous transcoder.
+[[nodiscard]] std::unique_ptr<juce::AudioFormatReader> openProjectReader(
+    juce::AudioFormatManager&, const juce::File&);
 [[nodiscard]] std::unique_ptr<juce::AudioFormatReader> createAudioReader(
     juce::AudioFormatManager& formats, const juce::File& file);
 }

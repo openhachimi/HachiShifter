@@ -1,5 +1,4 @@
 #include "AnalysisService.h"
-#include "../MaterialRecordingAnalysis.h"
 #include "AnalysisModelIdentity.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include "GameAnalyzer.h"
@@ -7,6 +6,7 @@
 #include "../NativeTrimSource.h"
 #include "../ClipParts.h"
 #include <algorithm>
+#include <array>
 #include <map>
 #include <optional>
 
@@ -14,11 +14,14 @@ namespace hachi::backend
 {
 namespace
 {
+constexpr std::array<const char*, 5> gameFiles {
+    "encoder.onnx", "segmenter.onnx", "estimator.onnx", "bd2dur.onnx", "config.json"
+};
+
 bool isGameDirectory(const juce::File& directory)
 {
     if (!directory.isDirectory()) return false;
-    const auto& files = AnalysisModelIdentity::gameFiles;
-    return std::all_of(files.begin(), files.end(), [&directory](const char* name)
+    return std::all_of(gameFiles.begin(), gameFiles.end(), [&directory](const char* name)
     {
         return directory.getChildFile(name).existsAsFile();
     });
@@ -222,8 +225,7 @@ AnalysisStatus AnalysisService::status(const AnalysisConfig& config)
         if (!result.gameModelReady) missing.add("GAME " + result.gameModel + " model pack");
         if (!result.fcpeModelReady) missing.add("FCPE model");
         if (!result.onnxRuntimeReady) missing.add("ONNX analysis runtime");
-        if (result.onnxRuntimeReady && result.fcpeModelReady) result.activeBackend = "native-hq+FCPE";
-        result.message = result.activeBackend + " fallback; missing: " + missing.joinIntoString(", ");
+        result.message = "native-hq fallback; missing: " + missing.joinIntoString(", ");
         if (config.inference != resolvedInferenceBackend(config.inference))
             result.message << "; requested " << result.requestedInference
                            << " is not packaged, using CPU";
@@ -233,17 +235,16 @@ AnalysisStatus AnalysisService::status(const AnalysisConfig& config)
 
 juce::String AnalysisService::materialConfigSignature(const AnalysisConfig& config)
 {
-    const auto resolved = status(config);
-    if (!resolved.onnxRuntimeReady || !resolved.gameModelReady || !resolved.fcpeModelReady) return {};
-    const auto game = AnalysisModelIdentity::gameHash(resolved.gameModelDirectory);
-    const auto fcpe = AnalysisModelIdentity::fileHash(resolved.fcpeModelPath);
-    if (game.isEmpty() || fcpe.isEmpty()) return {};
-    // Bump when note segmentation, full-source contour or analysis semantics change.
-    juce::String signature = "game-fcpe/source-analysis-v1|";
-    signature << game << "|" << fcpe << "|" << resolved.gameModel << "|"
-              << resolved.requestedInference << "|" << resolved.activeInference << "|" << config.deviceIndex;
+    const auto resolved=status(config);
+    if(!resolved.onnxRuntimeReady||!resolved.gameModelReady||!resolved.fcpeModelReady)return {};
+    const auto game=AnalysisModelIdentity::gameHash(resolved.gameModelDirectory);
+    const auto fcpe=AnalysisModelIdentity::fileHash(resolved.fcpeModelPath);
+    if(game.isEmpty()||fcpe.isEmpty())return {};
+    // Different segmentation implementation: never mislabel dev facts as 0.31.
+    juce::String signature="game-fcpe/dev276-voice-adapter-v1|";
+    signature<<game<<"|"<<fcpe<<"|"<<resolved.gameModel<<"|"<<resolved.requestedInference<<"|"<<resolved.activeInference<<"|"<<config.deviceIndex;
    #if defined(HACHI_HAS_ONNX_ANALYSIS) && HACHI_HAS_ONNX_ANALYSIS
-    signature << "|" << OrtGetApiBase()->GetVersionString();
+    signature<<"|"<<OrtGetApiBase()->GetVersionString();
    #endif
     return juce::SHA256(signature.toUTF8()).toHexString();
 }
@@ -255,7 +256,7 @@ AnalysisResult AnalysisService::analyse(const juce::File& file,
 {
     AnalysisResult result;
     result.status = status(config);
-    if ((result.status.gameModelReady || result.status.fcpeModelReady) && result.status.onnxRuntimeReady)
+    if (result.status.gameModelReady && result.status.onnxRuntimeReady)
     {
         GameAnalyzer::Options options;
         options.performanceMode = result.status.gameModel == "small";
@@ -265,43 +266,36 @@ AnalysisResult AnalysisService::analyse(const juce::File& file,
         options.intraOpThreads = juce::jlimit(1, 4, juce::SystemStats::getNumCpus() / 2);
         options.inference = config.inference;
         options.deviceIndex = config.deviceIndex;
+        options.preserveFullSourcePitch = config.preserveFullSourcePitch;
         juce::String gameError;
         auto game = GameAnalyzer::analyse(file, result.status.gameModelDirectory,
                                           result.status.fcpeModelPath,
                                           options, gameError, progress);
         result.notes = std::move(game.notes);
-        result.gameCompleted = game.gameCompleted;
-        result.sourcePitch = std::move(game.sourcePitch);
-        result.status.activeInference = game.activeInference;
-        result.warning = game.warning;
-        if (game.usedGameRegions)
+        if(config.preserveFullSourcePitch)
         {
-            result.status.activeBackend = result.sourcePitch ? "GAME+FCPE" : "GAME+native-hq";
-            if (!result.sourcePitch && !result.status.fcpeModelReady)
+            result.sourcePitchNotes=std::move(game.sourcePitchNotes);
+            result.sourcePitchVoicedPoints=game.sourcePitchVoicedPoints;
+        }
+        if (!result.notes.empty())
+        {
+            result.status.activeBackend = game.fcpeUsed ? "GAME+FCPE" : "GAME+native-hq";
+            result.status.activeInference = game.activeInference;
+            result.warning = game.warning;
+            if (!game.fcpeUsed && !result.status.fcpeModelReady)
                 result.warning = "FCPE model missing; GAME uses native-hq source F0";
             error.clear();
             return result;
         }
-        if (result.warning.isEmpty()) result.warning = gameError;
-        if (result.notes.empty() && !result.sourcePitch) error = gameError;
-        else error.clear();
+        result.warning = gameError;
     }
-    else result.notes = NativeAnalyzer::analyse(file, error, std::move(progress));
-    result.status.activeBackend = result.sourcePitch ? "native-hq+FCPE" : "native-hq";
-    if (result.sourcePitch)
+    result.notes = NativeAnalyzer::analyse(file, error, std::move(progress));
+    result.status.activeBackend = "native-hq";
+    if(config.preserveFullSourcePitch&&result.sourcePitchNotes.empty())
     {
-        // GAME can return only rests or fail after FCPE has already succeeded.
-        // Retain the measured reference even when the fallback finds no note.
-        if (!result.notes.empty())
-        {
-            ClipData clip;
-            clip.notes = std::move(result.notes);
-            clip.durationSeconds = clip.notes.back().startSeconds + clip.notes.back().durationSeconds;
-            applySourcePitch(clip, {}, result.sourcePitch);
-            result.notes = std::move(clip.notes);
-            for (auto& note : result.notes) note.midiNote = note.sourceMidiCenter;
-        }
-        error.clear();
+        result.sourcePitchNotes=result.notes;
+        for(const auto& note:result.sourcePitchNotes)for(const auto& point:note.contour)
+            if(point.voiced)++result.sourcePitchVoicedPoints;
     }
     if (result.warning.isEmpty() && result.status.gameModelReady
         && !result.status.onnxRuntimeReady)
@@ -310,12 +304,10 @@ AnalysisResult AnalysisService::analyse(const juce::File& file,
 }
 
 std::size_t AnalysisService::applySourcePitch(ClipData& clip,
-                                               const std::vector<NoteData>& sourceNotes,
-                                               NativeSourcePitchReference sourcePitch)
+                                               const std::vector<NoteData>& sourceNotes)
 {
-    if (!sourcePitch && sourceNotes.empty()) return 0;
-    clip.nativeSourcePitch = sourcePitch ? sourcePitch :
-        nativeSourcePitchReference(sourceNotes, [](double t) { return t; });
+    if (sourceNotes.empty()) return 0;
+    clip.nativeSourcePitch=nativeSourcePitchReference(sourceNotes,[](double t){return t;});
     clip.nativeSourcePitchComplete=true;
     const auto audio = nativeAudioPreviewClip(clip);
     const auto map = nativeSourceTimeMap(audio);
@@ -331,25 +323,19 @@ std::size_t AnalysisService::applySourcePitch(ClipData& clip,
             ++updated;
             continue;
         }
-        const auto& oldContour = note.contour;
+        const auto oldContour = note.contour;
         std::vector<PitchPoint> contour;
         std::vector<std::optional<std::pair<float, float>>> samples;
         std::vector<float> voicedPitch;
-        const auto sample = [&](double local, bool gridFrame)
+        const auto sample = [&](double local)
         {
             PitchPoint point;
             point.timeSeconds = local;
             const auto target = note.startSeconds + local - clip.audioStartSeconds;
-            std::optional<std::pair<float, float>> pitch;
-            if (target >= -1.0e-9 && target <= audio.durationSeconds + 1.0e-9)
-            {
-                const auto source = audio.sourceOffsetSeconds + nativeSourceTimeAt(map, target);
-                if (!sourcePitch) pitch = absolutePitchAt(sourceNotes, source);
-                else if (const auto p = nativeReferencePitchAt(clip, source); p && p->voiced)
-                    pitch.emplace(p->midi * 100.f, p->withoutVibratoMidi * 100.f);
-            }
-            // The density of hand-drawn points must not bias the measured median.
-            if (gridFrame && pitch) voicedPitch.push_back(pitch->first);
+            auto pitch = target >= -1.0e-9 && target <= audio.durationSeconds + 1.0e-9
+                ? absolutePitchAt(sourceNotes, audio.sourceOffsetSeconds
+                    + nativeSourceTimeAt(map, target)) : std::nullopt;
+            if (pitch) voicedPitch.push_back(pitch->first);
             samples.push_back(pitch);
             // A source refresh replaces acoustic information, never an edit.
             if (!oldContour.empty())
@@ -371,24 +357,9 @@ std::size_t AnalysisService::applySourcePitch(ClipData& clip,
             }
             contour.push_back(point);
         };
-        // Freehand points can lie between 5 ms frames (including one isolated
-        // point with no manual neighbours). Keep those exact times in the new
-        // contour, otherwise interpolation silently loses the edit.
-        auto manual = oldContour.begin();
-        const auto sampleThrough = [&](double local)
-        {
-            while (manual != oldContour.end() && manual->timeSeconds <= local + 1.0e-9)
-            {
-                const auto& point = *manual++;
-                if (!point.hasManualTarget || point.timeSeconds < 0 || point.timeSeconds > note.durationSeconds) continue;
-                if (std::abs(point.timeSeconds - local) <= 1.0e-9) local = point.timeSeconds;
-                else sample(point.timeSeconds, false);
-            }
-            sample(local, true);
-        };
         for (double local = 0.0; local < note.durationSeconds - 1.0e-9; local += 0.005)
-            sampleThrough(local);
-        sampleThrough(note.durationSeconds);
+            sample(local);
+        sample(note.durationSeconds);
         const auto hasMeasuredPitch = !voicedPitch.empty();
         const auto centreCents = !hasMeasuredPitch
             ? (note.sourceMidiCenter >= 0.0f ? note.sourceMidiCenter : note.midiNote) * 100.0f
@@ -416,116 +387,63 @@ std::size_t AnalysisService::applySourcePitch(ClipData& clip,
     return updated;
 }
 
-bool AnalysisService::canRefreshSourcePitch(const ClipData& parent)
-{
-    if (parent.notes.empty()) return false;
-    for (const auto* source : clipSourceRegions(parent))
-        if (source->sourceFile.hasFileExtension("wav;aif;aiff;flac;ogg;mp3")
-            && source->sourceFile.existsAsFile()
-            && !source->nativeSourcePitchPending && !source->materialSourceAnalysisPending)
-            return true;
-    return false;
-}
-
 bool AnalysisService::reanalyseProjectSourcePitch(ProjectData& project,
                                                    const AnalysisConfig& config,
                                                    juce::String& error,
                                                    Progress progress,
-                                                   AnalysisStatus* usedStatus,
-                                                   bool forceRefresh)
+                                                   AnalysisStatus* usedStatus)
 {
     std::map<juce::String, juce::File> files;
-    std::map<juce::String, juce::String> fingerprints;
     for (const auto& track : project.tracks)
         for (const auto& clip : track.clips)
-        {
-            if (forceRefresh && clip.notes.empty()) continue;
             for (const auto* source : clipSourceRegions(clip))
-            {
-                const auto& file = source->sourceFile;
-                if (forceRefresh)
-                {
-                    if (!file.hasFileExtension("wav;aif;aiff;flac;ogg;mp3")) continue;
-                    auto [entry, inserted] = fingerprints.try_emplace(file.getFullPathName());
-                    if (inserted) entry->second = MaterialSourceAnalysisCache::sourceSignature(file);
-                    if (entry->second.isEmpty() || source->nativeSourcePitchPending || source->materialSourceAnalysisPending
-                        || (source->materialSourceFingerprint.isNotEmpty() && source->materialSourceFingerprint != entry->second))
-                    {
-                        error = "Missing, pending or changed source: " + file.getFullPathName();
-                        return false;
-                    }
-                }
-                if (file.existsAsFile()) files.try_emplace(file.getFullPathName(), file);
-            }
-        }
+                if (source->sourceFile.existsAsFile())
+                    files.try_emplace(source->sourceFile.getFullPathName(), source->sourceFile);
     if (files.empty())
     {
         error = "Source-pitch reanalysis has no readable media";
         return false;
     }
-    std::map<juce::String, AnalysisResult> analyses;
+    std::map<juce::String, std::vector<NoteData>> analyses;
     juce::StringArray failures;
     auto fileIndex = std::size_t(0);
     AnalysisStatus current = status(config);
     for (const auto& [path, file] : files)
     {
         juce::String localError;
-        const auto report = [&](double value)
+        auto analysed = analyse(file, config, localError, [&](double value)
         {
             if (progress) progress((static_cast<double>(fileIndex) + value)
                                    / static_cast<double>(files.size()));
-        };
-        // A user-requested refresh measures the audio again. Imports retain
-        // their existing cache policy and no library entry is rewritten.
-        auto analysed = forceRefresh ? analyse(file, config, localError, report)
-            : MaterialRecordingAnalysis::analyse(MaterialRecordingAnalysis::libraryFor(file), file, config, localError, report);
-        if (analysed.sourcePitch || !analysed.notes.empty())
+        });
+        if (!analysed.notes.empty())
         {
             current = analysed.status;
-            analyses.emplace(path, std::move(analysed));
+            analyses.emplace(path, std::move(analysed.notes));
         }
         else failures.add(file.getFileName() + ": " + localError);
         ++fileIndex;
-    }
-    if (forceRefresh && !failures.isEmpty())
-    {
-        error = failures.joinIntoString("\n");
-        return false;
     }
     auto updatedNotes = std::size_t(0);
     for (auto& track : project.tracks)
         for (auto& clip : track.clips)
         {
-            if (forceRefresh && clip.notes.empty()) continue;
             auto parts = expandedClipParts(clip);
-            std::map<juce::String, NoteData*> notesById;
-            for (auto& note : clip.notes) notesById.emplace(note.id, &note);
-            for (std::size_t i = 0; i < parts.size(); ++i)
+            for (auto& part : parts)
             {
-                auto& part = parts[i];
                 const auto found = analyses.find(part.sourceFile.getFullPathName());
                 if (found == analyses.end()) continue;
-                updatedNotes += applySourcePitch(part, found->second.notes, found->second.sourcePitch);
-                auto& owner = clip.parts.empty() ? clip : clip.parts[i];
-                owner.nativeSourcePitch = part.nativeSourcePitch;
-                owner.nativeSourcePitchComplete = part.nativeSourcePitchComplete;
+                updatedNotes += applySourcePitch(part, found->second);
                 for (auto& measured : part.notes)
-                    if (const auto match = notesById.find(measured.id); match != notesById.end())
+                    if (const auto note = std::find_if(clip.notes.begin(), clip.notes.end(),
+                        [&](const auto& n) { return n.id == measured.id; }); note != clip.notes.end())
                     {
-                        auto* note = match->second;
-                        if (forceRefresh && note->nativeUnpitched) continue;
                         note->sourceMidiCenter = measured.sourceMidiCenter;
                         note->sourcePitchMeasured = measured.sourcePitchMeasured;
-                        if (!forceRefresh) note->midiNote = measured.midiNote;
+                        note->midiNote = measured.midiNote;
                         note->contour = std::move(measured.contour);
                     }
             }
-        }
-    for (const auto& [path, hash] : fingerprints)
-        if (MaterialSourceAnalysisCache::sourceSignature(juce::File(path)) != hash)
-        {
-            error = "Source changed during analysis: " + path;
-            return false;
         }
     if (usedStatus != nullptr) *usedStatus = current;
     if (progress) progress(1.0);

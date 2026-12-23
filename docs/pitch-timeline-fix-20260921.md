@@ -41,7 +41,7 @@
 ## 备份与构建
 
 旧程序及修改前源码：
-`%USERPROFILE%/Documents/Codex/2026-09-01/r/work/editor-before-pitch-timeline-20260921/`
+`C:/Users/Asuna/Documents/Codex/2026-09-01/r/work/editor-before-pitch-timeline-20260921/`
 
 输出：`build-gpu/HachiShifterNext_artefacts/RelWithDebInfo/HachiShifter Next.exe`。
 恢复原构建缓存使用的临时目录 junction，并设置 FETCHCONTENT_FULLY_DISCONNECTED=ON；

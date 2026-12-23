@@ -52,6 +52,9 @@ inline bool ustFidelitySmoke(const juce::File& folder,const juce::File& probe={}
         check("ust_"+tag+"_byte_identical_export",model.exportUst(out,data.tracks[0].id,error,warnings)&&bytes(out)==encoded);
         const auto hjpx=file.withFileExtension("hjpx");ProjectModel loaded;check("ust_"+tag+"_hjpx_saved_loaded",model.save(hjpx,error)&&loaded.load(hjpx,error));
         check("ust_"+tag+"_reopened_byte_identical",loaded.exportUst(out,data.tracks[0].id,error,warnings)&&bytes(out)==encoded);
+        const auto copy=loaded.duplicateTrack(data.tracks[0].id);
+        check("ust_"+tag+"_duplicate_exact_source",copy.isNotEmpty()&&loaded.exportUst(out,copy,error,warnings)&&bytes(out)==encoded);
+        check("ust_"+tag+"_undo_duplicate",loaded.undo()&&loaded.snapshot().tracks.size()==1);
         data=loaded.snapshot();data.tracks[0].clips[0].notes[0].label="u";model.resetDocument(data);check("ust_"+tag+"_lyric_edit_export",model.exportUst(out,data.tracks[0].id,error,warnings));
         auto doc=LegacyTextCodec::read(out,error,cp,false);check("ust_"+tag+"_only_lyric_changed",doc&&doc->text==original.replace(juce::String::fromUTF8("Lyric=あ"),"Lyric=u"));
         data.tracks[0].clips[0].notes[0].utauPreutteranceOverrideEnabled=true;data.tracks[0].clips[0].notes[0].utauPreutteranceSeconds=0;model.resetDocument(data);model.exportUst(out,data.tracks[0].id,error,warnings);doc=LegacyTextCodec::read(out,error,cp,false);check("ust_"+tag+"_explicit_zero_after_edit",doc&&doc->text.contains("PreUtterance=0\r\n"));

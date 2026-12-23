@@ -192,6 +192,7 @@ struct JapaneseAutoAnnotationDialog::Impl
                 else
                 {
                     Batch::Input request;request.root=selected.selectedFolderRoot;request.modelRoot=selected.modelRoot;request.execution=selected.execution;request.mode=mode;request.focusAudio=focus;
+                    request.acoustics=job->host.acoustics;
                     if(mode==Mode::alignOnly){request.recordings.push_back(focus);request.correctedTokens=selected.correctedTokens;}
                     else if(selected.currentAudio!=File{})request.recordings.push_back(selected.currentAudio);
                     valid=Batch::preview(request,candidate->plan,error,[job]{return job->cancelled.load();},[job,safe](const String& progress)
@@ -208,10 +209,6 @@ struct JapaneseAutoAnnotationDialog::Impl
                 for(const auto& warning:result.warnings)candidate->summary+=warning+"\n";
             }
             if(!valid)candidate->summary+="\n"+localized.text("jaAuto.notPublished")+"\n"+error;
-            const auto modelRoot=selected.modelRoot==File{}?JapaneseAutoAnnotation::defaultModelRoot():selected.modelRoot;
-            if((mode!=Mode::alignOnly&&!modelRoot.getChildFile("asr/model.onnx").existsAsFile())
-                ||(mode!=Mode::recognizeOnly&&!modelRoot.getChildFile("tifa/model.onnx").existsAsFile()))
-                candidate->summary+="\n"+localized.text("jaAuto.optionalModelsMissing")+"\n"+modelRoot.getFullPathName();
             juce::MessageManager::callAsync([job,candidate,safe,valid,mode]
             {
                 if(!safe||safe->impl->operation!=job)return;

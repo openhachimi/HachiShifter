@@ -1,7 +1,7 @@
-#include "WcsNativeFlags.h"
 #pragma once
 
 #include "Mld5Renderer.h"
+#include "WcsTone.h"
 #include "NsfHifiganRenderer.h"
 #include "UtauRenderer.h"
 #include "OrtExecution.h"
@@ -9,9 +9,12 @@
 #include <juce_events/juce_events.h>
 #include <functional>
 #include <memory>
+#include <optional>
 
+namespace hachi { struct Mld5OriginalAnalysis; }
 namespace hachi::backend
 {
+struct Mld5SampledJoinPlan;
 enum class PitchRenderBackend
 {
     mld5 = 0,
@@ -19,39 +22,60 @@ enum class PitchRenderBackend
     nsfHifigan = 2,
     world = 3,
     vslib = 4,
-    llsm2 = 5,
-    wcsK1 = 6, wcsK2 = 7, wcsHF = 8, wcsK0 = 9,
-    mld3Smooth = 10,
-    psola = 11
+    wcsK2 = 5, llsm2=wcsK2,
+    mld3Smooth = 6, wcsPK=7, wcsK0=8, wcsK1=9, wcsV1=10, wcsV2=11, wcsHF=12, wcsHN=13
+};
+inline bool usesWcsK1(PitchRenderBackend b){return b==PitchRenderBackend::wcsK1||b==PitchRenderBackend::wcsV1||b==PitchRenderBackend::wcsV2;}
+inline bool isWcsNeural(PitchRenderBackend b){return b==PitchRenderBackend::wcsHF||b==PitchRenderBackend::wcsHN;}
+inline bool isWcsBackend(PitchRenderBackend b){return b==PitchRenderBackend::wcsK2||b==PitchRenderBackend::wcsPK||b==PitchRenderBackend::wcsK0||usesWcsK1(b)||isWcsNeural(b);}
+inline bool wcsHasComponents(PitchRenderBackend b){return isWcsBackend(b)&&b!=PitchRenderBackend::wcsK0&&!isWcsNeural(b);}
+struct WcsKernelSpan {double from,to;PitchRenderBackend kernel;};
+
+// Explicit qualification supplied by a caller with original element evidence.
+// Retaining an MPD analysis record alone never enables this request.
+struct Mld5VerifiedElementRender
+{
+    juce::File sourceFile;
+    std::shared_ptr<const Mld5OriginalAnalysis> analysis;
+    std::optional<float> sourceCentreCents, elementCentreCents;
+    float modulation=1.f, drift=1.f;
+    Mld5SampledElementRequest::RateControl rateControl=Mld5SampledElementRequest::RateControl::targetTime;
+    bool zeroOriginsVerified=false;
+    // Immutable mono samples supplied on the verified element's output grid.
+    std::shared_ptr<const std::vector<float>> outputAlignedSibilant;
+    float overallGain=1.f;
 };
 
-struct WcsKernelSpan {
-    double from, to;
-    PitchRenderBackend kernel;
+// All values apply to the complete joined output, not to either source item.
+struct Mld5SampledJoinMix
+{
+    bool terminalAndQueueEmpty=false;
+    std::shared_ptr<const std::vector<float>> outputAlignedSibilant;
+    float overallGain=1.f;
 };
 
 struct Mld5FileRenderRequest
 {
     juce::File sourceFile;
-    // Keeps recovered PCM alive for this work item. sourceFile remains the
-    // original project identity, including when assembling multiple sources.
-    std::shared_ptr<juce::TemporaryFile> recoveredWcsSource;
     // Optional immutable in-memory source on its ORIGINAL sample clock. This is
     // not target-time stretched PCM. When present it is authoritative: invalid
     // memory input must fail, never reopen sourceFile or bake a temporary WAV.
     std::shared_ptr<const juce::AudioBuffer<float>> sourceBuffer;
     double sourceRate = 0.0;
     std::shared_ptr<const NsfHifiganSourceAssembly> sourceAssembly;
+    std::shared_ptr<const juce::AudioBuffer<float>> mldAssemblyDry;
     double sourceOffsetSeconds = 0.0;
     double sourceDurationSeconds = 0.0;
     double targetDurationSeconds = 0.0;
+    // True for a merged same-source session whose slices must stay bit-identical
+    // to one-shot decoding; boundary diagnostics are not applied to it.
+    bool diagnosticContinuousSession = false;
+    // Offline export mix: the wet/dry lanes are phase-aligned here only.
+    bool offlineExportMix = false;
     double framePeriodMs = 5.0;
     std::vector<float> sourceMidi;
     std::vector<float> targetMidi;
     std::vector<float> formantSemitones;
-    std::vector<WcsNativeFlagValues> nativeWcsFlags;
-    std::vector<WcsKernelSpan> wcsKernelSpans;
-    std::vector<PitchRenderBackend> wcsPartKernels;
     std::vector<float> noteGain;
     std::vector<float> tension;
     std::vector<float> breath;
@@ -62,11 +86,16 @@ struct Mld5FileRenderRequest
     std::vector<TimeMapPoint> timeMap;
     juce::File hifiganModelDirectory;
     OrtExecutionConfig inference;
-    PitchRenderBackend pitchBackend = PitchRenderBackend::llsm2;
+    PitchRenderBackend pitchBackend = PitchRenderBackend::wcsK2;
+    std::vector<WcsValues> wcsTone;
+    std::vector<std::function<WcsValues(double)>> wcsPartTone;
+    std::vector<WcsKernelSpan> wcsSpans;
+    std::vector<PitchRenderBackend> wcsPartKernels;
     int stretchAlgorithm = 0;
     bool normalizeVolume = false;
     bool nsfSmoothPitchTransitions = true;
     bool nsfNoiseProtection = true;
+    bool nsfHnsepEnabled = false; // Explicit experimental inference; not UV/decoder policy.
     bool matchNsfSourceLevel = false;
     // Source F0 is measured rather than a hand-created absolute target.
     // An identity request can play PCM directly, without vocoder coloration.
@@ -84,12 +113,13 @@ struct Mld5FileRenderRequest
     float neighborEdgeF0End = 0.0f;
     bool isGlideMerged = false;
     // Separate musical intent from an incomplete acoustic voicing sample.
-    // MLD3, MLD5 and PSOLA may recover a missing frame after strong source-PCM evidence.
+    // Only MLD5 may recover a missing frame after strong source-PCM evidence.
     std::vector<float> mld5SourceMidiHint, mld5TargetMidiIntent;
     bool mld5SpliceBeforePitch = false; // order2 graph-first scheduling; time stretch stays inside native S/dS
-    bool mld5UseNativeGrid = false;
-    bool observeMld5PeriodicFrames = false;
+    bool mld5UseNativeGrid = false; // explicit track policy, never inferred from source rate
+    bool observeMld5PeriodicFrames = false; // processed virtual owners only
     std::shared_ptr<const Mld5PiecewisePitch> diagnosticPiecewisePitch;
+    double referencePitchHz = 440.0;
     WavExportComponent exportComponent = WavExportComponent::full;
     // Transient per-render diagnostic switch, never a project preference.
     // True preserves current native incremental decoding; false uses legacy
@@ -121,6 +151,12 @@ public:
     RenderService();
     ~RenderService();
     void renderMld5(Mld5RenderRequest request, Completion completion);
+    void renderMld5VerifiedElement(Mld5VerifiedElementRender request, FileCompletion completion);
+    // Explicit independent request. The supplied immutable PCM must be the
+    // same full mono source used to qualify the plan; no import/UI inference.
+    void renderMld5SampledJoin(std::shared_ptr<const juce::AudioBuffer<float>> principal,
+                               Mld5SampledJoinPlan plan, Mld5SampledJoinMix mix,
+                               FileCompletion completion);
     void renderMld5File(Mld5FileRenderRequest request, FileCompletion completion,
                        RenderSchedule schedule = {});
     void renderUtau(UtauRenderRequest request, FileCompletion completion,
@@ -133,17 +169,18 @@ public:
                        OrtExecutionConfig execution, FileCompletion completion,
                        RenderSchedule schedule = {});
     void cancelAll();
-    [[nodiscard]] bool hasUnhandledFailure() const noexcept { return queue.hasUnhandledFailure(); }
     [[nodiscard]] bool hasActiveJobs() { return queue.hasActiveJobs(); }
     void setPlaybackPosition(double seconds) noexcept { queue.setPosition(seconds); }
     void beginUpdate() { queue.beginUpdate(); }
-    void endUpdate(const std::unordered_set<std::string>& keys) { queue.endUpdate(keys); }
+    void endUpdate(const std::unordered_set<std::string>& keys,PlaybackRenderQueue::Placements spans={}) { queue.endUpdate(keys,std::move(spans)); }
     [[nodiscard]] double playbackPriorityPosition() const
     { return queue.positionClock()->load(std::memory_order_relaxed); }
 
 private:
     class RenderJob;
     class FileRenderJob;
+    class VerifiedElementJob;
+    class SampledJoinJob;
     class UtauRenderJob;
     class NsfUtauRenderJob;
     PlaybackRenderQueue queue;

@@ -13,33 +13,51 @@ import re
 import zipfile
 import ctypes
 import sys
+import stat
 
 ROOT = Path(__file__).resolve().parents[1]
+
+def digest(path):
+    sha=hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda:stream.read(1024*1024),b''):
+            sha.update(block)
+    return sha.hexdigest()
+
+def regular_files(directory):
+    for path in sorted(directory.iterdir()):
+        info=path.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info,'st_file_attributes',0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError(f'Unexpected redirected entry: {path}')
+        if stat.S_ISDIR(info.st_mode):
+            yield from regular_files(path)
+        elif stat.S_ISREG(info.st_mode):
+            yield path
+        else:
+            raise ValueError(f'Unexpected special file: {path}')
 
 def inventory(runtime, policy, profile):
     omitted = [r['path'].casefold().rstrip('/') for r in policy['exclude_components_in_light']] if profile == 'light' else []
     required = policy['required_in_both'] + (policy['required_in_full'] if profile == 'full' else [])
-    for rel in required:
-        if not (runtime / rel).is_file():
-            raise ValueError(f'{profile}: missing required component {rel}')
+    entries=list(regular_files(runtime))
     allowed_roots = {p.split('/')[1].casefold() for p in policy['preserve_model_roots']}
     allowed_roots.update(r['path'].split('/')[1].casefold() for r in policy['exclude_components_in_light'] if r['path'].startswith('models/'))
     for child in (runtime / 'models').iterdir():
         if child.is_dir() and child.name.casefold() not in allowed_roots:
             raise ValueError(f'Classify new model directory in packaging/profiles.json first: {child.name}')
     files=[]
-    for p in sorted(runtime.rglob('*')):
-        if not p.is_file(): continue
+    for p in entries:
         rel=p.relative_to(runtime).as_posix()
         parts=p.relative_to(runtime).parts
-        if parts[0].casefold() in policy['exclude_directory_names']: continue
-        if any(part.casefold() in ['__pycache__','.git'] for part in parts[:-1]): continue
+        if any(part.casefold() in policy['exclude_directory_names'] for part in parts[:-1]): continue
         if any(fnmatch.fnmatch(p.name.casefold(), pattern.casefold()) for pattern in policy['exclude_file_patterns']): continue
         if any(rel.casefold()==x or rel.casefold().startswith(x+'/') for x in omitted): continue
-        if p.is_symlink(): raise ValueError(f'Unexpected symlink: {p}')
         files.append((p,rel))
     included={rel.casefold() for _,rel in files}
-    if any(rel.casefold() not in included for rel in required): raise ValueError('Policy excluded required components')
+    if len(included)!=len(files): raise ValueError('Case-insensitive filename collision')
+    for rel in required:
+        if rel.casefold() not in included or not (runtime/rel).stat().st_size:
+            raise ValueError(f'{profile}: missing, excluded or empty component {rel}')
     return files
 
 def main():
@@ -53,7 +71,10 @@ def main():
     if out==runtime or runtime in out.parents: raise ValueError('Output must be outside runtime')
     policy_path=ROOT/'packaging/profiles.json'
     policy=json.loads(policy_path.read_text(encoding='utf-8'))
-    version=re.search(r'project\(HachiShifterNext VERSION ([\d.]+)',(ROOT/policy['version_source']).read_text(encoding='utf-8')).group(1)
+    cmake=(ROOT/policy['version_source']).read_text(encoding='utf-8')
+    numeric=re.search(r'project\(HachiShifterNext VERSION ([\d.]+)',cmake).group(1)
+    display=re.search(r'(?m)^set\(HACHI_DISPLAY_VERSION "([A-Za-z0-9._-]+)"',cmake)
+    version=display.group(1) if display else numeric
     if sys.platform=='win32':
         dll=ctypes.windll.version
         path=str(runtime/'HachiShifter Next.exe')
@@ -65,11 +86,11 @@ def main():
         if not dll.VerQueryValueW(data,'\\',ctypes.byref(ptr),ctypes.byref(length)): raise ValueError('Missing fixed version info')
         words=ctypes.cast(ptr,ctypes.POINTER(ctypes.c_uint32))
         actual=(words[2]>>16,words[2]&65535,words[3]>>16,words[3]&65535)
-        expected=tuple(map(int,version.split('.')))
-        if actual[:len(expected)]!=expected: raise ValueError(f'EXE {actual} differs from CMake {version}')
+        expected=tuple(map(int,numeric.split('.')))
+        if actual[:len(expected)]!=expected: raise ValueError(f'EXE {actual} differs from CMake {numeric}')
     profiles=policy['profiles'] if args.profile=='both' else [args.profile]
     plans=[(profile,inventory(runtime,policy,profile)) for profile in profiles]
-    out.mkdir(parents=True,exist_ok=True)
+    if not args.dry_run: out.mkdir(parents=True,exist_ok=False)
     summaries=[]
     for profile,files in plans:
         name=f'HachiShifter-{version}-Windows-x64-{profile}-{datetime.date.today():%Y%m%d}'
@@ -81,17 +102,16 @@ def main():
             with zipfile.ZipFile(target,'x',compression=zipfile.ZIP_DEFLATED,compresslevel=6,allowZip64=True) as z:
                 manifest=[]
                 for p,rel in files:
-                    if rel == 'engines/hamood/runtime.json':
+                    if rel.casefold() == 'engines/hamood/runtime.json':
                         config=json.loads(p.read_text(encoding='utf-8-sig'))
                         config['python']='../python/python.exe'
                         payload=(json.dumps(config,ensure_ascii=False,indent=2)+'\n').encode('utf-8')
                         z.writestr(name+'/'+rel,payload)
-                        size,digest=len(payload),hashlib.sha256(payload).hexdigest()
+                        size,checksum=len(payload),hashlib.sha256(payload).hexdigest()
                     else:
                         z.write(p,name+'/'+rel)
-                        with p.open('rb') as source:
-                            size,digest=p.stat().st_size,hashlib.file_digest(source,'sha256').hexdigest()
-                    manifest.append(dict(path=rel,bytes=size,sha256=digest))
+                        size,checksum=p.stat().st_size,digest(p)
+                    manifest.append(dict(path=rel,bytes=size,sha256=checksum))
                 summary['uncompressed_bytes']=sum(entry['bytes'] for entry in manifest)
                 info=dict(summary,files=manifest,omitted_components=policy['exclude_components_in_light'] if profile=='light' else [])
                 z.writestr(name+'/package-manifest.json',json.dumps(info,ensure_ascii=False,indent=2))
@@ -100,9 +120,11 @@ def main():
             with zipfile.ZipFile(target) as z:
                 bad=z.testzip()
                 if bad: raise ValueError(f'Archive integrity failure: {bad}')
-            summary.update(archive=str(target),compressed_bytes=target.stat().st_size,sha256=hashlib.file_digest(target.open('rb'),'sha256').hexdigest())
+            summary.update(archive=str(target),compressed_bytes=target.stat().st_size,sha256=digest(target))
         summaries.append(summary)
         print(json.dumps(summary,ensure_ascii=False),flush=True)
-    (out/('profiles-dry-run.json' if args.dry_run else 'profiles-release.json')).write_text(json.dumps(summaries,ensure_ascii=False,indent=2),encoding='utf-8')
+    if not args.dry_run:
+        with (out/'profiles-release.json').open('x',encoding='utf-8') as stream:
+            json.dump(summaries,stream,ensure_ascii=False,indent=2)
 
 if __name__=='__main__': main()

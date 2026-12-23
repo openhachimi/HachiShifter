@@ -2,7 +2,7 @@
 
 HachiShifter 是用于录音调音、UTAU 音源合成与 DiffSinger 歌声合成的桌面编辑器。本仓库基于 [HiFiShifter](https://github.com/ARounder-183/HiFiShifter) 的项目历史继续开发，当前整合版采用 C++20 / JUCE 界面，并通过原生后端和 Python 桥接处理分析与合成。
 
-当前编辑器版本为 **0.31**，内部更新 **375**，WCSNDM 引擎版本为 **0.0803**。原生轨可以用[时间锚点](docs/AI_CODE_GUIDE.md#handles375)调整音符内的发音时机。编辑器支持 CSV 数据集导入、素材编辑器内的日语标注、五语外置翻译与 Melodyne 导入。完整与轻量版的配布规则见[打包规则](docs/packaging.md)，ASR/TIFA 的使用方法见[日语标注](docs/japanese-annotation.md)。
+此工作树从固定 0.31 基线切换至本地 dev 276 后逐层整合。原生以 dev 实现和 MLD5 为主，UTAU / DiffSinger 对照 0.31；保留共享分析库，不提供独立 LLSM2 或 PSOLA。构建标识仍为 **dev / 0.0.0**，外置 WCSNDM 仍为 **0.0803**。这是待验收源码，不是新版发布。实际进度见[修改清单](docs/CHANGELIST-031.md)，复现与逆向验证见[交接手册](docs/AGENT_HANDOFF.md)。
 
 ## 从哪里开始
 
@@ -11,7 +11,7 @@ HachiShifter 是用于录音调音、UTAU 音源合成与 DiffSinger 歌声合�
 - 查找具体实现文件与诊断命令：[逐文件索引与命令入口](docs/AI_SOURCE_INDEX.md)。
 - 查看每次修复与验证记录：[更新记录](docs/updates.md)。
 - 查看本次源码同步范围和验证摘要：[源码状态](docs/SOURCE_STATUS.md)、[源码包说明](源码包说明.md)。
-- AI 修改源码前先阅读 [AGENTS.md](AGENTS.md)。开发环境示例路径请按本机位置调整。
+- AI 修改源码前先阅读 [AGENTS.md](AGENTS.md)。导航中保留的本机路径用于追溯开发环境，其他开发者按下方通用步骤构建。
 
 ## 主要功能与代码位置
 
@@ -43,20 +43,20 @@ HachiShifter 是用于录音调音、UTAU 音源合成与 DiffSinger 歌声合�
 
 ## Windows 构建
 
-需要 Visual Studio 2022 C++ 工具链、Windows SDK、Git 和 CMake 3.24 或更新版本。建议将仓库放到不含中文和空格的路径，例如 `C:/hachi-source`。
+迁移核验使用已配置的离线 Ninja 构建树和单独输出清单。`Check05` 是本机隔离配置名，不是 CMake 默认配置。以下命令只适用于已经有相应清单的构建树；不可将普通 `build.ninja` 改名冒充隔离配置。
 
 ```powershell
-cmake -S juce -B build -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release --target HachiShifterNext --parallel 4
+.\tools\build-isolated.ps1 -BuildDirectory $build -Profile Check05 -CheckOnly
+.\tools\build-isolated.ps1 -BuildDirectory $build -Profile Check05
 ```
 
-输出位于 `build/HachiShifterNext_artefacts/Release/`。也可运行 `./build-local.ps1 -Reconfigure`，默认输出到 `build-integrated/HachiShifterNext_artefacts/RelWithDebInfo/`。首次配置会获取 JUCE 8.0.8、ONNX Runtime 1.22.0 和 Windows DirectML 依赖；本项目所需的 JUCE 兼容补丁在 CMake 中自动应用。
+输出位于 `$build/HachiShifterNext_artefacts/Check05/`。首次配置与增量核验不同，参阅 [Windows 构建](docs/windows-build.md)和[离线依赖](docs/external-inputs.md)。普通 Windows 构建需要 CMake 3.24+、Git 和相应 SDK；MSVC 与 clang-cl/xwin 不共用缓存。首次配置可能下载依赖并修改 JUCE 源码副本，未获授权不得调用。
 
 源码不包含编辑器 EXE、编译缓存、用户音频/工程、音源库或大型分析与合成模型。神经功能需自行安装对应模型；DiffSinger 和 HAMOOD 另需相应 Python 运行环境。保留源码内的发音字典和配套 G2P 数据。参阅 [NSF 模型](docs/nsf-hifigan-model.md)、[输出引擎](docs/utau-output-engine.md)、[DiffSinger](docs/diffsinger.md) 和 [HAMOOD 伴奏分析](docs/hamood-audio.md)。
 
 ## 验证与当前边界
 
-更新 375 的本机维护回归通过 23 项，包含原生时间锚点测试。验证范围和已知限制见[源码状态](docs/SOURCE_STATUS.md)。
+各层构建与回归见[迁移台账](docs/MIGRATION-031.md)，源码核验见[源码状态](docs/SOURCE_STATUS.md)。历史配布的测试数量不能用于本树验收。
 
 中文 CVVC 当前针对同一区域内的一音符一音节，不是完整 OpenUtau 插件运行环境。气声/清音判断属于声学证据，不等同于完整音素或语音识别。NSF 局部复用主要减少声码器推理，源特征准备仍按整段进行。其他后端及模型兼容边界见维护指南和对应使用文档。
 

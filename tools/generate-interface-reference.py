@@ -1,6 +1,6 @@
 """Generate a source navigation inventory, not an ABI parser or runtime benchmark."""
 from pathlib import Path
-from datetime import date
+import argparse
 import hashlib
 import json
 import re
@@ -29,13 +29,17 @@ HEADERS = {
     'backend/MelodyneImporter.h': 'MelodyneImporter',
     'backend/UstImporter.h': 'UstImporter',
     'backend/UstxImporter.h': 'UstxImporter',
-    'backend/Llsm2Renderer.h': 'Llsm2Renderer',
     'backend/Mld3Renderer.h': 'Mld3Renderer',
     'backend/Mld5Renderer.h': 'Mld5Renderer',
     'backend/WorldRenderer.h': 'WorldRenderer',
     'backend/WcsNativeRenderer.h': 'WcsNativeRenderer',
     'backend/JapanesePhonemeAsr.h': 'JapanesePhonemeAsr',
     'backend/TifaJapaneseAligner.h': 'TifaJapaneseAligner',
+    'I18n.h': 'I18n',
+    'NativeMaterialWaveformEditor.h': 'NativeMaterialWaveformEditor',
+    'OtoWaveformEditorComponent.h': 'OtoWaveformEditorComponent',
+    'MainComponent.h': 'MainComponent',
+    'PianoRollComponent.h': 'PianoRollComponent',
 }
 
 def mask_comments(text):
@@ -94,18 +98,59 @@ def link(rel, line):
 def esc(text):
     return text.replace('|', '\\|').replace('\n', ' ')
 
-def generate():
-    today = date.today().isoformat()
+def inline_commands(main):
+    clean = mask_comments(main)
+    test = r'arguments\[0\]\s*==\s*"(--[a-z][a-z0-9-]*)"'
+    guard = re.compile(r'\bif\s*\(\s*(?:(?:arguments\.size\(\)\s*(==|>=|>)\s*(\d+)|!\s*arguments\.isEmpty\(\))\s*&&\s*)?'
+                       r'\(?\s*((?:arguments\[0\]\s*==\s*"--[a-z0-9-]+"\s*(?:\|\|\s*)?)+)')
+    entries = {}
+    for m in guard.finditer(clean):
+        count = int(m[2] or 1) + int(m[1]=='>')
+        body = re.match(r'\s*\)+\s*\{\s*setApplicationReturnValue\(\s*arguments\.size\(\)\s*>=\s*(\d+)\s*&&',clean[m.end():m.end()+200])
+        # An unguarded comparison inside another dispatch (e.g. OTTO folder
+        # migration) selects an implementation, not a second registration.
+        if not m[1] and 'isEmpty' not in m[0] and not body: continue
+        if body: count = max(count,int(body[1]))
+        for name in re.findall(test,m[3]):
+            if name in entries: raise ValueError('Duplicate command: '+name)
+            position = m.start(3) + m[3].index('"'+name+'"')
+            entries[name] = dict(file='Main.cpp',line=clean.count('\n',0,position)+1,
+                                 min_args=count-1,exact=m[1]=='==')
+    missing = set(re.findall(test,clean))-entries.keys()
+    if not entries or missing: raise ValueError(f'Unindexed command guards: {sorted(missing)}')
+    return dict(sorted(entries.items()))
+
+def delegated_commands():
+    entries = {}
+    for rel in ('NativeAutoMaterialDiagnostics.cpp','NativeSeamDiagnostics.cpp','backend/Mld3SourceFrontend.cpp'):
+        text = mask_comments((SRC/rel).read_text(encoding='utf-8-sig',errors='surrogateescape'))
+        for m in re.finditer(r'\b(?:arguments|args)\[0\]\s*(?:==|!=)\s*"(--[a-z0-9-]+)"|\{\s*"(--smoke-[a-z0-9-]+)"\s*,\s*run\w+',text):
+            name=m[1] or m[2]
+            if name.startswith('--mld3-frontend-') and rel!='backend/Mld3SourceFrontend.cpp':continue
+            if name in entries and name in ('--prepare-native-auto-material-library','--build-native-compatible-variants'):continue
+            if name in entries:raise ValueError('Duplicate delegated command: '+name)
+            exact=False
+            if m[2]: minimum=1
+            elif name=='--build-native-compatible-variants':minimum=6
+            else:
+                guard=re.search(r'(?:arguments\.size\(\)|args\.size\(\)|argc|count)\s*(<|!=)\s*(\d+)',text[m.end():m.end()+450])
+                if not guard:raise ValueError('Review delegated guard: '+name)
+                minimum=int(guard[2])-1;exact=guard[1]=='!='
+            entries[name]=dict(file=rel,line=text.count('\n',0,m.start())+1,min_args=minimum,exact=exact)
+    return entries
+
+def generate(verify=False):
     out = ['# 实际接口声明清单（自动生成）', '',
-           f'核对日期：{today}。配套解读：[功能主入口与架构审计](AI_INTERFACE_ARCHITECTURE.md)。', '',
-           f'下列 {len(HEADERS)} 个编辑器边界类按实际声明列出公开方法。引擎的进程和帧接口见配套架构审计。'
+           '配套解读：[功能主入口与架构审计](AI_INTERFACE_ARCHITECTURE.md)。', '',
+           f'这是源文件导航，不是承诺稳定的公共 SDK。仅枚举下列 {len(HEADERS)} 个边界类的公开方法，'
            '不把 private 函数、UI 回调、纯计算辅助函数或每个第三方函数算作产品接口。'
            '重载各列一行；诊断接口单独标记。源码行号为生成时位置。', '',
-           '生成命令：`python tools/generate-interface-reference.py`。词法提取不是 C++ 编译器，'
+           '生成命令：`python -B tools/generate-interface-reference.py`，追加 `--verify-index` 只读核验。词法提取不是 C++ 编译器，'
            '不能用条目数证明所有业务路径正确；新增边界类时需更新脚本 HEADERS。', '']
     inventory = {}
     for rel, cls in HEADERS.items():
         rows = methods((SRC/rel).read_text(encoding='utf-8-sig'), cls)
+        if not rows: raise ValueError('No public declarations: '+rel)
         inventory[cls] = rows
         out += [f'## {cls}（{len(rows)} 个声明）', '', '| 实际签名 | 类型 | 定义入口 |', '| --- | --- | --- |']
         for row in rows:
@@ -128,32 +173,33 @@ def generate():
             line = next(i for i, s in enumerate(text.splitlines(), 1) if 'for(const auto* name:{"hamood_preview"' in s)
             for name, desc in [('hamood_preview', '只读预览和声方案'), ('hamood_generate', '生成独立和声轨道，一次撤销')]:
                 commands[name] = dict(file=rel, line=line, description=desc)
+    live = json.loads((ROOT/'docs/mcp-live-tools.json').read_text(encoding='utf-8'))
+    names = {t['name'] for t in live}
+    if len(names)!=len(live) or names != commands.keys():
+        raise ValueError(f'MCP catalog mismatch: {sorted(names ^ commands.keys())}')
     for name, row in commands.items():
         out.append(f"| `{name}` | {link(row['file'],row['line'])} | {esc(row['description'])} |")
-    out += ['', '## 命令行入口', '',
-            '按实际命令表整理，参数数量不计命令本身。运行编辑器的 `--list-commands` 可查询二进制提供的入口。'
-            '登记信息不代表测试已经运行。测试输入示例见[命令索引](AI_SOURCE_INDEX.md)。', '',
-            '| 命令 | 参数数量 | 注册位置 |', '| --- | --- | --- |']
-    commands_by_name = {}
-    registration = re.compile(r'^\s*\{\s*"(--[a-z0-9-]+)",\s*(\d+),\s*(.+?)\s*\},\s*$')
-    for path in sorted([*(SRC/'cli').glob('*Commands.cpp'), *(SRC/'tests').glob('*Commands.cpp')]):
-        for line, text in enumerate(path.read_text(encoding='utf-8-sig').splitlines(), 1):
-            match = registration.fullmatch(text)
-            if not match:
-                if re.match(r'^\s*\{\s*"--', text):
-                    raise ValueError(f'Unrecognised command row in {path}:{line}')
-                continue
-            name, minimum, handler = match.groups()
-            if name in commands_by_name:
-                raise ValueError(f'Duplicate command {name}')
-            commands_by_name[name] = dict(file=path.relative_to(SRC).as_posix(), line=line,
-                                           min_args=int(minimum), exact=handler.endswith(', true'))
-    flags = {}
-    for flag, entry in sorted(commands_by_name.items()):
-        flags[flag] = entry['line']
-        count = ('恰好 ' if entry['exact'] else '至少 ') + str(entry['min_args'])
-        out.append(f"| `{flag}` | {count} | {link(entry['file'], entry['line'])} |")
-    files = sorted(p for p in SRC.rglob('*') if p.suffix in {'.h','.cpp','.inc'} and 'tests' not in p.relative_to(SRC).parts and 'Smoke' not in p.name)
+    out += ['', '## 内联命令入口', '',
+            '参数数目不计命令本身，为主程序及委托分支的静态数量条件，不保证输入有效。'
+            '不含附加开关；不是运行通过清单，调用前仍须核对源码及副作用。', '',
+            '| 命令 | 参数条件 | 分支位置 |', '| --- | --- | --- |']
+    main = (SRC/'Main.cpp').read_text(encoding='utf-8-sig')
+    entries = inline_commands(main)
+    entries.pop('--list-commands')  # Discovery is not a runnable test case.
+    delegated=delegated_commands()
+    if entries.keys() & delegated.keys():raise ValueError('Overlapping dispatch: '+str(entries.keys() & delegated.keys()))
+    entries=dict(sorted({**entries,**delegated}.items()))
+    generated='// Generated by tools/generate-interface-reference.py; do not edit.\n'+''.join(
+        f'{{"{name}", {row["min_args"]}, {str(row["exact"]).lower()}}},\n' for name,row in entries.items())
+    table=SRC/'ApplicationCommandIndex.inc'
+    if not table.exists() or table.read_bytes()!=generated.encode('utf8'):
+        if verify:raise SystemExit('Stale command table; regenerate and rebuild')
+        table.write_bytes(generated.encode('utf8'))
+    flags = {name:row['line'] for name,row in entries.items()}
+    for flag, row in entries.items():
+        count = ('恰好 ' if row['exact'] else '至少 ') + str(row['min_args'])
+        out.append(f'| `{flag}` | {count} | {link(row["file"],row["line"])} |')
+    files = sorted((p for p in SRC.rglob('*') if p.suffix in {'.h','.cpp','.inc'} and 'tests' not in p.relative_to(SRC).parts and 'Smoke' not in p.name),key=lambda p:p.as_posix())
     metrics = []
     for p in files:
         data = p.read_bytes()
@@ -166,10 +212,15 @@ def generate():
         out.append(f'| [{row["file"]}](../{row["file"]}) | {row["lines"]:,} |')
     out += ['', '完整扫描指纹及接口条目：[interface-audit-inventory.json](interface-audit-inventory.json)。'
             '行数用于导航和识别职责集中，不是性能或质量评分。', '']
-    (ROOT/'docs/AI_API_REFERENCE.md').write_text('\n'.join(out), encoding='utf-8')
-    data = dict(date=today, scope='source-navigation-not-runtime-benchmark', interfaces=inventory, mcp=commands, main_flags=flags, application_commands=commands_by_name, source_files=metrics)
-    (ROOT/'docs/interface-audit-inventory.json').write_text(json.dumps(data, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+    data = dict(scope='source-navigation-not-runtime-benchmark', interfaces=inventory, mcp=commands, main_flags=flags, application_commands=entries, source_files=metrics)
+    for filename, content in [('AI_API_REFERENCE.md','\n'.join(out)),('interface-audit-inventory.json',json.dumps(data,ensure_ascii=False,indent=2)+'\n')]:
+        path=ROOT/'docs'/filename
+        if verify:
+            if path.read_text(encoding='utf8')!=content:raise SystemExit('Stale interface index: '+filename)
+        else:path.write_text(content,encoding='utf8',newline='\n')
     print(json.dumps(dict(classes=len(inventory), declarations=sum(map(len,inventory.values())), project_model=len(inventory['ProjectModel']), mcp=len(commands), main_flags=len(flags), source_files=len(metrics), source_lines=sum(r['lines'] for r in metrics))))
 
 if __name__ == '__main__':
-    generate()
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--verify-index',action='store_true')
+    generate(parser.parse_args().verify_index)

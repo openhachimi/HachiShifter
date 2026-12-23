@@ -1,6 +1,6 @@
 #pragma once
 #include "../MaterialAnnotationSession.h"
-#include "../OtoWaveformEditorComponent.h"
+#include "../NativeMaterialWaveformEditor.h"
 #include "../PronunciationTiming.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
@@ -100,7 +100,7 @@ inline bool runAdjacentPronunciationSmoke(const juce::File& output)
     const auto uiSource=root.getChildFile("editor/source.wav"),uiManifest=uiSource.getSiblingFile("otto.ini");
     check("editor_fixture",makeAudio(uiSource));juce::MemoryBlock uiBefore;uiSource.loadFileAsData(uiBefore);
     I18n strings;strings.setLanguage(I18n::Language::enUS);int publications=0;
-    auto editor=OtoWaveformEditorComponent::forMaterial(uiSource,uiManifest,strings,[&](const auto&){++publications;},false,&error);
+    auto editor=NativeMaterialWaveformEditor::forMaterial(uiSource,uiManifest,strings,[&](const auto&){++publications;},false,&error);
     check("actual_factory_native_overview",editor&&editor->diagnosticMaterialOverview());if(!editor)return finish();
     int adjacentControls=0;bool adjacentDefaultOff=true;
     const auto inspectAdjacent=[&](auto&& self,juce::Component& component)->void
@@ -117,6 +117,11 @@ inline bool runAdjacentPronunciationSmoke(const juce::File& output)
     check("one_overview_adjacency_option_default_off",adjacentControls==1&&adjacentDefaultOff);
     check("actual_factory_anchor",editor->diagnosticCreateMaterialAlias(1,2,"anchor",error));
     auto uiRows=editor->diagnosticMaterialRows();if(uiRows.size()!=1)return finish();const auto uiAnchor=uiRows[0].materialRegionId;
+    check("note_source_range_locates_containing_row",editor->focusMaterialSourceRange({1.25,1.75},true)&&editor->diagnosticMaterialDetail());
+    check("unregistered_range_returns_to_overview",editor->focusMaterialSourceRange({2.25,2.75})&&editor->diagnosticMaterialOverview()&&editor->diagnosticOverviewSelectedIds().empty());
+    const auto preview=editor->diagnosticSourcePreviewRange();
+    check("unregistered_range_previews_without_publish",preview&&near(preview->first,2.25)&&near(preview->second,2.75)&&publications==0&&!uiManifest.existsAsFile());
+    check("exact_row_clears_previous_range",editor->focusMaterialSourceRange({1,2})&&editor->diagnosticOverviewSelectedIds()==std::vector<juce::String>{uiAnchor});
     editor->setSize(1000,780);editor->diagnosticMaterialAdjacent(true);
     const auto mouse=[](juce::Component& c,juce::Point<float> at,juce::Point<float> down)
     {return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),at,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,&c,&c,juce::Time::getCurrentTime(),down,juce::Time::getCurrentTime(),1,at!=down);};

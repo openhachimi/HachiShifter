@@ -48,10 +48,17 @@ inline bool MainComponent::diagnosticSingleEntryUi(const juce::File& output)
     project.setNoteLabel(note.id,"renamed");noteLabelCommitted(note.id);
     check("label_edit_never_switches_backend_or_binds_default",project.snapshot().tracks[0].pitchAlgorithm==PitchAlgorithm::nsfHifigan
         &&project.snapshot().tracks[0].voicebankDirectory==juce::File{});
-    wrenchButton.onClick();auto* quickWindow=noteOtoWindows.findVisible<OtoWaveformEditorComponent>();
+    // 242: the wrench edits registration IN the piano roll (Melodyne style);
+    // the original UTAU-style editor class opens on request from that mode.
+    wrenchButton.onClick();
+    check("wrench_enters_piano_roll_registration",pianoRoll.registrationViewActive()&&noteOtoWindows.findVisible<OtoWaveformEditorComponent>()==nullptr);
+    if(pianoRoll.onRegistrationOpenClassic)pianoRoll.onRegistrationOpenClassic();
+    auto* quickWindow=noteOtoWindows.findVisible<OtoWaveformEditorComponent>();
     auto* quick=quickWindow?dynamic_cast<OtoWaveformEditorComponent*>(quickWindow->getContentComponent()):nullptr;
     check("wrench_reuses_original_oto_class",quick&&quick->diagnosticMaterialOverview());
-    wrenchButton.onClick();check("quick_reopen_does_not_duplicate_window",quickWindow&&noteOtoWindows.findVisible<OtoWaveformEditorComponent>()==quickWindow);
+    if(pianoRoll.onRegistrationOpenClassic)pianoRoll.onRegistrationOpenClassic();
+    check("quick_reopen_does_not_duplicate_window",quickWindow&&noteOtoWindows.findVisible<OtoWaveformEditorComponent>()==quickWindow);
+    wrenchButton.onClick();check("wrench_again_returns_to_notes",!pianoRoll.registrationViewActive());
     check("quick_open_does_not_publish_annotations",!file.getSiblingFile("otto.ini").existsAsFile());
     if(quickWindow)quickWindow->setVisible(false);noteOtoWindows.removeClosed();
     {
@@ -81,7 +88,7 @@ inline bool MainComponent::diagnosticSingleEntryUi(const juce::File& output)
     const juce::String actionMatrix=
         "tool | left | drag | double click | right\n"
         "Arrow | select/move tool | note move or edge resize | native P-to-grid alignment | note context\n"
-        "Pencil | note drawing by default | draw note length or explicitly choose freehand pitch | none | action/length menu\n"
+        "Pencil | explicit pitch/notes action | freehand pitch OR explicit note-length draw | none | existing action/length menu\n"
         "Points | point tool | shared multi-point edit | add point | reset/delete/mode menu\n"
         "Line | line tool | two-endpoint pitch stroke | none | note context\n"
         "Wrench | precise native/OTO editor | none | modeless editor reused | none\n"
@@ -118,7 +125,7 @@ inline bool MainComponent::diagnosticSingleEntryUi(const juce::File& output)
         &&audio.diagnosticScheduledNsfUtauRenders()==scopeScheduled);
     pianoRoll.setShowOverlap(false);
     juce::PopupMenu overlapView;appendEditorViewItems(overlapView);int overlapEntries=0;bool overlapUnticked=false;
-    for(juce::PopupMenu::MenuItemIterator it(overlapView);it.next();)if(it.getItem().itemID==613)
+    for(juce::PopupMenu::MenuItemIterator it(overlapView,true);it.next();)if(it.getItem().itemID==613)
     {++overlapEntries;overlapUnticked=!it.getItem().isTicked&&it.getItem().isEnabled;}
     check("one_overlap_checkbox_in_existing_View_menu",overlapEntries==1&&overlapUnticked);
     menuItemSelected(613,0);
@@ -128,7 +135,7 @@ inline bool MainComponent::diagnosticSingleEntryUi(const juce::File& output)
         &&project.revisionNumber()==scopeRevision&&project.contentFingerprint()==scopeFingerprint
         &&AudioEngine::utauNoteRenderHash(project.snapshot().tracks[0].clips[0].notes[0])==scopeRenderHash
         &&audio.diagnosticScheduledNsfUtauRenders()==scopeScheduled);
-    std::array<juce::Button*,7> icons{{&noteEditButton,&drawButton,&pointButton,&lineButton,&wrenchButton,&trimButton,&connectButton}};
+    std::array<juce::Button*,9> icons{{&tuneViewButton,&spliceViewButton,&wrenchButton,&toolBanks[0],&toolBanks[1],&toolBanks[2],&toolBanks[3],&toolBanks[4],&toolBanks[5]}};
     for(const auto colour:{juce::String("light"),juce::String("dark")})
     {
         if(preferences){preferences->setValue("ui.theme",colour);applyPreferences();refreshTexts();}
@@ -150,8 +157,8 @@ inline bool MainComponent::diagnosticSingleEntryUi(const juce::File& output)
                     if(other->isVisible())overlap|=icon->getBounds().intersects(other->getBounds());
                 log+=label+" "+icon->getComponentID()+" bounds="+icon->getBounds().toString()+"\n";
             }
-            check("all_seven_unique_icons_usable_"+label,usable&&!overlap&&identities.size()==7);
-            check("native_Attack_remains_existing_distinct_context_control_"+label,attackParamButton.isVisible()&&attackParamButton.getWidth()>=50);
+            check("six_tools_and_three_modes_"+label,usable&&!overlap&&identities.size()==9);
+            check("native_Attack_grouped_with_handles_"+label,!attackParamButton.isVisible()&&toolBanks[4].choices.size()>=3&&toolBanks[4].choices[2].icon=="icon.attack");
             auto image=output.getChildFile("main-toolbar-"+label+".png").createOutputStream();
             check("actual_responsive_Main_snapshot_"+label,image&&juce::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()),*image));
         }
@@ -168,61 +175,6 @@ inline bool MainComponent::diagnosticSingleEntryUi(const juce::File& output)
         check("midi_scope_real_ui_screenshot",image&&juce::PNGImageFormat().writeImageToStream(
             scopeDialog->createComponentSnapshot(scopeDialog->getLocalBounds()),*image));
         scopeDialog->exitModalState(0);
-    }
-    if (preferences)
-    {
-        const bool hadAction = preferences->containsKey("ui.drawAction");
-        const auto previousAction = preferences->getValue("ui.drawAction");
-        preferences->removeValue("ui.drawAction");
-        applyPreferences();
-        for (const auto type : {TrackType::hachi, TrackType::utau, TrackType::diffSinger})
-        {
-            const auto name = type==TrackType::hachi ? juce::String("native") :
-                              type==TrackType::utau ? juce::String("utau") : juce::String("diffsinger");
-            addTrackFromMenu(type);
-            project.dispatchPendingMessages();
-            pianoRoll.diagnosticRefresh();
-            drawButton.onClick();
-            const auto before = project.snapshot();
-            const auto revision = project.revisionNumber();
-            check(name+"_new_track_pencil_default",pianoRoll.currentTool()==PianoRollComponent::Tool::draw
-                &&pianoRoll.drawAction()==PianoRollComponent::DrawAction::notes
-                &&before.tracks.back().id==selectedTrackId&&before.tracks.back().clips.empty());
-            // One second lies on the grid in this 120 BPM fixture.
-            const juce::Point<float> at(pianoRoll.diagnosticEdgeX(1.002),pianoRoll.diagnosticYForMidi(64));
-            const auto time=juce::Time::getCurrentTime();
-            const juce::MouseEvent down(juce::Desktop::getInstance().getMainMouseSource(),at,
-                juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,
-                &pianoRoll,&pianoRoll,time,at,time,1,false);
-            pianoRoll.mouseDown(down);
-            check(name+"_first_press_only_previews",pianoRoll.diagnosticDrawingNote()&&project.revisionNumber()==revision);
-            const auto duration=pianoRoll.diagnosticDrawnLength();
-            pianoRoll.mouseUp(down);
-            project.dispatchPendingMessages();
-            pianoRoll.diagnosticRefresh();
-            const auto after=project.snapshot();
-            const auto& clips=after.tracks.back().clips;
-            bool placed=false;
-            if (clips.size()==1&&clips.front().notes.size()==1)
-            {
-                const auto& inserted=clips.front().notes.front();
-                placed=inserted.midiNote==64&&std::abs(clips.front().startSeconds+inserted.startSeconds-1.0)<1.e-6
-                    &&duration>0&&std::abs(inserted.durationSeconds-duration)<1.e-6
-                    &&pianoRoll.selectedNoteIds()==std::vector<juce::String>{inserted.id};
-            }
-            check(name+"_first_click_places_selected_note",placed);
-            check(name+"_first_click_one_undo_restores_empty_track",placed&&project.undo()
-                &&project.snapshot().tracks.back().id==before.tracks.back().id
-                &&project.snapshot().tracks.back().clips.empty());
-            project.dispatchPendingMessages();
-        }
-        preferences->setValue("ui.drawAction","pitch-curve");
-        applyPreferences();
-        drawButton.onClick();
-        check("pencil_respects_saved_pitch_action",pianoRoll.drawAction()==PianoRollComponent::DrawAction::pitchCurve);
-        if (hadAction) preferences->setValue("ui.drawAction",previousAction);
-        else preferences->removeValue("ui.drawAction");
-        applyPreferences();
     }
     output.getChildFile("verification.txt").replaceWithText(log);
     std::cout<<log<<std::endl;return ok;

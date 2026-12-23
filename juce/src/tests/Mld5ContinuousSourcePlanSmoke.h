@@ -93,18 +93,19 @@ inline bool runMld5ContinuousSourcePlanSmoke(const juce::File& out)
     rejected("conflicting_middle_source_anchor_despite_matching_overlap_endpoints",f);
     f = fixture(true); f.y.targetMidi[2] += 1; rejected("conflicting_middle_overlap_target_F0_rejected",f);
     f = fixture(true); f.y.sourceMidi[2] += 1; rejected("conflicting_overlap_source_F0_rejected",f);
-    f = fixture(true); f.y.noteGain[2] = .4f; {const auto plan=f.plan();check("different_authored_overlap_gain_keeps_single_session",plan.ready&&plan.sliceExpression&&plan.merged.noteGain.empty()&&plan.merged.tension.empty()&&plan.merged.breath.empty());}
+    f = fixture(true); f.y.noteGain[2] = .4f; rejected("different_authored_overlap_gain_rejected",f);
     f = fixture(true); f.y.formantSemitones[2] += 1; rejected("different_overlap_formant_rejected",f);
-    f = fixture(true); f.y.tension[2] += .1f; {const auto plan=f.plan();check("different_overlap_tension_keeps_single_session",plan.ready&&plan.sliceExpression&&plan.merged.noteGain.empty()&&plan.merged.tension.empty()&&plan.merged.breath.empty());}
-    f = fixture(true); f.y.breath[2] += .1f; {const auto plan=f.plan();check("different_overlap_breath_keeps_single_session",plan.ready&&plan.sliceExpression&&plan.merged.noteGain.empty()&&plan.merged.tension.empty()&&plan.merged.breath.empty());}
+    f = fixture(true); f.y.tension[2] += .1f; rejected("different_overlap_tension_rejected",f);
+    f = fixture(true); f.y.breath[2] += .1f; rejected("different_overlap_breath_rejected",f);
     f = fixture(true); f.y.robustPitchCurve[2] = 1; rejected("different_overlap_robust_region_rejected",f);
     f = fixture(false); f.b.startSeconds += .001; rejected("target_gap_rejected",f);
     f = fixture(false); f.b.sourceOffsetSeconds = f.y.sourceOffsetSeconds = .501;
     rejected("touch_requires_same_source_samplepoint",f);
     f = fixture(true); f.y.framePeriodMs = 10; rejected("different_frame_period_rejected",f);
-    f = fixture(true); f.y.mld5UseNativeGrid = true; rejected("different_source_rate_modes_rejected",f);
-    f.x.mld5UseNativeGrid = true;
-    check("continuous_plan_keeps_source_rate_mode", f.plan().ready && f.plan().merged.mld5UseNativeGrid);
+    f = fixture(true); f.y.mld5UseNativeGrid = true; rejected("mixed_owner_rate_policies_rejected",f);
+    f.x.mld5UseNativeGrid = true; const auto nativeGrid = f.plan();
+    check("native_rate_policy_survives_session_merge",nativeGrid.ready && nativeGrid.merged.mld5UseNativeGrid);
+    check("unmarked_session_keeps_legacy_rate_policy",a.ready && !a.merged.mld5UseNativeGrid);
     f = fixture(true); f.y.normalizeVolume = true; rejected("different_engine_options_rejected",f);
     f = fixture(true); f.y.pitchBackend = backend::PitchRenderBackend::world; rejected("different_engine_rejected",f);
     f = fixture(true); f.y.targetDurationSeconds += .001; rejected("clip_request_duration_mismatch_rejected",f);

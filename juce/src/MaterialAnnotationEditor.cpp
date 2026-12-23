@@ -1,10 +1,15 @@
-#include "SourceWaveformPreview.h"
 #include "MaterialAnnotationEditor.h"
+#include "backend/AudioFileReader.h"
 #include "MaterialAnnotationSession.h"
 #include "Theme.h"
+#include "MaterialSourceAnalysisCache.h"
+#include "OttoMaterialIO.h"
+#include <juce_cryptography/juce_cryptography.h>
+#include <thread>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace hachi
 {
@@ -39,6 +44,15 @@ bool parseRole(const juce::String& value, NativeSegmentRole& role)
         }
     return false;
 }
+// GUI198: one shared 0.1 ms display for every OTTO number. Fields compare
+// against this exact formatting, so untouched values keep full precision.
+juce::String msText(double seconds)
+{
+    auto value = seconds * 1000.0; if (std::abs(value) < 0.05) value = 0.0;
+    auto text = juce::String(value, 1);
+    if (text.endsWith(".0")) text = text.dropLastCharacters(2);
+    return text;
+}
 bool parseNumber(const juce::String& text, double& value)
 {
     const auto trimmed = text.trim();
@@ -65,7 +79,7 @@ public:
             editor.setColour(juce::TextEditor::textColourId, foreground);
             editor.applyColourToAllText(foreground, false);
         };
-        for (auto* editor : { &owner.alias, &owner.extraAliases, &owner.cuts, &owner.batchAliases, &owner.segmentEditor })
+        for (auto* editor : { &owner.alias, &owner.extraAliases, &owner.cuts, &owner.batchAliases, &owner.segmentEditor, &owner.edgeEntry, &owner.edgeExit })
             refreshEditor(*editor);
         for (auto& editor : owner.timings) refreshEditor(editor);
         owner.list.setColour(juce::ListBox::backgroundColourId, Palette::base);
@@ -91,7 +105,7 @@ public:
             }
         }
         g.setColour(Palette::contrastingText(Palette::graphBackground, true));
-        drawSourceChannels(g, owner.thumbnail, owner.session->sourceAudio(), area, 0, duration, true);
+        owner.thumbnail.drawChannels(g, area, 0, duration, 1.0f);
         for (const auto& row : owner.session->rows())
         {
             const bool active = row.materialRegionId == owner.activeId;
@@ -102,6 +116,21 @@ public:
                 g.drawVerticalLine(juce::roundToInt(x(time)), 2.0f, static_cast<float>(getHeight() - 2));
             if (active)
             {
+                auto proposed=row;juce::String edgeError;
+                const bool showEdges=!owner.edgeFieldsChanged(row)||owner.applyEdgeFields(proposed,owner.edgeEnabled.getToggleState(),owner.edgeEntry.getText(),owner.edgeExit.getText(),edgeError);
+                if(showEdges&&proposed.nativePronunciationEdges)
+                {
+                    const auto& p=*proposed.nativePronunciationEdges;g.setColour(Palette::accentLight.withAlpha(.2f));
+                    for(int edgeIndex=0;edgeIndex<2;++edgeIndex)
+                    {
+                        const auto window=edgeIndex==0?std::pair{p.entryFromSourceSeconds,p.entryToSourceSeconds}:std::pair{p.exitFromSourceSeconds,p.exitToSourceSeconds};
+                        const auto left=x(window.first),right=x(window.second);g.fillRect(juce::Rectangle<float>(left,float(area.getY()),std::max(0.0f,right-left),float(area.getHeight())));
+                        juce::Path ramp;ramp.startNewSubPath(left,float(edgeIndex==0?area.getBottom():area.getY()));ramp.lineTo(right,float(edgeIndex==0?area.getY():area.getBottom()));g.setColour(Palette::accentLight);g.strokePath(ramp,juce::PathStrokeType(1.5f));g.setColour(Palette::accentLight.withAlpha(.2f));
+                    }
+                    // GUI198: inner fade ends are draggable knobs (same fields).
+                    if(owner.edgeEntry.isEnabled())for(const bool entry:{true,false})if(const auto knob=edgeKnob(entry))
+                    {g.setColour(Palette::panel);g.fillEllipse(knob->withSizeKeepingCentre(10.f,10.f));g.setColour(Palette::accentLight);g.drawEllipse(knob->withSizeKeepingCentre(10.f,10.f),1.6f);g.setColour(Palette::accentLight.withAlpha(.2f));}
+                }
                 g.setColour(Palette::contrastingText(Palette::graphBackground));
                 g.drawText(row.name, juce::roundToInt(x(row.regionStartSeconds)) + 3, 1,
                            std::max(30, juce::roundToInt(x(row.regionEndSeconds) - x(row.regionStartSeconds)) - 6),
@@ -114,12 +143,16 @@ public:
                             x(segment.sourceEndSeconds), static_cast<float>(area.getBottom())), dash, 2, 1.0f);
                 const double times[]{row.regionStartSeconds + row.fixedDurationSeconds,
                                      row.alignmentSeconds, row.regionStartSeconds + row.overlapSeconds};
-                const bool light = Palette::background == juce::Colour(0xfffffffb);
+                // One definition of "this palette is light" (Theme.h), not a
+                // comparison against the built-in light background: any other
+                // light theme fell back to the dark marker colours.
+                const bool light = Palette::isLight();
                 const juce::Colour colours[]{Palette::noteLight, light ? Palette::heading : Palette::accentLight,
                                               light ? Palette::textMuted : Palette::pitchLine};
                 const char* labels[]{"F", "P", "O"};
                 for (int i = 0; i < 3; ++i)
                 {
+                    if (i==1&&row.pronunciationKind==PronunciationKind::transition)continue;
                     if (times[i] < 0 || times[i] > duration) continue;
                     g.setColour(colours[i]);
                     g.drawVerticalLine(juce::roundToInt(x(times[i])), static_cast<float>(area.getY()), static_cast<float>(area.getBottom()));
@@ -149,8 +182,25 @@ public:
         return juce::jlimit(0.0, owner.session->durationSeconds(),
             (point - area.getX()) / std::max(1, area.getWidth()) * owner.session->durationSeconds());
     }
+    // Knob of the (proposed) fade-in end / fade-out start, if editable.
+    std::optional<juce::Rectangle<float>> edgeKnob(bool entry) const
+    {
+        if (!owner.session || owner.session->durationSeconds() <= 0 || !owner.edgeEntry.isEnabled()) return {};
+        const auto* row = owner.activeRow(); if (!row) return {};
+        auto proposed = *row; juce::String error;
+        if (owner.edgeFieldsChanged(*row) && !owner.applyEdgeFields(proposed, owner.edgeEnabled.getToggleState(), owner.edgeEntry.getText(), owner.edgeExit.getText(), error)) return {};
+        if (!proposed.nativePronunciationEdges) return {};
+        const auto area = getLocalBounds().reduced(10, 20);
+        const auto seconds = entry ? proposed.nativePronunciationEdges->entryToSourceSeconds : proposed.nativePronunciationEdges->exitFromSourceSeconds;
+        const auto px = static_cast<float>(area.getX() + seconds / owner.session->durationSeconds() * area.getWidth());
+        return juce::Rectangle<float>(px - 6.f, static_cast<float>(area.getY()) - 6.f, 12.f, 12.f);
+    }
+    int edgeDragging = 0;
     void mouseDown(const juce::MouseEvent& event) override
     {
+        edgeDragging = 0;
+        for (const bool entry : { true, false })
+            if (const auto knob = edgeKnob(entry); knob && knob->expanded(3.f).contains(event.position)) { edgeDragging = entry ? 1 : 2; dragging = false; return; }
         if (!owner.commitFields()) return;
         anchor = timeAt(event.position.x); dragging = true; sideChosen = false; owner.rangeSelected = false;
         if (owner.adjacentPronunciation.getToggleState() && !owner.session->rows().empty() && !owner.activeRow())
@@ -167,6 +217,11 @@ public:
     }
     void mouseDrag(const juce::MouseEvent& event) override
     {
+        if (edgeDragging != 0)
+        {
+            (edgeDragging == 1 ? owner.edgeEntry : owner.edgeExit).setText(msText(timeAt(event.position.x)), false);
+            owner.edgeFieldsEdited(); repaint(); return;
+        }
         if (!dragging || event.getDistanceFromDragStart() < 4) return;
         const auto end = timeAt(event.position.x);
         if (owner.selectedRangeAnchor.isNotEmpty())
@@ -193,6 +248,7 @@ public:
     }
     void mouseUp(const juce::MouseEvent&) override
     {
+        if (edgeDragging != 0) { edgeDragging = 0; return; }
         dragging = false;
         if (!owner.rangeSelected) return;
         owner.refreshing = true; owner.list.deselectAllRows(); owner.refreshing = false;
@@ -209,6 +265,209 @@ private:
     MaterialAnnotationEditor& owner;
 };
 
+// ---------------------------------------------------------------------------
+// Registration note view. Pure view over the shared session: one geometry
+// function serves both paint and hit-testing, so a click lands on exactly what
+// was drawn. Rows without registered measured pitch go to a neutral lane and
+// are labelled; no pitch is ever inferred from relativePitchCents or names.
+class MaterialAnnotationEditor::NoteView final : public juce::Component
+{
+public:
+    explicit NoteView(MaterialAnnotationEditor& o) : owner(o) { setWantsKeyboardFocus(false); }
+    struct Blob { int row = -1; juce::Rectangle<float> bounds; std::optional<float> midi; };
+    struct Layout { std::vector<Blob> blobs; float low = 60, high = 72; juce::Rectangle<float> plot; };
+
+    Layout layout() const
+    {
+        Layout out;
+        out.plot = getLocalBounds().toFloat().reduced(4.f, 18.f);
+        if (!owner.session) return out;
+        const auto& rows = owner.session->rows();
+        const auto duration = std::max(1.0e-6, owner.session->durationSeconds());
+        std::optional<float> lo, hi;
+        std::vector<std::optional<float>> pitches(rows.size());
+        for (std::size_t i = 0; i < rows.size(); ++i)
+        {
+            pitches[i] = owner.measuredRowPitch(rows[i]);
+            if (pitches[i]) { lo = lo ? std::min(*lo, *pitches[i]) : *pitches[i]; hi = hi ? std::max(*hi, *pitches[i]) : *pitches[i]; }
+        }
+        if (lo && hi) { out.low = std::floor(*lo) - 2.f; out.high = std::ceil(*hi) + 3.f; }
+        const auto measuredHeight = out.plot.getHeight() - 22.f; // bottom lane for unmeasured rows
+        const auto semitone = std::max(6.f, measuredHeight / std::max(1.f, out.high - out.low));
+        for (std::size_t i = 0; i < rows.size(); ++i)
+        {
+            const auto& row = rows[i];
+            if (!(row.regionEndSeconds > row.regionStartSeconds)) continue;
+            const auto x0 = out.plot.getX() + float(row.regionStartSeconds / duration) * out.plot.getWidth();
+            const auto x1 = out.plot.getX() + float(row.regionEndSeconds / duration) * out.plot.getWidth();
+            Blob blob; blob.row = int(i); blob.midi = pitches[i];
+            const auto width = std::max(3.f, x1 - x0);
+            if (pitches[i])
+            {
+                const auto y = out.plot.getY() + (out.high - *pitches[i]) / (out.high - out.low) * measuredHeight - semitone * .5f;
+                blob.bounds = {x0, y, width, semitone};
+            }
+            else blob.bounds = {x0, out.plot.getBottom() - 18.f, width, 16.f};
+            out.blobs.push_back(blob);
+        }
+        return out;
+    }
+    float yFor(const Layout& l, float midi) const
+    {
+        const auto measuredHeight = l.plot.getHeight() - 22.f;
+        return l.plot.getY() + (l.high - midi) / (l.high - l.low) * measuredHeight;
+    }
+    int rowAt(juce::Point<float> p) const
+    {
+        const auto l = layout();
+        // Later rows paint on top, so they win the hit test.
+        for (auto it = l.blobs.rbegin(); it != l.blobs.rend(); ++it) if (it->bounds.contains(p)) return it->row;
+        return -1;
+    }
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(Palette::graphBackground);
+        const auto l = layout();
+        // Semitone grid, C rows brighter, in the measured band only.
+        if (owner.measuredPitch && !owner.measuredPitch->empty())
+            for (int midi = int(std::ceil(l.low)); midi <= int(std::floor(l.high)); ++midi)
+            {
+                const auto y = yFor(l, float(midi));
+                g.setColour(Palette::beatGrid.withAlpha(midi % 12 == 0 ? .55f : .22f));
+                g.drawHorizontalLine(int(y), l.plot.getX(), l.plot.getRight());
+                if (midi % 12 == 0)
+                {
+                    g.setColour(Palette::textMuted); g.setFont(10.f);
+                    g.drawText(juce::MidiMessage::getMidiNoteName(midi, true, true, 4), int(l.plot.getX()), int(y) - 12, 40, 12, juce::Justification::left);
+                }
+            }
+        const auto selected = owner.selectedIds();
+        const auto& rows = owner.session ? owner.session->rows() : std::vector<SampleRegionSetting>{};
+        const auto duration = owner.session ? std::max(1.0e-6, owner.session->durationSeconds()) : 1.0;
+        for (const auto& blob : l.blobs)
+        {
+            const auto& row = rows[std::size_t(blob.row)];
+            const bool isSelected = std::find(selected.begin(), selected.end(), row.materialRegionId) != selected.end();
+            const auto fill = isSelected ? Palette::selection : Palette::noteFill.withAlpha(blob.midi ? .62f : .30f);
+            g.setColour(fill); g.fillRoundedRectangle(blob.bounds, 3.f);
+            g.setColour(isSelected ? Palette::selection.brighter(.4f) : Palette::noteEdge);
+            if (blob.midi) g.drawRoundedRectangle(blob.bounds, 3.f, isSelected ? 2.f : 1.f);
+            else
+            {
+                juce::Path outline; outline.addRoundedRectangle(blob.bounds, 3.f);
+                juce::Path dashed; const float dash[]{4.f, 3.f};
+                juce::PathStrokeType(1.f).createDashedStroke(dashed, outline, dash, 2); g.fillPath(dashed);
+            }
+            // Optional marker: the registered preutterance/alignment point.
+            if (row.pronunciationKind!=PronunciationKind::transition && row.alignmentSeconds > row.regionStartSeconds && row.alignmentSeconds < row.regionEndSeconds)
+            {
+                const auto px = l.plot.getX() + float(row.alignmentSeconds / duration) * l.plot.getWidth();
+                g.setColour(Palette::noteLight.withAlpha(.85f));
+                g.drawVerticalLine(int(px), blob.bounds.getY(), blob.bounds.getBottom());
+            }
+            // Measured contour inside the row, broken at UV frames.
+            if (blob.midi && owner.measuredPitch)
+            {
+                juce::Path curve; bool open = false;
+                for (const auto& p : *owner.measuredPitch)
+                {
+                    if (p.seconds < row.regionStartSeconds || p.seconds > row.regionEndSeconds) continue;
+                    if (!p.voiced) { open = false; continue; }
+                    const juce::Point<float> at(l.plot.getX() + float(p.seconds / duration) * l.plot.getWidth(), yFor(l, p.midi));
+                    if (!open) { curve.startNewSubPath(at); open = true; } else curve.lineTo(at);
+                }
+                g.setColour(Palette::pitchLine.withAlpha(isSelected ? 1.f : .8f));
+                g.strokePath(curve, juce::PathStrokeType(1.6f, juce::PathStrokeType::curved));
+            }
+            const auto label = row.name.isNotEmpty() ? row.name : juce::String("-");
+            g.setColour(Palette::contrastingText(fill)); g.setFont(11.f);
+            const auto textArea = blob.bounds.withHeight(std::max(blob.bounds.getHeight(), 14.f)).toNearestInt();
+            g.drawFittedText(blob.midi ? label : label + " · " + owner.strings.text("materialView.unmeasured"),
+                textArea.reduced(3, 0), juce::Justification::centredLeft, 1);
+        }
+        if (owner.measuredPitchStatus.isNotEmpty())
+        {
+            g.setColour(Palette::textMuted); g.setFont(11.f);
+            g.drawText(owner.measuredPitchStatus, getLocalBounds().reduced(6, 2).removeFromTop(14), juce::Justification::left, true);
+        }
+    }
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        const auto row = rowAt(e.position);
+        if (row < 0) return;
+        // The list is the one selection authority: selecting there runs the
+        // same commitFields/showFields path as clicking the list itself.
+        if (e.mods.isCommandDown() || e.mods.isCtrlDown()) owner.list.flipRowSelection(row);
+        else owner.list.selectRow(row);
+        repaint();
+    }
+    void mouseDoubleClick(const juce::MouseEvent& e) override
+    {
+        const auto row = rowAt(e.position);
+        if (row >= 0 && owner.session && row < int(owner.session->rows().size()))
+            owner.openDetail(owner.session->rows()[std::size_t(row)].materialRegionId);
+    }
+private:
+    MaterialAnnotationEditor& owner;
+};
+
+std::optional<float> MaterialAnnotationEditor::measuredRowPitch(const SampleRegionSetting& row) const
+{
+    if (!measuredPitch) return std::nullopt;
+    return medianMeasuredPitch(*measuredPitch, row.regionStartSeconds, row.regionEndSeconds);
+
+}
+
+void MaterialAnnotationEditor::setNoteViewVisible(bool visible)
+{
+    noteViewVisible = visible;
+    noteViewToggle.setButtonText(strings.text(visible ? "materialView.notesHide" : "materialView.notes"));
+    if (noteView) noteView->setVisible(visible);
+    if (visible && !measuredPitch && measuredPitchStatus.isEmpty()) requestMeasuredPitch();
+    resized(); repaint();
+}
+
+void MaterialAnnotationEditor::requestMeasuredPitch()
+{
+    if (!session) return;
+    const auto audio = session->sourceAudio();
+    const auto manifest = session->manifestFile();
+    const auto generation = ++(*measuredPitchGeneration);
+    const auto token = measuredPitchGeneration;
+    measuredPitch.reset();
+    measuredPitchStatus = strings.text("materialView.pitchPending");
+    if (noteView) noteView->repaint();
+    juce::Component::SafePointer<MaterialAnnotationEditor> safe(this);
+    // Full-file SHA and cache decode are file I/O: never on the message thread.
+    std::thread([safe, audio, manifest, generation, token]
+    {
+        const auto points = loadRegisteredMeasuredPitch(audio, manifest);
+        const bool found = points != nullptr;
+        juce::MessageManager::callAsync([safe, points, found, generation, token]
+        {
+            if (safe == nullptr || token->load() != generation) return; // a newer request owns the view
+            if (found) { safe->measuredPitch = points; safe->measuredPitchStatus.clear(); }
+            else { safe->measuredPitch.reset(); safe->measuredPitchStatus = safe->strings.text("materialView.pitchMissing"); }
+            if (safe->noteView) safe->noteView->repaint();
+        });
+    }).detach();
+}
+
+int MaterialAnnotationEditor::noteViewBlobCount() const
+{ return noteView ? int(noteView->layout().blobs.size()) : 0; }
+std::optional<juce::Point<float>> MaterialAnnotationEditor::noteViewBlobCentre(int row) const
+{
+    if (!noteView) return std::nullopt;
+    for (const auto& blob : noteView->layout().blobs) if (blob.row == row) return blob.bounds.getCentre();
+    return std::nullopt;
+}
+std::optional<float> MaterialAnnotationEditor::noteViewBlobPitch(int row) const
+{
+    if (!noteView) return std::nullopt;
+    for (const auto& blob : noteView->layout().blobs) if (blob.row == row) return blob.midi;
+    return std::nullopt;
+}
+juce::Component* MaterialAnnotationEditor::noteViewComponent() { return noteView.get(); }
 juce::String MaterialAnnotationEditor::tr(const char* zh, const char* en) const
 {
     juce::ignoreUnused(zh);
@@ -225,14 +484,26 @@ MaterialAnnotationEditor::MaterialAnnotationEditor(std::shared_ptr<MaterialAnnot
     thumbnail.addChangeListener(this);
     waveform = std::make_unique<Waveform>(*this);
     addAndMakeVisible(*waveform);
+    noteView = std::make_unique<NoteView>(*this);
+    addChildComponent(*noteView);
+    noteViewToggle.setButtonText(strings.text("materialView.notes"));
+    noteViewToggle.setComponentID("material.overview.noteView");
+    noteViewToggle.onClick = [this] { setNoteViewVisible(!noteViewVisible); };
+    addAndMakeVisible(noteViewToggle);
     list.setModel(this); list.setMultipleSelectionEnabled(true); list.setRowHeight(28);
     addAndMakeVisible(list);
     for (auto* component : std::initializer_list<juce::Component*>{&title, &status, &aliasLabel, &extraLabel,
         &cutLabel, &batchLabel, &segmentLabel, &pronunciationKindLabel, &alias, &extraAliases, &cuts, &batchAliases, &segmentEditor, &pronunciationKindChoice, &adjacentPronunciation,
         &applyButton, &splitButton, &renameButton, &mergeButton, &deleteButton, &undoButton, &redoButton, &saveButton,
-        &createAliasButton, &cancelAliasButton, &detailButton, &japaneseAutoButton})
+        &createAliasButton, &cancelAliasButton, &detailButton, &japaneseAutoButton, &previewButton, &edgeEnabled, &edgeEntryLabel, &edgeExitLabel, &edgeSummary, &edgeEntry, &edgeExit})
         addAndMakeVisible(component);
     title.setText(audio.getFileName(), juce::dontSendNotification);
+    edgeEnabled.setButtonText(strings.text("edge.enabled"));edgeEnabled.setTooltip(strings.text("edge.separate"));
+    edgeEntryLabel.setText(strings.text("edge.entry"),juce::dontSendNotification);edgeExitLabel.setText(strings.text("edge.exit"),juce::dontSendNotification);
+    edgeEntry.setTooltip(strings.text("edge.sourceMs"));edgeExit.setTooltip(strings.text("edge.sourceMs"));
+    edgeEnabled.onClick=[this]{edgeFieldsEdited();};edgeEntry.onTextChange=edgeExit.onTextChange=[this]{edgeFieldsEdited();};
+    edgeEntry.onReturnKey=edgeExit.onReturnKey=[this]{if(commitFields())refresh(selectedIds());};
+
     aliasLabel.setText(tr("主别名", "Primary alias"), juce::dontSendNotification);
     extraLabel.setText(tr("附加别名（分号分隔）", "Additional aliases (semicolon)"), juce::dontSendNotification);
     cutLabel.setText(tr("切分位置 ms（逗号或空格）", "Split positions ms (comma/space)"), juce::dontSendNotification);
@@ -267,6 +538,8 @@ MaterialAnnotationEditor::MaterialAnnotationEditor(std::shared_ptr<MaterialAnnot
     mergeButton.setButtonText(tr("合并所选", "Merge selected"));
     deleteButton.setButtonText(tr("删除所选", "Delete selected"));
     undoButton.setButtonText(tr("撤销", "Undo")); redoButton.setButtonText(tr("重做", "Redo"));
+    previewButton.setButtonText(strings.text("preview.play"));previewButton.setTooltip(strings.text("preview.pronunciation"));
+    previewButton.onClick=[this]{if(onPreviewPronunciation)onPreviewPronunciation();};
     japaneseAutoButton.setButtonText(strings.text("jaAuto.current"));
     japaneseAutoButton.setComponentID("material.overview.japaneseAnnotation");
     japaneseAutoButton.onClick = [this] { if (onJapaneseAutoAnnotation) onJapaneseAutoAnnotation(); };
@@ -305,7 +578,7 @@ MaterialAnnotationEditor::MaterialAnnotationEditor(std::shared_ptr<MaterialAnnot
     detailButton.onClick = [this] { openDetail(activeId); };
     if (session)
     {
-        backend::setSourceThumbnail(thumbnail, formats, audio);
+        backend::setSourceThumbnail(thumbnail,formats,audio);
         refresh();
         status.setText(session->normalizationSummary().isNotEmpty() ? session->normalizationSummary()
             : tr("拖选范围创建别名；双击发音进入详细波形参数；取消别名不改原音频。",
@@ -329,6 +602,8 @@ MaterialAnnotationEditor::~MaterialAnnotationEditor()
 }
 
 juce::Component& MaterialAnnotationEditor::overviewWaveform() { return *waveform; }
+std::optional<juce::Point<float>> MaterialAnnotationEditor::overviewEdgeKnob(bool entry) const
+{ if (const auto knob = waveform->edgeKnob(entry)) return knob->getCentre(); return {}; }
 
 void MaterialAnnotationEditor::selectSourceRange(juce::Range<double> range)
 {
@@ -436,7 +711,60 @@ void MaterialAnnotationEditor::selectedRowsChanged(int last)
     }
     activeId = juce::isPositiveAndBelow(last, getNumRows())
         ? session->rows()[static_cast<std::size_t>(last)].materialRegionId : juce::String();
-    showFields(); waveform->repaint();
+    showFields(); waveform->repaint(); if (noteView) noteView->repaint();
+}
+bool MaterialAnnotationEditor::applyEdgeFields(SampleRegionSetting& row,bool enabled,const juce::String& entry,const juce::String& exit,juce::String& error)
+{
+    double entryMs=0,exitMs=0;
+    if(enabled&&(!parseNumber(entry,entryMs)||!parseNumber(exit,exitMs)))
+    {error="Finite absolute source milliseconds are required";return false;}
+    return editNativePronunciationEdges(row,enabled,entryMs/1000,exitMs/1000,error);
+}
+bool MaterialAnnotationEditor::edgeFieldsChanged(const SampleRegionSetting& row) const
+{
+    if(session&&session->isClassicNoteScope())return false;
+    if(edgeEnabled.getToggleState()!=row.nativePronunciationEdges.has_value())return true;
+    if(!edgeEnabled.getToggleState())return false;
+    return edgeEntry.getText()!=msText(row.nativePronunciationEdges->entryToSourceSeconds)
+        ||edgeExit.getText()!=msText(row.nativePronunciationEdges->exitFromSourceSeconds);
+}
+void MaterialAnnotationEditor::showEdgeFields(const SampleRegionSetting* row)
+{
+    edgeEnabled.setToggleState(row&&row->nativePronunciationEdges.has_value(),juce::dontSendNotification);
+    const bool editable=row&&session&&!session->isClassicNoteScope();edgeEnabled.setEnabled(editable);
+    NativePronunciationEdges profile;juce::String error;bool have=false;
+    if(row){if(row->nativePronunciationEdges){profile=*row->nativePronunciationEdges;have=true;}else have=defaultNativePronunciationEdges(*row,profile,error);}
+    edgeEntry.setText(have?msText(profile.entryToSourceSeconds):juce::String{},false);
+    edgeExit.setText(have?msText(profile.exitFromSourceSeconds):juce::String{},false);
+    edgeEntry.setEnabled(editable&&edgeEnabled.getToggleState());edgeExit.setEnabled(editable&&edgeEnabled.getToggleState());updateEdgeSummary();
+}
+void MaterialAnnotationEditor::edgeFieldsEdited()
+{
+    if(refreshing)return;fieldsDirty=true;const bool editable=activeRow()&&session&&!session->isClassicNoteScope();
+    edgeEntry.setEnabled(editable&&edgeEnabled.getToggleState());edgeExit.setEnabled(editable&&edgeEnabled.getToggleState());updateEdgeSummary();waveform->repaint();
+}
+void MaterialAnnotationEditor::updateEdgeSummary()
+{
+    const auto* current=activeRow();if(!current){edgeSummary.setText({},juce::dontSendNotification);return;}
+    auto row=*current;juce::String error;
+    if(edgeFieldsChanged(row)&&!applyEdgeFields(row,edgeEnabled.getToggleState(),edgeEntry.getText(),edgeExit.getText(),error))
+    {edgeSummary.setText(strings.text("edge.invalid")+" "+error,juce::dontSendNotification);return;}
+    if(!row.nativePronunciationEdges){edgeSummary.setText(strings.text("edge.absent"),juce::dontSendNotification);return;}
+    const auto& p=*row.nativePronunciationEdges;
+    const auto summary=strings.text("edge.summary")+" ["+msText(p.entryFromSourceSeconds)+", "+msText(p.entryToSourceSeconds)+"] / ["
+        +msText(p.exitFromSourceSeconds)+", "+msText(p.exitToSourceSeconds)+"] ms";
+    edgeSummary.setText(summary,juce::dontSendNotification);edgeSummary.setTooltip(summary+"\n"+strings.text("edge.separate"));
+}
+bool MaterialAnnotationEditor::hasUnpublishedFields() const
+{
+    if (fieldsDirty) return true;
+    const auto* row = activeRow(); if (!row) return false;
+    if (alias.getText() != row->name || extraAliases.getText() != row->additionalAliases.joinIntoString(";")
+        || segmentEditor.getText() != segmentBaseline || pronunciationKindChoice.getSelectedId() != static_cast<int>(row->pronunciationKind)+1) return true;
+    if(edgeFieldsChanged(*row))return true;
+    const double values[]{row->regionStartSeconds,row->regionEndSeconds,row->fixedDurationSeconds,row->alignmentSeconds-row->regionStartSeconds,row->overlapSeconds};
+    for (std::size_t i=0;i<timings.size();++i) if (timings[i].getText() != msText(values[i])) return true;
+    return false;
 }
 void MaterialAnnotationEditor::showFields()
 {
@@ -448,7 +776,7 @@ void MaterialAnnotationEditor::showFields()
         row ? row->fixedDurationSeconds : 0, row ? row->alignmentSeconds - row->regionStartSeconds : 0,
         row ? row->overlapSeconds : 0};
     for (std::size_t i = 0; i < timings.size(); ++i)
-    { timings[i].setText(row ? juce::String(numbers[i] * 1000, 6) : juce::String(), false); timings[i].setEnabled(row != nullptr); }
+    { timings[i].setText(row ? msText(numbers[i]) : juce::String(), false); timings[i].setEnabled(row != nullptr); }
     segmentBaseline.clear();
     if (row)
     {
@@ -456,15 +784,16 @@ void MaterialAnnotationEditor::showFields()
         {
             if (segmentBaseline.isNotEmpty()) segmentBaseline += ",";
             segmentBaseline += juce::String::charToString(roleCode(segment.role)) + ":"
-                + juce::String(segment.sourceEndSeconds * 1000, 6);
+                + msText(segment.sourceEndSeconds);
         }
         // A display suggestion only. An untouched bare row remains unsegmented.
-        if (row->segments.empty()) segmentBaseline = "V:" + juce::String(row->regionEndSeconds * 1000, 6);
+        if (row->segments.empty()) segmentBaseline = "V:" + msText(row->regionEndSeconds);
     }
     segmentEditor.setText(segmentBaseline, false); segmentEditor.setEnabled(row != nullptr);
     alias.setEnabled(row != nullptr); extraAliases.setEnabled(row != nullptr);
     pronunciationKindChoice.setEnabled(row != nullptr); applyButton.setEnabled(row != nullptr);
     pronunciationKindChoice.setSelectedId(row ? static_cast<int>(row->pronunciationKind) + 1 : 1, juce::dontSendNotification);
+    showEdgeFields(row);
     fieldsDirty = false; refreshing = false;
 }
 void MaterialAnnotationEditor::refresh(const std::vector<juce::String>& ids)
@@ -477,15 +806,14 @@ void MaterialAnnotationEditor::refresh(const std::vector<juce::String>& ids)
             selection.addRange({i, i + 1});
     if (selection.size() == 0 && getNumRows() > 0) selection.addRange({0, 1});
     list.setSelectedRows(selection, juce::dontSendNotification);
-    if (selection.size() > 0) list.scrollToEnsureRowIsOnscreen(selection[0]);
     activeId = selection.size() > 0 ? session->rows()[static_cast<std::size_t>(selection[0])].materialRegionId : juce::String();
     undoButton.setEnabled(session && session->canUndo()); redoButton.setEnabled(session && session->canRedo());
     for (auto* button : {&splitButton, &renameButton, &mergeButton, &deleteButton, &saveButton}) button->setEnabled(session != nullptr);
-    refreshing = false; showFields(); list.repaint(); waveform->repaint();
+    refreshing = false; showFields(); list.repaint(); waveform->repaint(); if (noteView) noteView->repaint();
 }
 bool MaterialAnnotationEditor::commitFields()
 {
-    if (!fieldsDirty) return true;
+    if (!hasUnpublishedFields()) return true;
     const auto* current = activeRow();
     if (!current || !session) return false;
     auto row = *current;
@@ -504,7 +832,7 @@ bool MaterialAnnotationEditor::commitFields()
         current->overlapSeconds};
     bool changed[5]{};
     for (std::size_t i = 0; i < timings.size(); ++i)
-        changed[i] = timings[i].getText() != juce::String(before[i] * 1000, 6);
+        changed[i] = timings[i].getText() != msText(before[i]);
     // Editing an alias must not quantise inherited native timing to the display
     // precision. Only timing fields the user actually changed are replaced.
     if (changed[0]) row.regionStartSeconds = values[0] / 1000;
@@ -544,7 +872,7 @@ bool MaterialAnnotationEditor::commitFields()
             {
                 segment = current->segments[static_cast<std::size_t>(match)];
                 used[static_cast<std::size_t>(match)] = true;
-                if (tokens[i].substring(colon + 1).trim() == juce::String(segment.sourceEndSeconds * 1000, 6))
+                if (tokens[i].substring(colon + 1).trim() == msText(segment.sourceEndSeconds))
                     end = segment.sourceEndSeconds; // Retain exact inherited timing bits.
             }
             else
@@ -568,7 +896,10 @@ bool MaterialAnnotationEditor::commitFields()
         if (!row.segments.empty()) row.role = row.segments.front().role;
     }
     juce::String error;
+    if(edgeFieldsChanged(*current)&&!session->isClassicNoteScope()&&!applyEdgeFields(row,edgeEnabled.getToggleState(),edgeEntry.getText(),edgeExit.getText(),error))
+    {showError(strings.text("edge.invalid")+" "+error);return false;}
     if (!session->setRow(activeId, row, error)) { showError(error); return false; }
+    showFields(); // re-read the canonical session row after any shared bounds remap
     fieldsDirty = false;
     undoButton.setEnabled(session->canUndo()); redoButton.setEnabled(session->canRedo());
     list.repaint(); waveform->repaint();
@@ -637,16 +968,20 @@ bool MaterialAnnotationEditor::keyPressed(const juce::KeyPress& key)
     if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'S') { save(); return true; }
     return false;
 }
-void MaterialAnnotationEditor::changeListenerCallback(juce::ChangeBroadcaster*) { waveform->repaint(); }
+void MaterialAnnotationEditor::changeListenerCallback(juce::ChangeBroadcaster*) { waveform->repaint(); if (noteView) noteView->repaint(); }
 void MaterialAnnotationEditor::paint(juce::Graphics& g) { g.fillAll(Palette::panel); }
 void MaterialAnnotationEditor::resized()
 {
     auto area = getLocalBounds().reduced(12);
     auto titleRow = area.removeFromTop(26);
-    japaneseAutoButton.setBounds(titleRow.removeFromRight(350).reduced(3, 0));
+    previewButton.setBounds(titleRow.removeFromRight(100).reduced(3,0));
+    japaneseAutoButton.setBounds(titleRow.removeFromRight(240).reduced(3,0));
     adjacentPronunciation.setBounds(titleRow.removeFromRight(230));
+    noteViewToggle.setBounds(titleRow.removeFromRight(130).reduced(3,0));
     title.setBounds(titleRow);
-    waveform->setBounds(area.removeFromTop(std::max(140, getHeight() / 3)));
+    if (noteViewVisible && noteView)
+    { noteView->setBounds(area.removeFromTop(std::max(150, (getHeight()-300) / 3))); area.removeFromTop(6); }
+    waveform->setBounds(area.removeFromTop(std::max(90, (getHeight()-300) / 3)));
     area.removeFromTop(8);
     auto buttons = area.removeFromBottom(32);
     for (auto* button : {&undoButton, &redoButton, &mergeButton, &deleteButton})
@@ -654,6 +989,10 @@ void MaterialAnnotationEditor::resized()
     saveButton.setBounds(buttons.removeFromRight(150));
     status.setBounds(area.removeFromBottom(44));
     auto left = area.removeFromLeft(std::max(230, getWidth() / 3)); left.removeFromRight(10); list.setBounds(left);
+    edgeEnabled.setBounds(area.removeFromTop(26));
+    auto edgeLine=area.removeFromTop(42);const int edgeWidth=edgeLine.getWidth()/2;
+    auto entryCell=edgeLine.removeFromLeft(edgeWidth);edgeEntryLabel.setBounds(entryCell.removeFromTop(20));edgeEntry.setBounds(entryCell.reduced(2,0));
+    edgeExitLabel.setBounds(edgeLine.removeFromTop(20));edgeExit.setBounds(edgeLine.reduced(2,0));edgeSummary.setBounds(area.removeFromTop(38));
     auto line = area.removeFromTop(44); aliasLabel.setBounds(line.removeFromTop(20)); alias.setBounds(line);
     line = area.removeFromTop(44); extraLabel.setBounds(line.removeFromTop(20)); extraAliases.setBounds(line);
     line = area.removeFromTop(28);

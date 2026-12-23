@@ -21,6 +21,51 @@ void checkJoinedVibratoBake(const juce::File& folder,Check check)
     params.vibratoDepthCents=76;params.vibratoFadeInPercent=27;params.vibratoFadeOutPercent=31;params.vibratoPhasePercent=23;params.vibratoOffsetPercent=12;
     model.setNotesVibrato({"bake-n0","bake-n1","bake-n2"},params,true,true);
     const auto before=model.snapshot();const auto fingerprint=model.contentFingerprint();
+    {
+        const auto groups=joinedVibratos(before.tracks.front());
+        check("three_adjacent_notes_one_clock",groups.size()==1&&groups[0].notes.size()==3&&std::abs(groups[0].duration-1.5)<1.e-8);
+        ProjectModel controller;controller.resetDocument(before);I18n strings;PianoRollComponent roll(controller,strings);
+        roll.setFocusedTrack("bake");roll.setSelectedNoteIds({"bake-n1"});
+        const auto first=roll.diagnosticVibratoHandle("bake-n0","end"),last=roll.diagnosticVibratoHandle("bake-n2","end");
+        check("group_handle_has_one_absolute_position",first&&last&&first->getDistanceFrom(*last)<.01f);
+        roll.setSize(1400,2100);roll.setTool(PianoRollComponent::Tool::note);roll.setPixelsPerSecond(600);
+        const auto depth=roll.diagnosticVibratoHandle("bake-n1","depth");
+        check("joined_depth_handle_available",bool(depth));
+        if(depth){
+            const auto event=[&](juce::Point<float> p){return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),p,
+                juce::ModifierKeys::leftButtonModifier,1,0,0,0,0,&roll,&roll,juce::Time::getCurrentTime(),*depth,juce::Time::getCurrentTime(),1,false);};
+            const auto to=*depth+juce::Point<float>(0,-7);
+            roll.mouseDown(event(*depth));roll.mouseDrag(event(to));roll.setTool(PianoRollComponent::Tool::points);roll.mouseUp(event(to));
+            check("switch_tool_cancels_pending_vibrato",controller.contentFingerprint()==fingerprint&&!controller.canUndo());
+            roll.setTool(PianoRollComponent::Tool::note);roll.setSelectedNoteIds({"bake-n1"});
+            roll.mouseDown(event(*depth));roll.mouseDrag(event(to));roll.mouseUp(event(to));
+            const auto dragged=controller.snapshot();
+            check("joined_drag_updates_all_members",dragged.tracks[0].clips[0].notes[0].vibratoDepthCents>76
+                &&dragged.tracks[0].clips[0].notes[0].vibratoDepthCents==dragged.tracks[0].clips[2].notes[0].vibratoDepthCents
+                &&controller.undo()&&controller.contentFingerprint()==fingerprint);
+        }
+        auto changed=params;changed.vibratoDepthCents=31;controller.setNotesVibrato({"bake-n1"},changed,true,false);
+        const auto edited=controller.snapshot();bool atomic=true;
+        for(int i=0;i<3;++i){const auto& n=edited.tracks[0].clips[i].notes[0];atomic&=n.vibratoDepthCents==31&&!n.vibratoRealLine;}
+        check("middle_edit_propagates_once",atomic&&controller.undo()&&controller.contentFingerprint()==fingerprint);
+        auto separate=data;separate.tracks[0].clips[1].notes[0].midiNote=61;
+        controller.resetDocument(separate);controller.setNotesVibrato({"bake-n0","bake-n1","bake-n2"},params,true,true);
+        check("different_pitch_not_joined",joinedVibratos(controller.snapshot().tracks[0]).empty());
+        controller.resetDocument(data);controller.setNotesVibrato({"bake-n0"},params,true,true);controller.setNotesVibrato({"bake-n1"},params,true,true);
+        check("independently_created_swings_stay_separate",joinedVibratos(controller.snapshot().tracks[0]).empty());
+        const auto file=folder.getChildFile("clock.hjpx");juce::String problem;
+        check("explicit_group_roundtrip",controller.loadSerializedState(model.serializeState(file),file,problem)
+            &&joinedVibratos(controller.snapshot().tracks.front()).size()==1);
+        auto tree=projectio::validatedTree(model.serializeState(file));tree.removeProperty("explicitJoinedVibrato",nullptr);
+        for(auto t:tree)for(auto c:t)for(auto n:c)if(n.hasType("Note"))n.removeProperty("joinedVibratoClock",nullptr);
+        const auto read=[&]{juce::MemoryOutputStream bytes;tree.writeToStream(bytes);return controller.loadSerializedState(bytes.getMemoryBlock(),file,problem);};
+        check("legacy_upstream_complete_clock_adopted",read()&&joinedVibratos(controller.snapshot().tracks.front()).size()==1);
+        tree.removeProperty("wcsFlagDialect",nullptr);
+        check("legacy_dev_crop_clocks_stay_independent",read()&&joinedVibratos(controller.snapshot().tracks.front()).empty());
+        auto routed=before;NativeVirtualGroup route;route.id="route";route.trackId="bake";route.orderedNoteIds={"bake-n0","bake-n1"};
+        routed.nativeVirtualGroups={route};controller.resetDocument(routed);
+        check("virtual_route_bake_rejected_without_partial_edit",!controller.bakeNoteVibratoIntoPitch("bake-n1")&&!controller.canUndo());
+    }
     check("bake_from_short_middle_member_converts_group",model.bakeNoteVibratoIntoPitch("bake-n1"));
     const auto after=model.snapshot();bool all=true;
     for(int i=0;i<3;++i){const auto& n=after.tracks[0].clips[i].notes[0];all &= !n.vibratoEnabled&&!n.vibratoRealLine&&n.vibratoReferenceDurationSeconds==0&&n.pitchControlPoints.size()>2;}
@@ -90,5 +135,32 @@ void checkJoinedVibratoBake(const juce::File& folder,Check check)
     for(int i=0;i<72000;++i){energy+=std::pow(pcmBefore.getSample(0,i),2);difference+=std::pow(pcmBefore.getSample(0,i)-pcmAfter.getSample(0,i),2);}
     const auto relative=std::sqrt(difference/std::max(1.e-20,energy));std::cout<<"joined_bake_pcm_relative_error="<<relative<<std::endl;
     check("joined_bake_audio_is_audible_and_matches",energy/72000>1.e-5&&relative<.002);
+    model.resetDocument(audioBefore);
+    const auto route=model.createNativeVirtualConnection({"bake-n0","bake-n1","bake-n2"},false,error);
+    check("virtual_join_created",route.isNotEmpty());
+    if(route.isEmpty()){std::cerr<<error<<std::endl;return;}
+    const auto routed=model.snapshot();const auto originalKey=model.contentFingerprint();
+    const bool applied=model.bakeNoteVibratoIntoPitch("bake-n1");check("virtual_join_baked",applied);if(!applied)return;
+    const auto converted=model.snapshot();
+    check("virtual_identity_preserved",converted.nativeVirtualGroups.size()==1&&converted.nativeVirtualGroups[0].enabled
+        &&converted.nativeVirtualGroups[0].id==route&&converted.nativeVirtualGroups[0].orderedNoteIds==routed.nativeVirtualGroups[0].orderedNoteIds);
+    const auto equivalent=[&](const ProjectData& result){
+        for(int i=0;i<3;++i){
+            if(result.tracks[0].clips[i].notes[0].vibratoEnabled)return false;
+            const auto first=AudioEngine::diagnosticNativeTargetMidi(routed,0,i),last=AudioEngine::diagnosticNativeTargetMidi(result,0,i);
+            if(first.empty()||first.size()!=last.size())return false;
+            for(size_t j=0;j<first.size();++j)if(std::abs(first[j]-last[j])>.0001f)return false;
+        }
+        return true;
+    };
+    check("virtual_request_pitch_preserved",equivalent(converted));
+    check("virtual_atomic_undo_redo",model.undo()&&model.contentFingerprint()==originalKey&&model.redo()&&equivalent(model.snapshot()));
+    const auto saved=folder.getChildFile("virtual-joined.hjpx");
+    check("virtual_cold_reopen",model.save(saved,error)&&reopened.load(saved,error)&&equivalent(reopened.snapshot()));
+    const auto originalPcm=render(routed,"virtual-before.wav"),resultPcm=render(converted,"virtual-after.wav");
+    double signal=0,residual=0;
+    for(int i=0;i<72000;++i){const double a=originalPcm.getSample(0,i),b=resultPcm.getSample(0,i);signal+=a*a;residual+=(a-b)*(a-b);}
+    const auto ratio=std::sqrt(residual/std::max(1.e-20,signal));std::cout<<"virtual_relative_error="<<ratio<<std::endl;
+    check("virtual_mld5_audio_matches",signal/72000>1.e-5&&ratio<.002);
 }
 }

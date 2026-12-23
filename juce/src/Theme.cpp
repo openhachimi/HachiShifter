@@ -53,6 +53,91 @@ juce::Colour buttonSurface(const juce::Button& button, bool highlighted, bool do
 }
 }
 
+bool Palette::isLight()
+{
+    // HACHI_UI_THEME_LIGHT_TOKEN=0 restores the exact-value test this replaces:
+    // "the background is 0xfffffffb", which only the built-in light theme
+    // satisfies. Any other light surface was then drawn with the dark roles.
+    static const bool byBrightness = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_THEME_LIGHT_TOKEN", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    if (!byBrightness) return background == juce::Colour(0xfffffffb);
+    return background.getPerceivedBrightness() > 0.5f;
+}
+
+bool Palette::warningTokenEnabled()
+{
+    // The switch lives in the palette, not at each site, so "is the warning
+    // token in use" has one answer for the whole UI.
+    static const bool enabled = []
+    {
+        const auto value = juce::SystemStats::getEnvironmentVariable(
+            "HACHI_UI_PALETTE_WARNING", {});
+        return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+    }();
+    return enabled;
+}
+
+namespace
+{
+// One reader for the two switches, so "is the token in use" has one answer.
+bool switchOn(const char* name)
+{
+    const auto value = juce::SystemStats::getEnvironmentVariable(name, {});
+    return !(value == "0" || value.equalsIgnoreCase("false") || value == "off");
+}
+}
+
+bool ui::Metrics::typeTokensEnabled()
+{
+    // HACHI_UI_TYPE_TOKENS=0 restores the literals each site chose itself: the
+    // 8 pt level readout, 9 pt small labels and 10 pt captions.
+    static const bool enabled = switchOn("HACHI_UI_TYPE_TOKENS");
+    return enabled;
+}
+
+bool ui::Metrics::geometryTokensEnabled()
+{
+    // HACHI_UI_METRICS_GEOMETRY=0 restores the fixed 128 x 20 banner pill whose
+    // width was never measured against the text it holds.
+    static const bool enabled = switchOn("HACHI_UI_METRICS_GEOMETRY");
+    return enabled;
+}
+
+float ui::Metrics::tinyFont()
+{
+    // The level readout was the smallest text in the window, and at 8 pt a
+    // high-DPI window renders "+12.3" as a smear. 10 pt is the smallest size
+    // that still resolves two digits and a decimal point at 100% scaling;
+    // captionFont() moves the three 9 pt sites to the same floor.
+    return typeTokensEnabled() ? tiny : 8.0f;
+}
+
+float ui::Metrics::captionFont() { return typeTokensEnabled() ? tiny : 9.0f; }
+
+float ui::Metrics::smallFont() { return typeTokensEnabled() ? small : 10.0f; }
+
+float ui::Metrics::fittedFontHeight(float boxHeight, float oldFloor, float oldCeiling)
+{
+    // The literal clamps raised a 6-pixel box back to 8 pt and then clipped the
+    // overflow; capping at the box instead means the text is small, not cut.
+    if (!typeTokensEnabled()) return juce::jlimit(oldFloor, oldCeiling, boxHeight);
+    return juce::jmax(6.0f, juce::jmin(small, boxHeight));
+}
+
+juce::Colour Palette::warningInk(juce::Colour backgroundColour)
+{
+    // A warning has to be readable where it is drawn. The token is yellow, so on
+    // a light surface it is only used when it still clears 4.5:1; otherwise the
+    // palette's readable text colour there carries the same meaning.
+    if (contrastRatio(warning, backgroundColour) >= 4.5)
+        return warning;
+    return contrastingText(backgroundColour);
+}
+
 double Palette::contrastRatio(juce::Colour foreground, juce::Colour backgroundColour)
 {
     backgroundColour = base.withAlpha(1.0f).overlaidWith(backgroundColour);
@@ -200,7 +285,7 @@ void HachiLookAndFeel::drawAlertBox(juce::Graphics& g, juce::AlertWindow& alert,
 {
     // Preserve dark alerts and non-warning icon layouts. Light warnings reserve
     // yellow for the warning symbol, with a deep readable exclamation mark.
-    if (Palette::background != juce::Colour(0xfffffffb)
+    if (!Palette::isLight()
         || alert.getAlertType() != juce::MessageBoxIconType::WarningIcon)
     {
         LookAndFeel_V4::drawAlertBox(g, alert, textArea, layout);
@@ -245,7 +330,7 @@ void HachiLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
     if (button.isEnabled() && button.isColourSpecified(colourId)
         && Palette::contrastRatio(button.findColour(colourId), surface) >= 4.5)
         foreground = button.findColour(colourId).withAlpha(1.0f);
-    const auto id = button.getComponentID();
+    const auto id = button.getProperties().getWithDefault("editorGlyph",button.getComponentID()).toString();
     if (button.getButtonText() == "+" || button.getButtonText() == "-")
     {
         // Draw zoom symbols geometrically so narrow buttons never ellipsize.
@@ -273,8 +358,8 @@ void HachiLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
     // See juce/assets/toolbar-icons/LICENSE.txt. Cache parsing; tint copies.
     static const auto toolIcons = []
     {
-        std::array<std::unique_ptr<juce::Drawable>, 9> icons;
-        const std::array<const char*, 9> shapes {{
+        std::array<std::unique_ptr<juce::Drawable>, 22> icons;
+        const std::array<const char*, 22> shapes {{
             "<path d='M7.904 17.563a1.2 1.2 0 0 0 2.228 .308l2.09 -3.093l4.907 4.907a1.067 1.067 0 0 0 1.509 0l1.047 -1.047a1.067 1.067 0 0 0 0 -1.509l-4.907 -4.907l3.113 -2.09a1.2 1.2 0 0 0 -.309 -2.228l-13.582 -3.904l3.904 13.563z'/>",
             "<path d='M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4'/><path d='M13.5 6.5l4 4'/>",
             "<path d='M6 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0'/><path d='M18 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0'/><path d='M7.5 16.5l9 -9'/>",
@@ -283,7 +368,21 @@ void HachiLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
             "<path d='M9 15l6 -6'/><path d='M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464'/><path d='M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463'/>",
             "<path d='M8 5v10a1 1 0 0 0 1 1h10'/><path d='M5 8h10a1 1 0 0 1 1 1v10'/>",
             "<path d='M9 4v16'/><path d='M15 4v16'/><path d='M6 12h2'/><path d='M16 12h2'/>",
-            "<path d='M12 4v16'/><path d='M7 8v8'/><path d='M17 8v8'/>"
+            "<path d='M12 4v16'/><path d='M7 8v8'/><path d='M17 8v8'/>",
+            // Hachi editor glyphs, drawn on the same grid as the existing tools.
+            "<path d='M3 16h5v4H3z M9 10h6v4H9z M16 4h5v4h-5z'/>",
+            "<path d='M3 6h11v6H3z M10 13h11v6H10z M10 6l4 6 M10 12l4 -6'/>",
+            "<path d='M12 3v18 M9 6l3 -3 3 3 M9 18l3 3 3 -3 M4 10h16v4H4z'/>",
+            "<path d='M2 12q2 -15 5 0t5 0t5 0t5 0'/>",
+            "<path d='M3 18C8 18 10 6 21 6 M15 3l6 3 -3 5'/>",
+            "<path d='M3 19h18 M5 15v-4 M9 15V4 M13 15V8 M17 15v-5 M21 15v-2'/>",
+            "<path d='M3 12h3l2 -7 4 14 3 -12 3 9 2 -4h2'/>",
+            "<path d='M4 6h16 M4 18h16 M12 3v18 M9 9l3 -3 3 3 M9 15l3 3 3 -3'/>",
+            "<path d='M3 8h11a3 3 0 1 0 -3 -3 M3 12h16 M3 16h10a3 3 0 1 1 -3 3'/>",
+            "<path d='M3 5v14 M21 5v14 M3 12l9 -6 9 6 -9 6z'/>",
+            "<path d='M3 12h18 M7 8l-4 4 4 4 M17 8l4 4 -4 4 M12 5v14'/>",
+            "<path d='M12 3l4 4 -4 4 -4 -4z M12 11v10 M3 16h5 M16 16h5'/>",
+            "<path d='M3 19L8 4l4 9 9 4 M3 21h18'/>"
         }};
         for (std::size_t index = 0; index < icons.size(); ++index)
         {
@@ -294,8 +393,10 @@ void HachiLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
         }
         return icons;
     }();
-    const std::array<const char*, 9> toolIds {{ "icon.pointer", "icon.draw",
-        "icon.line", "icon.points", "icon.wrench", "icon.connect", "icon.trim", "icon.separation", "icon.separationType" }};
+    const std::array<const char*, 22> toolIds {{ "icon.pointer", "icon.draw",
+        "icon.line", "icon.points", "icon.wrench", "icon.connect", "icon.trim",
+        "icon.separation", "icon.separationType", "icon.tuning", "icon.splice", "icon.pitch", "icon.mod", "icon.drift",
+        "icon.formant", "icon.amplitude", "icon.volume", "icon.breath", "icon.tension", "icon.time", "icon.handle", "icon.attack" }};
     for (std::size_t index = 0; index < toolIds.size(); ++index)
         if (id == toolIds[index] && toolIcons[index])
         {

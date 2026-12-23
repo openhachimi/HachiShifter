@@ -1,5 +1,7 @@
 # Windows 完整版与轻量版打包规则
 
+**迁移期仅静态核查。** 未验收前禁止打包、安装、上传或改号。仅运行 `python -B tools/audit-profile-policy.py`，不需要真实安装或模型。下文发布流程只适用于另获授权后的干净配布源，禁止以用户安装目录代替。当前 CMake 显示名为 dev，固定版本资源按 0.0.0 核对，不能套用历史标签。正式输出必须是尚不存在的新目录；`--dry-run` 只打印，不写文件。分包前须核对 [第三方声明](external-inputs.md) 和各组件的分发权限。
+
 从 0.28 起，每次正式打包必须先读本文与 `packaging/profiles.json`，默认生成 **full（完整）和 light（轻量）两份**。机器可执行规则以 JSON 为唯一来源，不在临时脚本中另列一套模型清单。
 
 GitHub 正式发布默认使用 light 压缩包作为 Windows 更新包，随附 SHA-256 校验文件。使用与编辑器版本匹配的标签（如 `v0.31`），将该版本设为 Latest。完整包和独立扩展按发布需求另行提供。
@@ -29,7 +31,7 @@ python tools/package-windows-profiles.py --runtime '本地完整软件目录' --
 
 打包完成执行 ZIP CRC 检查，保存 `package-manifest.json`（文件大小、SHA-256、版本、类型及省略组件）、`packaging-profiles.json` 和中文使用说明；输出旁另存两版体积及整个 ZIP 哈希。发布前分别解压验证启动、调音关键资源和缺失可选模型的处理。模型各自来源与许可必须随对应模型保留。
 
-`tools/package-current-distribution.py`、`tools/hamood_audio/package_full.py` 为历史版本归档工具，不能作为 0.28 以后发布入口。
+旧单包工具已移出。GitHub 与 GitLab 的 `no-model` 仅为 CI 构建检查，不等于 `light`，不得作为更新包。两者均保留外部翻译、DS 桥接和发音数据（包括 G2P 的 `checkpoint20.npz`）。GitLab shell runner 需提供 Python 3、可信 TLS 证书和标准 POSIX 工具。历史产物复用不代表本次重新构建。
 
 更新 264：完整与轻量均保留 `engines/WCSNDM-native.exe` 及 HF 后端脚本、模型、配置。它们用于原生调音发声，不能作为可选分析组件排除；`native_input.npy` 为推理临时文件，不打包。
 

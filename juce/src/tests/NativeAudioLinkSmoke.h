@@ -65,7 +65,7 @@ inline bool runNativeAudioLinkSmoke(const juce::File& folder)
     model.replace(joined);check("link_can_be_disconnected_again",model.disconnectNativeAudio({"n0","n1","n2"})&&model.snapshot().tracks[0].clips.size()==4);
     const auto detached=model.snapshot();check("disconnected_group_moves_independently",model.moveNativeNotes({"n0"},-.1,0)&&stable(detached,model.snapshot(),"n1"));
     check("detached_sources_can_link_again",model.linkNativeAudio({"n0","n1","n2"}));
-    auto utau=initial;utau.tracks[0].trackType=TrackType::utau;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;model.replace(utau);model.dispatchPendingMessages();roll.diagnosticRefresh();roll.setSelectedNoteIds({"n0","n1"});
+    auto utau=initial;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;model.replace(utau);model.dispatchPendingMessages();roll.diagnosticRefresh();roll.setSelectedNoteIds({"n0","n1"});
     check("utau_has_no_link_audio_item",!has(roll.diagnosticNoteMenuIds("n0"),30)&&!model.linkNativeAudio({"n0","n1"}));
     AudioEngine engine;engine.prepareToPlay(256,48000);WavExportOptions options;options.sampleRate=48000;options.channels=2;options.bitDepth=32;
     const auto exportAudio=[&](const ProjectData& d,const juce::File& f){engine.syncProject(d);for(int i=0;i<1000&&engine.renderProgress();++i)juce::Thread::sleep(10);

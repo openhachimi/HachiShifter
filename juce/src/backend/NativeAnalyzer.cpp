@@ -1,4 +1,5 @@
 #include "NativeAnalyzer.h"
+#include "NativeAnalysisCache.h"
 #include "AudioFileReader.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -231,6 +232,17 @@ std::vector<NoteData> NativeAnalyzer::analyse(const juce::File& file, juce::Stri
     if (mono.size() < static_cast<std::size_t>(windowSamples)) return {};
     const auto frameCount = 1 + static_cast<int>((mono.size() - windowSamples) / hopSamples);
     std::vector<Frame> frames(static_cast<std::size_t>(frameCount));
+    acache::Key key("native-f0-v1");key.add(mono);key.add(analysisRate);key.add(windowSamples);key.add(hopSamples);key.add(fftOrder);
+    float silence=0;
+    const auto load=[&]{acache::Reader reader(key);
+        if(!reader.get(silence)||!std::isfinite(silence)||silence<0)return false;
+        for(auto& f:frames){unsigned char voiced=0;
+            if(!reader.get(f.rms)||!reader.get(f.highRatio)||!reader.get(f.pitchMidi)||!reader.get(f.confidence)||!reader.get(voiced)
+                ||voiced>1||!std::isfinite(f.rms)||!std::isfinite(f.highRatio)||!std::isfinite(f.pitchMidi)||!std::isfinite(f.confidence))return false;
+            f.voiced=voiced!=0;}
+        return reader.done();};
+    if(!load()){
+    std::fill(frames.begin(),frames.end(),Frame{});
     std::vector<float> rmsValues(static_cast<std::size_t>(frameCount));
     for (int frame = 0; frame < frameCount; ++frame)
     {
@@ -260,7 +272,7 @@ std::vector<NoteData> NativeAnalyzer::analyse(const juce::File& file, juce::Stri
     // floor*2.5 rejects every frame.  Cap the adaptive noise estimate to a
     // fraction of the peak while retaining the absolute quiet floor.
     const auto adaptiveNoise = std::min(floor * 2.5f, peak * 0.20f);
-    const auto silence = std::max({ 0.0007f, adaptiveNoise, peak * 0.012f });
+    silence = std::max({ 0.0007f, adaptiveNoise, peak * 0.012f });
     juce::dsp::FFT fft(fftOrder);
     std::vector<std::complex<float>> input(static_cast<std::size_t>(fftSize));
     std::vector<std::complex<float>> spectrum(static_cast<std::size_t>(fftSize));
@@ -279,6 +291,12 @@ std::vector<NoteData> NativeAnalyzer::analyse(const juce::File& file, juce::Stri
             progress(static_cast<double>(frame) / std::max(1, frameCount));
     }
 
+    if(key.enabled()){
+        acache::Writer writer;writer.put(silence);
+        for(auto& f:frames){writer.put(f.rms);writer.put(f.highRatio);writer.put(f.pitchMidi);writer.put(f.confidence);writer.put(static_cast<unsigned char>(f.voiced));}
+        writer.save(key);
+    }
+    }else if(progress)progress(1.);
     // Build model-free fallback syllable regions.  A GAME note represents one
     // syllable, not every stable pitch plateau, so pitch jumps remain inside a
     // region.  Only a sustained unvoiced gap starts a new object.  GAME remains

@@ -11,8 +11,8 @@ namespace hachi
 // inevitably omit something (curve shapes, source clock, vibrato parameters,
 // material binding, envelopes), and a lost field is exactly the "keep the audio
 // but lose the tuning" failure this feature must not have. So there is no second
-// schema here: capture uses ProjectModel::encodeFavourite and apply uses
-// ProjectModel::decodeFavourite, the same codec the project itself trusts.
+// schema here: capture uses ProjectModel::serializeState and apply uses
+// ProjectModel::loadSerializedState, the same codec the project itself trusts.
 //
 // Metadata exists only for listing, naming and staleness checks; it is never the
 // source of the tuning.
@@ -112,6 +112,25 @@ public:
         return write(rows, error);
     }
 
+    bool rename(const juce::String& id, const juce::String& requestedName, juce::String& error) const
+    {
+        const auto name = requestedName.trim();
+        if (name.isEmpty() || name.length() > 64) return fail(error, "名称不能为空，且最多 64 个字符。");
+        juce::InterProcessLock lock(lockName());
+        if (!lock.enter(500)) return fail(error, "收藏正在被其他窗口修改，请稍后重试。");
+        const Unlock unlock { lock };
+        std::vector<TuningFragment> rows;
+        if (!load(rows, error)) return false;
+        bool found = false;
+        for (auto& row : rows)
+        {
+            if (row.id == id) { row.name = name; found = true; }
+            else if (row.name.equalsIgnoreCase(name)) return fail(error, "已有同名收藏，请使用其他名称。");
+        }
+        if (!found) return fail(error, "找不到该收藏。");
+        return write(rows, error);
+    }
+
     bool remove(const juce::String& id, juce::String& error) const
     {
         juce::InterProcessLock lock(lockName());
@@ -131,6 +150,14 @@ public:
 
     // Recordings this fragment needs that are no longer present. Empty means the
     // fragment is fully resolvable right now.
+    static juce::StringArray missingSources(const TuningFragment& fragment)
+    {
+        juce::StringArray missing;
+        for (const auto& path : fragment.sourceFiles)
+            if (path.isNotEmpty() && !juce::File(path).existsAsFile()) missing.add(path);
+        return missing;
+    }
+
 private:
     struct Unlock { juce::InterProcessLock& lock; ~Unlock() { lock.exit(); } };
     static bool fail(juce::String& error, const char* message)

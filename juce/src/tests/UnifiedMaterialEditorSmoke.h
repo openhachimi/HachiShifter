@@ -1,5 +1,5 @@
 #pragma once
-#include "../OtoWaveformEditorComponent.h"
+#include "../NativeMaterialWaveformEditor.h"
 #include "../MaterialAnnotationEditor.h"
 #include "../OttoMaterialIO.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -7,6 +7,26 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include "../MaterialSourceAnalysisCache.h"
+#include <juce_cryptography/juce_cryptography.h>
+#if JUCE_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#ifdef near
+#undef near
+#endif
+#ifdef far
+#undef far
+#endif
+#ifdef small
+#undef small
+#endif
+#endif
 
 namespace hachi
 {
@@ -72,7 +92,7 @@ inline bool runUnifiedMaterialEditorSmoke(const juce::File& output)
     juce::MemoryBlock sourceBefore; check("read_original_pcm", audio.loadFileAsData(sourceBefore));
     int callbacks = 0, validations = 0;
     std::vector<SampleRegionSetting> published;
-    auto editor = OtoWaveformEditorComponent::forMaterial(audio, manifest, strings,
+    auto editor = NativeMaterialWaveformEditor::forMaterial(audio, manifest, strings,
         [&](const auto& rows) { ++callbacks; published = rows; }, false, &error);
     check("actual_precise_factory", editor != nullptr);
     if (!editor) return finish();
@@ -81,7 +101,7 @@ inline bool runUnifiedMaterialEditorSmoke(const juce::File& output)
     check("bare_audio_starts_in_native_overview", editor->diagnosticMaterialOverview()
         && editor->diagnosticMaterialRows().empty() && !manifest.exists());
 
-    const auto overviewOf = [](OtoWaveformEditorComponent& owner) -> MaterialAnnotationEditor*
+    const auto overviewOf = [](NativeMaterialWaveformEditor& owner) -> MaterialAnnotationEditor*
     {
         for (int i = 0; i < owner.getNumChildComponents(); ++i)
             if (auto* c = dynamic_cast<MaterialAnnotationEditor*>(owner.getChildComponent(i))) return c;
@@ -120,7 +140,7 @@ inline bool runUnifiedMaterialEditorSmoke(const juce::File& output)
     check("native_default_and_segment_selector_hidden_in_overview", nativeDefault && visibleCombos(*editor) == 1);
     // Check only application-owned controls; JUCE's internal text/viewport
     // children may intentionally extend outside their clipped parent.
-    const auto layout = [&](OtoWaveformEditorComponent& owner, const juce::String& tag)
+    const auto layout = [&](NativeMaterialWaveformEditor& owner, const juce::String& tag)
     {
         bool fits = true; int controls = 0;
         const auto inspect = [&](juce::Component& parent)
@@ -143,7 +163,7 @@ inline bool runUnifiedMaterialEditorSmoke(const juce::File& output)
         if (auto* overview = overviewOf(owner); overview && overview->isVisible()) inspect(*overview);
         check(tag + "_visible_control_bounds", fits && controls >= 4);
     };
-    const auto snapshot = [&](OtoWaveformEditorComponent& owner, const juce::String& tag)
+    const auto snapshot = [&](NativeMaterialWaveformEditor& owner, const juce::String& tag)
     {
         const auto image = owner.createComponentSnapshot(owner.getLocalBounds(), true, 1.f);
         const auto file = root.getChildFile(tag + ".png");
@@ -269,8 +289,6 @@ inline bool runUnifiedMaterialEditorSmoke(const juce::File& output)
     {
         check("mode_" + juce::String(mode) + "_detail_selection", editor->selectMaterialPronunciation(first, true));
         editor->diagnosticMaterialMode(mode);
-        check("mode_" + juce::String(mode) + "_single_control_native_only",
-            button(*editor, "Single syllable / phoneme")->isVisible() == (mode == 1));
         for (const int width : {900, 1000})
         {
             editor->setSize(width, 780);
@@ -295,7 +313,7 @@ inline bool runUnifiedMaterialEditorSmoke(const juce::File& output)
     check("saved_manifest_nonempty", savedBytes.isNotEmpty());
     // Quick-wrench and precise routes instantiate exactly the same factory class.
     int quickCallbacks = 0;
-    auto quick = OtoWaveformEditorComponent::forMaterial(audio, manifest, strings,
+    auto quick = NativeMaterialWaveformEditor::forMaterial(audio, manifest, strings,
         [&](const auto&) { ++quickCallbacks; }, true, &error);
     check("actual_quick_factory_reopens_saved_rows", quick && quick->diagnosticMaterialOverview()
         && encodeRows(quick->diagnosticMaterialRows()) == beforeModes);
@@ -343,170 +361,113 @@ inline bool runUnifiedMaterialEditorSmoke(const juce::File& output)
     editor->diagnosticTypeParameter(4, "25");
     editor.reset();
     check("closing_precise_unsaved_detail_never_saves", callbacks == 1 && manifest.loadFileAsString() == savedBytes);
-    auto reopened = OtoWaveformEditorComponent::forMaterial(audio, manifest, strings, {}, false, &error);
+    auto reopened = NativeMaterialWaveformEditor::forMaterial(audio, manifest, strings, {}, false, &error);
     check("reopen_keeps_saved_only_not_cancelled_changes", reopened && encodeRows(reopened->diagnosticMaterialRows()) == beforeModes);
-    // Per-recording view preference: actual checkbox in both views, cold disk
-    // reload, source boundaries, existing siblings, and empty unsaved recordings.
-    juce::PropertiesFile::Options viewOptions; viewOptions.applicationName = "single-syllable-smoke";
-    viewOptions.storageFormat = juce::PropertiesFile::storeAsXML;
-    const auto viewFile = root.getChildFile("view-preferences.xml");
-    juce::PropertiesFile viewPreferences(viewFile, viewOptions);
-    const auto toggleSingle = [&](OtoWaveformEditorComponent& owner, bool enabled)
+    // ---- 242: Melodyne-style registration note view over the SAME session ----
+    // Dispatch JUCE async callbacks the way the other offline smokes do (modal
+    // loops are disabled in this build).
+    const auto pumpUntil = [&](const std::function<bool()>& done, int milliseconds)
     {
-        auto* control = button(owner, "Single syllable / phoneme");
-        if (!control || !control->isVisible() || !control->isEnabled() || !control->onClick) return false;
-        control->setToggleState(enabled, juce::dontSendNotification); control->onClick();
-        return control->getToggleState() == enabled && owner.diagnosticSingleSyllableMaterial() == enabled;
+        const auto until = juce::Time::getMillisecondCounterHiRes() + milliseconds;
+        while (!done() && juce::Time::getMillisecondCounterHiRes() < until)
+        {
+#if JUCE_WINDOWS
+            MSG message {};
+            for (int i = 0; i < 128 && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE); ++i)
+            { TranslateMessage(&message); DispatchMessageW(&message); }
+#endif
+            juce::Thread::sleep(5);
+        }
+        return done();
     };
     if (reopened)
     {
-        reopened->setLookAndFeel(&look); reopened->setVisible(true);
-        reopened->bindMaterialViewPreferences(viewPreferences);
-        check("single_default_off_in_overview", !reopened->diagnosticSingleSyllableMaterial() && reopened->diagnosticMaterialOverview());
-        check("single_select_existing_second", reopened->selectMaterialPronunciation(second, false));
-        const auto untouchedRows = encodeRows(reopened->diagnosticMaterialRows());
-        check("single_checkbox_opens_selected_detail", toggleSingle(*reopened, true)
-            && !reopened->diagnosticMaterialOverview() && reopened->diagnosticMaterialRegionId() == second);
-        check("single_mode_preserves_all_existing_rows", encodeRows(reopened->diagnosticMaterialRows()) == untouchedRows
-            && manifest.loadFileAsString() == savedBytes);
-        check("single_detail_unlocks_outer_bounds_and_hides_back", !reopened->diagnosticOuterRangeLocked()
-            && !button(*reopened, "Back to pronunciation overview")->isVisible() && !reopened->diagnosticMaterialBack());
-        for (const int width : {900, 1100})
-        {
-            reopened->setSize(width, 780);
-            layout(*reopened, "single-detail-" + juce::String(width));
-            snapshot(*reopened, "single-detail-" + juce::String(width));
-        }
-        juce::PropertiesFile reloadedPreferences(viewFile, viewOptions);
-        auto remembered = OtoWaveformEditorComponent::forMaterial(audio, manifest, strings, {}, false, &error);
-        if (remembered) remembered->bindMaterialViewPreferences(reloadedPreferences);
-        check("single_disk_preference_reopens_same_pronunciation", remembered && remembered->diagnosticSingleSyllableMaterial()
-            && !remembered->diagnosticMaterialOverview() && remembered->diagnosticMaterialRegionId() == second);
-        for (const int mode : {2, 3, 4, 1})
-        {
-            reopened->diagnosticMaterialMode(mode);
-            check("single_enabled_mode_" + juce::String(mode) + "_visibility_and_preference",
-                button(*reopened, "Single syllable / phoneme")->isVisible() == (mode == 1)
-                && reopened->diagnosticSingleSyllableMaterial());
-        }
-        check("single_navigation_never_returns_to_overview", reopened->selectMaterialPronunciation(first, false)
-            && !reopened->diagnosticMaterialOverview() && reopened->focusMaterialSourceRange({1.1, 1.9}, false)
+        reopened->setLookAndFeel(&look); reopened->setVisible(true); reopened->setSize(1000, 780);
+        const auto rowsBefore = encodeRows(reopened->diagnosticMaterialRows());
+        const auto manifestBefore = manifest.loadFileAsString();
+        check("note_view_hidden_by_default", !reopened->diagnosticNoteViewVisible());
+        reopened->diagnosticSetNoteView(true);
+        check("note_view_shows_on_toggle", reopened->diagnosticNoteViewVisible());
+        check("one_blob_per_registered_pronunciation", reopened->diagnosticNoteViewBlobCount() == 2);
+        // No @analysis in this manifest: the view must say so and invent no pitch.
+        pumpUntil([&] { return false; }, 1500);
+        check("unregistered_pitch_is_not_invented", !reopened->diagnosticNoteViewMeasured()
+            && !reopened->diagnosticNoteViewBlobPitch(0) && !reopened->diagnosticNoteViewBlobPitch(1));
+        snapshot(*reopened, "note-view-unmeasured");
+        // Selection authority is the list: a blob click selects the same row.
+        check("blob_click_selects_same_list_row", reopened->diagnosticNoteViewClick(1, false)
+            && reopened->diagnosticOverviewSelectedIds() == std::vector<juce::String>{second}
+            && reopened->diagnosticMaterialOverview());
+        check("ctrl_blob_click_extends_selection", reopened->diagnosticNoteViewClick(0, false, true)
+            && reopened->diagnosticOverviewSelectedIds().size() == 2);
+        check("list_selection_drives_blob_highlight", reopened->selectMaterialPronunciation(first, false)
+            && reopened->diagnosticOverviewSelectedIds() == std::vector<juce::String>{first});
+        check("blob_double_click_opens_same_detail_editor", reopened->diagnosticNoteViewClick(0, true)
             && !reopened->diagnosticMaterialOverview());
-        reopened->selectMaterialPronunciation(second, true);
-        check("single_invalid_pending_weight_is_rejected", !reopened->diagnosticEditMaterialVowel("ki", "invalid"));
-        check("single_invalid_fields_keep_detail_and_checkbox", !toggleSingle(*reopened, false)
-            && reopened->diagnosticSingleSyllableMaterial() && !reopened->diagnosticMaterialOverview());
-        check("single_repair_pending_weight", reopened->diagnosticEditMaterialVowel("ki", "1"));
-        const auto originalSecond = reopened->diagnosticMaterialSourceSelection();
-        reopened->diagnosticDragOffsetTo((originalSecond->getStart() + .01) * 1000);
-        check("single_checkbox_off_returns_overview", toggleSingle(*reopened, false) && reopened->diagnosticMaterialOverview());
-        const auto moved = reopened->diagnosticMaterialSourceSelection();
-        check("single_outer_edit_keeps_sibling_and_source_file", moved && near(moved->getStart(), originalSecond->getStart() + .01)
-            && near(reopened->diagnosticMaterialRows().front().regionStartSeconds, .1) && manifest.loadFileAsString() == savedBytes);
-        reopened->setSize(900, 780); snapshot(*reopened, "single-off-overview");
-        juce::PropertiesFile offPreferences(viewFile, viewOptions);
-        auto off = OtoWaveformEditorComponent::forMaterial(audio, manifest, strings, {}, false, &error);
-        if (off) off->bindMaterialViewPreferences(offPreferences);
-        check("single_uncheck_persists", off && !off->diagnosticSingleSyllableMaterial() && off->diagnosticMaterialOverview());
+        check("detail_return_restores_overview", reopened->diagnosticMaterialBack());
+        // A draft edit made through the existing editor appears in the note view
+        // immediately (one session), and removing it takes it away again.
+        check("shared_draft_create_visible_in_note_view", reopened->diagnosticCreateMaterialAlias(.94, 1.04, "mid", error)
+            && reopened->diagnosticNoteViewBlobCount() == 3);
+        juce::String mid;
+        for (const auto& row : reopened->diagnosticMaterialRows()) if (row.name == "mid") mid = row.materialRegionId;
+        check("shared_draft_remove_visible_in_note_view", mid.isNotEmpty()
+            && reopened->diagnosticRemoveMaterialAlias(mid, "mid", error) && reopened->diagnosticNoteViewBlobCount() == 2);
+        check("note_view_interaction_changes_no_rows", encodeRows(reopened->diagnosticMaterialRows()) == rowsBefore);
+        check("note_view_interaction_writes_nothing", manifest.loadFileAsString() == manifestBefore);
+        reopened->diagnosticSetNoteView(false);
+        check("note_view_hides_again", !reopened->diagnosticNoteViewVisible());
         reopened.reset();
     }
-    const auto bareAudio = root.getChildFile("single-bare.wav");
-    check("single_bare_fixture", audio.copyFileTo(bareAudio));
-    auto bare = OtoWaveformEditorComponent::forMaterial(bareAudio, manifest, strings, {}, false, &error);
-    if (bare)
+    // Measured fixture: register a real @analysis payload for this exact WAV
+    // (two plateaus: 64 for "ka", 69 for "ki") and require the blobs to sit at
+    // those pitches, read through the validated cache path.
     {
-        bare->bindMaterialViewPreferences(viewPreferences);
-        check("single_preference_is_per_recording", !bare->diagnosticSingleSyllableMaterial() && bare->diagnosticMaterialRows().empty());
-        check("single_bare_source_range", bare->focusMaterialSourceRange({.2, .8}, false));
-        check("single_bare_checkbox_creates_only_one_unsaved_draft", toggleSingle(*bare, true)
-            && bare->diagnosticMaterialRows().size() == 1 && !bare->diagnosticMaterialOverview()
-            && near(bare->diagnosticMaterialRows()[0].regionStartSeconds, .2)
-            && near(bare->diagnosticMaterialRows()[0].regionEndSeconds, .8) && manifest.loadFileAsString() == savedBytes);
-        auto other = OtoWaveformEditorComponent::forMaterial(audio, manifest, strings, {}, false, &error);
-        if (other) other->bindMaterialViewPreferences(viewPreferences);
-        check("single_enabled_recording_does_not_change_other_recording", other && other->diagnosticMaterialOverview()
-            && !other->diagnosticSingleSyllableMaterial());
-        check("single_placeholder_allows_return", toggleSingle(*bare, false) && bare->diagnosticMaterialOverview());
-    }
-    else check("single_bare_factory", false);
-    strings.setLanguage(I18n::Language::zhCN);
-    auto chinese = OtoWaveformEditorComponent::forMaterial(audio, manifest, strings, {}, false, &error);
-    if (chinese)
-    {
-        chinese->setLookAndFeel(&look); chinese->setVisible(true); chinese->setSize(900, 780);
-        auto* control = button(*chinese, juce::String::fromUTF8("单音节音素"));
-        check("single_chinese_label_and_tooltip", control && control->isVisible()
-            && control->getTooltip().contains(juce::String::fromUTF8("发音总览")));
-        snapshot(*chinese, "single-chinese-overview");
-        for (const int mode : {2, 3, 4, 1})
+        const auto models = root.getChildFile("fixture-models-NOT-REAL-NN");
+        bool modelFixtures = models.createDirectory().wasOk();
+        for (const auto* name : {"encoder.onnx", "segmenter.onnx", "estimator.onnx", "bd2dur.onnx", "config.json"})
+            modelFixtures &= models.getChildFile(name).replaceWithText(juce::String(name) + "-fixture-not-loadable");
+        const auto fcpe = root.getChildFile("fixture-fcpe-NOT-REAL-NN.onnx");
+        modelFixtures &= fcpe.replaceWithText("fixture-not-loadable");
+        backend::AnalysisConfig config; config.gameModelDirectory = models; config.fcpeModelPath = fcpe; config.preserveFullSourcePitch = true;
+        const auto signature = MaterialSourceAnalysisCache::signature(config, error);
+        backend::AnalysisResult facts;
+        NoteData full; full.id = "fixture-full-source"; full.label = "fixture"; full.startSeconds = 0; full.durationSeconds = 2.0;
+        full.sourcePitchMeasured = true; full.sourceMidiCenter = full.midiNote = 60;
+        for (int i = 0; i <= 200; ++i)
         {
-            chinese->diagnosticMaterialMode(mode);
-            check("chinese_overview_mode_" + juce::String(mode) + "_single_visibility", control && control->isVisible() == (mode == 1));
+            PitchPoint p; p.timeSeconds = i * .01;
+            p.relativeCents = p.withoutVibratoCents = p.timeSeconds < 1.0 ? 400.f : 900.f;
+            p.voiced = !(p.timeSeconds > .48 && p.timeSeconds < .55); // a real UV gap stays a gap
+            full.contour.push_back(p);
         }
-        check("single_chinese_detail", chinese->setSingleSyllableMaterial(true) && control && control->isVisible());
-        snapshot(*chinese, "single-chinese-detail");
-    }
-    else check("single_chinese_factory", false);
-    strings.setLanguage(I18n::Language::enUS);
-    // Exercise actual line hits, including the default coincident C/P/O at
-    // source start, and persist both source limits through a fresh editor.
-    const auto trimRoot = root.getChildFile("single-trim"); trimRoot.createDirectory();
-    const auto trimAudio = trimRoot.getChildFile("trim.wav"), trimManifest = trimRoot.getChildFile("otto.ini");
-    check("single_trim_audio_fixture", audio.copyFileTo(trimAudio));
-    auto trim = OtoWaveformEditorComponent::forMaterial(trimAudio, trimManifest, strings, {}, false, &error);
-    const auto dragLine = [&](OtoWaveformEditorComponent& owner, double fromMs, double toMs)
-    {
-        auto& wave = owner.diagnosticWaveformComponent();
-        const float y = static_cast<float>(owner.diagnosticWaveformBounds().getY() + 24);
-        const juce::Point<float> from(owner.diagnosticXForTime(fromMs), y), to(owner.diagnosticXForTime(toMs), y);
-        wave.mouseDown(mouse(wave, from, from)); wave.mouseDrag(mouse(wave, to, from)); wave.mouseUp(mouse(wave, to, from));
-    };
-    const auto hasRange = [&](OtoWaveformEditorComponent& owner, double start, double end)
-    {
-        const auto range = owner.diagnosticMaterialSourceSelection();
-        return range && std::abs(range->getStart() - start) < 1.e-6 && std::abs(range->getEnd() - end) < 1.e-6;
-    };
-    if (trim)
-    {
-        trim->bindMaterialViewPreferences(viewPreferences); trim->setSize(1000, 780);
-        check("single_trim_enable", trim->setSingleSyllableMaterial(true));
-        dragLine(*trim, 0, 120); dragLine(*trim, 2000, 1720);
-        check("single_purple_line_hits_trim_both_ends", hasRange(*trim, .12, 1.72));
-        dragLine(*trim, 120, 80); dragLine(*trim, 1720, 1850);
-        check("single_purple_lines_extend_both_ends", hasRange(*trim, .08, 1.85));
-        check("single_drag_is_unsaved_until_save", !trimManifest.exists());
-        trim->diagnosticSave();
-        check("single_trim_save_publishes", trimManifest.existsAsFile() && !trim->diagnosticScopeDirty());
-        const auto trimBytes = trimManifest.loadFileAsString();
-        trim.reset();
-        juce::PropertiesFile coldPreferences(viewFile, viewOptions);
-        trim = OtoWaveformEditorComponent::forMaterial(trimAudio, trimManifest, strings, {}, false, &error);
-        if (trim)
+        facts.notes = {full}; facts.sourcePitchNotes = {full};
+        facts.sourcePitchVoicedPoints = int(std::count_if(full.contour.begin(), full.contour.end(), [](const auto& p) { return p.voiced; }));
+        facts.status.activeBackend = "fixture-NO-INFERENCE";
+        juce::String encoded;
+        OttoMaterialIO::Document doc;
+        const bool built = modelFixtures && signature.isNotEmpty()
+            && MaterialSourceAnalysisCache::encode(audio, juce::SHA256(audio).toHexString(), signature, facts, encoded, error)
+            && OttoMaterialIO::loadDocument(manifest, doc, error)
+            && MaterialSourceAnalysisCache::store(doc, manifest, audio, encoded, error);
+        juce::String text;
+        const bool written = built && OttoMaterialIO::encode(doc, text, error) && manifest.replaceWithText(text);
+        OttoMaterialIO::clearSharedDocuments(); // the view must read the rewritten manifest
+        check("measured_fixture_registered", written);
+        auto measured = written ? NativeMaterialWaveformEditor::forMaterial(audio, manifest, strings, {}, false, &error) : nullptr;
+        if (measured)
         {
-            trim->bindMaterialViewPreferences(coldPreferences); trim->setSize(1000, 780);
-            check("single_trim_reopens_saved_limits_and_mode", trim->diagnosticSingleSyllableMaterial()
-                && !trim->diagnosticMaterialOverview() && hasRange(*trim, .08, 1.85));
-            check("single_trim_reopens_offset_and_cutoff_values",
-                std::abs(trim->diagnosticParameterText(0).getDoubleValue() - 80) < .001
-                && std::abs(trim->diagnosticParameterText(2).getDoubleValue() - 150) < .001);
-            trim->setLookAndFeel(&look); snapshot(*trim, "single-saved-purple-limits");
-            const auto id = trim->diagnosticMaterialRegionId();
-            check("single_trim_disable_restores_multi_lock", trim->setSingleSyllableMaterial(false)
-                && trim->selectMaterialPronunciation(id, true) && trim->diagnosticOuterRangeLocked());
-            dragLine(*trim, 80, 140); dragLine(*trim, 1850, 1800);
-            check("multi_mode_one_row_still_locks_purple_limits", hasRange(*trim, .08, 1.85));
-            check("multi_mode_does_not_publish_drag", trimManifest.loadFileAsString() == trimBytes);
-            trim->setSingleSyllableMaterial(true); dragLine(*trim, 80, 160); trim.reset();
-            auto cancelled = OtoWaveformEditorComponent::forMaterial(trimAudio, trimManifest, strings, {}, false, &error);
-            if (cancelled) cancelled->bindMaterialViewPreferences(coldPreferences);
-            check("single_unsaved_drag_does_not_replace_saved_limits", cancelled && hasRange(*cancelled, .08, 1.85)
-                && trimManifest.loadFileAsString() == trimBytes);
+            measured->setLookAndFeel(&look); measured->setVisible(true); measured->setSize(1000, 780);
+            measured->diagnosticSetNoteView(true);
+            check("measured_pitch_arrives_async", pumpUntil([&] { return measured->diagnosticNoteViewMeasured(); }, 8000));
+            const auto ka = measured->diagnosticNoteViewBlobPitch(0), ki = measured->diagnosticNoteViewBlobPitch(1);
+            check("blobs_placed_at_registered_pitch", ka && ki && std::abs(*ka - 64.f) < .01f && std::abs(*ki - 69.f) < .01f);
+            check("measured_view_is_read_only", encodeRows(measured->diagnosticMaterialRows()) == beforeModes);
+            snapshot(*measured, "note-view-measured");
+            measured.reset();
         }
-        else check("single_trim_reopen_factory", false);
-        juce::MemoryBlock trimPcm;
-        check("single_trim_preserves_pcm", trimAudio.loadFileAsData(trimPcm) && trimPcm == sourceBefore);
+        else check("measured_editor_opened", false);
     }
-    else check("single_trim_factory", false);
     juce::MemoryBlock sourceAfter;
     check("source_wav_bytes_exactly_unchanged", audio.loadFileAsData(sourceAfter) && sourceAfter == sourceBefore);
     return finish();

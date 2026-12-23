@@ -13,14 +13,13 @@ struct NativeAudioClipboard
 // Store source audio and its edited clock, not just target notes. Separate
 // selected runs keep unselected audio out of noncontiguous selections.
 inline NativeAudioClipboard copyNativeAudioNotes(const ProjectData& data,
-                                                const std::vector<juce::String>& ids,
-                                                const juce::String& trackId = {})
+                                                const std::vector<juce::String>& ids)
 {
     NativeAudioClipboard result;
     const auto selected=[&](const auto& id){return std::find(ids.begin(),ids.end(),id)!=ids.end();};
     for(const auto& track:data.tracks)
     {
-        if ((!trackId.isEmpty() && track.id != trackId) || !trackShowsAllNativeRegions(track)) continue;
+        if(!trackShowsAllNativeRegions(track))continue;
         const auto envelopes = nativeSharedEnvelopes(track);
         struct Placed { const NoteData* note;double start; };
         std::vector<Placed> ordered;

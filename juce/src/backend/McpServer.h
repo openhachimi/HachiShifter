@@ -22,7 +22,7 @@ public:
     juce::var processRequest(const juce::var& request, bool& shouldRespond) { return handle(request, shouldRespond); }
     juce::var executeTool(const juce::String& name, const juce::var& args) { return callTool(name, args); }
     juce::var snapshotJson() const { return projectJson(); }
-    static juce::var noteJson(const NoteData& note, bool includeCurves = true, bool nativeWcs = false);
+    static juce::var noteJson(const NoteData& note, bool includeCurves = true);
     void allowFile(const juce::File& file) { allow(file); }
     static juce::var result(const juce::String& text, bool failed = false) { return toolResult(text, failed); }
     int run();
@@ -36,10 +36,8 @@ public:
     [[nodiscard]] static std::vector<juce::File> projectRoots(const ProjectData& data);
     // The tools this server offers, exactly as tools/list sends them.
     [[nodiscard]] static juce::var diagnosticTools();
-    // Shared live/headless scope resolution; empty never means the whole score.
-    static bool resolveUtauRenderSelection(const ProjectData&, const juce::var& arguments,
-        const std::vector<juce::String>& currentSelection, std::vector<juce::String>& result,
-        juce::String& error);
+    static bool resolveUtauRenderSelection(const ProjectData&,const juce::var&,const std::vector<juce::String>& current,
+                                           std::vector<juce::String>& result,juce::String& error);
 
 private:
     juce::var handle(const juce::var& request, bool& shouldRespond);
@@ -51,8 +49,8 @@ private:
     void allow(const juce::File& file);
     juce::var projectJson() const;
     juce::int64 currentProjectFingerprint() const;
-    void syncAudio();
-    static bool waitForRender(const AudioEngine& renderer, double timeoutSeconds, juce::String& error);
+    void syncAudio(bool diffSingerExport = false);
+    bool waitForRender(double timeoutSeconds, juce::String& error);
     juce::var transportStatusJson() const;
     static juce::var toolResult(const juce::String& text, bool isError = false);
     static juce::var errorResponse(const juce::var& id, int code, const juce::String& message);

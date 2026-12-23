@@ -1,4 +1,5 @@
 #include "MaterialAnnotationSession.h"
+#include "I18n.h"
 #include "OttoMaterialMigration.h"
 #include "NativeSharedEnvelope.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -9,6 +10,21 @@
 
 namespace hachi
 {
+juce::String MaterialAnnotationSession::uniqueRegionForRange(juce::Range<double> range) const
+{
+    const double a=range.getStart(),b=range.getEnd();
+    if(!std::isfinite(a)||!std::isfinite(b)||b-a<=1.e-9)return {};
+    int best=0;juce::String chosen;
+    for(const auto& row:rows()){
+        const auto from=row.regionStartSeconds,to=row.regionEndSeconds;
+        const int rank=std::abs(a-from)<1.e-6&&std::abs(b-to)<1.e-6?3:
+            from<=a+1.e-6&&to>=b-1.e-6?2:std::min(to,b)-std::max(from,a)>1.e-6?1:0;
+        if(rank>best){best=rank;chosen=row.materialRegionId;}
+        else if(rank==best)chosen.clear();
+    }
+    return chosen;
+}
+
 namespace
 {
 juce::String newId(char prefix)
@@ -68,6 +84,7 @@ std::unique_ptr<MaterialAnnotationSession> MaterialAnnotationSession::open(
         session->audioId = selectedAudioId.isNotEmpty() ? selectedAudioId : variants.front().id;
         if (!OttoMaterialIO::loadAudio(file, audio, session->draft, error,
                                       &session->fingerprint, session->audioId)) return {};
+        session->publishedAudioVariant = true;
     }
     else
     {
@@ -117,10 +134,23 @@ bool MaterialAnnotationSession::encodeDraft(const std::vector<SampleRegionSettin
     return OttoMaterialIO::encode(document, text, error);
 }
 
+bool MaterialAnnotationSession::suggestBasicRegions(std::vector<SampleRegionSetting> rows,juce::String& error)
+{
+    if(scope!=EditScope::source||!draft.empty()||dirty()||rows.empty()||canUndo())return false;
+    for(auto& row:rows){row.materialAudioId=audioId;row.materialRegionId=newId('p');}
+    if(!commit(std::move(rows),error))return false;
+    cleanDraft=draft;undoStates.clear();redoStates.clear();dirtyCache=false;suggested=true;return true;
+}
+
 bool MaterialAnnotationSession::dirty() const
 {
-    juce::String current, baseline, error;
-    return !encodeDraft(draft, current, error) || !encodeDraft(cleanDraft, baseline, error) || current != baseline;
+    if (!dirtyCache)
+    {
+        juce::String current, baseline, error;
+        dirtyCache = !encodeDraft(draft, current, error)
+            || !encodeDraft(cleanDraft, baseline, error) || current != baseline;
+    }
+    return *dirtyCache;
 }
 
 bool MaterialAnnotationSession::enableNoteScope(NoteScopeBinding binding, juce::String& error)
@@ -174,7 +204,7 @@ bool MaterialAnnotationSession::switchScope(EditScope target, bool discard, juce
         // No backing section exists yet. Discard this unpublished draft only;
         // retain its minted identity and original conflict token, never reopen
         // by path or substitute a newly appeared registration.
-        draft = cleanDraft; undoStates.clear(); redoStates.clear();
+        draft = cleanDraft; undoStates.clear(); redoStates.clear(); dirtyCache.reset();
         return true;
     }
     if (target == EditScope::thisNote)
@@ -200,7 +230,7 @@ bool MaterialAnnotationSession::switchScope(EditScope target, bool discard, juce
         fingerprint = fresh->fingerprint; duration = fresh->duration;
         normalizationMessage = fresh->normalizationMessage;
     }
-    cleanDraft = draft; undoStates.clear(); redoStates.clear();
+    cleanDraft = draft; undoStates.clear(); redoStates.clear(); dirtyCache.reset();
     return true;
 }
 
@@ -216,7 +246,7 @@ bool MaterialAnnotationSession::restoreLocal(juce::String& error)
     // The host validates its returned row before committing. Do not create a
     // second project transaction or write a manifest from this callback path.
     noteBinding.localRow = restored; noteBinding.projectRevision = revision;
-    draft = {std::move(restored)}; cleanDraft = draft;
+    draft = {std::move(restored)}; cleanDraft = draft; dirtyCache.reset();
     undoStates.clear(); redoStates.clear();
     return true;
 }
@@ -287,7 +317,7 @@ bool MaterialAnnotationSession::commit(std::vector<SampleRegionSetting> next, ju
     if (!encodeDraft(draft, oldText, error) || !encodeDraft(next, newText, error)) return false;
     if (oldText == newText) return true;
     if (undoStates.size() >= 100) undoStates.erase(undoStates.begin());
-    undoStates.push_back(draft); redoStates.clear(); draft = std::move(next); return true;
+    undoStates.push_back(draft); redoStates.clear(); draft = std::move(next); dirtyCache.reset(); return true;
 }
 
 bool MaterialAnnotationSession::createPronunciation(double start, double end, const juce::String& alias, juce::String& error)
@@ -503,6 +533,10 @@ bool MaterialAnnotationSession::split(const std::vector<double>& sourceTimes, ju
         }
         const auto old = next[match];
         auto left = old, right = old;
+        if(!clipNativePronunciationEdges(old.nativePronunciationEdges,old.regionStartSeconds,old.regionEndSeconds,
+                old.regionStartSeconds,cut,left.nativePronunciationEdges,error)
+            ||!clipNativePronunciationEdges(old.nativePronunciationEdges,old.regionStartSeconds,old.regionEndSeconds,
+                cut,old.regionEndSeconds,right.nativePronunciationEdges,error))return false;
         right.materialRegionId = newId('p');
         left.regionEndSeconds = cut; right.regionStartSeconds = cut;
         left.fixedDurationSeconds = std::min(old.fixedDurationSeconds, cut-old.regionStartSeconds);
@@ -536,8 +570,11 @@ bool MaterialAnnotationSession::moveBoundary(const juce::String& leftId, double 
     if (right == next.end() || !std::isfinite(time) || time <= left->regionStartSeconds + 1.e-6
         || time >= right->regionEndSeconds - 1.e-6)
         return rejected(error, "Boundary must stay inside its two adjacent pronunciations");
-    const auto retime = [](SampleRegionSetting& row, double begin, double end)
+    const auto retime = [&](SampleRegionSetting& row, double begin, double end)
     {
+        std::optional<NativePronunciationEdges> profile;
+        if(!affineNativePronunciationEdges(row.nativePronunciationEdges,row.regionStartSeconds,row.regionEndSeconds,
+            begin,end,profile,error))return false;
         const auto previous = row.regionStartSeconds;
         const auto scale = (end-begin)/(row.regionEndSeconds-previous);
         const auto at = [&](double value) { return begin + (value-previous)*scale; };
@@ -550,11 +587,32 @@ bool MaterialAnnotationSession::moveBoundary(const juce::String& leftId, double 
             segment.alignmentSeconds = at(segment.alignmentSeconds);
         }
         for (auto& point : row.amplitudeEnvelope) point.timeSeconds *= scale;
-        row.regionStartSeconds = begin; row.regionEndSeconds = end;
+        row.regionStartSeconds = begin; row.regionEndSeconds = end;row.nativePronunciationEdges=std::move(profile);
+        return true;
     };
-    retime(*left, left->regionStartSeconds, time);
-    retime(*right, time, right->regionEndSeconds);
+    if(!retime(*left, left->regionStartSeconds, time)||!retime(*right, time, right->regionEndSeconds))return false;
     return commit(std::move(next), error);
+}
+
+bool MaterialAnnotationSession::nameSelection(const std::vector<juce::String>& ids,const juce::String& text,juce::String& error)
+{
+    error.clear();const std::set<juce::String> selected(ids.begin(),ids.end());
+    if(selected.empty()||selected.size()!=ids.size())return rejected(error,"Invalid pronunciation selection");
+    juce::StringArray names;std::vector<size_t> indices;
+    for(size_t i=0;i<draft.size();++i){names.add(draft[i].name);if(selected.count(draft[i].materialRegionId))indices.push_back(i);}
+    if(indices.size()!=selected.size())return rejected(error,"Pronunciation selection changed");
+    std::stable_sort(indices.begin(),indices.end(),[&](auto i,auto j){return draft[i].regionStartSeconds<draft[j].regionStartSeconds;});
+    // A single alias can contain spaces (e.g. a k). Only a deliberate
+    // multi-selection interprets spaces as separators; / keeps compound aliases.
+    if(indices.size()==1)names.set(int(indices.front()),text.trim().isEmpty()?juce::String("-"):text.trim());
+    else
+    {
+        auto parts=juce::StringArray::fromTokens(text.replaceCharacter(0x3000,' '),text.containsChar('/')?"/":" \t\r\n","");parts.trim();
+        if(!text.containsChar('/'))parts.removeEmptyStrings();
+        if(parts.size()!=int(indices.size()))return rejected(error,I18n::uiText("registration.countMismatch"));
+        for(int i=0;i<parts.size();++i)if(parts[i]!="*"&&parts[i].isNotEmpty())names.set(int(indices[size_t(i)]),parts[i]);
+    }
+    return rename(names,error);
 }
 
 bool MaterialAnnotationSession::rename(const juce::StringArray& names, juce::String& error)
@@ -580,6 +638,18 @@ bool MaterialAnnotationSession::setRow(const juce::String& id, const SampleRegio
     if (row.materialRegionId != id || row.materialAudioId != audioId)
         return rejected(error, "Editing cannot replace stable material identities");
     auto updated = row;
+    if(found->nativePronunciationEdges&&!validateNativePronunciationEdges(*found->nativePronunciationEdges,
+        found->regionStartSeconds,found->regionEndSeconds,error))return false;
+    if((updated.regionStartSeconds!=found->regionStartSeconds||updated.regionEndSeconds!=found->regionEndSeconds)
+        &&updated.nativePronunciationEdges==found->nativePronunciationEdges)
+        if(!affineNativePronunciationEdges(found->nativePronunciationEdges,found->regionStartSeconds,found->regionEndSeconds,
+            updated.regionStartSeconds,updated.regionEndSeconds,updated.nativePronunciationEdges,error))return false;
+    if((updated.regionStartSeconds!=found->regionStartSeconds||updated.regionEndSeconds!=found->regionEndSeconds)
+        &&updated.nativeTransition&&updated.nativeTransition==found->nativeTransition)
+        updated.nativeTransition->boundarySourceSeconds=std::lerp(updated.regionStartSeconds,updated.regionEndSeconds,
+            (found->nativeTransition->boundarySourceSeconds-found->regionStartSeconds)/(found->regionEndSeconds-found->regionStartSeconds));
+    if(updated.pronunciationKind==PronunciationKind::transition)
+        for(auto& candidate:next)if(candidate.connectedNextRegionId==id)candidate.connectedNextRegionId.clear();
     const auto sameSegment = [](const auto& a, const auto& b)
     {
         return a.id == b.id && a.alias == b.alias && a.role == b.role
@@ -624,6 +694,9 @@ bool MaterialAnnotationSession::merge(const std::vector<juce::String>& ids, juce
             return rejected(error, "Only adjacent, non-overlapping source pronunciations can be merged");
     const auto first = positions.front(), last = positions.back();
     auto merged = next[first];
+    const std::vector<SampleRegionSetting> edgeRows(next.begin()+static_cast<std::ptrdiff_t>(first),
+        next.begin()+static_cast<std::ptrdiff_t>(last+1));
+    if(!mergeNativePronunciationEdges(edgeRows,merged.nativePronunciationEdges,error))return false;
     for (auto i = first+1; i <= last; ++i)
     {
         for (auto segment : next[i].segments)
@@ -657,12 +730,12 @@ bool MaterialAnnotationSession::erase(const std::vector<juce::String>& ids, juce
 bool MaterialAnnotationSession::undo()
 {
     if (undoStates.empty()) return false;
-    redoStates.push_back(std::move(draft)); draft = std::move(undoStates.back()); undoStates.pop_back(); return true;
+    redoStates.push_back(std::move(draft)); draft = std::move(undoStates.back()); undoStates.pop_back(); dirtyCache.reset(); return true;
 }
 bool MaterialAnnotationSession::redo()
 {
     if (redoStates.empty()) return false;
-    undoStates.push_back(std::move(draft)); draft = std::move(redoStates.back()); redoStates.pop_back(); return true;
+    undoStates.push_back(std::move(draft)); draft = std::move(redoStates.back()); redoStates.pop_back(); dirtyCache.reset(); return true;
 }
 bool MaterialAnnotationSession::save(juce::String& error)
 {
@@ -677,13 +750,17 @@ bool MaterialAnnotationSession::save(juce::String& error)
         if (!callback(noteBinding, draft.front(), revision, error)) return false;
         noteBinding.projectRevision = revision; noteBinding.localRow = draft.front();
         cleanDraft = draft;
+        dirtyCache.reset();
         return true;
     }
     if (validatePublication && !validatePublication(draft, error)) return false;
     if (!OttoMaterialIO::saveAudio(manifest, audioFile, draft, error, fingerprint, audioId)) return false;
     if (!OttoMaterialIO::loadAudio(manifest, audioFile, draft, error, &fingerprint, audioId)) return false;
     unpublishedEmptySource = false;
+    publishedAudioVariant = true;
+    suggested=false;
     cleanDraft = draft;
+    dirtyCache.reset();
     return true;
 }
 }

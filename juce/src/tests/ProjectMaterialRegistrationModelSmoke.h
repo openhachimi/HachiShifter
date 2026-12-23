@@ -104,6 +104,12 @@ inline bool runProjectMaterialRegistrationModelSmoke(const juce::File& outputPre
     const auto saved = output.getChildFile("registered-copy.hjpx");
     check("save_new_project_copy", model.save(saved, error));
     ProjectModel cold; const bool loaded = cold.load(saved, error);
+    if(loaded&&ProjectModel::registrationMusicSourceFingerprint(cold.snapshot())!=fingerprint)
+    {
+        juce::String diagnostic;
+        cold.save(output.getChildFile("cold-roundtrip.hjpx"),diagnostic);
+        log+="roundtrip diagnostic: "+diagnostic+"\n";
+    }
     check("cold_reopen_keeps_full_fingerprint", loaded && error.isEmpty()
         && ProjectModel::registrationMusicSourceFingerprint(cold.snapshot()) == fingerprint
         && cold.snapshot().tracks[0].clips[0].sourceFile == adopted.tracks[0].clips[0].sourceFile);
@@ -144,7 +150,8 @@ inline bool compareRegistrationPcm(const juce::File& baseline, const juce::File&
 }
 inline bool runProjectMaterialRegistrationRealProjectGate(const juce::File& originalProject,
     const juce::File& outputPrefix, const std::vector<ProjectMaterialRegistration::VariantFacts>& explicitFacts,
-    const RegistrationRealRender& render, juce::String& error)
+    const RegistrationRealRender& render, juce::String& error,
+    const std::function<bool(const ProjectMaterialRegistration::Plan&,juce::String&)>& onPrepared = {})
 {
     using R = ProjectMaterialRegistration;
     error.clear();
@@ -160,6 +167,7 @@ inline bool runProjectMaterialRegistrationRealProjectGate(const juce::File& orig
     const auto plan = R::prepare(before, revision, output, "registered-material", explicitFacts,
         ProjectModel::registrationMusicSourceFingerprint);
     if (!plan.ready) { error = plan.diagnostics.joinIntoString("\n"); return false; }
+    if(onPrepared&&!onPrepared(plan,error))return false;
     const auto beforeWav = output.getChildFile("before.wav");
     if (!render(before, beforeWav, error)) return false;
     auto lease = R::stage(plan, error); if (!lease || !lease->publish(error)) return false;

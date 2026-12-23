@@ -8,6 +8,12 @@
 
 namespace hachi
 {
+// HACHI_UI_TRACK_SETTINGS_TOGGLES=0 restores the 28-pixel single-letter boxes
+// and their 22-pixel hit strip, and hides the labelled copies in the track
+// settings dock -- the two switches would then be reachable only from tooltips
+// on the header squares, which is what they were.
+[[nodiscard]] bool trackSettingsTogglesEnabled();
+
 // A one-line field wide enough for a track name is not wide enough for a
 // string of flags, and a value you cannot see all of is one you cannot check.
 // This one opens out when it is clicked into and folds back when it is done
@@ -25,8 +31,7 @@ public:
 
 class TrackListComponent final : public juce::Component,
                                  public juce::TooltipClient,
-                                 private juce::ChangeListener,
-                                 private juce::Timer
+                                 private juce::ChangeListener,private juce::Timer
 {
 public:
     // The five painted switches on a track row.  They are drawn, not built
@@ -51,6 +56,9 @@ public:
     ~TrackListComponent() override;
 
     void paint(juce::Graphics& g) override;
+    // True only when a runtime engine caption changed and needs a full refresh;
+    // otherwise invalidate the meter strip, not neighbouring static editors.
+    bool refreshMeters();
     std::function<juce::String(const TrackData&)> outputEngineNameProvider;
     void setHighlightedTracks(const std::vector<juce::String>& ids) { highlightedTracks = ids; repaint(); }
     // Re-apply the Palette-derived label colours so a theme switch does not
@@ -59,7 +67,8 @@ public:
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
-    bool keyPressed(const juce::KeyPress& key) override;
+    bool keyPressed(const juce::KeyPress&) override;
+    void diagnosticReorderScrollTick() { if (isTimerRunning()) timerCallback(); }
     void resized() override;
     void setSelectedTrack(const juce::String& trackId);
     // Test seam: keyboard focus needs a window on the desktop, which an
@@ -101,13 +110,12 @@ public:
     // Test seam: the popup-menu modifier arrives from the desktop, which an
     // offline harness has not got.  Everything after it is the real path.
     void diagnosticRightClick(int x, int y);
-    void diagnosticReorderScrollTick() { timerCallback(); }
 
     std::function<float(const juce::String&)> peakProvider;
     std::function<void(const juce::String&)> onTrackSelected;
+    std::function<void(const juce::String&,bool,float,bool)> onMixPreview;
+    std::function<void(const juce::String&)> onTrackGainRequested,onTrackPanRequested;
     std::function<void(const juce::String&, juce::Point<int>)> onTrackMenu;
-    std::function<void(const juce::String&)> onTrackGainRequested;
-    std::function<void(const juce::String&)> onTrackPanRequested;
     // A right-click on the space around the tracks, in screen coordinates.
     std::function<void(juce::Point<int>)> onEmptyAreaMenu;
 
@@ -115,26 +123,27 @@ private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
     void refreshUtauEditors();
     void commitUtauEditors();
-    void timerCallback() override;
-    void updateReorderTarget();
-    void cancelReorder();
 
     ProjectModel& model;
     I18n& strings;
-    std::shared_ptr<const ProjectData> snapshot;
+    ProjectData snapshot;
     static constexpr int rulerHeight = 24;
     int rowHeight = 96;
     juce::String selectedTrack;
     std::vector<juce::String> highlightedTracks;
+    std::vector<std::pair<juce::String,juce::String>> meterEngineCaptions;
     juce::String volumeDragTrack;
+    std::uint64_t mixerDragRevision=0;
+    void timerCallback() override;
+    void cancelReorder();
+    void updateReorderTarget();
+    juce::String reorderTrack;
+    juce::Point<int> reorderScreenPoint;
+    int reorderGap=-1;
     float volumeDragPreview = 1.0f;
     juce::String panDragTrack;
     float panDragPreview = 0.0f;
     int volumeDragRow = -1;
-    juce::String reorderTrack;
-    juce::Point<int> reorderScreenPoint;
-    bool reordering = false;
-    int reorderGap = -1;
     juce::Label consonantVelocityLabel;
     juce::TextEditor consonantVelocityEditor;
     juce::Label globalFlagsLabel;

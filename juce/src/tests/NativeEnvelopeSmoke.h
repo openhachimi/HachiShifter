@@ -43,7 +43,7 @@ inline bool MainComponent::diagnosticNativeEnvelope(const juce::File& folder)
     auto stretched=editedClip;stretched.durationSeconds=2;stretched.notes[0].durationSeconds=2;
     check("native_envelope_follows_stretch",near(backend::nativeEnvelopeGain(stretched.notes[0].nativeEnvelope,.8,2),backend::nativeEnvelopeGain(settings,.4,1)));
     project.resetDocument(edited);project.dispatchPendingMessages();diagnosticSelectTrack(track.id);pianoRoll.setFocusedClip(clip.id);pianoRoll.setSelectedNoteIds({note.id});pianoRoll.diagnosticRefresh();refreshProjectControls();setSize(1600,1000);
-    check("native_envelope_button_visible",advancedEnvelopeButton.isVisible()&&advancedEnvelopeButton.getWidth()>0);
+    check("native_envelope_action_reachable",advancedEnvelopeButton.isVisible()&&moreActionsButton.isVisible()&&std::find(overflowComponents.begin(),overflowComponents.end(),&advancedEnvelopeButton)!=overflowComponents.end());
     const auto picture=pianoRoll.diagnosticTailFadePicture(note.id);
     check("native_editor_preview_matches_audio",near(backend::envelopeGainFromDb(PianoRollComponent::diagnosticAmplitudeDbAt(picture,.4)),backend::nativeEnvelopeGain(settings,.4,1)));
     showAdvancedEnvelopeMenu();auto* window=dynamic_cast<juce::DialogWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0));
@@ -56,16 +56,16 @@ inline bool MainComponent::diagnosticNativeEnvelope(const juce::File& folder)
         panel->diagnosticApply();check("native_editor_apply_changes_only_native_settings",near(project.snapshot().tracks[0].clips[0].notes[0].nativeEnvelope.shape.knots[0].bezier.control1Progress,.4)&&project.snapshot().tracks[0].clips[0].notes[0].utauTailFadeMode==0);
         window->exitModalState(0);
     }
-    project.resetDocument(data);project.dispatchPendingMessages();diagnosticSelectTrack(track.id);pianoRoll.setFocusedClip(clip.id);pianoRoll.setSelectedNoteIds({note.id});refreshProjectControls();
+    project.resetDocument(data);project.dispatchPendingMessages();diagnosticSelectTrack(track.id);pianoRoll.diagnosticRefresh();pianoRoll.setFocusedClip(clip.id);pianoRoll.setSelectedNoteIds({note.id});refreshProjectControls();
     closeEnvelopeLanes();const auto unchanged=project.contentFingerprint();advancedEnvelopeButton.onClick();
     auto* detailedWindow=dynamic_cast<juce::DialogWindow*>(juce::ModalComponentManager::getInstance()->getModalComponent(0));
     check("native_advanced_button_opens_precise_shape_editor",detailedWindow
         &&dynamic_cast<AdvancedEnvelopePanel*>(detailedWindow->getContentComponent())!=nullptr
-        &&advancedEnvelopeButton.getButtonText()==juce::String::fromUTF8("高级包络"));
+        &&advancedEnvelopeButton.getComponentID()=="native-envelope-editor"&&advancedEnvelopeButton.getButtonText().isNotEmpty());
     if(detailedWindow)detailedWindow->exitModalState(0);
     if(pianoRoll.onOpenNativeEnvelope)pianoRoll.onOpenNativeEnvelope();refreshProjectControls();
     check("native_loudness_context_opens_lane",openEnvelopeLane()==EnvelopeLane::amplitude&&!advancedEnvelopeButton.getToggleState());
-    {auto out=folder.getChildFile("native-loudness-button.png").createOutputStream();if(out){out->setPosition(0);out->truncate();juce::PNGImageFormat().writeImageToStream(advancedEnvelopeButton.createComponentSnapshot(advancedEnvelopeButton.getLocalBounds(),true,3.f),*out);}}
+    {auto out=folder.getChildFile("native-loudness-button.png").createOutputStream();if(out){out->setPosition(0);out->truncate();juce::PNGImageFormat().writeImageToStream(toolBanks[3].createComponentSnapshot(toolBanks[3].getLocalBounds(),true,3.f),*out);}}
     check("opening_loudness_does_not_edit_audio",project.contentFingerprint()==unchanged);
     setEnvelopeLane(EnvelopeLane::none);check("native_loudness_context_closes_lane",openEnvelopeLane()==EnvelopeLane::none);
     auto laneData=data;auto second=clip;second.id="second-clip";second.startSeconds=1.5;second.notes[0].id="second-note";second.durationSeconds=second.sourceDurationSeconds=second.notes[0].durationSeconds=.5;
@@ -103,69 +103,74 @@ inline bool MainComponent::diagnosticNativeEnvelope(const juce::File& folder)
     bool levels=a&&b;double energy=0,diff=0;if(levels){juce::AudioBuffer<float> x(2,48000),y(2,48000);a->read(&x,0,48000,0,true,true);b->read(&y,0,48000,0,true,true);
         for(int i=480;i<47520;++i){const auto expected=x.getSample(0,i)*backend::nativeEnvelopeGain(settings,i/48000.,1);const auto e=expected-y.getSample(0,i);diff+=e*e;energy+=expected*expected;}levels=energy>1&&diff/energy<2.e-4;}
     check("native_export_gain_matches_bezier",levels);engine.releaseResources();
+    {
+        auto normal=data;normal.tracks.front().normalizeVolume=true;
+        engine.prepareToPlay(256,48000);
+        const auto okFile=render(normal,"normalized.wav");
+        const auto scale=nativeLevelGain(clip,false);
+        std::unique_ptr<juce::AudioFormatReader> read(formats.createReaderFor(folder.getChildFile("normalized.wav")));
+        juce::AudioBuffer<float> dry(2,48000),wet(2,48000);dry.clear();wet.clear();
+        if(a&&read){a->read(&dry,0,48000,0,true,true);read->read(&wet,0,48000,0,true,true);}
+        bool exact=okFile&&a&&read&&scale>.5&&scale<.9&&wet.getMagnitude(0,48000)>.01;
+        for(int i=480;i<47520;++i)exact&=std::abs(wet.getSample(0,i)-dry.getSample(0,i)*scale)<.00002;
+        check("native_N_once_in_pcm_not_in_decoder",exact&&!AudioEngine::diagnosticNativeRequest(clip,normal.tracks[0]).normalizeVolume);
+        const auto shown=vocal::picture(clip,note,{{-30,0,true},{30,0,true}},nativeNoteVisualSpan(note,clip),nullptr,0,scale);
+        check("native_N_picture_crop_and_gain",near(shown.points.front().timeSeconds,0)&&near(shown.points.back().timeSeconds,1)&&near(backend::envelopeGainFromDb(shown.points[0].gainDb),scale));
+        auto vc=clip;vc.id="bridge";vc.startSeconds=.96;vc.durationSeconds=.1;vc.notes[0].durationSeconds=.1;vc.notes[0].id="v";vc.notes[0].pronunciationKind=PronunciationKind::transition;
+        auto right=clip;right.id="right";right.startSeconds=1.03;right.notes[0].id="right-n";
+        auto trio=track;trio.clips={clip,vc,right};auto ramps=vocal::automatic(trio,{});
+        auto l=clip;vocal::applyAutomatic(l,ramps);vocal::applyAutomatic(vc,ramps);vocal::applyAutomatic(right,ramps);
+        bool pair=ramps.size()==3&&near(vc.fadeInSeconds,.04)&&near(vc.fadeOutSeconds,.03);
+        for(int k=0;k<=100;++k){const auto u=k*.01;pair&=near(vocal::clipEdges(l,.96+.04*u)+vocal::clipEdges(vc,.04*u),1)&&near(vocal::clipEdges(vc,.07+.03*u)+vocal::clipEdges(right,.03*u),1);}
+        check("unlinked_vc_two_complementary_windows",pair&&vocal::automatic(trio,{"v"}).empty());
+        engine.releaseResources();
+    }
     engine.prepareToPlay(256,48000);check("native_loudness_lane_wav_exports",render(laneEdited,"loudness.wav"));
     std::unique_ptr<juce::AudioFormatReader> loudness(formats.createReaderFor(folder.getChildFile("loudness.wav")));bool laneLevels=a&&loudness;energy=diff=0;
     if(laneLevels){juce::AudioBuffer<float> x(2,48000),yBuffer(2,48000);a->read(&x,0,48000,0,true,true);loudness->read(&yBuffer,0,48000,0,true,true);
-        for(int i=480;i<47520;++i){const auto t=i/48000.;const auto expected=x.getSample(0,i)*(t<.5?1-t:t);const auto e=expected-yBuffer.getSample(0,i);diff+=e*e;energy+=expected*expected;}laneLevels=energy>1&&diff/energy<2.e-4;}
+        // These two owners share the recording's envelope: the next unity
+        // endpoint is the second note's end (2.0 s), not the 1.0 s cut.
+        for(int i=480;i<47520;++i){const auto t=i/48000.;const auto expected=x.getSample(0,i)*(t<.5?1-t:.5+(t-.5)/3.);const auto e=expected-yBuffer.getSample(0,i);diff+=e*e;energy+=expected*expected;}laneLevels=energy>1&&diff/energy<2.e-4;}
     check("native_loudness_lane_export_matches_points",laneLevels);engine.releaseResources();
+    auto soloLane=laneEdited;soloLane.tracks.front().clips.resize(1);engine.prepareToPlay(256,48000);
+    auto& local=soloLane.tracks[0].clips[0].notes[0];
+    check("shared_cut_stores_audible_endpoint",local.amplitudeEnvelope.size()==3&&near(backend::envelopeGainFromDb(local.amplitudeEnvelope.back().gainDb),2./3.));
+    // A detached slice keeps its measured boundary until explicitly edited.
+    local.nativeLocalEnvelope=true;local.amplitudeEnvelope={{0,0,true},{.5f,-6.0206f,true},{1,0,true}};
+    bool solo=render(soloLane,"isolated.wav");std::unique_ptr<juce::AudioFormatReader> isolated(formats.createReaderFor(folder.getChildFile("isolated.wav")));
+    if(solo&&isolated&&a){juce::AudioBuffer<float> x(2,48000),y(2,48000);a->read(&x,0,48000,0,true,true);isolated->read(&y,0,48000,0,true,true);energy=diff=0;
+        for(int i=480;i<47520;++i){const auto t=i/48000.;const auto expected=x.getSample(0,i)*(t<.5?1-t:t);const auto e=expected-y.getSample(0,i);diff+=e*e;energy+=expected*expected;}solo=energy>1&&diff/energy<2.e-4;}else solo=false;
+    check("isolated_envelope_returns_to_unity",solo);engine.releaseResources();
+    // A valid all-zero native render must not be discarded in favour of the dry
+    // recording. Round-trip a non-unity gain through two actual WAV exports.
     {
-        auto testData=data;
-        auto& voice=testData.tracks.front();
-        voice.pitchAlgorithm=PitchAlgorithm::wcsK2;
-        auto& n=voice.clips.front().notes.front();
-        n.amplitudeEnvelope={{0,-12},{.5,0},{1,-6}};
-        n.nativeWcsCurveEnabled=true;
-        n.utauFlagCurves={{"g",{{0,-20},{1,24}}}};
-        project.resetDocument(testData);
-        project.dispatchPendingMessages();
-        diagnosticSelectTrack(voice.id);
-        focusClip(voice.clips.front().id);
-        setEnvelopeLane(EnvelopeLane::none);
-        const auto fingerprint=project.contentFingerprint();
-        const auto revision=project.revisionNumber();
-        auto button=[&](const char* id)->juce::Button&
-        { return *dynamic_cast<juce::Button*>(laneTabs.findChildWithID(id)); };
-        auto& loud=button("loudness-tab"); auto& flags=button("flag-tab");
-        auto& removeLoud=button("loudness-tab-close"); auto& removeFlag=button("flag-tab-close");
-        if(loud.isVisible()) removeLoud.onClick();
-        if(flags.isVisible()) removeFlag.onClick();
-        laneTabs.addTab(EnvelopeLane::amplitude);
-        laneTabs.addTab(EnvelopeLane::flagCurve);
-        check("adding_both_tabs_keeps_lane_collapsed",loud.isVisible()&&flags.isVisible()&&openEnvelopeLane()==EnvelopeLane::none);
-        loud.onClick();
-        check("tab_opens_real_amplitude_editor",loud.getToggleState()&&pianoRoll.currentTool()==PianoRollComponent::Tool::amplitude);
-        flags.onClick();
-        check("switch_tab_opens_real_flag_editor",!loud.getToggleState()&&flags.getToggleState()&&pianoRoll.currentTool()==PianoRollComponent::Tool::flagCurve);
-        removeLoud.onClick();
-        check("removing_inactive_tab_keeps_active_editor",!loud.isVisible()&&flags.getToggleState()&&!preferences->getBoolValue("ui.loudnessLaneTab",true));
-        flags.onClick();
-        check("click_active_tab_collapses_and_retains_it",flags.isVisible()&&!flags.getToggleState()&&pianoRoll.currentTool()==PianoRollComponent::Tool::note);
-        flags.onClick(); removeFlag.onClick();
-        check("remove_active_tab_closes_lane_and_forgets_tab",!flags.isVisible()&&!preferences->getBoolValue("ui.flagLaneTab",true)&&openEnvelopeLane()==EnvelopeLane::none);
-        laneTabs.addTab(EnvelopeLane::amplitude); loud.onClick();
-        const auto aboveBar=[&]{return laneTabs.getBottom()==pianoViewport.getHorizontalScrollBar().getY()
-            &&laneTabs.getComponentAt(removeLoud.getBounds().getCentre())==&removeLoud;};
-        const bool placed=aboveBar();
-        pianoViewport.setViewPosition(120,560);setSize(1120,780);resized();
-        check("tabs_stay_above_scrollbar_and_close_is_clickable",placed&&aboveBar());
-        check("tab_actions_preserve_curves_and_revision",project.contentFingerprint()==fingerprint&&project.revisionNumber()==revision);
+        ProjectModel mute;
+        mute.resetDocument(data);
+        mute.setNoteGain(note.id, .42f);
+        check("native_body_mute_commits", mute.toggleNativeNoteAmplitudeMute(note.id));
+        engine.prepareToPlay(256,48000);
+        engine.syncProject(mute.snapshot());
+        for (int i=0;i<1500&&engine.renderProgress();++i) juce::Thread::sleep(10);
+        const auto mutedFile = folder.getChildFile("note-muted.wav");
+        const bool exported = engine.exportWav(mutedFile,error,track.id,0,1,options);
+        std::unique_ptr<juce::AudioFormatReader> silent(formats.createReaderFor(mutedFile));
+        juce::AudioBuffer<float> pcm(2,48000);
+        check("native_body_mute_exports_zero_not_dry_pcm", exported && silent
+            && silent->lengthInSamples==48000 && silent->read(&pcm,0,48000,0,true,true)
+            && pcm.getMagnitude(0,48000)==0.f);
+        check("native_body_mute_restores", mute.toggleNativeNoteAmplitudeMute(note.id)
+            && render(mute.snapshot(),"note-restored.wav"));
+        std::unique_ptr<juce::AudioFormatReader> restored(formats.createReaderFor(folder.getChildFile("note-restored.wav")));
+        bool restoredMatches = a && restored && a->read(&pcm,0,48000,0,true,true);
+        if (restoredMatches)
         {
-            juce::Viewport testViewport;
-            ParameterLaneTabs restored;
-            restored.attach(testViewport,*preferences);
-            check("added_tabs_restore_removed_tabs_stay_removed",
-                  restored.findChildWithID("loudness-tab")->isVisible()&&!restored.findChildWithID("flag-tab")->isVisible());
+            juce::AudioBuffer<float> out(2,48000);
+            restoredMatches = restored->read(&out,0,48000,0,true,true) && pcm.getMagnitude(0,48000)>.1f;
+            for (int i=480; i<47520 && restoredMatches; ++i)
+                restoredMatches = near(out.getSample(0,i),.42f*pcm.getSample(0,i));
         }
-        laneTabs.addTab(EnvelopeLane::flagCurve);
-        setSize(1440,900); resized();
-        if(auto out=folder.getChildFile("lane-tabs.png").createOutputStream())
-            juce::PNGImageFormat().writeImageToStream(createComponentSnapshot(pianoViewport.getBounds()),*out);
-        flags.onClick();
-        project.setTrackPitchAlgorithm(voice.id,PitchAlgorithm::world); project.dispatchPendingMessages();
-        check("unsupported_engine_closes_flag_view_retains_removable_tab",openEnvelopeLane()==EnvelopeLane::none
-              && flags.isVisible()&&!flags.isEnabled()&&removeFlag.isEnabled()&&pianoRoll.currentTool()==PianoRollComponent::Tool::note);
-        removeFlag.onClick();
-        removeLoud.onClick();
+        check("native_body_mute_restore_reaches_pcm", restoredMatches);
+        engine.releaseResources();
     }
     auto* report=new juce::DynamicObject();report->setProperty("passed",ok);report->setProperty("checks",checks);folder.getChildFile("report.json").replaceWithText(juce::JSON::toString(juce::var(report),false));return ok;
 }

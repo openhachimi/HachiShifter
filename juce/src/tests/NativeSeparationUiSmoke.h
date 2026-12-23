@@ -85,17 +85,21 @@ inline bool runNativeSeparationUiSmoke(const juce::File& audio)
     check("escape_cancels_boundary_drag", model.revisionNumber() == revision);
     check("F6_enters_boundary_type", roll.keyPressed(juce::KeyPress(juce::KeyPress::F6Key))
         && roll.currentTool() == PianoRollComponent::Tool::noteSeparationType);
-    const auto soft = model.contentFingerprint();
+    const auto hard = model.contentFingerprint();
     dbl();
-    check("double_click_changes_boundary_type", model.revisionNumber() == revision + 1 && model.contentFingerprint() != soft);
+    const auto changed=model.snapshot();
+    check("double_click_changes_boundary_type", model.revisionNumber() == revision + 1 && model.contentFingerprint() != hard
+        && changed.tracks[0].clips[0].notes[0].connectedToNext&&!changed.tracks[0].clips[1].notes[0].connectedToNext);
     dbl();
-    check("soft_boundary_restored", model.revisionNumber() == revision + 2);
+    check("hard_boundary_restored", model.revisionNumber() == revision + 2&&model.contentFingerprint()==hard);
+    check("F6_returns_to_cut_menu",roll.keyPressed(juce::KeyPress(juce::KeyPress::F6Key))
+        &&roll.currentTool()==PianoRollComponent::Tool::noteSeparation);
     model.resetDocument(data);
     sync();
     roll.setSelectedNoteIds({"note0", "note1"});
     const auto ids = roll.diagnosticNoteMenuIds("note0");
-    check("trill_command_visible", std::find(ids.begin(), ids.end(), PianoRollComponent::separateTrillsMenuItem) != ids.end());
-    roll.applyNoteMenuChoice("note0", PianoRollComponent::separateTrillsMenuItem, 0., {});
+    check("trill_command_visible", std::find(ids.begin(), ids.end(), PianoRollComponent::separateNotesAsTrillsMenuItem) != ids.end());
+    roll.applyNoteMenuChoice("note0", PianoRollComponent::separateNotesAsTrillsMenuItem, 0., {});
     const auto trills = model.snapshot();
     check("trill_menu_cuts_both_recorded_contours",
         trills.tracks[0].clips[0].notes.size() > 3 && trills.tracks[0].clips[1].notes.size() > 3);

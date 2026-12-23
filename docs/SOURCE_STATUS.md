@@ -1,15 +1,20 @@
-# HachiShifter Next 0.31 · 更新 375
+# 迁移源码状态与逐文件核验
 
-本分支包含 0.31 编辑器截至更新 375 的源码，延续 [v0.28](https://github.com/openhachimi/HachiShifter/tree/v0.28) 的历史。新增的[时间锚点](updates.md)可在原生音符内局部调整咬字。使用说明和后续修改入口见[代码指南](AI_CODE_GUIDE.md#handles375)，原作者授权见 [HS-TimeHandles 许可](TimeHandles-LICENSE.txt)。
+当前验收范围见[修改清单](CHANGELIST-031.md)。本页不沿用旧版本测试计数、安装程序摘要或打包日期。`juce/CMakeLists.txt` 保留 dev 的 `0.0.0` 和显示标识 `dev`；历史 0.31 分支保持原位。历史构建记录不代表当前程序已通过完整验收。
 
-## 源码范围
+## 复核指定层
 
-包含 JUCE 编辑器、内置后端、外置引擎适配、AI 与 TTS 桥接工具、测试、构建脚本及第三方源码。模型权重、外置 WCSNDM 0.0803 程序、用户素材和已编译编辑器另行提供。Windows 构建方法见[仓库首页](../README.md)，变更按编号列在[更新记录](updates.md)。
+先按[交接手册](AGENT_HANDOFF.md)核对相邻链并在新目录恢复需要的层。`tools/source-inventory.py` 读取历史清单中的目标树，不以当前分支 HEAD 或目录扫描代替。示例从迁移工作树运行，指定已存在的外部证据目录，输出文件必须不存在：
 
-[SOURCE-MANIFEST.json](../SOURCE-MANIFEST.json) 按 Git 中保存的文件字节记录大小和 SHA-256，清单自身除外。若本地 Git 自动转换行尾，请用 Git 归档或禁用自动转换的检出副本核对。
+```powershell
+$py = uv python find --offline
+$history = '../new-031-history'
+& $py -B tools/source-inventory.py $history 74 ../inventory-74.json
+& $py -B tools/source-inventory.py $history 74 ../inventory-74.json --check
+```
 
-## 本机验证范围
+将 74 换为待核对层号。0 表示原始 0.31（含当时历史文件），1 为纯 dev。若树对象已被回收，用 `restore --to 层号` 在全新副本恢复，再向上述两条命令附加 `--repo <恢复副本>`。生成器核对外部链的基线、保护表及补丁摘要，读取文件对象的原始字节，逐项列出路径、模式、Git blob、字节数和 SHA-256。输出在源树之外，不打包、不改索引。它验证已记录的树，不会替你确认工作目录没有新改动；用交接手册的 `append` 预览另行核对。
 
-Windows x64 的维护回归共 23 项通过，包含时间锚点专项测试。该专项覆盖 40 个检查点，包括撤销、重开工程、分割合并和发音时间变化。使用 48 kHz 测试音对 11 个可用后端分组导出，拖动锚点后发音提前，输出采样数保持不变。
+## 仍需验收
 
-旧版和本版的独立 `--smoke-native-pitch-seam` 检查均在 `rises_across` 断言处失败。当前构建未启用 VocalShifter 原生后端。
+本机离线增量构建、依赖指纹及专项结果见[迁移台账](MIGRATION-031.md)。其他平台、外部模型、组合许可、真实音频及用户工程仍应独立验收。未经确认不提交、推送、安装或配布。

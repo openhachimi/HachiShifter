@@ -4,7 +4,8 @@
 namespace hachi {
 inline bool MainComponent::diagnosticDiffSingerHistoryPlayback(const juce::File& bank,const juce::File& output)
 {
-    output.createDirectory();stopTimer();audio.stop();bool ok=true;juce::String log,error;
+    if(!bank.isDirectory()||output.exists()||output.createDirectory().failed())return false;
+    stopTimer();audio.stop();bool ok=true;juce::String log,error;
     const auto check=[&](const char* name,bool pass){ok&=pass;log+=juce::String(name)+"="+(pass?"PASS":"FAIL")+"\n";std::cout<<name<<'='<<pass<<std::endl;};
     ProjectData data;TrackData track;track.id="ds-history";track.trackType=TrackType::diffSinger;
     track.pitchAlgorithm=PitchAlgorithm::utau;track.utauMode=UtauMode::mou;track.voicebankDirectory=bank;
@@ -15,7 +16,7 @@ inline bool MainComponent::diagnosticDiffSingerHistoryPlayback(const juce::File&
     track.clips.push_back(clip);data.tracks.push_back(track);project.resetDocument(data);project.dispatchPendingMessages();
     selectedTrackId=track.id;selectedClipId=clip.id;pianoRoll.setFocusedTrack(track.id);pianoRoll.setFocusedClip(clip.id);
     pianoRoll.diagnosticRefresh();refreshProjectControls();
-    const auto wait=[&]{for(int i=0;i<2400&&audio.renderProgress();++i)juce::Thread::sleep(25);return !audio.renderProgress();};
+    const auto wait=[&]{for(int i=0;i<2400&&(audio.preparationPending()||audio.renderProgress());++i)juce::Thread::sleep(25);return !audio.preparationPending()&&!audio.renderProgress();};
     const auto select=[&](int i){pianoRoll.setSelectedNoteIds({"note-"+juce::String(i)});updateUtauRenderSelection();return wait();};
     const auto publish=[&]{audio.refreshUtauWaveforms();pianoRoll.setUtauNoteWaveforms(audio.utauNoteWaveforms());};
     const auto visible=[&](int i){const auto id="note-"+juce::String(i);

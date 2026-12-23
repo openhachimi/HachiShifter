@@ -11,6 +11,7 @@ extern "C"
 {
 #include <llsm.h>
 }
+#include "WcsAnalysisCache.inc"
 
 namespace hachi::backend
 {
@@ -185,12 +186,10 @@ std::shared_ptr<const SourceFeatures> analyseSource(
         const auto end = std::min(int(f0.size()), last + contextFrames);
         const auto sampleBegin = std::min(int(waveform.size()) - 1, begin * config.hop);
         const auto sampleEnd = std::min(int(waveform.size()), end * config.hop);
-        Chunk chunk(llsm_analyze(options.get(), const_cast<float*>(waveform.data()) + sampleBegin,
+        Chunk chunk = wcs_cache::analyzeK2(options.get(), const_cast<float*>(waveform.data()) + sampleBegin,
             sampleEnd - sampleBegin, float(config.sampleRate), const_cast<float*>(f0.data()) + begin,
-            end - begin, nullptr), llsm_delete_chunk);
-        check();
+            end - begin, config.fftSize, check);
         if (!chunk) throw std::runtime_error("WCSNDM source parameter analysis failed");
-        llsm_chunk_tolayer1(chunk.get(), config.fftSize);
         check();
         if (!source->configuration) source->configuration.reset(llsm_copy_container(chunk->conf));
         for (int i = first; i < last; ++i)
@@ -308,10 +307,13 @@ WcsNonLoopMel buildWcsNonLoopMel(
     keyBytes.write(waveform.data(), waveform.size() * sizeof(float));
     keyBytes.write(f0.data(), f0.size() * sizeof(float));
     keyBytes.write(config.melWeights.data(), config.melWeights.size() * sizeof(float));
+    // Only the in-process Mel-offset cache depends on the level reference.
+    keyBytes.write(referenceMel.data(), referenceMel.size() * sizeof(float));
     const auto key = juce::SHA256(keyBytes.getData(), keyBytes.getDataSize()).toHexString();
     WcsNonLoopMel result;
     std::shared_ptr<const SourceFeatures> source;
     auto& cache = featureCache();
+    if (acache::allowRead())
     {
         const std::scoped_lock lock(cache.mutex);
         for (auto it = cache.entries.begin(); it != cache.entries.end(); ++it)
@@ -326,7 +328,7 @@ WcsNonLoopMel buildWcsNonLoopMel(
         source = analyseSource(waveform, config, f0, referenceMel, referenceFrames, check);
         check();
         const std::scoped_lock lock(cache.mutex);
-        if (source->bytes <= maxCacheBytes)
+        if (acache::allowRead() && source->bytes <= maxCacheBytes)
         {
             while (!cache.entries.empty() && (cache.bytes + source->bytes > maxCacheBytes || cache.entries.size() >= 4))
             {

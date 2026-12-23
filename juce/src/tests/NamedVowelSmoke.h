@@ -1,6 +1,6 @@
 #pragma once
 #include "../MaterialAnnotationSession.h"
-#include "../OtoWaveformEditorComponent.h"
+#include "../NativeMaterialWaveformEditor.h"
 #include "../OttoMaterialIO.h"
 #include "../NativeNoteTiming.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -68,7 +68,7 @@ inline bool runNamedVowelSmoke(const juce::File& output)
     check("unknown_segment_id_rejects_without_undo",!session->splitVowel(region,"missing",151.1,"an","ng",error)&&!session->canUndo());
     check("all_rejected_edits_leave_raw_file_untouched",manifest.loadFileAsString()==originalManifest&&vowels(session->rows()[0]).size()==1);
     I18n strings;strings.setLanguage(I18n::Language::enUS);int publications=0;
-    auto editor=OtoWaveformEditorComponent::forMaterial(source,manifest,strings,[&](const auto&){++publications;},false,&error);
+    auto editor=NativeMaterialWaveformEditor::forMaterial(source,manifest,strings,[&](const auto&){++publications;},false,&error);
     check("actual_factory_default_one_V",editor&&editor->diagnosticMaterialRows().size()==1&&vowels(editor->diagnosticMaterialRows()[0]).size()==1);
     if(!editor)return finish();editor->diagnosticSetAnalysisLayers(false,false);editor->setSize(1000,780);
     check("actual_detail_selection",editor->selectMaterialPronunciation(region,true));

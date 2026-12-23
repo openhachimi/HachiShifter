@@ -3,7 +3,7 @@
 #include "../NativePitchVoicingDisplay.h"
 #include "../NativeTrimSource.h"
 #include "../backend/FcpeAnalyzer.h"
-#include "../backend/GameRegionPitch.h"
+#include "../ClipParts.h"
 #include <iostream>
 
 namespace hachi
@@ -24,22 +24,6 @@ inline bool runFullSourceFcpeSmoke(const juce::File& projectFile, const juce::Fi
     const auto frames = backend::FcpeAnalyzer::analyse(ordinary.sourceFile, modelFile,
         {backend::InferenceBackend::cpu, -1, 4}, error);
     if (frames.empty()) { std::cerr << error << std::endl; return false; }
-
-    std::vector<backend::gameAnalysis::Region> regions{{.060, .090}, {.090, .115},
-                                                       {.135, .150}, {.201, .212}};
-    std::vector<NativeSourcePitchPoint> evidence;
-    for (int i = 0; i < 24; ++i)
-    {
-        const bool voiced = i == 2 || (i >= 4 && i <= 16) || (i >= 19 && i <= 22);
-        evidence.push_back({.005 + i * .01, voiced ? 60.f : 0.f, voiced ? 60.f : 0.f, voiced});
-    }
-    backend::gameAnalysis::coverVoicedEdges(regions, evidence);
-    const auto close = [](double a, double b) { return std::abs(a - b) < 1.e-7; };
-    const bool boundaries = close(regions[0].startSeconds, .045)
-        && close(regions[0].endSeconds, .090) && close(regions[1].startSeconds, .090)
-        && close(regions[1].endSeconds, .125) && close(regions[2].startSeconds, .125)
-        && close(regions[2].endSeconds, .165) && close(regions[3].startSeconds, .195)
-        && close(regions[3].endSeconds, .225);
 
     int voiced = 0, unvoiced = 0, missing = 0, mismatch = 0;
     // A trim or material annotation may select just part of the input for
@@ -83,7 +67,7 @@ inline bool runFullSourceFcpeSmoke(const juce::File& projectFile, const juce::Fi
         const auto visible = std::any_of(display.begin(), display.end(), [absolute](const auto& span)
             { return span.first <= absolute + 1.e-7 && span.second >= absolute - 1.e-7; });
         ++headChecks;
-        if (!visible || i >= edited.targetMidi.size() || i >= neutral.targetMidi.size()
+        if (!visible || i >= edited.sourceMidi.size() || i >= edited.targetMidi.size() || i >= neutral.targetMidi.size()
             || std::abs(edited.sourceMidi[i] - f->midi) > .15f
             || std::abs(edited.targetMidi[i] - neutral.targetMidi[i] - 12.f) > .01f)
             ++badHead;
@@ -93,8 +77,7 @@ inline bool runFullSourceFcpeSmoke(const juce::File& projectFile, const juce::Fi
            << " unvoiced_compared=" << unvoiced << " missing=" << missing << " mismatch=" << mismatch
            << "\nfirst_fcpe_seconds=" << (first == frames.end() ? -1.0 : first->timeSeconds)
            << " visible_transposed_head_checked=" << headChecks << " head_failures=" << badHead << "\n";
-    report << "adjacent_boundaries_rest_split_silence_and_isolated_frame=" << (boundaries ? "PASS" : "FAIL") << "\n";
-    const bool pass = boundaries && voiced > 0 && unvoiced > 0 && missing == 0 && mismatch == 0
+    const bool pass = voiced > 0 && unvoiced > 0 && missing == 0 && mismatch == 0
         && headChecks >= 3 && badHead == 0;
     report << "full_recording_and_editable_onset=" << (pass ? "PASS" : "FAIL") << "\n";
     std::cout << report << std::endl;

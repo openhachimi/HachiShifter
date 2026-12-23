@@ -100,6 +100,7 @@ inline bool bakeJoinedVibrato(TrackData& track,std::vector<NativeConnection>& co
     // into those windows as well, so baking does not discard their contribution.
     for(const auto& resolved:resolvedConnectionPitchCurves(before,connections))
     {
+        if(!baked.contains(resolved.leftNoteId)&&!baked.contains(resolved.rightNoteId))continue;
         if(resolved.issue.isNotEmpty()||resolved.points.size()<2)continue;
         const auto from=resolved.points.front().timeSeconds,to=resolved.points.back().timeSeconds;
         if(to<=members.front().start||from>=members.back().end)continue;
@@ -119,9 +120,11 @@ inline bool bakeJoinedVibrato(TrackData& track,std::vector<NativeConnection>& co
         if(const auto found=baked.find(note.id);found!=baked.end())
         {
             note.pitchControlPoints=found->second;
+            note.pitchUserAuthored=true; // dev's display and render budget must not reshape an explicit bake
             for(auto& p:note.contour){p.hasManualTarget=true;p.manualTargetCents=(evaluatePitchCurve(note.pitchControlPoints,p.timeSeconds)-note.midiNote)*100;}
             note.nativePitchHandlesPlaced=trackShowsAllNativeRegions(track)||note.nativePitchHandlesPlaced;
             note.vibratoEnabled=false;note.vibratoRealLine=false;
+            note.joinedVibratoClock=false;
             note.vibratoReferenceDurationSeconds=0;note.vibratoTimeOffsetSeconds=0;
         }
     return true;

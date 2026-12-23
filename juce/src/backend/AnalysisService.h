@@ -13,6 +13,7 @@ struct AnalysisConfig
     juce::String gameModel { "medium" };
     InferenceBackend inference = InferenceBackend::automatic;
     int deviceIndex = -1;
+    bool preserveFullSourcePitch = false; // never enabled by ordinary import defaults
 };
 
 struct AnalysisStatus
@@ -35,8 +36,10 @@ struct AnalysisResult
     std::vector<NoteData> notes;
     AnalysisStatus status;
     juce::String warning;
-    NativeSourcePitchReference sourcePitch;
-    bool gameCompleted = false;  // All GAME windows ran, even if the recording contained no pitched notes.
+    std::vector<NoteData> sourcePitchNotes; // opt-in full-file acoustic reference, not segmentation
+    std::size_t sourcePitchVoicedPoints = 0;
+    std::shared_ptr<const std::vector<NativeSourcePitchPoint>> sourcePitch;
+    bool gameCompleted=false;
 };
 
 // Single entry point for ordinary audio analysis, Melodyne source-F0
@@ -51,23 +54,18 @@ public:
     static AnalysisConfig configFromProperties(const juce::PropertiesFile* properties);
     static AnalysisConfig configFromEnvironment();
     static AnalysisStatus status(const AnalysisConfig& config);
-    // For complete, persistent GAME + FCPE results. Call off the message thread.
-    static juce::String materialConfigSignature(const AnalysisConfig& config);
+    static juce::String materialConfigSignature(const AnalysisConfig&);
     static AnalysisResult analyse(const juce::File& file, const AnalysisConfig& config,
                                   juce::String& error, Progress progress = {});
     // Attach measured F0 without replacing authored note regions or controls.
     // Contours use the same source clock as native synthesis and waveform view.
     static std::size_t applySourcePitch(ClipData& clip,
-                                       const std::vector<NoteData>& sourceNotes,
-                                       NativeSourcePitchReference sourcePitch = {});
-    // Source-only children of joined clips store their notes on the parent.
-    static bool canRefreshSourcePitch(const ClipData& parent);
+                                       const std::vector<NoteData>& sourceNotes);
     static bool reanalyseProjectSourcePitch(ProjectData& project,
                                             const AnalysisConfig& config,
                                             juce::String& error,
                                             Progress progress = {},
-                                            AnalysisStatus* usedStatus = nullptr,
-                                            bool forceRefresh = false);
+                                            AnalysisStatus* usedStatus = nullptr);
     static juce::String backendText(const AnalysisStatus& status);
 
 private:

@@ -22,9 +22,11 @@ bool MainComponent::diagnosticMld5RenderOrderUi(const juce::File& output)
     };
     project.resetDocument(ProjectData{});
     const auto other = project.addTypedTrack(TrackType::hachi, "Untouched NSF");
+    project.setTrackPitchAlgorithm(other,PitchAlgorithm::nsfHifigan);
+    project.setTrackRenderOrder(other,RenderOrder::stretchSpliceThenPitch,false);
     const auto selected = project.addTypedTrack(TrackType::hachi, "MLD5 render order");
     project.dispatchPendingMessages();
-    setSize(1280, 760); 
+    setSize(1280, 760); setTrackSettingsVisible(true);
     const auto findTrack = [](const ProjectData& data, const juce::String& id) -> const TrackData*
     {
         const auto found = std::find_if(data.tracks.begin(), data.tracks.end(),
@@ -56,10 +58,43 @@ bool MainComponent::diagnosticMld5RenderOrderUi(const juce::File& output)
     check("MLD5_engine_item_is_available", pitchAlgorithm.indexOfItemId(1) >= 0 && pitchAlgorithm.isItemEnabled(1));
     pitchAlgorithm.setSelectedId(1, juce::sendNotificationSync);
     project.dispatchPendingMessages(); refreshProjectControls();
-    check("MLD5_default_is_source_continuity_item3", hasOrder(project.snapshot(), selected, 3)
-        && renderOrder.getSelectedId() == 3);
+    check("MLD5_default_is_splice_first_item2", hasOrder(project.snapshot(), selected, 2)
+        && renderOrder.getSelectedId() == 2);
+    for(auto mode:{PitchAlgorithm::mld3,PitchAlgorithm::mld3Smooth})
+    {
+        pitchAlgorithm.setSelectedId(pitchAlgorithmPickerItem(mode),juce::sendNotificationSync);
+        project.dispatchPendingMessages();refreshProjectControls();
+        check("MLD3_order_visible_and_splice_first",renderOrder.isVisible()&&hasOrder(project.snapshot(),selected,2));
+        renderOrder.setSelectedId(3,juce::sendNotificationSync);check("MLD3_explicit_process",hasOrder(project.snapshot(),selected,3));
+        renderOrder.setSelectedId(2,juce::sendNotificationSync);
+    }
+    for(auto& choice:nativeWcsChoices)
+    {
+        const auto mode=choice.algorithm;
+        const auto name=pitchAlgorithmName(mode);
+        if(!visibleWcs(mode)){
+            check(name+"_not_listed",pitchAlgorithm.indexOfItemId(choice.id)<0);
+            project.setTrackPitchAlgorithm(selected,mode);project.dispatchPendingMessages();refreshProjectControls();
+            check(name+"_legacy_not_rewritten",findTrack(project.snapshot(),selected)->pitchAlgorithm==mode&&legacyTrackKernel
+                &&pitchAlgorithm.getSelectedId()==0&&pitchAlgorithm.indexOfItemId(choice.id)<0&&renderOrder.isVisible());
+            continue;
+        }
+        check(name+"_listed",pitchAlgorithm.indexOfItemId(choice.id)>=0);
+        if((choice.id==19||choice.id==20)&&!backend::wcs_neural::available(juce::File(preferences->getValue("algorithm.hifiganPath")),choice.id==20)){
+            const auto rev=project.revisionNumber();pitchAlgorithm.setSelectedId(choice.id,juce::sendNotificationSync);
+            check(name+"_missing_pack_preserves_track",project.revisionNumber()==rev&&pitchAlgorithm.getSelectedId()!=choice.id);continue;}
+        pitchAlgorithm.setSelectedId(pitchAlgorithmPickerItem(mode),juce::sendNotificationSync);
+        project.dispatchPendingMessages();refreshProjectControls();resized();
+        const auto snapshot=project.snapshot();const auto* lane=findTrack(snapshot,selected);
+        check(name+"_native_picker",lane&&lane->pitchAlgorithm==mode&&trackShowsAllNativeRegions(*lane)&&!trackUsesVoicebankSynthesis(*lane)
+            &&renderOrder.isVisible()&&renderOrder.getWidth()>0&&wcsToneButton.isVisible()&&untouched(snapshot));
+        for(int item:{1,2}){renderOrder.setSelectedId(item,juce::sendNotificationSync);project.dispatchPendingMessages();refreshProjectControls();
+            const auto data=project.snapshot();check(name+"_order_"+juce::String(item),hasOrder(data,selected,item)&&untouched(data));}
+        if(auto stream=output.getChildFile(name+".png").createOutputStream())juce::PNGImageFormat().writeImageToStream(createComponentSnapshot(getLocalBounds()),*stream);
+    }
+    pitchAlgorithm.setSelectedId(1,juce::sendNotificationSync);project.dispatchPendingMessages();refreshProjectControls();
     check("MLD5_order_picker_and_all_three_choices_are_visible", renderOrder.isVisible()
-        && renderOrderLabel.isVisible() && renderOrder.getWidth() > 0
+        && trackSettingsPanel.isVisible() && renderOrderLabel.isVisible() && renderOrder.getWidth() > 0
         && renderOrder.getNumItems() == 3 && renderOrder.indexOfItemId(1) >= 0
         && renderOrder.indexOfItemId(2) >= 0 && renderOrder.indexOfItemId(3) >= 0);
     check("engine_selection_keeps_other_NSF_track_unchanged", untouched(project.snapshot()));

@@ -157,7 +157,13 @@ def validate_meta(meta):
 
 def digest(path):
     with Path(path).open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        # Python 3.10 workbench maintenance tools lack file_digest.
+        result = hashlib.sha256()
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            result.update(block)
+        return result.hexdigest()
 
 
 def stamp(path):

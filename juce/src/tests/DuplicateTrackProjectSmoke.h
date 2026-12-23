@@ -7,17 +7,27 @@ namespace hachi
 // Exercise a supplied project through save/reopen, without writing to its source.
 inline bool duplicateTrackProjectSmoke(const juce::File& source, const juce::File& output)
 {
+    if (!source.existsAsFile()) return false;
+    const auto before = juce::SHA256(source).toHexString();
     ProjectModel model;
     juce::String error;
     if (!model.load(source, error)) { std::cerr << error << std::endl; return false; }
     const auto original = model.snapshot();
     if (original.tracks.empty()) return false;
-    std::vector<juce::String> copies;
+    std::vector<std::pair<juce::String,juce::String>> copies;
     for (const auto& track : original.tracks)
     {
+        if (track.scoreReferenceOnly) continue; // Copied with its owner, never on its own.
         const auto id = model.duplicateTrack(track.id);
         if (id.isEmpty() || id == track.id) return false;
-        copies.push_back(id);
+        copies.emplace_back(track.id,id);
+        const auto ref=std::find_if(original.tracks.begin(),original.tracks.end(),[&](const auto& t){return t.scoreReferenceOnly && t.id==track.referenceTrackId;});
+        if (ref!=original.tracks.end()) {
+            const auto data=model.snapshot();
+            const auto owner=std::find_if(data.tracks.begin(),data.tracks.end(),[&](const auto& t){return t.id==id;});
+            if (owner==data.tracks.end() || owner->referenceTrackId.isEmpty() || owner->referenceTrackId==ref->id) return false;
+            copies.emplace_back(ref->id,owner->referenceTrackId);
+        }
     }
 
     const auto folder = output.getNonexistentChildFile("real-project", "", false);
@@ -27,13 +37,16 @@ inline bool duplicateTrackProjectSmoke(const juce::File& source, const juce::Fil
     if (!model.save(file, error) || !reopened.load(file, error))
     { std::cerr << error << std::endl; return false; }
     const auto saved = reopened.snapshot();
-    if (saved.tracks.size() != 2 * original.tracks.size()) return false;
+    if (copies.empty() || saved.tracks.size() != original.tracks.size()+copies.size()) return false;
     size_t clips = 0, notes = 0;
-    for (size_t i = 0; i < original.tracks.size(); ++i)
+    for (size_t i = 0; i < copies.size(); ++i)
     {
-        const auto& a = saved.tracks[2 * i];
-        const auto& b = saved.tracks[2 * i + 1];
-        if (a.id != original.tracks[i].id || b.id != copies[i] || a.name != b.name
+        const auto find=[&](const auto& id){return std::find_if(saved.tracks.begin(),saved.tracks.end(),[&](const auto& t){return t.id==id;});};
+        const auto left=find(copies[i].first),right=find(copies[i].second);
+        if (left==saved.tracks.end()||right==saved.tracks.end()||left==right) return false;
+        const auto& a = *left;
+        const auto& b = *right;
+        if (a.scoreReferenceOnly!=b.scoreReferenceOnly || a.name != b.name
             || a.clips.size() != b.clips.size() || a.pitchAlgorithm != b.pitchAlgorithm
             || effectiveTrackType(a) != effectiveTrackType(b) || a.voicebankDirectory != b.voicebankDirectory)
             return false;
@@ -62,6 +75,6 @@ inline bool duplicateTrackProjectSmoke(const juce::File& source, const juce::Fil
     }
     std::cout << "real_project_tracks=" << original.tracks.size() << "|clips=" << clips << "|notes=" << notes
               << "|reopened_and_matched=1" << std::endl;
-    return true;
+    return source.existsAsFile() && before==juce::SHA256(source).toHexString();
 }
 }

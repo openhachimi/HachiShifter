@@ -102,7 +102,7 @@ inline bool MainComponent::diagnosticNativeNoteCopyPaste(const juce::File& folde
         &&near(sparse.tracks[0].clips[2].startSeconds-sparse.tracks[0].clips[1].startSeconds,original.notes[2].startSeconds));
     project.undo();check("one_undo_removes_multiple_audio_regions",project.snapshot().tracks[0].clips.size()==1);
     const auto direct=project.duplicateNotes({"head",middle,tail},clip.id,12);check("model_duplicate_notes_carries_native_audio",direct.size()==3&&project.snapshot().tracks[0].clips.size()==2);
-    auto utau=adjusted;utau.tracks[0].trackType=TrackType::utau;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;project.replace(utau);project.dispatchPendingMessages();focusClip(clip.id);
+    auto utau=adjusted;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;project.replace(utau);project.dispatchPendingMessages();focusClip(clip.id);
     pianoRoll.setSelectedNoteIds({"head"});copySelectedNotes(false);check("utau_copy_clears_native_clipboard",copiedNativeClips.empty()&&copiedNativeConnections.empty()&&copiedNotes.size()==1);
     // A representative ordinary UTAU fixture for its existing ripple/replace check.
     juce::String ustText="[#VERSION]\nUST Version1.2\n[#SETTING]\nTempo=120\nTracks=1\n";

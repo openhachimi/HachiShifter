@@ -120,7 +120,7 @@ bah=ba
 - `backend/NsfHifiganRenderer.cpp`：同一发音器接入内置 HiFisampler；未选上下文只保留静音交接。
 - `AudioEngine.cpp`：轨道开关、选区上下文、缓存文件戳；`ProjectModel.*`：撤销及 `utauPhonemizer=zh-cvvc/manual` 持久化。
 - `MainComponent.cpp` / `I18n.cpp` / `TrackListComponent.cpp` / `PianoRollComponent.cpp`：菜单、翻译、轨道标识及生成片段显示。
-- `tests/ChineseCvvcSmoke.h` / `tests/SynthesisCommands.cpp`：`--smoke-chinese-cvvc <输出目录> [NSF模型目录]`。带模型目录时同时验证内置 HiFisampler，并查找该配布下的 `engines/WCSNDM-0.0803.exe` 验证外部合成。
+- `tests/ChineseCvvcSmoke.h` / `Main.cpp`：`--smoke-chinese-cvvc <输出目录> [NSF模型目录]`。带模型目录时同时验证内置 HiFisampler，并查找该配布下的 `engines/WCSNDM-0.0803.exe` 验证外部合成。
 
 相关来源：[OpenUtau 中文 CVVC 源码](https://github.com/openutau/OpenUtau/blob/master/OpenUtau.Plugin.Builtin/ChineseCVVCPhonemizer.cs)、[发音器说明](https://github.com/openutau/OpenUtau/wiki/Phonemizers)。移植来源与 MIT 许可保存在 `third_party/openutau/`。
 

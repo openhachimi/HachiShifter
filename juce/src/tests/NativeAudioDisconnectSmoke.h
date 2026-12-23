@@ -100,6 +100,7 @@ inline bool runNativeAudioDisconnectSmoke(const juce::File& folder)
     juce::String error;const auto saved=folder.getChildFile("disconnected.hjpx");ProjectModel reopened;
     check("saved_project_reopens_independent_regions",model.save(saved,error)&&reopened.load(saved,error)
         &&reopened.snapshot().tracks[0].clips.size()==3&&reopened.snapshot().nativeConnections.size()==1);
+    check("local_envelope_ownership_survives_reload",locate(reopened.snapshot(),"n0").second.nativeLocalEnvelope&&locate(reopened.snapshot(),"n1").second.nativeLocalEnvelope);
     check("reopened_segment_moves_independently",reopened.moveNativeNotes({"n0"},.2,0)&&stable(partial,reopened.snapshot(),"n1")&&stable(partial,reopened.snapshot(),"n2"));
     // Independent regions with explicit joins also disconnect, without re-slicing.
     model.replace(detached);model.setNotesConnection({"n0","n1","n2"},true);

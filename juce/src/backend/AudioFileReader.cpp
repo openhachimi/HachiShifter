@@ -83,7 +83,7 @@ juce::File transcodedAudioFile(const juce::File& source)
 // sample clock, including the channel layout and sample type used by analysis.
 bool useSequentialPcm(const juce::File& file)
 {
-    return file.hasFileExtension("mp3;mp2;mpa;wma;wmv;asf;aac;adts;m4a;m4b;mp4;mov;ogg;oga;opus;webm;flac");
+    return file.hasFileExtension("mp3;mp2;mpa;wma;wmv;asf;aac;adts;m4a;m4b;mp4;mov;ogg;oga;opus;webm");
 }
 
 juce::int64 audioSourceStamp(const juce::File& file)
@@ -329,24 +329,29 @@ void setSourceThumbnail(juce::AudioThumbnail& thumbnail, juce::AudioFormatManage
         thumbnail.setSource(new juce::FileInputSource(file));
         return;
     }
-    auto reader = createAudioReader(formats, file);
+    auto reader = openProjectReader(formats, file);
+    if (!reader) return;
     const auto* pcm = reader ? sharedPcm(*reader) : nullptr;
     thumbnail.setReader(reader.release(), pcm ? pcm->stamp : audioSourceStamp(file));
+}
+
+std::unique_ptr<juce::AudioFormatReader> openProjectReader(
+    juce::AudioFormatManager& formats, const juce::File& file)
+{
+    if (useSequentialPcm(file)) {
+        static PcmCache cache;
+        return cache.open(formats,file);
+    }
+    return std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(file));
 }
 
 std::unique_ptr<juce::AudioFormatReader> createAudioReader(
     juce::AudioFormatManager& formats, const juce::File& file)
 {
     if (!file.existsAsFile()) return {};
-    if (useSequentialPcm(file))
+    if (auto reader = openProjectReader(formats,file)) return reader;
+    if (!useSequentialPcm(file))
     {
-        static PcmCache cache;
-        if (auto pcm = cache.open(formats, file)) return pcm;
-    }
-    else
-    {
-        if (auto* reader = formats.createReaderFor(file))
-            return std::unique_ptr<juce::AudioFormatReader>(reader);
         if (auto stream = file.createInputStream())
             if (auto* reader = formats.createReaderFor(std::move(stream)))
                 return std::unique_ptr<juce::AudioFormatReader>(reader);

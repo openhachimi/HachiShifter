@@ -57,7 +57,6 @@ inline bool MainComponent::diagnosticClipSplit(const juce::File& folder)
         if (accompaniment)
         {
             timeline.setPixelsPerSecond(140.0f);
-            timeline.setPlayheadSeconds(1.75);
             (void) timeline.createComponentSnapshot(timeline.getLocalBounds());
             juce::String clicked; double at = -1;
             const auto originalMenu = timeline.onClipMenu;
@@ -74,8 +73,8 @@ inline bool MainComponent::diagnosticClipSplit(const juce::File& folder)
             click(76, static_cast<float>(timeline.getRulerHeight() + 24));
             check("right_click_mute_badge_opens_menu_without_muting", clicked == "source"
                 && !project.snapshot().tracks[0].clips[0].muted && project.revisionNumber() == revision);
-            click(280, static_cast<float>(timeline.getRulerHeight() + 54));
-            check("right_click_targets_red_playhead_not_pointer_without_dragging", clicked == "source" && close(at, 1.75)
+            click(245, static_cast<float>(timeline.getRulerHeight() + 54));
+            check("right_click_targets_pointer_time_without_dragging", clicked == "source" && close(at, 1.75)
                 && project.revisionNumber() == revision);
             timeline.onClipMenu = originalMenu;
             auto menu = clipContextMenu(clicked, at); bool enabled = false;

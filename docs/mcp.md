@@ -1,6 +1,6 @@
 # HachiShifter Next 的 MCP 接口
 
-当前窗口连接请使用 **`--mcp-live`**，完整配置与 DS 接口见 [当前窗口 MCP](mcp-live.md)。下面记录的是保留的 **`--mcp` 独立工程模式**，不连接已打开的窗口。
+当前窗口默认使用 **`--mcp-live-background`**，交互式复核才使用 `--mcp-live`。完整配置与 DS 接口见 [当前窗口 MCP](mcp-live.md)。下面记录的是保留的 **`--mcp` 独立工程模式**，不连接已打开的窗口。
 
 编辑器自带一个 MCP 服务器：外部程序（Claude Code、Claude Desktop、自己写的脚本）可以用它新建工程、导入音频/MIDI/UST、改音轨和音符、渲染试听、导出 WAV/MIDI、读写音源 oto。现有接口见下表；DS 专用操作使用当前窗口模式。
 
@@ -20,13 +20,13 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "HachiShifte
 
 ## 接进客户端
 
-仓库根目录的 `.mcp.json` 就是现成的配置（Claude Code 会读它）。先运行 `build-local.ps1` 构建整合版；其他构建目录请相应修改 `command`：
+以下是独立模式示例。将 `command` 替换为经过核验的程序绝对路径。当前源码树不预设本机客户端配置：
 
 ```json
 {
   "mcpServers": {
     "hachishifter": {
-      "command": "build-integrated/HachiShifterNext_artefacts/RelWithDebInfo/HachiShifter Next.exe",
+      "command": "C:/path/to/HachiShifter Next.exe",
       "args": ["--mcp"]
     }
   }
@@ -130,7 +130,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "HachiShifte
 
 | 工具 | 做什么 | 参数 |
 |---|---|---|
-| `utau_render_selection` | 选择参与 UTAU 渲染与试听的音符 | note_ids、note_id |
+| `utau_render_selection` | 选择参与 UTAU/DS 渲染与试听的音符 | note_ids、note_id、whole_project |
 | `set_utau_resampler` | 指定 UTAU 重采样器 | **path** |
 | `render_prepare` | 按当前所选算法预渲染工程 | wait、timeout_seconds |
 | `render_status` | 读取预渲染进度与实际后端 | — |
@@ -188,7 +188,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "HachiShifte
 
 `project_snapshot` 回来的 JSON 里有 `track_id`、`clip_id`、`note_id`，后面的调用都靠它们指认对象。
 
-渲染和导出音频要注意：UTAU 轨的渲染是**按选中的音符**走的，所以脚本里先 `utau_render_selection`（不传参数就是全选），再 `render_prepare` 或 `export_wav`。`export_wav` 在独立的导出会话中全选并渲染，保留原有试听选区与播放准备状态。
+试听准备先用 `utau_render_selection` 指定 `note_id` 或字符串数组 `note_ids`，再用 `render_prepare`。空数组清空；省略时独立模式为空，实时模式使用当前选区。全选必须显式传 `whole_project: true`，不能同时传音符 ID。`export_wav` 的正式导出范围独立于试听选区。
 
 ## 维护
 

@@ -8,6 +8,11 @@ namespace hachi
 class TtsMaterialMove
 {
 public:
+    static juce::File pendingFolder(const juce::File& settings,const juce::String& session)
+    {
+        if(settings==juce::File{}||session.length()!=32||!session.containsOnly("0123456789abcdef"))return {};
+        return settings.getSiblingFile("tts-pending").getChildFile(session).getChildFile(juce::String::fromUTF8("无中生有"));
+    }
     static juce::String lockName(const juce::File& folder)
     {
         return "HachiTtsSave-" + juce::String::toHexString(folder.getFullPathName().toLowerCase().hashCode64());
@@ -17,7 +22,8 @@ public:
 
     bool prepare(juce::String& error)
     {
-        if (target == source || target.isAChildOf(source) || source.isAChildOf(target))
+        if (target == source || target.isAChildOf(source) || source.isAChildOf(target)
+            ||source.isSymbolicLink()||target.isSymbolicLink()||source.getParentDirectory().isSymbolicLink())
         {
             error = juce::String::fromUTF8("请选择暂存素材目录之外的位置保存工程。");
             return false;
@@ -31,11 +37,12 @@ public:
         const auto sourceManifest = source.getChildFile("otto.ini");
         for (const auto& item : source.findChildFiles(juce::File::findFilesAndDirectories, false))
         {
+            if(item.isSymbolicLink()){error="Linked staging entries cannot be migrated.";return false;}
             if (item == sourceManifest) continue;
             const auto dest = target.getNonexistentChildFile(item.getFileNameWithoutExtension(),
                                                               item.getFileExtension(), false);
             files.emplace_back(item, dest);
-            if (!(item.isDirectory() ? item.copyDirectoryTo(dest) : item.copyFileTo(dest)))
+            if (!copyOwned(item,dest))
             {
                 error = juce::String::fromUTF8("无法复制暂存素材：") + item.getFullPathName();
                 return false;
@@ -120,17 +127,9 @@ public:
         }
     }
 
-    bool commit()
-    {
-        committed = true;
-        // Only remove the specific copies which we just published.
-        bool cleaned = true;
-        for (const auto& pair : files) cleaned &= pair.first.deleteRecursively();
-        cleaned &= source.getChildFile("otto.ini").deleteFile();
-        cleaned &= source.deleteFile();
-        if (cleaned) source.getParentDirectory().deleteFile(); // empty per-session directory
-        return cleaned;
-    }
+    // A recovery snapshot or an in-flight reader can still own the staging
+    // paths. Publication never recursively deletes the original recording.
+    void commit(){committed=true;}
 
     ~TtsMaterialMove()
     {
@@ -149,11 +148,31 @@ public:
             }
             else if (!manifest.deleteFile()) return;
         }
-        for (const auto& pair : files) pair.second.deleteRecursively();
+        // Only undo our copies. A concurrent addition or modified file belongs
+        // to its writer; do not recursively erase a directory on save failure.
+        for(auto it=owned.rbegin();it!=owned.rend();++it){
+            const auto& [old,dest]=*it;
+            if(dest.isSymbolicLink()||!dest.isAChildOf(target))continue;
+            if(dest.isDirectory()||dest.hasIdenticalContentTo(old))dest.deleteFile();
+        }
         if (createdRoot) target.deleteFile();
     }
 
 private:
+    bool copyOwned(const juce::File& old,const juce::File& dest)
+    {
+        if(old.isSymbolicLink()||dest.exists()||dest.isSymbolicLink())return false;
+        if(!old.isDirectory()){
+            if(!old.copyFileTo(dest))return false;
+            owned.emplace_back(old,dest);return dest.hasIdenticalContentTo(old);
+        }
+        if(dest.createDirectory().failed())return false;
+        owned.emplace_back(old,dest);
+        for(const auto& child:old.findChildFiles(juce::File::findFilesAndDirectories,false))
+            if(!copyOwned(child,dest.getChildFile(child.getFileName())))return false;
+        return true;
+    }
+
     juce::File relocate(const juce::File& file) const
     {
         if (file == source) return target;
@@ -168,6 +187,7 @@ private:
 
     juce::File source, target;
     std::vector<std::pair<juce::File, juce::File>> files;
+    std::vector<std::pair<juce::File,juce::File>> owned;
     OttoMaterialIO::Document originalManifest;
     juce::MemoryBlock writtenManifest;
     bool createdRoot = false, committed = false;

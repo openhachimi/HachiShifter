@@ -13,7 +13,7 @@ public:
     LiveMcpBridge(Handler handler, std::function<juce::var()> describe);
     ~LiveMcpBridge() override;
     const juce::String& sessionId() const { return id; }
-    static int runProxy(const juce::String& session = {}, bool listOnly = false, bool background = false);
+    static int runProxy(const juce::String& session = {}, bool listOnly = false,bool background=false);
     static juce::File sessionsDirectory();
 private:
     void timerCallback() override;

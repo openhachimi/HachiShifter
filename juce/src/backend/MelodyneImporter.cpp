@@ -1117,10 +1117,13 @@ std::optional<MelodyneImportResult> MelodyneImporter::importProject(
             if (note.label.isEmpty()) note.label = graph.stringField(item, "label");
             note.startSeconds = 0.0;
             note.durationSeconds = duration;
-            // anchorPoint is element time; preutterance is a SOURCE offset.
-            // Preserve the existing audio clock before introducing the target C
-            // marker, otherwise an unwarped element could acquire a new warp.
-            // attackDuration is not an alignment marker.
+            // startTime is the audio-support origin, not its synchronization
+            // point. anchorPoint is the explicit element-local alignment edited
+            // by Melodyne; attackDuration, sibilant limits and voiced F0 onset
+            // are different facts. Carry P in the existing SOURCE-offset field,
+            // through the original warp (never put target seconds in source P).
+            // The source clock stays authoritative when exposing C=P as native
+            // metadata. Missing/out-of-support anchors do not justify a guess.
             note.consonantSeconds = 0.0;
             if (const auto anchor = graph.number(element, "anchorPoint");
                 anchor && *anchor >= 0.0 && *anchor <= duration)
@@ -1132,6 +1135,8 @@ std::optional<MelodyneImportResult> MelodyneImporter::importProject(
                 {
                     note.utauPreutteranceOverrideEnabled = true;
                     note.utauPreutteranceSeconds = std::clamp(sourceP, sourceStart, sourceEnd) - sourceStart;
+                    // Freeze a missing linear clock before C=P, so C cannot
+                    // become an accidental attack-speed render instruction.
                     if (clip.sourceTimeMap.empty())
                         clip.sourceTimeMap = nativeSourceTimeMap(clip);
                     note.consonantSeconds = nativeTargetTimeAt(clip.sourceTimeMap,
@@ -1140,6 +1145,9 @@ std::optional<MelodyneImportResult> MelodyneImporter::importProject(
                         std::clamp(sourceP, sourceStart, sourceEnd), sourceStart });
                 }
             }
+            if (const auto attack = graph.number(element, "attackDuration");
+                attack && *attack > 0.0 && std::isfinite(*attack))
+                note.melodyneAttackSeconds = std::min(duration, *attack);
             const auto targetCenter = static_cast<float>(graph.numberAlias(
                 element, { "pitchCenter", "targetPitchCenter" }).value_or(6000.0));
             auto sourceCenter = static_cast<float>(graph.number(item, "pitchCenter").value_or(targetCenter));
@@ -1161,7 +1169,10 @@ std::optional<MelodyneImportResult> MelodyneImporter::importProject(
                 graph.number(element, "sibilantBalance").value_or(0.0), 0.0, 1.0));
             note.attackSpeed = static_cast<float>(std::max(1.0e-6,
                 graph.number(element, "sourceTimeForElementTimeFunctionAttackSlope").value_or(1.0)));
-            // The imported clip already owns the element gain and its two fades.
+            // The imported element gain/fades already belong to its clip.
+            // A second note envelope here multiplies the same fade into the
+            // independently synthesised owner before the mixer applies it again.
+            // Leave the editable note gain/envelope independent and neutral.
             note.amplitudeEnvelope = { { 0.0, 0.0f }, { duration, 0.0f } };
             const auto robustFields = { "robustPitchCurve", "robustPitchCurveSwitch",
                 "robustPitchCurveEnabled", "useRobustPitchCurve",
@@ -1284,6 +1295,45 @@ std::optional<MelodyneImportResult> MelodyneImporter::importProject(
             clip.notes.push_back(std::move(note));
             importedSourceUses.emplace(element,std::make_pair(source,track.clips.size()));
             track.clips.push_back(std::move(clip));
+        }
+        // Preserve verifiable graph facts before disposal. They are NOT a
+        // partial-cut/transition classifier: that decision needs source clocks,
+        // two-half context and audio evidence in the shared candidate detector.
+        for(const auto& use:importedSourceUses)
+        {
+            const auto join=graph.reference(use.first,"followingJoin");if(!join)continue;
+            const auto preceding=graph.reference(*join,"precedingElement"),following=graph.reference(*join,"followingElement");
+            if(!preceding||!following||*preceding!=use.first)continue;
+            const auto next=importedSourceUses.find(*following);if(next==importedSourceUses.end()||next->second.first!=use.second.first)continue;
+            const auto reverse=graph.reference(*following,"precedingJoin");if(!reverse||*reverse!=*join)continue;
+            const auto uniqueSource=[&](std::uint32_t element)
+            {
+                const auto components=graph.reference(element,"audioComponents");
+                const auto count=components?graph.list(*components).size():0;
+                if(count>1||(!count&&!graph.reference(element,"principalAudioComponent")))return false;
+                const auto chain=sourceChain(graph,element);if(!chain)return false;
+                const auto [source,item,description]=*chain;juce::ignoreUnused(description);
+                const auto rate=graph.number(source,"sampleRate"),start=graph.number(item,"startSampleIndex"),duration=graph.number(element,"duration");
+                const auto function=graph.reference(element,"sourceTimeForElementTimeFunction");
+                if(!rate||*rate<=0||!start||*start<0||!duration||*duration<=0||!function)return false;
+                const auto pointsRef=graph.reference(*function,"points");if(!pointsRef)return false;
+                const auto pointIds=graph.list(*pointsRef);const auto points=graph.functionPoints(*function);
+                if(points.size()<2||pointIds.size()!=points.size())return false;
+                for(std::size_t i=0;i<points.size();++i)
+                    if(!std::isfinite(points[i].first)||!std::isfinite(points[i].second)
+                        ||(i&&(points[i].first<=points[i-1].first||points[i].second<=points[i-1].second)))return false;
+                const auto first=graph.evaluate(*function,0.),last=graph.evaluate(*function,*duration);
+                return std::isfinite(first)&&std::isfinite(last)&&first>=0&&last-first>=.001;
+            };
+            if(!uniqueSource(use.first)||!uniqueSource(*following))continue;
+            const auto& front=track.clips[use.second.second];const auto& back=track.clips[next->second.second];
+            if(front.sourceFile!=back.sourceFile||front.notes.size()!=1||back.notes.size()!=1)continue;
+            NativeSplitTransitionEvidence facts;facts.logicalId=makeId("melodyne-join-candidate");facts.frontNoteId=front.notes[0].id;facts.backNoteId=back.notes[0].id;
+            facts.sourceObjectIdentity=facts.frontSourceObjectIdentity=facts.backSourceObjectIdentity="source-object-"+juce::String(use.second.first);
+            facts.precedingElementIdentity=facts.frontElementIdentity="element-object-"+juce::String(use.first);
+            facts.followingElementIdentity=facts.backElementIdentity="element-object-"+juce::String(*following);
+            facts.joinsPitches=graph.boolean(*join,"joinsPitches");facts.joinsAmplitudes=graph.boolean(*join,"joinsAmplitudes");facts.joinsPhases=graph.boolean(*join,"joinsPhases");
+            result.continuousSourceJoins.push_back(std::move(facts));
         }
         // Group only actual MUSuccessiveJoin endpoints from this import and
         // the same physical recording/source identity. Never enumerate possible

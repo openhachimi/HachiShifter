@@ -1,6 +1,7 @@
 #pragma once
 #include "../PianoRollComponent.h"
 #include "../AudioEngine.h"
+#include "../NativeExpressionBudget.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <algorithm>
 #include <cmath>
@@ -38,7 +39,12 @@ inline bool runConnectionPitchUiSmoke(const juce::File& output)
     TrackData track;track.id="track";track.compose=true;track.pitchAlgorithm=PitchAlgorithm::nsfHifigan;track.nativeNsfAudio=true;track.clips={a,b};
     ProjectData seed;seed.tracks={track};ProjectModel model;model.resetDocument(seed);
     check("actual_model_pitch_only_force",model.setNotesPortamento({"left","right"},true,error,.4));
-    auto forced=model.snapshot();auto graphs=resolvedConnectionPitchCurves(forced.tracks[0],forced.nativeConnections);
+    auto created=model.snapshot();
+    check("new_force_uses_virtual_authority_without_overwriting_authored_source_pitch",created.nativeConnections.empty()&&created.nativeVirtualGroups.size()==1&&nativeVirtualPitchCurvesForTrack(created.tracks[0],created.nativeVirtualGroups).empty());
+    if(created.nativeVirtualGroups.size()!=1)return finish();
+    const auto virtualId=created.nativeVirtualGroups[0].id;
+    check("explicit_manual_virtual_curve_preserves_original_note_controls",model.setNativeVirtualPitchCurve(virtualId,{{.8,57,PitchCurveShape::linear},{1.,60.5f,PitchCurveShape::linear},{1.2,64,PitchCurveShape::linear}},error));
+    auto forced=model.snapshot();auto graphs=nativeVirtualPitchCurvesForTrack(forced.tracks[0],forced.nativeVirtualGroups);
     check("one_resolved_57_to_64_graph",graphs.size()==1&&graphs[0].active&&near(graphs[0].points.front().targetMidi,57)&&near(graphs[0].points.back().targetMidi,64));
     if(graphs.size()!=1||!graphs[0].active)return finish();const auto id=graphs[0].connectionId;
     const auto originalNoteKeys=std::array<std::uint64_t,2>{AudioEngine::utauNoteRenderHash(forced.tracks[0].clips[0].notes[0]),AudioEngine::utauNoteRenderHash(forced.tracks[0].clips[1].notes[0])};
@@ -92,25 +98,50 @@ inline bool runConnectionPitchUiSmoke(const juce::File& output)
         drawSnapshot(tag+"actual-graph-handles-two-sources");
         const auto projectFile=root.getChildFile(tag+"graph.hjpx");check(tag+"actual_project_save",model.save(projectFile,error));ProjectModel reloaded;
         check(tag+"actual_project_reopen",reloaded.load(projectFile,error));const auto reopened=reloaded.snapshot();
-        auto resolved=resolvedConnectionPitchCurves(reopened.tracks[0],reopened.nativeConnections);
+        auto resolved=nativeVirtualPitchCurvesForTrack(reopened.tracks[0],reopened.nativeVirtualGroups);
         check(tag+"reopen_graph_and_source_facts",resolved.size()==1&&resolved[0].active&&sourceFacts(reopened));
         if(!resolved.empty())
         {
-            double maxError=0,worstTime=0;float worstActual=0,worstExpected=0;std::size_t worstClip=0;
-            for(std::size_t ci=0;ci<reopened.tracks[0].clips.size();++ci)
+            // Evaluate the graph without the final-stage budget on a throwaway
+            // copy. The saved fixture remains unchanged. Then verify that the
+            // default request is precisely the same curve with its owner budget.
+            auto unbounded = reopened;
+            for (auto& clip : unbounded.tracks[0].clips)
+                for (auto& note : clip.notes) note.pitchUserAuthored = true;
+            double rawError = 0, finalError = 0;
+            std::size_t graphFrames = 0;
+            bool valid = true;
+            for (std::size_t ci = 0; ci < reopened.tracks[0].clips.size(); ++ci)
             {
-                const auto& clip=reopened.tracks[0].clips[ci];
-                const auto request=AudioEngine::diagnosticNativeRequest(clip,reopened.tracks[0]);
-                // The clip-only request intentionally has no graph context.
-                const auto target=AudioEngine::diagnosticNativeTargetMidi(reopened,0,static_cast<int>(ci));
-                for(std::size_t frame=0;frame<target.size();++frame)
-                {const auto t=clip.startSeconds+frame*request.framePeriodMs/1000;if(t>resolved[0].fromSeconds+.001&&t<resolved[0].toSeconds-.001)
-                    {const auto expected=evaluatePitchCurve(resolved[0].points,t);const auto difference=static_cast<double>(std::abs(target[frame]-expected));
-                     if(difference>maxError){maxError=difference;worstTime=t;worstActual=target[frame];worstExpected=expected;worstClip=ci;}}}
+                const auto& clip = reopened.tracks[0].clips[ci];
+                if (clip.notes.size() != 1) { valid = false; continue; }
+                const auto& note = clip.notes.front();
+                const auto request = AudioEngine::diagnosticNativeRequest(clip, reopened.tracks[0]);
+                auto raw = AudioEngine::diagnosticNativeTargetMidi(unbounded, 0, static_cast<int>(ci));
+                const auto actual = AudioEngine::diagnosticNativeTargetMidi(reopened, 0, static_cast<int>(ci));
+                if (raw.empty() || raw.size() != actual.size()) { valid = false; continue; }
+                std::vector<NativeOwnedFrame> owners(raw.size());
+                for (std::size_t i = 0; i < raw.size(); ++i)
+                {
+                    const auto local = std::min(request.targetDurationSeconds, i * (request.framePeriodMs / 1000.0));
+                    const auto absolute = clip.startSeconds + local;
+                    if (absolute > resolved[0].fromSeconds + .001 && absolute < resolved[0].toSeconds - .001)
+                    {
+                        ++graphFrames;
+                        rawError = std::max(rawError, double(std::abs(raw[i] - evaluatePitchCurve(resolved[0].points, absolute))));
+                    }
+                    const auto relative = local - note.startSeconds;
+                    if (relative >= -1.e-9 && relative < note.durationSeconds)
+                        owners[i] = {&note, relative, std::min(.12, note.durationSeconds * .25)};
+                }
+                boundNativeExpressionFrames(raw, owners);
+                for (std::size_t i = 0; i < raw.size(); ++i)
+                    finalError = std::max(finalError, double(std::abs(raw[i] - actual[i])));
             }
-            log+=tag+"graph_target max_error="+juce::String(maxError,12)+" clip="+juce::String(static_cast<int>(worstClip))+" abs="+juce::String(worstTime,9)
-                +" actual="+juce::String(worstActual,9)+" expected="+juce::String(worstExpected,9)+"\n";
-            check(tag+"actual_NativeTargetMidi_uses_same_graph_DTO",maxError<=1.e-4);
+            log += tag + "graph_target raw_error=" + juce::String(rawError, 9) + " final_error=" + juce::String(finalError, 9)
+                + " graph_frames=" + juce::String(juce::int64(graphFrames)) + "\n";
+            check(tag + "pre_budget_request_uses_same_graph_DTO", valid && graphFrames > 0 && rawError <= 1.e-4);
+            check(tag + "final_request_applies_same_owner_budget", valid && graphFrames > 0 && finalError <= 1.e-4);
         }
         // One actual mixed whole-track brush must update graph authority AND
         // note-owned pieces in one undo, never overwrite hidden base windows.
@@ -119,7 +150,7 @@ inline bool runConnectionPitchUiSmoke(const juce::File& output)
         const juce::Point<float> from(roll.diagnosticEdgeX(.7),roll.diagnosticYForMidi(59)),to(roll.diagnosticEdgeX(1.3),roll.diagnosticYForMidi(63));
         roll.mouseDown(mouse(from,from));roll.mouseDrag(mouse(to,from));const auto pending=roll.diagnosticConnectionPitchCurves();
         check(tag+"mixed_preview_keeps_model_revision",model.revisionNumber()==mixedRevision&&!pending.empty());roll.mouseUp(mouse(to,from));refresh();
-        check(tag+"actual_mixed_brush_is_one_model_revision",model.revisionNumber()==mixedRevision+1&&model.snapshot().nativeConnections.size()==1);
+        check(tag+"actual_mixed_brush_is_one_model_revision",model.revisionNumber()==mixedRevision+1&&model.snapshot().nativeConnections.empty()&&model.snapshot().nativeVirtualGroups.size()==1);
         check(tag+"mixed_one_undo_restores_graph_and_notes",model.undo()&&model.contentFingerprint()==beforeMixed&&!model.canUndo());refresh();
         (void)addFingerprint;
     }

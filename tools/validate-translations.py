@@ -7,18 +7,18 @@ sys.path.insert(0,str(ROOT/'tools'))
 from importlib.machinery import SourceFileLoader
 migration=SourceFileLoader('catalog_validate_tools',str(ROOT/'tools/migrate-translation-catalog.py')).load_module()
 def validate(path):
-    rows=migration.read(path);errors=[];aliases={}
+    rows,aliases,duplicates,invalid,conflicts,shadows=migration.legacy.catalog_data(path);errors=[]
+    if not rows:errors.append('empty catalog')
+    errors.extend(f'duplicate key: {key}' for key in duplicates)
+    errors.extend(f'invalid line: {line}' for line in invalid)
+    errors.extend(f'ambiguous alias: {name}' for name in conflicts)
+    errors.extend(f'alias shadows explicit key: {name}' for name in shadows)
     for key,row in rows.items():
         for lang in migration.LANGS:
             if not row.get(lang):errors.append(f'{key}: empty {lang}')
         reference=collections.Counter(re.findall(r'\{([A-Za-z0-9_]+)\}',row.get('en-US','')))
         for lang in migration.LANGS:
             if collections.Counter(re.findall(r'\{([A-Za-z0-9_]+)\}',row.get(lang,'')))!=reference:errors.append(f'{key}: inconsistent {lang} placeholders')
-        try:
-            names=json.loads(row.get('aliases','[]'))
-            assert isinstance(names,list) and all(isinstance(n,str) for n in names)
-            for name in names:aliases.setdefault(name,key)
-        except Exception:errors.append(f'{key}: invalid aliases')
     # Descriptors are model-stable names; only their UI presentation is translated.
     model=(ROOT/'juce/src/ProjectModel.cpp').read_text(encoding='utf-8')
     start=model.index('const std::vector<FlagCurveKind>& flagCurveKinds()');end=model.index('const FlagCurveKind& flagCurveKindFor(',start)

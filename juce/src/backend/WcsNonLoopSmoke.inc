@@ -91,7 +91,12 @@ bool runWcsNonLoopSmoke(const juce::File& folder, const juce::File& directory, c
         check("real_model_piecewise_extension", valid(uneven, rate * 2));
         auto cut = render(2, jump, false, std::vector<float>(401,57), std::vector<float>(401,64));
         check("real_model_deleted_source_jump", valid(cut, rate * 2));
-        auto hn = render(2, {{0,0},{2,1}}, true, std::vector<float>(401,57), std::vector<float>(401,64));
+        auto uvOnly = render(2, {{0,0},{2,1}}, true, std::vector<float>(401,57), std::vector<float>(401,64));
+        check("clear_uv_does_not_request_hnsep",valid(uvOnly,rate*2)&&!uvOnly.usedHarmonicNoise);
+        // HN-SEP is independent of the heuristic UV guard; explicitly exercise
+        // the opt-in separator rather than inferring it from protect=true.
+        auto hn=NsfHifiganRenderer::render(source,rate,rate*2,5,std::vector<float>(401,64),{},{{0,0},{2,1}},directory,
+            {InferenceBackend::cpu,-1,2},NsfHifiganStretchOrder::wcsNonLoop,false,{}, {},true,false,true,std::vector<float>(401,57),nullptr,true);
         check("optional_harmonic_noise_protection_compatible", valid(hn, rate * 2) && hn.usedHarmonicNoise);
         auto old = NsfHifiganRenderer::render(source, rate, rate * 4, 5, std::vector<float>(801,64), {}, {{0,0},{4,1}},
             directory, {InferenceBackend::cpu,-1,2}, NsfHifiganStretchOrder::hifiShifterMel, false, {}, {}, false, false, true);

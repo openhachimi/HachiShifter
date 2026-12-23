@@ -1,11 +1,10 @@
 #include "McpServer.h"
-#include "../MaterialRecordingAnalysis.h"
+#include "../MelodyneImportOptimization.h"
 #include "LegacyTextCodec.h"
 #include "MelodyneProvider.h"
 #include "AudioFileReader.h"
 #include "AnalysisService.h"
 #include "DiffSingerRenderer.h"
-#include <algorithm>
 #include <cmath>
 #include <iostream>
 
@@ -49,6 +48,28 @@ struct Param
 
 juce::var typedSchema(std::vector<Param> params);
 
+juce::var stringItem(){auto item=object();set(item,"type","string");return item;}
+juce::var flagPointItem(){
+    auto item=object();set(item,"type","array");set(item,"minItems",2);set(item,"maxItems",3);return item;
+}
+juce::var envelopePointItem(){
+    auto item=flagPointItem(),numberItem=object();set(numberItem,"type","number");
+    set(item,"maxItems",2);set(item,"items",numberItem);return item;
+}
+bool finiteCurveNumber(const juce::var& v){
+    return (v.isDouble()||v.isInt()||v.isInt64())&&std::isfinite(double(v))&&std::abs(double(v))<=std::numeric_limits<float>::max();
+}
+bool validCurveRows(const juce::var& rows,bool shapes){
+    if(!rows.isArray())return false;
+    double last=-std::numeric_limits<double>::infinity();
+    for(const auto& row:*rows.getArray()){
+        if(!row.isArray()||row.size()<2||row.size()>(shapes?3:2)||!finiteCurveNumber(row[0])||!finiteCurveNumber(row[1])||double(row[0])<last)return false;
+        if(row.size()==3&&(!row[2].isString()||!juce::StringArray{"natural","linear","smooth","ease-in","ease-out","custom-bezier"}.contains(row[2].toString())))return false;
+        last=double(row[0]);
+    }
+    return true;
+}
+
 // A point of the pitch curve set_pitch_curve draws.
 juce::var pitchPointShape()
 {
@@ -73,7 +94,7 @@ juce::var flagCurveShape()
                          "Seconds may be negative, which reaches into the preutterance.  "
                          "A third entry names the shape of the segment arriving there: "
                          "linear, smooth, ease-in, ease-out or custom-bezier.  "
-                         "An empty list drops this flag's curve and leaves the others." },
+                         "An empty list drops this flag's curve and leaves the others.", .required=true, .shape=flagPointItem },
     });
 }
 
@@ -195,12 +216,6 @@ double number(const juce::var& args, const char* key, double fallback = 0.0)
     return value.isDouble() || value.isInt() || value.isInt64() ? static_cast<double>(value) : fallback;
 }
 
-std::optional<double> optionalNumber(const juce::var& args, const char* key, double fallback = 0.0)
-{
-    if (!args.hasProperty(key)) return std::nullopt;
-    return number(args, key, fallback);
-}
-
 juce::String string(const juce::var& args, const char* key)
 {
     return args.getProperty(key, {}).toString();
@@ -250,6 +265,23 @@ juce::String analysisSummary(const AnalysisStatus& status)
         + "; inference_requested=" + status.requestedInference
         + "; inference_active=" + status.activeInference
         + "; message=" + status.message;
+}
+
+juce::String stretchAlgorithmText(StretchAlgorithm value)
+{
+    if (value == StretchAlgorithm::variableMelHop) return "variable-mel-hop";
+    if (value == StretchAlgorithm::loop) return "loop";
+    if (value == StretchAlgorithm::soundTouch) return "soundtouch";
+    if (value == StretchAlgorithm::nsfShiftThenSplice) return "nsf-shift-then-splice";
+    if (value == StretchAlgorithm::hifiShifterMel) return "hifishifter-mel";
+    if (value == StretchAlgorithm::wcsNonLoop) return "wcsndm-nonloop";
+    return "melodyne-hybrid";
+}
+
+juce::String renderOrderText(RenderOrder value)
+{
+    if (value == RenderOrder::stretchSpliceThenPitch) return "stretch-splice-then-pitch";
+    return "process-then-splice";
 }
 
 juce::String summary(const ProjectData& project)
@@ -445,13 +477,17 @@ juce::var McpServer::diagnosticTools()
                       .description = "The file to open: .hjpx, .hspx, .mpd, .mid or a recording.  "
                                      "A recording is analysed as it comes in.",
                       .required = true },
+                    { .name="auto_merge_consonants", .type="boolean", .description="MPD only. Same-source sibilant merge with durable restore. Default false." },
+                    { .name="auto_virtual_connections", .type="boolean", .description="MPD only. Discover cross-source virtual routes. Default false." },
+                    { .name="auto_virtual_pitch", .type="boolean", .description="MPD only. Generate local glides on newly created routes. Default false." },
+                    { .name="auto_register_transitions", .type="boolean", .description="MPD annotation policy. Default true; does not enable audio optimization." },
                 })),
             makeTool("project_save", "Save current project as HJPX / 保存工程", {
                 { .name = "path", .type = "string",
                   .description = "Where to write the .hjpx", .required = true },
             }),
             makeTool("project_snapshot", "Read every current track, clip, note, pitch and marker / 读取全部工程内容"),
-            makeTool("import_audio", "Import an audio file at start_seconds / 导入音频",
+            makeTool("import_audio", "Import audio at start_seconds. Accompaniment tracks keep raw audio without vocal analysis / 伴奏轨直接导入，不分析人声",
                 withAnalysis({
                     { .name = "path", .type = "string",
                       .description = "The recording to bring in", .required = true },
@@ -503,7 +539,15 @@ juce::var McpServer::diagnosticTools()
                                      "document holds, or read it again here.  reanalyze, "
                                      "reanalyse and game_fcpe mean the same as game+fcpe.",
                       .choices = { "keep", "native", "game+fcpe" } },
+                    { .name="auto_merge_consonants", .type="boolean", .description="MPD only. Same-source sibilant merge with durable restore. Default false." },
+                    { .name="auto_virtual_connections", .type="boolean", .description="MPD only. Discover cross-source virtual routes. Default false." },
+                    { .name="auto_virtual_pitch", .type="boolean", .description="MPD only. Generate local glides on newly created routes. Default false." },
+                    { .name="auto_register_transitions", .type="boolean", .description="MPD annotation policy. Default true; does not enable audio optimization." },
                 })),
+            makeTool("restore_merged_consonant", "Restore archived original consonant/vowel fragments through the common Model authority", {
+                { .name="note_id", .type="string", .description="Merged note ID", .required=true },
+                { .name="discard_merged_edits", .type="boolean", .description="Explicitly discard edits made after merging. Default false." },
+            }),
             makeTool("set_tempo", "Set BPM and time signature / 设置速度与拍号", {
                 { .name = "bpm", .type = "number",
                   .description = "Beats a minute, 20 to 400.  Default 120." },
@@ -541,9 +585,9 @@ juce::var McpServer::diagnosticTools()
                 { .name = "normalize_volume", .type = "boolean",
                   .description = "Even out the level across the track" },
                 { .name = "pitch_algorithm", .type = "string",
-                  .description = "Native psola uses pulse-synchronous pitch shifting. utau is a plain UTAU track; utau4 (jie) "
-                                 "and utaumou (mou) are the four-region modes.",
-                  .choices = { "mld5", "mld3", "mld3-smooth", "psola", "llsm2", "world", "vslib", "nsf-hifigan", "wcsndm-k0", "wcsndm-k1", "wcsndm-k2", "wcsndm-hf",
+                  .description = "What sings the notes. mld3 selects MLD3 Crisp; mld3-smooth selects MLD3 Smooth. "
+                                 "utau is a plain UTAU track; utau4 (jie) and utaumou (mou) are the four-region modes.",
+                  .choices = { "mld5", "mld3", "mld3-smooth", "wcsndm-k2", "wcsndm-pk", "wcsndm-k0", "wcsndm-k1", "wcsndm-v1", "wcsndm-v2", "wcsndm-hf", "wcsndm-hn", "world", "vslib", "nsf-hifigan",
                                "utau", "utau4", "jie", "utaumou", "mou" } },
                 { .name = "output_engine", .type = "string",
                   .description = "UTAU output backend, independent of classic/jie/mou editing mode. pc-nsf-hifigan selects HiFisampler (PC-NSF-HiFiGAN); inherit follows Settings; DiffSinger keeps its own renderer.",
@@ -558,7 +602,7 @@ juce::var McpServer::diagnosticTools()
                   .description = "Whether notes are joined before or after they are processed",
                   .choices = { "process-then-splice", "stretch-splice-then-pitch" } },
                 { .name = "merge_contiguous_source", .type = "boolean",
-                  .description = "Decode explicitly connected same-source clips together, including process order; default false." },
+                  .description = "Render proven continuous same-source material as one session before slicing; new MLD5 selections default true, NSF keeps its existing false default. Combine process-then-splice with false for independent per-clip rendering, or true for source-continuous rendering." },
                 { .name = "utau_global_flags", .type = "string",
                   .description = "Flags handed to the engine for every note of this track" },
                 { .name = "voicebank_directory", .type = "string",
@@ -605,7 +649,7 @@ juce::var McpServer::diagnosticTools()
             }),
             makeTool("edit_notes_pitch", "Batch transpose, set, average or quantize note pitches / 批量移调、设置、平均或量化音符", {
                 { .name = "note_ids", .type = "array",
-                  .description = "The notes to change", .shape = []() { return typedSchema({}); } },
+                  .description = "The notes to change", .shape = stringItem },
                 { .name = "note_id", .type = "string",
                   .description = "One note, when there is only one" },
                 { .name = "action", .type = "string",
@@ -621,7 +665,7 @@ juce::var McpServer::diagnosticTools()
             }),
             makeTool("duplicate_notes", "Deep-copy selected notes into a target clip / 深度复制所选音符到目标采样", {
                 { .name = "note_ids", .type = "array",
-                  .description = "The notes to copy", .shape = []() { return typedSchema({}); } },
+                  .description = "The notes to copy", .shape = stringItem },
                 { .name = "note_id", .type = "string",
                   .description = "One note, when there is only one" },
                 { .name = "clip_id", .type = "string",
@@ -660,7 +704,7 @@ juce::var McpServer::diagnosticTools()
                   .description = "How quickly the note is reached" },
                 { .name = "amplitude_envelope", .type = "array",
                   .description = "[[seconds, dB], ...] from the note's start; negative seconds "
-                                 "reach into the preutterance" },
+                                 "reach into the preutterance", .shape=envelopePointItem },
                 { .name = "tail_fade", .type = "string", .description = "OTO last-region amplitude effect for non-DS UTAU; off, linear, smooth", .choices = {"off","linear","smooth"} },
                 { .name = "tail_fade_start_percent", .type = "number", .description = "Fade start within OTO tail, 0..99.9 percent" },
                 { .name = "tail_fade_end_percent", .type = "number", .description = "Fade end within OTO tail, 0.1..100 percent; strictly after start" },
@@ -700,17 +744,17 @@ juce::var McpServer::diagnosticTools()
                 { .name = "region_flags", .type = "array",
                   .description = "Flags per region, as [\"f1\",\"f2\",\"f3\",\"f4\"]; an empty "
                                  "entry leaves that region on the note's own flags",
-                  .shape = []() { return typedSchema({}); } },
+                  .shape = stringItem },
                 { .name = "flag_split", .type = "boolean",
                   .description = "Whether region_flags are used at all.  Default true." },
                 { .name = "flag_curve_enabled", .type = "boolean",
                   .description = "Whether this note's flag curves are drawn on" },
                 { .name = "flag_curve", .type = "object",
-                  .description = "One flag's curve in note-local seconds. Native WCSNDM keys: WCS:g, WCS:Mo, WCS:ME, WCS:Mr, WCS:NA, WCS:Mt, WCS:Mb, WCS:MO, WCS:MT, WCS:MB, WCS:Mg, WCS:Mc, WCS:MG, WCS:MC. HiFisampler keys: HIFI:g, HIFI:Hb, HIFI:Hv, HIFI:Ht, HIFI:HG, HIFI:P, HIFI:t, HIFI:A.",
+                  .description = "One flag's curve across the note. HiFisampler keys are HIFI:g, HIFI:Hb, HIFI:Hv, HIFI:Ht, HIFI:HG, HIFI:P, HIFI:t, HIFI:A; these preserve the native flag units.",
                   .shape = flagCurveShape },
                 { .name = "flag_curve_g", .type = "array",
                   .description = "The g curve on its own, as [[seconds, value], ...]; an empty "
-                                 "list drops it" },
+                                 "list drops it", .shape=flagPointItem },
             }),
             makeTool("set_pitch_curve", "Draw an absolute target-pitch curve without replacing source F0 / 绘制目标音高线并保留原始 F0", {
                 { .name = "note_id", .type = "string",
@@ -740,7 +784,7 @@ juce::var McpServer::diagnosticTools()
             }),
             makeTool("set_notes_portamento", "Set real pitch-only glide bridges; never join source audio or change envelopes / 设置真实滑音连接，不拼接素材", {
                 { .name="note_ids", .type="array", .description="Consecutive voiced notes on one track", .required=true,
-                  .shape=[](){return typedSchema({});} },
+                  .shape=stringItem },
                 { .name="enabled", .type="boolean", .description="Enable or remove the selected pitch bridges; default true" },
                 { .name="duration_seconds", .type="number", .description="Requested total bridge duration; default 0.1 seconds" },
             }),
@@ -994,45 +1038,62 @@ juce::var McpServer::callTool(const juce::String& name, const juce::var& args)
     return result;
 }
 
-bool McpServer::resolveUtauRenderSelection(const ProjectData& data, const juce::var& args,
-    const std::vector<juce::String>& current, std::vector<juce::String>& result, juce::String& error)
+bool McpServer::resolveUtauRenderSelection(const ProjectData& data,const juce::var& args,
+    const std::vector<juce::String>& current,std::vector<juce::String>& result,juce::String& error)
 {
-    result.clear(); error.clear();
-    const bool whole = static_cast<bool>(args.getProperty("whole_project", false));
-    if ((whole && (args.hasProperty("note_ids") || args.hasProperty("note_id")))
-        || (args.hasProperty("note_ids") && args.hasProperty("note_id")))
-    { error = "Choose only one scope: note_ids, note_id, or whole_project"; return false; }
-    std::vector<juce::String> eligible;
-    for (const auto& track : data.tracks)
-        if (!track.accompaniment && trackUsesVoicebankSynthesis(track))
-            for (const auto& clip : track.clips)
-                for (const auto& note : clip.notes) eligible.push_back(note.id);
-    if (whole) result = eligible;
-    else if (args.hasProperty("note_ids"))
-    {
-        if (!args["note_ids"].isArray()) { error = "note_ids must be an array"; return false; }
-        for (const auto& id : *args["note_ids"].getArray())
-        {
-            if (!id.isString() || id.toString().isEmpty())
-            { error = "note_ids must contain nonempty strings"; return false; }
-            result.push_back(id.toString());
+    error.clear();
+    const auto reject=[&](const juce::String& reason){error=reason;return false;};
+    if(!args.isObject()||(args.hasProperty("whole_project")&&!args["whole_project"].isBool()))return reject("Expected an object with optional boolean whole_project");
+    const bool whole=bool(args.getProperty("whole_project",false)),many=args.hasProperty("note_ids"),one=args.hasProperty("note_id");
+    if(int(whole)+int(many)+int(one)>1)return reject("Choose only one scope: note_ids, note_id, or whole_project");
+    std::set<juce::String> chosen;
+    if(many){
+        if(!args["note_ids"].isArray())return reject("note_ids must be an array");
+        for(const auto& id:*args["note_ids"].getArray()){
+            if(!id.isString()||id.toString().trim().isEmpty())return reject("note_ids must contain nonempty strings");
+            chosen.insert(id.toString());
         }
+    }else if(one){
+        if(!args["note_id"].isString()||args["note_id"].toString().trim().isEmpty())return reject("note_id must be a nonempty string");
+        chosen.insert(args["note_id"].toString());
+    }else if(!whole)chosen.insert(current.begin(),current.end());
+    if(whole||!chosen.empty()){
+        std::set<juce::String> eligible,seen,ambiguous;
+        for(const auto& track:data.tracks){
+            const bool voice=!track.scoreReferenceOnly&&!track.referenceOnly&&trackUsesVoicebankSynthesis(track);
+            for(const auto& clip:track.clips)for(const auto& n:clip.notes){
+                if(!whole&&!chosen.contains(n.id))continue;
+                if(!seen.insert(n.id).second)ambiguous.insert(n.id);
+                if(voice)eligible.insert(n.id);
+            }
+        }
+        if(whole)chosen=eligible;
+        for(const auto& id:chosen)if(id.trim().isEmpty()||!eligible.contains(id)||ambiguous.contains(id))return reject("Not a unique current UTAU/DS note: "+id);
     }
-    else if (args.hasProperty("note_id")) result.push_back(string(args, "note_id"));
-    else result = current;
-    for (const auto& id : result)
-        if (std::find(eligible.begin(), eligible.end(), id) == eligible.end())
-        { error = "Not a current UTAU/DS note: " + id; return false; }
-    std::sort(result.begin(), result.end());
-    result.erase(std::unique(result.begin(), result.end()), result.end());
-    return true;
+    result.assign(chosen.begin(),chosen.end());return true;
 }
 
 juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
 {
     juce::String error;
+    if(name=="edit_notes_pitch"||name=="duplicate_notes"||name=="set_notes_portamento"){
+        std::set<juce::String> requested;
+        if(args.hasProperty("note_ids")){
+            if(!args["note_ids"].isArray()||args.hasProperty("note_id"))return toolResult("Expected one note ID scope",true);
+            for(const auto& value:*args["note_ids"].getArray()){
+                if(!value.isString()||value.toString().trim().isEmpty()||!requested.insert(value.toString()).second)return toolResult("Expected distinct note ID strings",true);
+            }
+        }else if(args["note_id"].isString()&&args["note_id"].toString().trim().isNotEmpty())requested.insert(args["note_id"].toString());
+        if(requested.empty())return toolResult("Choose notes first",true);
+        auto remaining=requested;const auto data=project.readSnapshot();
+        for(const auto& t:data->tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)if(requested.contains(n.id))
+            if(t.scoreReferenceOnly||!remaining.erase(n.id))return toolResult("Ambiguous or read-only note ID",true);
+        if(!remaining.empty())return toolResult("Unknown note ID",true);
+    }
+    std::vector<juce::String> voiceSelection;
+    if(name=="utau_render_selection"&&!resolveUtauRenderSelection(*project.readSnapshot(),args,{},voiceSelection,error))return toolResult(error,true);
     if (audio == nullptr && (name.startsWith("transport_") || name.startsWith("render_")
-        || name == "utau_render_selection" || name == "set_utau_resampler"))
+        || name == "export_wav" || name == "utau_render_selection" || name == "set_utau_resampler"))
     {
         ownedAudio = std::make_unique<AudioEngine>();
         audio = ownedAudio.get();
@@ -1044,6 +1105,25 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     }
     if (name == "project_snapshot")
         return toolResult(juce::JSON::toString(projectJson(), false));
+    const auto importScore = [&](bool replace, auto&& parse) {
+        const auto document = project.documentIdentity();
+        const auto revision = project.revisionNumber();
+        ProjectModel staged;
+        std::vector<juce::String> previousIds, tuningIds;
+        if (!replace)
+        {
+            auto previous = project.snapshot();
+            for (const auto& track : previous.tracks) previousIds.push_back(track.id);
+            staged.resetDocument(std::move(previous));
+        }
+        if (!parse(staged) || !staged.layerImportedScore(previousIds, tuningIds, error)) return false;
+        if (!project.replaceIfCurrent(staged.snapshot(), document, revision))
+        {
+            error = "The project changed during score import";
+            return false;
+        }
+        return true;
+    };
     if (name == "project_save")
     {
         const juce::File file(string(args, "path"));
@@ -1054,11 +1134,15 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         const juce::File file(string(args, "path"));
         if (file.hasFileExtension("mpd"))
         {
+            MelodyneImportOptimizationOptions optimization;
+            if(!readMelodyneImportOptimizationOptions(args,optimization,error))return toolResult(error,true);
             if (auto imported = MelodyneImporter::importProject(file, error))
             {
-                juce::StringArray annotationWarnings;
+                juce::StringArray annotationWarnings=prepareMelodyneImportOptimization(imported->project,imported->continuousSourceJoins,optimization).skipped;
+                if(!imported->missingFiles.isEmpty())annotationWarnings.add("Missing source recordings: "+imported->missingFiles.joinIntoString(" | "));
                 SampleSettings::convertMelodyneProject(imported->project,
-                                                       annotationWarnings, false);
+                                                       annotationWarnings,optimization.registerTransitions,false);
+                annotationWarnings.addArray(finishMelodyneImportOptimization(imported->project,imported->continuousSourceJoins,optimization).skipped);
                 project.resetDocument(std::move(imported->project));
                 return toolResult(summary(project.snapshot())
                     + (annotationWarnings.isEmpty() ? juce::String()
@@ -1068,8 +1152,8 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         }
         else if (file.hasFileExtension("mid;midi"))
         {
-            project.clear();
-            if (project.addMidiFile(file, error)) return toolResult(summary(project.snapshot()));
+            if (importScore(true, [&](ProjectModel& staged) { return staged.addMidiFile(file, error); }))
+                return toolResult(summary(project.snapshot()));
         }
         else if (file.hasFileExtension("hjpx;hspx"))
         {
@@ -1082,8 +1166,8 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             project.clear();
             const auto clipId = project.addAudioFile(file,
                 static_cast<double>(reader->lengthInSamples) / reader->sampleRate);
-            auto analysis = MaterialRecordingAnalysis::analyse(MaterialRecordingAnalysis::libraryFor(file), file, analysisConfig(args), error);
-            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes), {}, analysis.sourcePitch);
+            auto analysis = AnalysisService::analyse(file, analysisConfig(args), error);
+            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes));
             return toolResult(summary(project.snapshot()));
         }
         else error = "Unsupported or unreadable file";
@@ -1093,13 +1177,24 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         const juce::File file(string(args, "path"));
         if (auto reader = createAudioReader(formats, file))
         {
+            const auto target=string(args,"track_id");
+            bool backing=false;
+            if(target.isNotEmpty())
+            {
+                const auto snapshot=project.snapshot();
+                const auto lane=std::find_if(snapshot.tracks.begin(),snapshot.tracks.end(),[&](const auto& t){return t.id==target;});
+                if(lane==snapshot.tracks.end()||lane->scoreReferenceOnly)return toolResult("Missing or read-only destination track",true);
+                backing=lane->accompaniment;
+            }
             const auto clipId = project.addAudioFile(file,
                 static_cast<double>(reader->lengthInSamples) / reader->sampleRate,
-                number(args, "start_seconds"), string(args, "track_id"));
-            auto analysis = MaterialRecordingAnalysis::analyse(MaterialRecordingAnalysis::libraryFor(file), file, analysisConfig(args), error);
+                number(args, "start_seconds"),target,nullptr,UtauMode::classic,!backing);
+            if(clipId.isEmpty())return toolResult("Audio placement was rejected",true);
+            if(backing)return toolResult("ok; backend=accompaniment; notes=0; clip_id="+clipId);
+            auto analysis = AnalysisService::analyse(file, analysisConfig(args), error);
             const auto backend = AnalysisService::backendText(analysis.status);
             const auto noteCount = analysis.notes.size();
-            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes), {}, analysis.sourcePitch);
+            (void) project.setClipAudioAnalysis(clipId, std::move(analysis.notes));
             return toolResult("ok; backend=" + backend + "; notes="
                 + juce::String(static_cast<juce::int64>(noteCount))
                 + (analysis.warning.isNotEmpty() ? "; warning=" + analysis.warning
@@ -1112,8 +1207,8 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     else if (name == "analyse_audio")
     {
         const juce::File file(string(args, "path"));
-        auto analysis = MaterialRecordingAnalysis::analyse(MaterialRecordingAnalysis::libraryFor(file), file, analysisConfig(args), error);
-        if (!analysis.notes.empty() || analysis.sourcePitch)
+        auto analysis = AnalysisService::analyse(file, analysisConfig(args), error);
+        if (!analysis.notes.empty())
             return toolResult(analysisSummary(analysis.status) + "; notes="
                 + juce::String(static_cast<juce::int64>(analysis.notes.size()))
                 + (analysis.warning.isNotEmpty() ? "; warning=" + analysis.warning
@@ -1121,7 +1216,9 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     }
     else if (name == "import_midi")
     {
-        if (project.addMidiFile(juce::File(string(args, "path")), error)) return toolResult("ok");
+        const juce::File file(string(args, "path"));
+        if (importScore(false, [&](ProjectModel& staged) { return staged.addMidiFile(file, error); }))
+            return toolResult("ok");
     }
     else if (name == "export_midi")
     {
@@ -1136,7 +1233,10 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         if(cp==0&&encoding.isNotEmpty()&&!encoding.equalsIgnoreCase("auto"))return toolResult("Unsupported encoding: "+encoding,true);
         juce::StringArray warnings;
         const bool ok=name=="export_ust"?project.exportUst(juce::File(string(args,"path")),string(args,"track_id"),error,warnings,cp)
-            :project.addUstFile(juce::File(string(args,"path")),error,warnings,ProjectModel::UstImportMode::addTrack,nullptr,cp);
+            : importScore(false, [&](ProjectModel& staged) {
+                return staged.addUstFile(juce::File(string(args, "path")), error, warnings,
+                    ProjectModel::UstImportMode::addTrack, nullptr, cp);
+            });
         if (ok)
             return toolResult(warnings.isEmpty()
                 ? juce::String("ok")
@@ -1144,6 +1244,8 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     }
     else if (name == "import_melodyne")
     {
+        MelodyneImportOptimizationOptions optimization;
+        if(!readMelodyneImportOptimizationOptions(args,optimization,error))return toolResult(error,true);
         MelodyneImportOptions options;
         options.recursiveMediaSearch = static_cast<bool>(
             args.getProperty("recursive_media", true));
@@ -1161,15 +1263,23 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
                 (void) AnalysisService::reanalyseProjectSourcePitch(
                     imported->project, analysisConfig(args), pitchError);
             }
-            juce::StringArray annotationWarnings;
+            juce::StringArray annotationWarnings=prepareMelodyneImportOptimization(imported->project,imported->continuousSourceJoins,optimization).skipped;
+                if(!imported->missingFiles.isEmpty())annotationWarnings.add("Missing source recordings: "+imported->missingFiles.joinIntoString(" | "));
             SampleSettings::convertMelodyneProject(imported->project,
-                                                   annotationWarnings, false);
-            project.resetDocument(std::move(imported->project));
+                                                   annotationWarnings,optimization.registerTransitions,false);
+            annotationWarnings.addArray(finishMelodyneImportOptimization(imported->project,imported->continuousSourceJoins,optimization).skipped);
+                project.resetDocument(std::move(imported->project));
             return toolResult(summary(project.snapshot())
                 + (annotationWarnings.isEmpty() ? juce::String()
                     : "; annotation_warnings="
                         + annotationWarnings.joinIntoString(" | ")));
         }
+    }
+    else if(name=="restore_merged_consonant")
+    {
+        const auto discard=args.getProperty("discard_merged_edits",false);
+        if(!discard.isBool())return toolResult("discard_merged_edits must be a boolean",true);
+        if(project.restoreMelodyneConsonant(string(args,"note_id"),bool(discard),error))return toolResult("Original consonant fragments restored");
     }
     else if (name == "set_tempo")
     {
@@ -1187,7 +1297,17 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     else if (name == "set_track")
     {
         const auto id = string(args, "track_id");
-        for (const auto current = project.readSnapshot(); const auto& track : current->tracks)
+        // Validate tool choices before applying unrelated edits in the same request.
+        const auto outputPath=string(args,"output_resampler").trim().unquoted().trim();
+        const auto wavePath=string(args,"output_wavtool").trim().unquoted().trim();
+        const auto engineKey=string(args,"output_engine");
+        if(args.hasProperty("output_engine")&&engineKey!="inherit"&&engineKey!="resampler"&&engineKey!="pc-nsf-hifigan")
+            return toolResult("Invalid output_engine",true);
+        if(outputPath.isNotEmpty()&&AudioEngine::configuredUtauResampler(outputPath)==juce::File{})
+            return toolResult("Missing or invalid output_resampler",true);
+        if(wavePath.isNotEmpty()&&(!juce::File::isAbsolutePath(wavePath)||!juce::File(wavePath).existsAsFile()))
+            return toolResult("Missing or invalid output_wavtool",true);
+        for (const auto& track : project.trackListSnapshot().tracks)
             if (track.id == id && track.accompaniment
                 && ((args.hasProperty("compose") && static_cast<bool>(args["compose"]))
                     || args.hasProperty("pitch_algorithm") || args.hasProperty("stretch_algorithm")
@@ -1195,27 +1315,18 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
                     || args.hasProperty("utau_global_flags") || args.hasProperty("output_engine")
                     || args.hasProperty("output_resampler") || args.hasProperty("output_wavtool")))
                 return toolResult("Accompaniment tracks play original audio and cannot enable tuning engines", true);
-        std::optional<PitchAlgorithm> algorithm;
-        UtauMode mode = UtauMode::classic;
+        std::optional<PitchAlgorithm> pitch;
+        juce::String pitchKey;
         if (args.hasProperty("pitch_algorithm"))
         {
-            const auto chosen = string(args, "pitch_algorithm").toLowerCase();
-            if (chosen == "vslib")
+            pitchKey = string(args, "pitch_algorithm").toLowerCase();
+            pitch = parsePitchAlgorithm(pitchKey);
+            if (pitchKey == "utau4" || pitchKey == "utaumou" || pitchKey=="jie" || pitchKey=="mou")
+                pitch = PitchAlgorithm::utau;
+            if (!pitch)
+                return toolResult("Unknown pitch algorithm: " + pitchKey, true);
+            if (*pitch == PitchAlgorithm::vocalShifter)
                 return toolResult("vslib native implementation is not integrated", true);
-            mode = parseUtauMode(chosen);
-            // The project reader tolerates unknown legacy keys. MCP accepts only
-            // exact wire keys, including the separate UTAU mode spellings.
-            algorithm = chosen == utauModeKey(mode) ? PitchAlgorithm::utau : parsePitchAlgorithm(chosen);
-            if (*algorithm != PitchAlgorithm::utau && pitchAlgorithmName(*algorithm) != chosen)
-                return toolResult("Unknown pitch algorithm: " + chosen, true);
-            if (*algorithm == PitchAlgorithm::psola)
-            {
-                const auto data = project.readSnapshot();
-                const auto it = std::find_if(data->tracks.begin(), data->tracks.end(), [&](const auto& t) { return t.id == id; });
-                if (it == data->tracks.end() || it->referenceOnly || it->accompaniment
-                    || effectiveTrackType(*it) != TrackType::hachi || !static_cast<bool>(args.getProperty("compose", it->compose)))
-                    return toolResult("PSOLA requires an editable native tuning track", true);
-            }
         }
         if (args.hasProperty("name")) project.setTrackName(id, string(args, "name"));
         if (args.hasProperty("utau_global_flags"))
@@ -1236,30 +1347,44 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             project.setTrackNsfNoiseProtection(id, static_cast<bool>(args["nsf_noise_protection"]));
         if (args.hasProperty("normalize_volume"))
             project.setTrackNormalizeVolume(id, static_cast<bool>(args["normalize_volume"]));
-        if (algorithm == PitchAlgorithm::psola)
-            project.setTrackEditingType(id, TrackType::hachi, *algorithm);
-        else if (algorithm) project.setTrackPitchAlgorithm(id, *algorithm, mode);
+        if (pitch)
+        {
+            project.setTrackPitchAlgorithm(id, *pitch);
+            project.setTrackUtauMode(id, parseUtauMode(pitchKey));
+        }
         if (args.hasProperty("output_engine") || args.hasProperty("output_resampler") || args.hasProperty("output_wavtool"))
         {
-            for (const auto current = project.readSnapshot(); const auto& track : current->tracks) if (track.id == id) {
+            for (const auto& track : project.trackListSnapshot().tracks) if (track.id == id) {
                 if (!trackUsesVoicebankSynthesis(track) || trackIsDiffSinger(track))
                     return toolResult("Output engine selection requires a non-DiffSinger UTAU track", true);
                 const auto key = args.hasProperty("output_engine") ? string(args, "output_engine") : utauOutputEngineKey(track.outputEngine);
                 if (key != "inherit" && key != "resampler" && key != "pc-nsf-hifigan")
                     return toolResult("Invalid output_engine", true);
                 project.setTrackOutputEngine(id, parseUtauOutputEngine(key),
-                    key == "inherit" ? juce::File{} : args.hasProperty("output_resampler") ? juce::File(string(args, "output_resampler")) : track.outputResampler,
-                    key == "inherit" ? juce::File{} : args.hasProperty("output_wavtool") ? juce::File(string(args, "output_wavtool")) : track.outputWavtool);
+                    key == "inherit" ? juce::File{} : args.hasProperty("output_resampler") ? juce::File(outputPath) : track.outputResampler,
+                    key == "inherit" ? juce::File{} : args.hasProperty("output_wavtool") ? juce::File(wavePath) : track.outputWavtool);
                 break;
             }
         }
         if (args.hasProperty("stretch_algorithm"))
-            project.setTrackStretchAlgorithm(id, parseStretchAlgorithm(string(args, "stretch_algorithm").toLowerCase()));
+        {
+            const auto value = string(args, "stretch_algorithm").toLowerCase();
+            project.setTrackStretchAlgorithm(id,
+                value == "variable-mel-hop" ? StretchAlgorithm::variableMelHop
+                : value == "loop" ? StretchAlgorithm::loop
+                : value == "soundtouch" ? StretchAlgorithm::soundTouch
+                : value == "wcsndm-nonloop" ? StretchAlgorithm::wcsNonLoop
+                : value == "hifishifter-mel" ? StretchAlgorithm::hifiShifterMel
+                : value == "nsf-shift-then-splice" ? StretchAlgorithm::nsfShiftThenSplice
+                : StretchAlgorithm::melodyneHybrid);
+        }
         if (args.hasProperty("render_order") || args.hasProperty("merge_contiguous_source"))
         {
-            std::optional<RenderOrder> order;
+            auto order = RenderOrder::processThenSplice;
+            for (const auto& track : project.snapshot().tracks) if (track.id == id) order = track.renderOrder;
             if (args.hasProperty("render_order"))
-                order = parseRenderOrder(string(args, "render_order").toLowerCase());
+                order = string(args, "render_order").toLowerCase() == "stretch-splice-then-pitch"
+                    ? RenderOrder::stretchSpliceThenPitch : RenderOrder::processThenSplice;
             project.setTrackRenderOrder(id, order, args.hasProperty("merge_contiguous_source")
                 ? std::optional<bool>(static_cast<bool>(args["merge_contiguous_source"])) : std::nullopt);
         }
@@ -1271,7 +1396,19 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         if (args.hasProperty("gain"))
             project.setClipGain(id, static_cast<float>(number(args, "gain", 1.0)));
         if (args.hasProperty("fade_in_seconds") || args.hasProperty("fade_out_seconds"))
-            project.setClipFades(id, optionalNumber(args, "fade_in_seconds"), optionalNumber(args, "fade_out_seconds"));
+        {
+            auto fadeIn = number(args, "fade_in_seconds");
+            auto fadeOut = number(args, "fade_out_seconds");
+            const auto data = project.snapshot();
+            for (const auto& track : data.tracks)
+                for (const auto& clip : track.clips)
+                    if (clip.id == id)
+                    {
+                        if (!args.hasProperty("fade_in_seconds")) fadeIn = clip.fadeInSeconds;
+                        if (!args.hasProperty("fade_out_seconds")) fadeOut = clip.fadeOutSeconds;
+                    }
+            project.setClipFades(id, fadeIn, fadeOut);
+        }
         if (args.hasProperty("muted"))
             project.setClipMuted(id, static_cast<bool>(args["muted"]));
         return toolResult("ok");
@@ -1339,12 +1476,24 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     else if (name == "set_note")
     {
         const auto id = string(args, "note_id");
+        // Preflight the entire curve payload before any setter writes an edit.
+        if(args.hasProperty("amplitude_envelope")&&!validCurveRows(args["amplitude_envelope"],false))return toolResult("Invalid amplitude envelope",true);
+        if(args.hasProperty("flag_curve_g")&&!validCurveRows(args["flag_curve_g"],true))return toolResult("Invalid g curve",true);
+        if(args.hasProperty("flag_curve")){
+            const auto curve=args["flag_curve"],key=curve.getProperty("flag","g");
+            if(!curve.isObject()||!key.isString()||key.toString().trim().isEmpty()||!validCurveRows(curve["points"],true)
+                ||(key.toString()=="g"&&args.hasProperty("flag_curve_g")))return toolResult("Expected one named FLAG curve with ordered points",true);
+        }
+        if(args.hasProperty("region_flags")){
+            const auto region=args["region_flags"];
+            if(!region.isArray()||region.size()>4||std::any_of(region.getArray()->begin(),region.getArray()->end(),[](const auto& item){return !item.isString();}))return toolResult("Expected at most four region flag strings",true);
+        }
         const bool editsTail=args.hasProperty("tail_fade")||args.hasProperty("tail_fade_start_percent")||args.hasProperty("tail_fade_end_percent")||args.hasProperty("tail_fade_start_gain_percent")||args.hasProperty("tail_fade_end_gain_percent")||args.hasProperty("tail_fade_curve_power")||args.hasProperty("tail_fade_custom_curve")||args.hasProperty("tail_fade_control1_time_percent")||args.hasProperty("tail_fade_control1_progress_percent")||args.hasProperty("tail_fade_control2_time_percent")||args.hasProperty("tail_fade_control2_progress_percent")||args.hasProperty("head_envelope_start_percent")||args.hasProperty("head_envelope_end_percent")||args.hasProperty("head_envelope_start_gain_percent")||args.hasProperty("head_envelope_end_gain_percent")||args.hasProperty("head_envelope_curve_power")||args.hasProperty("head_envelope_control1_time_percent")||args.hasProperty("head_envelope_control1_progress_percent")||args.hasProperty("head_envelope_control2_time_percent")||args.hasProperty("head_envelope_control2_progress_percent")||args.hasProperty("head_envelope")||args.hasProperty("head_envelope_custom_curve");
         backend::TailFadeSettings tailSettings;int tailMode=0;
         if(editsTail)
         {
-            bool eligible=false;const auto data=project.readSnapshot();
-            for(const auto& t:data->tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)
+            bool eligible=false;const auto data=project.snapshot();
+            for(const auto& t:data.tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)
                 if(n.id==id&&t.pitchAlgorithm==PitchAlgorithm::utau&&!trackIsDiffSinger(t))
                 {eligible=true;tailSettings=n.utauTailFade;tailMode=n.utauTailFadeMode;}
             if(!eligible)return toolResult("tail_fade requires a non-DS UTAU note with OTO regions",true);
@@ -1458,8 +1607,12 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             project.setNoteUtauFlagCurve(id, "g", std::move(points));
         }
         if (args.hasProperty("utau_consonant_velocity"))
+        {
+            juce::String velocityError;
             project.setNotesUtauConsonantVelocity({ id },
-                static_cast<int>(number(args, "utau_consonant_velocity", 100)));
+                static_cast<int>(number(args, "utau_consonant_velocity", 100)),&velocityError);
+            if(velocityError.isNotEmpty())return toolResult(velocityError,true);
+        }
         if (args.hasProperty("amplitude_envelope"))
         {
             // Pairs of [seconds, dB], relative to the note start.
@@ -1496,18 +1649,40 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
             project.setNoteRobustPitchCurve(id,
                 static_cast<bool>(args["robust_pitch_curve"]));
         if (args.hasProperty("consonant_seconds") || args.hasProperty("attack_speed"))
-            project.setNoteAttack(id, optionalNumber(args, "consonant_seconds", 0.04),
-                                  optionalNumber(args, "attack_speed", 1.0));
+        {
+            auto consonant = number(args, "consonant_seconds", 0.04);
+            auto speed = static_cast<float>(number(args, "attack_speed", 1.0));
+            const auto data = project.snapshot();
+            for (const auto& track : data.tracks)
+                for (const auto& clip : track.clips)
+                    for (const auto& note : clip.notes)
+                        if (note.id == id)
+                        {
+                            if (!args.hasProperty("consonant_seconds")) consonant = note.consonantSeconds;
+                            if (!args.hasProperty("attack_speed")) speed = note.attackSpeed;
+                        }
+            project.setNoteAttack(id, consonant, speed);
+        }
         return toolResult("ok");
     }
     else if (name == "set_pitch_curve")
     {
         std::vector<PitchCurveEditPoint> points;
         const auto pointValues = args.getProperty("points", {});
+        const auto data=project.readSnapshot();const auto id=string(args,"note_id");const NoteData* owner=nullptr;
+        for(const auto& t:data->tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)if(n.id==id){
+            if(owner||t.scoreReferenceOnly||n.nativeUnpitched)return toolResult("Pitch curve requires one editable pitched note",true);
+            owner=&n;
+        }
+        if(!owner||id.isEmpty())return toolResult("Unknown pitch note",true);
         if (const auto* values = pointValues.getArray())
-            for (const auto& value : *values)
+            for (const auto& value : *values){
+                if(!value.isObject()||!finiteCurveNumber(value["time_seconds"])||!finiteCurveNumber(value["midi"])||double(value["midi"])<0||double(value["midi"])>127
+                   ||double(value["time_seconds"])<0||double(value["time_seconds"])>owner->durationSeconds+1.e-9
+                   ||(!points.empty()&&double(value["time_seconds"])<points.back().timeSeconds))return toolResult("Expected ordered note-local seconds and MIDI 0..127",true);
                 points.push_back({ number(value, "time_seconds"),
                                    static_cast<float>(number(value, "midi", 60.0)) });
+            }
         if (project.setNotePitchCurve(string(args, "note_id"), std::move(points)))
             return toolResult("ok");
         error = "Pitch curve needs a valid note_id and at least one point";
@@ -1545,7 +1720,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     }
     else if (name == "remove_track")
     {
-        project.removeTrack(string(args, "track_id"));
+        if(!project.removeTrack(string(args,"track_id")))return toolResult("Missing, ambiguous or in-use score reference track",true);
         return toolResult("ok");
     }
     else if (name == "undo")
@@ -1560,21 +1735,18 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     }
     else if (name == "set_utau_resampler")
     {
-        const juce::File executable(string(args, "path"));
-        if (!executable.existsAsFile())
-            return toolResult("Resampler executable not found", true);
+        const auto executable=AudioEngine::configuredUtauResampler(string(args,"path"));
+        if (executable==juce::File{})
+            return toolResult("Missing or invalid resampler executable", true);
         audio->setUtauResamplerFile(executable);
         audioPrepared = false;
         return toolResult("ok");
     }
     else if (name == "utau_render_selection")
     {
-        std::vector<juce::String> ids;
-        if (!resolveUtauRenderSelection(project.snapshot(), args, {}, ids, error))
-            return toolResult(error, true);
-        audio->setUtauRenderNoteSelection(ids);
+        audio->setUtauRenderNoteSelection(voiceSelection);
         audioPrepared = false;
-        return toolResult("note_ids=" + juce::String(static_cast<int>(ids.size())));
+        return toolResult("note_ids=" + juce::String(static_cast<int>(voiceSelection.size())));
     }
     else if (name == "render_prepare")
     {
@@ -1582,7 +1754,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         if (static_cast<bool>(args.getProperty("wait", false)))
         {
             const auto timeout = juce::jlimit(0.1, 3600.0, number(args, "timeout_seconds", 300.0));
-            if (!waitForRender(*audio, timeout, error)) return toolResult(error, true);
+            if (!waitForRender(timeout, error)) return toolResult(error, true);
         }
         return toolResult(juce::JSON::toString(transportStatusJson(), false));
     }
@@ -1592,6 +1764,14 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     }
     else if (name == "export_wav")
     {
+        // Export renders the whole song, as it does from the window: rendering
+        // is selection-driven, so exporting what happened to be selected would
+        // write one phrase and silence everywhere else.
+        audio->selectEveryUtauNote(project.snapshot());
+        audioPrepared = false;
+        syncAudio(true);
+        const auto timeout = juce::jlimit(0.1, 3600.0, number(args, "timeout_seconds", 300.0));
+        if (!waitForRender(timeout, error)) return toolResult(error, true);
         const juce::File file(string(args, "path"));
         if (file.getFullPathName().isEmpty()) return toolResult("WAV output path is empty", true);
         // A track id exports that track alone, for one file per track; a
@@ -1601,22 +1781,14 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         options.sampleRate = static_cast<int>(number(args, "sample_rate", 0));
         options.bitDepth = static_cast<int>(number(args, "bit_depth", 24));
         if (!options.isValid()) return toolResult("Invalid WAV format", true);
-        // An export-only client can work without an audio device. A client
-        // with a live transport inherits its settings and keeps its selection.
-        const auto data = project.readSnapshot();
-        auto offline = audio ? audio->createExportSession() : std::make_unique<AudioEngine>(false);
-        offline->selectEveryUtauNote(*data);
-        offline->syncProject(*data, true);
-        const auto timeout = juce::jlimit(0.1, 3600.0, number(args, "timeout_seconds", 300.0));
-        if (!waitForRender(*offline, timeout, error)) return toolResult(error, true);
-        if (offline->exportWav(file, error, string(args, "track_id"),
-                               number(args, "from_seconds", 0.0),
-                               number(args, "to_seconds", 0.0), options))
+        if (audio->exportWav(file, error, string(args, "track_id"),
+                             number(args, "from_seconds", 0.0),
+                             number(args, "to_seconds", 0.0), options))
         {
             auto value = object();
             set(value, "path", file.getFullPathName());
             set(value, "size", file.getSize());
-            set(value, "backend", offline->activeRenderBackends());
+            set(value, "backend", audio->activeRenderBackends());
             return toolResult(juce::JSON::toString(value, false));
         }
     }
@@ -1624,7 +1796,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     {
         syncAudio();
         const auto timeout = juce::jlimit(0.1, 3600.0, number(args, "timeout_seconds", 300.0));
-        if (!waitForRender(*audio, timeout, error)) return toolResult(error, true);
+        if (!waitForRender(timeout, error)) return toolResult(error, true);
         if (args.hasProperty("position_seconds"))
             audio->setPosition(number(args, "position_seconds"));
         // Playing a selection stops where the selection ends; the window sets
@@ -1774,7 +1946,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
     return toolResult(error.isNotEmpty() ? error : "Operation failed", true);
 }
 
-juce::var McpServer::noteJson(const NoteData& note, bool includeCurves, bool nativeWcs)
+juce::var McpServer::noteJson(const NoteData& note, bool includeCurves)
 {
     auto noteValue = object();
     set(noteValue, "id", note.id);
@@ -1869,8 +2041,7 @@ juce::var McpServer::noteJson(const NoteData& note, bool includeCurves, bool nat
                               note.utauRegionFlags3, note.utauRegionFlags4 })
         regionFlags.emplace_back(text);
     set(noteValue, "region_flags", array(std::move(regionFlags)));
-    set(noteValue, "flag_curve_enabled", nativeWcs?note.nativeWcsCurveEnabled:note.utauFlagCurveEnabled);
-    set(noteValue, "native_wcs_curve_enabled", note.nativeWcsCurveEnabled);
+    set(noteValue, "flag_curve_enabled", note.utauFlagCurveEnabled);
     if (includeCurves)
     {
         auto flagCurves = object();
@@ -1943,6 +2114,20 @@ juce::var McpServer::projectJson() const
         nativeConnections.push_back(std::move(value));
     }
     set(root, "native_connections", array(std::move(nativeConnections)));
+    std::vector<juce::var> virtualGroups;
+    for(const auto& group:data.nativeVirtualGroups)
+    {
+        auto value=object();set(value,"id",group.id);set(value,"track_id",group.trackId);set(value,"enabled",group.enabled);
+        set(value,"automatic_pitch",group.automaticPitch);set(value,"shared_pitch",group.sharedPitch);set(value,"manual_hop_curve_count",int(group.hopPitchCurves.size()));set(value,"coupled_movement",group.coupledMovement);
+        set(value,"split_bridge_count",int(group.extraSplitTransitions.size())+(group.splitTransition?1:0));
+        std::vector<juce::var> members;for(const auto& id:group.orderedNoteIds)members.emplace_back(id);
+        set(value,"ordered_note_ids",array(std::move(members)));virtualGroups.push_back(std::move(value));
+    }
+    set(root,"native_virtual_groups",array(std::move(virtualGroups)));
+    std::vector<juce::var> archives;
+    for(const auto& record:data.consonantMerges)
+    {auto value=object();set(value,"id",record.id);set(value,"track_id",record.trackId);set(value,"merged_note_id",record.mergedNoteId);archives.push_back(std::move(value));}
+    set(root,"consonant_merge_archives",array(std::move(archives)));
     std::vector<juce::var> tracks;
     for (const auto& track : data.tracks)
     {
@@ -1969,8 +2154,8 @@ juce::var McpServer::projectJson() const
             track.accompaniment ? juce::String("none") : track.pitchAlgorithm == PitchAlgorithm::utau
                 ? utauModeKey(track.utauMode)
                 : pitchAlgorithmName(track.pitchAlgorithm));
-        set(trackValue, "stretch_algorithm", track.accompaniment ? juce::String("none") : stretchAlgorithmName(track.stretchAlgorithm));
-        set(trackValue, "render_order", renderOrderName(track.renderOrder));
+        set(trackValue, "stretch_algorithm", track.accompaniment ? juce::String("none") : stretchAlgorithmText(track.stretchAlgorithm));
+        set(trackValue, "render_order", renderOrderText(track.renderOrder));
         set(trackValue, "merge_contiguous_source", track.mergeContiguousSource);
         std::vector<juce::var> clips;
         for (const auto& clip : track.clips)
@@ -1997,14 +2182,14 @@ juce::var McpServer::projectJson() const
                 auto pointValue = object();
                 set(pointValue, "target_seconds", point.targetSeconds);
                 set(pointValue, "source_seconds", point.sourceSeconds);
-                if (point.userHandle) set(pointValue, "time_handle", true);
+                if(point.userHandle)set(pointValue,"time_handle",true);
                 sourceTimeMap.push_back(std::move(pointValue));
             }
             set(clipValue, "source_time_map", array(std::move(sourceTimeMap)));
             std::vector<juce::var> notes;
             for (const auto& note : clip.notes)
             {
-                notes.push_back(noteJson(note,true,isNativeWcsPitch(track.pitchAlgorithm)));
+                notes.push_back(noteJson(note));
             }
             set(clipValue, "notes", array(std::move(notes)));
             clips.push_back(std::move(clipValue));
@@ -2027,22 +2212,22 @@ juce::int64 McpServer::currentProjectFingerprint() const
     return project.contentFingerprint();
 }
 
-void McpServer::syncAudio()
+void McpServer::syncAudio(bool diffSingerExport)
 {
     const auto fingerprint = currentProjectFingerprint();
-    const auto ds = juce::JSON::toString(DiffSingerRenderer::inferenceOptions());
+    const auto ds = juce::JSON::toString(DiffSingerRenderer::inferenceOptions(diffSingerExport));
     if (audioPrepared && fingerprint == preparedFingerprint && ds == preparedDiffSingerOptions) return;
     audio->stop();
-    audio->syncProject(*project.readSnapshot());
+    audio->syncProject(project.snapshot(), diffSingerExport);
     preparedDiffSingerOptions = ds;
     preparedFingerprint = fingerprint;
     audioPrepared = true;
 }
 
-bool McpServer::waitForRender(const AudioEngine& renderer, double timeoutSeconds, juce::String& error)
+bool McpServer::waitForRender(double timeoutSeconds, juce::String& error)
 {
     const auto started = juce::Time::getMillisecondCounterHiRes();
-    while (renderer.renderProgress().has_value())
+    while (audio->renderProgress().has_value())
     {
         if ((juce::Time::getMillisecondCounterHiRes() - started) * 0.001 >= timeoutSeconds)
         {
@@ -2051,7 +2236,7 @@ bool McpServer::waitForRender(const AudioEngine& renderer, double timeoutSeconds
         }
         juce::Thread::sleep(10);
     }
-    error = renderer.activeRenderWarnings();
+    error = audio->activeRenderWarnings();
     return error.isEmpty();
 }
 

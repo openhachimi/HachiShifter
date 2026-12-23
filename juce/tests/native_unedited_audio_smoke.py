@@ -34,7 +34,7 @@ def main():
         snapshot=json.loads(client.call('project_snapshot'));track=snapshot['tracks'][0];clip=track['clips'][0]
         before=clip['notes'];print('backend='+response,flush=True)
         print('inferred_breath_max='+str(max((n['breath'] for n in before),default=0)),flush=True)
-        algorithms=['nsf-hifigan'] if baseline else ['nsf-hifigan','world','llsm2']
+        algorithms=['nsf-hifigan'] if baseline else ['nsf-hifigan','world','wcsndm-k2']
         for algorithm in algorithms:
             client.call('set_track',{'track_id':track['id'],'pitch_algorithm':algorithm,'normalize_volume':False,
                 'volume':.25,'pan':-1 if pcm.shape[1]==1 else 0})

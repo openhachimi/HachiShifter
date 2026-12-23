@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include "WindowLayout.h"
 #include "Hamood.h"
 #include "HamoodProject.h"
 #include "HamoodTimelinePanel.h"
