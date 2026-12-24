@@ -7003,8 +7003,9 @@ void MainComponent::ensureAssetManager()
                 if(unique.empty()||cancel->load())return;
                 juce::String issue;const auto signature=MaterialSourceAnalysisCache::signature(config,issue);
                 int reused=0,analysed=0;
-                if(signature.isNotEmpty())for(const auto& [sha,src]:unique)
+                if(signature.isNotEmpty())for(const auto& item:unique)
                 {
+                    const auto& src=item.second;
                     if(cancel->load())return;
                     juce::String why;bool hit=false;
                     if(inbox::warm(root,src,config,signature,[cancel]{return cancel->load();},hit,why))

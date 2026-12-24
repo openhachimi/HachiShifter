@@ -247,8 +247,10 @@ void MainComponent::presentMaterialPronunciationInput(const std::shared_ptr<Mate
             // no @analysis of its own. Reuse only a fully validated payload for
             // the SAME complete WAV SHA from the captured inventory documents.
             // Paths, filenames and annotation offsets are never pitch proof.
-            if(valid&&!facts)for(const auto& [path,document]:prepared->catalogue.validatedDocuments)
+            if(valid&&!facts)for(const auto& candidateDocument:prepared->catalogue.validatedDocuments)
             {
+                const auto& path=candidateDocument.first;
+                const auto& document=candidateDocument.second;
                 if(!session->active)return;
                 const auto owner=std::find_if(document->audio.begin(),document->audio.end(),[](const auto& a){return a.analysisCache.isNotEmpty();});
                 if(owner==document->audio.end())continue;
