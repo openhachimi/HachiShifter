@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import wave
 
 from editor_commands import query_editor
 
@@ -23,6 +24,16 @@ MAINTENANCE = {name: ('out',) for name in (
     'hamood','translation-file','track-views','ai-tool-contract','mcp-transport-guard',
     'material-owner','ds-scope','clip-length','project-safety','save-point')}
 EXTENDED = {
+    "analysis-delivery": ("out",),
+    "native-edge-profile-gui": ("out",),
+    "joined-vibrato": ("out",),
+    "native-virtual-connection-ui": ("out",),
+    "native-force-connection-ui": ("out",),
+    "ds-jobs": ("out",),
+    "native-separation-ui": ("seam_audio",),
+    "native-note-copy-paste": ("out",),
+    "native-partial-cut-move": ("out",),
+    "native-partial-cut-drag-gesture": ("out",),
     "isolated-export": ("out",),
     "export-targets": (),
     "midi-export-scope": ("out",),
@@ -156,6 +167,8 @@ def run_case(name, exe, runtime, output, timeout):
     values = {"out": target / 'result', "engine": engine, "nsf": nsf, "K2": "K2"}
     if name == 'utau-resampler-settings':
         values['placeholder'] = target / 'settings-only.exe'
+    if name == 'native-separation-ui':
+        values['seam_audio'] = target / 'local-seam.wav'
     args = [str(exe), "--smoke-" + name] + [str(values[key]) for key in CASES[name]]
     required = []
     if name in WCSNDM or name == "wav-export-options":
@@ -173,6 +186,11 @@ def run_case(name, exe, runtime, output, timeout):
 
     try:
         env = environment(target, runtime)
+        if 'seam_audio' in values:
+            # The UI check supplies two explicit pitch contours on one source.
+            with wave.open(str(values['seam_audio']), 'wb') as audio:
+                audio.setparams((1, 2, 48000, 0, 'NONE', 'not compressed'))
+                audio.writeframes(bytes(48000 * 2 * 2))
         if 'placeholder' in values:
             with values['placeholder'].open('xb') as file:
                 file.write(b'Path selection only; not an executable.')

@@ -1,6 +1,7 @@
 #pragma once
 #include "../MainComponent.h"
 #include "../NativeOverlapConnection.h"
+#include "../NativeVirtualPitchPlan.h"
 #include "../Theme.h"
 #include <juce_cryptography/juce_cryptography.h>
 #include <iostream>
@@ -63,7 +64,8 @@ bool MainComponent::diagnosticNativeForceConnectionUi(const juce::File& output)
         ClipData clip;clip.id="clip-"+juce::String(i);clip.sourceFile=sources[i];clip.startSeconds=i*.75;clip.durationSeconds=clip.sourceDurationSeconds=1;
         clip.sourceOffsetSeconds=.1;clip.sourceTimeMap={{0,0},{1,1}};clip.fadeInSeconds=i?.13:.17;clip.fadeOutSeconds=i?.11:.07;
         NoteData note;note.id=i?"B":"A";note.label=i?"b":"a";note.durationSeconds=1;note.midiNote=note.sourceMidiCenter=i?67.f:60.f;
-        note.sourcePitchMeasured=true;note.contour={{0,0,0,true},{1,0,0,true}};
+        note.sourcePitchMeasured=true;
+        for(int frame=0;frame<=200;++frame)note.contour.push_back({frame*.005,0,0,true});
         note.pitchControlPoints={{0,note.midiNote,PitchCurveShape::linear},{1,note.midiNote,PitchCurveShape::linear}};
         note.materialAudioId=i?"audio-b":"audio-a";note.materialRegionId=i?"row-b":"row-a";
         note.materialSourceStartSeconds=note.nativeSourceStartSeconds=.1;note.materialSourceEndSeconds=note.nativeSourceEndSeconds=1.1;
@@ -81,10 +83,29 @@ bool MainComponent::diagnosticNativeForceConnectionUi(const juce::File& output)
     pianoRoll.setRowHeight(24);pianoRoll.setPixelsPerSecond(360);pianoRoll.setShowWaveforms(false);pianoRoll.setShowNativeRenderedWaveforms(false);
     pianoRoll.setShowNoteLabels(true);pianoRoll.setShowPhonemeInfo(false);pianoRoll.setReadsVoicebankInBackground(false);
     const auto before=project.contentFingerprint();const auto revision=project.revisionNumber();
-    const auto seamIs=[&](double time){pianoRoll.refreshFromModel();const auto seams=pianoRoll.nativeForcedSeams();return seams.size()==1&&eq(seams[0].second,time);};
+    const auto seamIs=[&](double time){
+        pianoRoll.refreshFromModel();const auto d=project.snapshot();NativeVirtualConnectionPlan plan;
+        return d.nativeVirtualGroups.size()==1&&pianoRoll.diagnosticVirtualGroupViewCount()==1
+            &&resolveNativeVirtualGroup(d.tracks.front(),d.nativeVirtualGroups.front(),plan,error)&&plan.handovers.size()==1
+            &&eq((plan.handovers[0].from+plan.handovers[0].to)*.5,time);
+    };
     const auto activeBridge=[&](const ProjectData& data,double from,double to)
-    {if(data.tracks.empty())return false;const auto curves=resolvedConnectionPitchCurves(data.tracks[0],data.nativeConnections);return curves.size()==1&&curves[0].active
-        &&eq(curves[0].fromSeconds,from)&&eq(curves[0].toSeconds,to)&&eq(curves[0].points.front().targetMidi,60)&&eq(curves[0].points.back().targetMidi,67);};
+    {if(data.tracks.empty()||data.nativeVirtualGroups.size()!=1||!data.nativeConnections.empty())return false;
+        NativeVirtualConnectionPlan geometry;const auto& g=data.nativeVirtualGroups.front();
+        if(!resolveNativeVirtualGroup(data.tracks[0],g,geometry,error))return false;
+        const auto protectedCurve=planNativeVirtualPitch(data.tracks[0],g,geometry);
+        log+="protected="+protectedCurve.issue+"\n";
+        if(protectedCurve.active||!protectedCurve.issue.contains("Manual note pitch"))return false;
+        // The authored PB must remain authoritative. Independently exercise
+        // automatic interpolation on an otherwise identical unedited pair.
+        auto unedited=data.tracks[0];for(auto& c:unedited.clips)for(auto& n:c.notes)n.pitchControlPoints.clear();
+        const auto curve=planNativeVirtualPitch(unedited,g,geometry);
+        log+="automatic="+curve.issue+"\n";
+        const auto& points=curve.segments.empty()?curve.points:curve.segments.front().points;
+        if(points.size()<2)return false;
+        log+="bridge="+juce::String(points.front().timeSeconds,5)+".."+juce::String(points.back().timeSeconds,5)+"\n";
+        return curve.active&&eq(points.front().targetMidi,60)&&eq(points.back().targetMidi,67)
+            &&points.front().timeSeconds<(from+to)*.5&&points.back().timeSeconds>(from+to)*.5;};
     const auto capture=[&](const juce::String& name,bool checkOpenGap)
     {
         pianoRoll.refreshFromModel();const int cropY=std::max(0,int(pianoRoll.diagnosticYForMidi(67))-34);
@@ -115,8 +136,8 @@ bool MainComponent::diagnosticNativeForceConnectionUi(const juce::File& output)
     check("actual_toolbar_control_ID_enabled",spliceButton.getComponentID()=="native.forceConnection"&&spliceButton.isEnabled());
     spliceButton.triggerClick();check("toolbar_actual_async_user_click_dispatched",wait([&]{return project.revisionNumber()!=revision;}));
     const auto joined=project.snapshot();
-    const bool compound=joined.tracks.size()==1&&joined.tracks[0].clips.size()==1&&joined.tracks[0].clips[0].nativeAudioLinked
-        &&joined.tracks[0].clips[0].parts.size()==2&&joined.nativeConnections.size()==1&&joined.nativeConnections[0].type=="native-overlap";
+    const bool compound=joined.tracks.size()==1&&joined.tracks[0].clips.size()==2&&joined.nativeConnections.empty()
+        &&joined.nativeVirtualGroups.size()==1&&joined.nativeVirtualGroups[0].orderedNoteIds==std::vector<juce::String>{"A","B"};
     check("toolbar_routes_native_force_not_old_pitch_only_overlap_rejection",compound&&project.revisionNumber()==revision+1);
     check("toolbar_computes_live_60_to_67_bridge",activeBridge(joined,.825,.925));
     check("PianoRoll_real_expanded_view_retains_unexpanded_proof_seam",seamIs(.875));
@@ -124,7 +145,7 @@ bool MainComponent::diagnosticNativeForceConnectionUi(const juce::File& output)
     bool preserved=compound;
     if(compound)
     {
-        const auto expanded=expandedClipParts(joined.tracks[0].clips[0]);preserved=expanded.size()==2;
+        const auto& expanded=joined.tracks[0].clips;preserved=expanded.size()==2;
         for(std::size_t i=0;preserved&&i<expanded.size();++i)
         {
             const auto& a=seed.tracks[0].clips[i];const auto& b=expanded[i];
@@ -148,10 +169,10 @@ bool MainComponent::diagnosticNativeForceConnectionUi(const juce::File& output)
     check("toolbar_force_is_single_undo",project.undo()&&!project.canUndo()&&project.contentFingerprint()==before);pump();select();
     const auto menuIds=pianoRoll.diagnosticEnabledNoteMenuIds("A");check("actual_note_menu_24_enabled",std::find(menuIds.begin(),menuIds.end(),24)!=menuIds.end());
     const auto menuRevision=project.revisionNumber();pianoRoll.applyNoteMenuChoice("A",24,0,{"A","B"});pump();
-    const auto menuJoined=project.snapshot();check("actual_menu_24_uses_same_atomic_native_core",menuJoined.nativeConnections.size()==1&&menuJoined.nativeConnections[0].type=="native-overlap"
-        &&menuJoined.tracks[0].clips.size()==1&&menuJoined.tracks[0].clips[0].nativeAudioLinked&&project.revisionNumber()==menuRevision+1&&activeBridge(menuJoined,.825,.925)&&seamIs(.875));
+    const auto menuJoined=project.snapshot();check("actual_menu_24_uses_same_atomic_native_core",menuJoined.nativeVirtualGroups.size()==1&&menuJoined.nativeConnections.empty()
+        &&menuJoined.tracks[0].clips.size()==2&&project.revisionNumber()==menuRevision+1&&activeBridge(menuJoined,.825,.925)&&seamIs(.875));
     check("menu_force_is_single_undo",project.undo()&&!project.canUndo()&&project.contentFingerprint()==before);pump();select();
-    spliceButton.triggerClick();check("toolbar_reestablishes_after_menu_undo",wait([&]{return project.snapshot().nativeConnections.size()==1;}));
+    spliceButton.triggerClick();check("toolbar_reestablishes_after_menu_undo",wait([&]{return project.snapshot().nativeVirtualGroups.size()==1;}));
     check("actual_native_group_move",project.moveNativeNotes({"A","B"},.4,0,&error));pump();
     check("actual_GUI_cutline_and_graph_follow_live_group_move",seamIs(1.275)&&activeBridge(project.snapshot(),1.225,1.325));capture("toolbar-native-overlap-moved",false);
     const auto saved=root.getChildFile("actual-main-forced-moved.hjpx");ProjectModel cold;
@@ -159,11 +180,12 @@ bool MainComponent::diagnosticNativeForceConnectionUi(const juce::File& output)
     project.resetDocument(cold.snapshot());project.dispatchPendingMessages();select();check("cold_reopen_GUI_uses_live_proof_cutline",seamIs(1.275)&&activeBridge(project.snapshot(),1.225,1.325));
     const auto pitched=cold.snapshot();
     const auto disableRevision=project.revisionNumber();spliceButton.triggerClick();
-    check("second_toolbar_user_click_disables_pitch",wait([&]{const auto d=project.snapshot();return d.nativeConnections.size()==1&&d.nativeConnections[0].pitchCurve.empty();}));
-    const auto disabled=project.snapshot();check("pitch_disable_keeps_physical_compound_crossfade_and_live_GUI_line",disabled.tracks[0].clips.size()==1&&disabled.tracks[0].clips[0].nativeAudioLinked
-        &&disabled.nativeConnections[0].type=="native-overlap"&&project.revisionNumber()==disableRevision+1
-        &&eq(disabled.tracks[0].clips[0].parts[0].crossfadeOutSeconds,.25)&&eq(disabled.tracks[0].clips[0].parts[1].crossfadeInSeconds,.25)&&seamIs(1.275));
-    capture("toolbar-native-overlap-pitch-disabled-open-cutline",true);
+    check("second_toolbar_user_click_disables_pitch",wait([&]{const auto d=project.snapshot();return d.nativeVirtualGroups.size()==1&&!d.nativeVirtualGroups[0].enabled;}));
+    const auto disabled=project.snapshot();check("pitch_disable_keeps_physical_owners_and_live_route",disabled.tracks[0].clips.size()==2
+        &&disabled.nativeConnections.empty()&&project.revisionNumber()==disableRevision+1
+        &&eq(disabled.tracks[0].clips[0].fadeOutSeconds,.07)&&eq(disabled.tracks[0].clips[1].fadeInSeconds,.13)&&seamIs(1.275));
+    capture("toolbar-native-overlap-disabled",false);
+    check("disabled_group_visible_and_no_legacy_edge",pianoRoll.diagnosticVirtualMarkerCount()>0&&pianoRoll.nativeForcedSeams().empty());
     // Use the same actual renderer/cache for on -> off -> on. The source
     // controls are known C4/G4 sines, not an ASR or human-voice oracle.
     AudioEngine rendered(false);rendered.prepareToPlay(257,48000);

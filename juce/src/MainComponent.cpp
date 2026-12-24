@@ -1352,6 +1352,11 @@ MainComponent::MainComponent()
     addAndMakeVisible(selectionSummaryLabel);
     selectionSummaryLabel.setJustificationType(juce::Justification::centredRight);
     pianoRoll.onEditRejected=[this](const juce::String& message){showStatusText(I18n::message(message),8000);};
+    pianoRoll.onCopyAudioNotes=[this]{copySelectedNotes(false);};
+    pianoRoll.onCutAudioNotes=[this]{copySelectedNotes(true);};
+    pianoRoll.canPasteAudioNotes=[this]{return !sourceEditActive&&projectedTrackEditable&&displayedTrackType==TrackType::hachi
+        &&!copiedNativeClips.empty()&&!exportBlocksProjectEdits()&&!mcpExportInProgress()&&!communityDatasetImportBlocksProjectEdits();};
+    pianoRoll.onPasteAudioNotes=[this](double at){if(pianoRoll.canPasteAudioNotes())pasteCopiedNotes(at);};
     pianoRoll.onNoteSelected = [this](const juce::String& noteId)
     {
         if(!sourceEditActive&&!focusingNote&&!focusingClip&&noteId.isNotEmpty())
@@ -1427,9 +1432,10 @@ MainComponent::MainComponent()
     trackList.outputEngineNameProvider = timeline.outputEngineNameProvider;
     trackList.peakProvider = [this](const juce::String& trackId) { return audio.trackPeak(trackId); };
     trackList.onMixPreview=[this](const auto& id,bool pan,float value,bool restore){
-        auto tracks=project.trackListSnapshot();
-        if(!restore)for(auto& t:tracks.tracks)if(t.id==id){if(pan)t.pan=value;else t.volume=value;break;}
-        audio.updateTrackMix(tracks,project.documentIdentity());
+        if(closingUI)return;
+        const auto document=project.documentIdentity();
+        if(!restore)audio.previewTrackFader(id,pan,value,document);
+        else audio.updateTrackMix(project.trackListSnapshot(),document);
     };
     pianoRoll.onTrackFocusChanging=[this]{rememberTrackEditorView();};
     pianoRoll.onTrackFocusChanged=[this](const auto& id){restoreTrackEditorView(id);};
@@ -2247,6 +2253,10 @@ void MainComponent::setSpliceView(bool enable)
             spliceEditor->canEdit=[this]{return !exportBlocksProjectEdits()&&!mcpExportInProgress()&&!communityDatasetImportBlocksProjectEdits();};
             spliceEditor->onStatus=[this](const auto& msg){showStatusText(msg);};
             spliceEditor->onModeChanged=[this]{syncSpliceToolbar();};
+            spliceEditor->onCopyAudioNotes=pianoRoll.onCopyAudioNotes;
+            spliceEditor->onCutAudioNotes=pianoRoll.onCutAudioNotes;
+            spliceEditor->onPasteAudioNotes=pianoRoll.onPasteAudioNotes;
+            spliceEditor->canPasteAudioNotes=pianoRoll.canPasteAudioNotes;
             spliceEditor->onSelection=[this](const auto& lane,const auto& ids){
                 if(!spliceView||lane!=selectedTrackId||closingUI)return;
                 // Hidden tuning view mirrors the active editor without seeking
@@ -5256,7 +5266,8 @@ void MainComponent::finishPendingEditingMixPlayback()
 {
     if(pendingEditingMixTrack.isEmpty())return;
     if(pendingEditingMixTrack!=selectedTrackId||pendingEditingMixDocument!=project.documentIdentity()
-        ||pendingEditingMixRevision!=project.revisionNumber()||closingUI||sourceEditActive||sourcePreviewActive
+        ||(pendingEditingMixRevision!=project.revisionNumber()&&!project.onlyTrackMixSince(pendingEditingMixDocument,pendingEditingMixRevision))
+        ||closingUI||sourceEditActive||sourcePreviewActive
         ||exportBlocksProjectEdits()||communityDatasetImportBlocksProjectEdits())
     {pendingEditingMixTrack.clear();return;}
     if(audio.preparationPending())return;
@@ -5292,7 +5303,16 @@ MainComponent::PlaybackRequestScope MainComponent::playbackRequestScope() const
 
 void MainComponent::cancelSupersededPlayback()
 {
-    if(!playWhenRenderReady||pendingPlaybackScope==playbackRequestScope())return;
+    if(!playWhenRenderReady)return;
+    const auto current=playbackRequestScope();
+    if(pendingPlaybackScope==current)return;
+    // A fader change does not invalidate the selected region or its PCM.
+    // Never rebase a request across a musical edit, selection or song change.
+    if(current.document==pendingPlaybackScope.document&&current.track==pendingPlaybackScope.track
+        &&current.clip==pendingPlaybackScope.clip&&current.notes==pendingPlaybackScope.notes
+        &&project.onlyTrackMixSince(current.document,pendingPlaybackScope.revision)){
+        pendingPlaybackScope.revision=current.revision;return;
+    }
     playWhenRenderReady=false;pendingPlaybackScope={};pendingAuditionStart.reset();
     if(!audio.isPlaying()){audio.setPlayUntil(0.);playbackRun.reset();}
 }
@@ -5410,7 +5430,15 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
         project.redo();
         return true;
     }
-    if(spliceView&&key.getModifiers().isCommandDown()&&(key.isKeyCode('G')||key.isKeyCode('X')||key.isKeyCode('C')||key.isKeyCode('V')||key.isKeyCode('D')||key.isKeyCode(juce::KeyPress::returnKey)))return true;
+    if(spliceView&&key.getModifiers().isCommandDown()){
+        if(key.isKeyCode('C')){copySelectedNotes(false);return true;}
+        if(key.isKeyCode('X')){copySelectedNotes(true);return true;}
+        if(key.isKeyCode('V')){
+            if(pianoRoll.canPasteAudioNotes())pasteCopiedNotes(key.getModifiers().isShiftDown()?audio.position():spliceEditor->pasteAnchor().value_or(audio.position()));
+            return true;
+        }
+        if(key.isKeyCode('G')||key.isKeyCode('D')||key.isKeyCode(juce::KeyPress::returnKey))return true;
+    }
     if (key.getModifiers().isCommandDown() && key.getKeyCode() == juce::KeyPress::returnKey)
     {
         showMaterialPronunciationInput();
@@ -7316,10 +7344,11 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         menu.addItem(851, strings.text("autoMaterial.command"), automaticMaterialSelectionAvailable());
         menu.addSeparator();
         const auto hasNotes = !spliceView&&!pianoRoll.selectedNoteIds().empty();
-        menu.addItem(16, strings.text("edit.copyNotes"), hasNotes);
-        menu.addItem(17, strings.text("edit.cutNotes"), hasNotes);
-        menu.addItem(51, strings.text("edit.pasteNotesAtOrigin"), !spliceView&&!copiedNotes.empty());
-        menu.addItem(18, strings.text("edit.pasteNotes"), !spliceView&&!copiedNotes.empty());
+        menu.addItem(16, strings.text(spliceView?"edit.copyAudioNotes":"edit.copyNotes"),spliceView?spliceEditor->selectedId().isNotEmpty():hasNotes);
+        menu.addItem(17, strings.text("edit.cutNotes"), spliceView?spliceEditor->selectedId().isNotEmpty():hasNotes);
+        const auto canPaste=spliceView?pianoRoll.canPasteAudioNotes():!copiedNotes.empty();
+        menu.addItem(51, strings.text("edit.pasteNotesAtOrigin"), canPaste);
+        menu.addItem(18, strings.text("edit.pasteNotes"), canPaste);
         menu.addSeparator();
         menu.addItem(58, utf8("HAMOOD 自动和声…"), !diffSingerBusy);
         menu.addItem(27, strings.text("edit.transposeCents"), hasNotes);
@@ -7530,7 +7559,7 @@ void MainComponent::menuItemSelected(int id, int)
     else if (id == 26){if(spliceView)spliceEditor->clearSelection();else pianoRoll.clearNoteSelection();}
     else if (id == 16) copySelectedNotes(false);
     else if (id == 17) copySelectedNotes(true);
-    else if (id == 18) pasteCopiedNotes();
+    else if (id == 18) pasteCopiedNotes(audio.position());
     else if (id == 58) showHamood();
     else if (id == 27) showTransposeNotesDialog();
     else if (id == 28) showSetNotesPitchDialog();
@@ -8028,24 +8057,38 @@ void MainComponent::showSetNotesPitchDialog()
 
 void MainComponent::copySelectedNotes(bool cut)
 {
-    const auto ids = pianoRoll.selectedNoteIds();
+    if(spliceView&&(!spliceEditor||!spliceEditor->canSeparate()))return;
+    if(cut&&(sourceEditActive||exportBlocksProjectEdits()||mcpExportInProgress()||communityDatasetImportBlocksProjectEdits()))return;
+    const auto document=project.documentIdentity(),revision=project.revisionNumber();
+    const auto ids = spliceView?spliceEditor->selectedNotes():pianoRoll.selectedNoteIds();
     if (ids.empty()) return;
     const auto data = project.snapshot();
     std::vector<std::pair<double, NoteData>> notes;
+    bool expectsAudio=spliceView;
     for (const auto& track : data.tracks)
         for (const auto& clip : track.clips)
             for (const auto& note : clip.notes)
-                if (std::find(ids.begin(), ids.end(), note.id) != ids.end())
+                if (std::find(ids.begin(), ids.end(), note.id) != ids.end()){
                     notes.emplace_back(clip.startSeconds + note.startSeconds, note);
+                    if(trackShowsAllNativeRegions(track)&&(!clip.parts.empty()||clip.sourceFile.hasFileExtension("wav;aif;aiff;flac;mp3;ogg")))expectsAudio=true;
+                }
     if (notes.empty()) return;
     std::stable_sort(notes.begin(), notes.end(), [](const auto& left, const auto& right)
     {
         return left.first < right.first;
     });
+    auto native = copyNativeAudioNotes(data, ids);
+    size_t copiedCount=0;for(const auto& c:native.clips)copiedCount+=c.notes.size();
+    if(notes.size()!=ids.size()||((expectsAudio||copiedCount!=0)&&copiedCount!=ids.size())){
+        showStatusText(strings.text("splice.blocked"));return;
+    }
+    if(cut&&copiedCount&&!project.cutNativeAudioNotes(ids,document,revision)){
+        showStatusText(strings.text("splice.blocked"));return;
+    }
     const auto origin = notes.front().first;
     copiedOriginSeconds = origin;
     copiedTrackId.clear();
-    for (const auto& track : project.snapshot().tracks)
+    for (const auto& track : data.tracks)
         for (const auto& clip : track.clips)
             for (const auto& note : clip.notes)
                 if (std::find(ids.begin(), ids.end(), note.id) != ids.end())
@@ -8053,12 +8096,13 @@ void MainComponent::copySelectedNotes(bool cut)
     copiedClipId.clear();
     copiedNotes.clear(); copiedNativeClips.clear(); copiedNativeConnections.clear();
     copiedNotes.reserve(notes.size());
+    copiedNativeGroups=std::move(native.groups);
+    copiedNativeTransitions=std::move(native.transitions);
     for (auto& [absolute, note] : notes)
     {
         note.startSeconds = absolute - origin;
         copiedNotes.push_back(std::move(note));
     }
-    auto native = copyNativeAudioNotes(data, ids);
     if (!native.clips.empty())
     {
         copiedOriginSeconds = native.originSeconds;
@@ -8067,7 +8111,8 @@ void MainComponent::copySelectedNotes(bool cut)
     }
     if (cut)
     {
-        project.removeNotes(ids);
+        if(!copiedCount)project.removeNotes(ids);
+        if(spliceView)spliceEditor->clearSelection();
         pianoRoll.clearNoteSelection();
     }
     statusLabel.setText(strings.text(cut ? "status.notesCut" : "status.notesCopied"),
@@ -8167,7 +8212,8 @@ void MainComponent::pasteCopiedNotesInto(const juce::String& clipId, double atSe
 
 void MainComponent::pasteCopiedNotes(std::optional<double> atSeconds)
 {
-    if (copiedNotes.empty()) return;
+    if (copiedNotes.empty()||exportBlocksProjectEdits()||mcpExportInProgress()||communityDatasetImportBlocksProjectEdits()
+        ||(spliceView&&!pianoRoll.canPasteAudioNotes())) return;
     const auto data = project.snapshot();
     const auto trackId = pasteTargetTrack();
     const auto sameTrack = trackId.isNotEmpty() && trackId == copiedTrackId;
@@ -8187,10 +8233,11 @@ void MainComponent::pasteCopiedNotes(std::optional<double> atSeconds)
     }
     const auto target = pasteTargetSeconds(sameTrack, audio.position(),
                                            copiedOriginSeconds, selectionStart,
-                                           atSeconds, pianoRoll.pasteAnchorSeconds());
+                                           atSeconds, spliceView?spliceEditor->pasteAnchor():pianoRoll.pasteAnchorSeconds());
     if (!copiedNativeClips.empty())
     {
-        const auto inserted = project.insertNativeAudioClips(trackId, copiedNativeClips, copiedNativeConnections, target);
+        const auto inserted = project.insertNativeAudioClips(trackId,copiedNativeClips,copiedNativeConnections,target,
+            copiedNativeGroups,copiedNativeTransitions);
         if (inserted.empty())
         {
             statusLabel.setText(utf8("原生音频片段需粘贴到非 UTAU 旋律轨道，且原素材文件须可读取。"),juce::dontSendNotification);
@@ -8205,7 +8252,11 @@ void MainComponent::pasteCopiedNotes(std::optional<double> atSeconds)
                 if (std::any_of(clip.notes.begin(), clip.notes.end(),
                     [&](const auto& note) { return note.id == inserted.front(); }))
                     focusClip(clip.id);
-        pianoRoll.setSelectedNoteIds(inserted);
+        if(spliceView&&spliceEditor){
+            project.dispatchPendingMessages();
+            spliceEditor->showTrack(trackId,spliceEditor->leftTime(),inserted.front());
+            spliceEditor->selectFromTuning(inserted);
+        }else pianoRoll.setSelectedNoteIds(inserted);
         statusLabel.setText(strings.text("status.notesPasted"),juce::dontSendNotification);
         menuItemsChanged();return;
     }
@@ -8786,9 +8837,12 @@ void MainComponent::saveProjectAsync(juce::File file,std::function<void(bool)> c
         juce::MessageManager::callAsync([safe,file,point,revision,completion,ok,error,published]()mutable{
             if(!safe)return;
             safe->projectSavePending=false;
-            const bool same=safe->project.documentIdentity()==point.document&&(!published||safe->project.adoptTtsSave(*published,point,revision));
+            const bool same=ok&&safe->project.documentIdentity()==point.document&&(!published||safe->project.adoptTtsSave(*published,point,revision));
             if(!ok)safe->showError(error);
-            else if(same)safe->finishProjectSave(file,revision,point);
+            else if(same){
+                if(published)for(auto& clip:safe->copiedNativeClips)published->updateReferences(clip);
+                safe->finishProjectSave(file,revision,point);
+            }
             // An unsaved-close continuation may discard ONLY the saved revision.
             if(completion)completion(ok&&same&&safe->project.revisionNumber()==revision);
         });
@@ -8797,27 +8851,34 @@ void MainComponent::saveProjectAsync(juce::File file,std::function<void(bool)> c
 
 bool MainComponent::saveProjectTo(const juce::File& file)
 {
-    if(projectSavePending)return false;
+    juce::String error;bool cacheSaved=false;
+    if(saveProjectWithMaterials(file,cacheSaved,error))return true;
+    if(error.isNotEmpty())showError(error);
+    return false;
+}
+
+bool MainComponent::saveProjectWithMaterials(const juce::File& file,bool& cacheSaved,juce::String& error)
+{
+    cacheSaved=false;error.clear();
+    if(projectSavePending){error="A project save is in progress";return false;}
     commitPendingProjectEdits();
     rememberDiffSingerParameters();
     pianoRoll.setUtauNoteWaveforms(audio.utauNoteWaveforms());
     rememberTrackEditorView();
-    juce::String error;
     ProjectModel::SavePoint point;std::uint64_t revision;
     auto captured=project.persistenceSnapshot(point,revision);
     const auto pending=currentProjectFile==juce::File{}&&preferences?TtsMaterialMove::pendingFolder(preferences->getFile(),captured.ttsStagingId()):juce::File{};
     std::shared_ptr<TtsMaterialMove> published;
-    if (!ProjectModel::saveWithPendingTts(captured,file,pending,published,error))
-    {
-        showError(error);
-        return false;
+    if(!ProjectModel::saveWithPendingTts(captured,file,pending,published,error))return false;
+    if(project.documentIdentity()!=point.document||(published&&!project.adoptTtsSave(*published,point,revision))){
+        error="DOCUMENT_CHANGED: snapshot saved but not adopted by the active project";return false;
     }
-    if(published&&!project.adoptTtsSave(*published,point,revision))return false;
-    finishProjectSave(file,revision,point);
+    if(published)for(auto& clip:copiedNativeClips)published->updateReferences(clip);
+    cacheSaved=finishProjectSave(file,revision,point);
     return true;
 }
 
-void MainComponent::finishProjectSave(const juce::File& file,std::uint64_t revision,ProjectModel::SavePoint point)
+bool MainComponent::finishProjectSave(const juce::File& file,std::uint64_t revision,ProjectModel::SavePoint point)
 {
     const auto cacheSaved=backend::DiffSingerRenderer::saveProjectCache(file);
     savedPoint=point;
@@ -8826,8 +8887,9 @@ void MainComponent::finishProjectSave(const juce::File& file,std::uint64_t revis
     savedProjectRevision = revision;
     addRecentProject(file);
     statusLabel.setText(strings.text("status.projectSaved") + "  " + file.getFileName()
-        + (cacheSaved ? juce::String{} : utf8("；DS 缓存未能迁移，工程已保存")),
+         + (cacheSaved ? juce::String{} : utf8("；DS 缓存未能迁移，工程已保存")),
                         juce::dontSendNotification);
+    return cacheSaved;
 }
 
 void MainComponent::commitPendingProjectEdits()
@@ -10484,7 +10546,7 @@ void MainComponent::scheduleAnalysis(const juce::File& file,const juce::String& 
             }
             // A registered model/epoch mismatch must NOT be bypassed by the old
             // content-only in-memory cache. Legacy unregistered sources keep it.
-            if(!registeredCachePresent&&firstTicket)
+            if(!cancelled()&&!registeredCachePresent&&firstTicket)
             {
                 cacheRevision=model->revisionNumber();
                 applied=model->completeMaterialSourceAnalysis(*firstTicket,{},attachError,task->document);
@@ -10504,8 +10566,12 @@ void MainComponent::scheduleAnalysis(const juce::File& file,const juce::String& 
             result=backend::AnalysisService::analyse(task->file,config,error,[safe,task](double value)
             {
                 juce::MessageManager::callAsync([safe,task,value]
-                {if(safe&&!safe->closingUI&&!task->cancelled&&!safe->importInProgress&&safe->project.documentIdentity()==task->document)
-                    {safe->nativeAnalysisName=task->file.getFileName();safe->nativeAnalysisProgress=value;}});
+                {
+                    if(!safe||safe->closingUI||task->cancelled||safe->importInProgress||safe->project.documentIdentity()!=task->document)return;
+                    const auto live=safe->nativeAnalysisTasks.find(task->key);
+                    if(live==safe->nativeAnalysisTasks.end()||live->second!=task)return;
+                    safe->nativeAnalysisName=task->file.getFileName();safe->nativeAnalysisProgress=value;
+                });
             });
         }
         std::vector<NativeAnalysisTask::Recipient> recipients;
@@ -10517,7 +10583,7 @@ void MainComponent::scheduleAnalysis(const juce::File& file,const juce::String& 
         if(unchanged&&!cancelled()&&cached&&!factsReady&&(!applied||model->revisionNumber()!=cacheRevision))
         {
             if(trimOnly)applied|=model->restorePendingTrimAnalysis(task->file,task->fingerprint,task->document);
-            for(const auto& r:recipients)if(r.ticket&&r.ticket->sourceFingerprint==task->fingerprint)
+            for(const auto& r:recipients)if(!cancelled()&&r.ticket&&r.ticket->sourceFingerprint==task->fingerprint)
             {applied|=model->completeMaterialSourceAnalysis(*r.ticket,{},attachError,task->document);break;}
         }
         if(unchanged&&!cancelled()&&factsReady)

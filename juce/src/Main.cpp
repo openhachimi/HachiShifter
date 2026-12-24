@@ -6101,11 +6101,8 @@ public:
                 backend::UtauRenderer::invalidateVoicebankCache();
 
                 ProjectModel project;
-                const auto clipId = project.addAudioFile(folder.getChildFile("tone.wav"),
-                                                         2.0, 0.0, {});
-                const auto trackId = project.snapshot().tracks.front().id;
-                project.setTrackCompose(trackId, true);
-                project.setTrackPitchAlgorithm(trackId, PitchAlgorithm::utau);
+                const auto trackId=project.addTypedTrack(TrackType::utau,"Flag curve");
+                const auto clipId=project.addClip(trackId,0.,2.);
                 project.setTrackVoicebankDirectory(trackId, folder);
                 const auto noteId = project.addNote(clipId, 0.5, 0.5, 60.0f);
                 const auto besideId = project.addNote(clipId, 1.2, 0.5, 60.0f);
@@ -6198,7 +6195,7 @@ public:
                     const juce::File resampler(arguments[1].unquoted());
                     const auto rendered = [&](const juce::String& only)
                     {
-                        AudioEngine engine;
+                        AudioEngine engine(false);engine.prepareToPlay(512,44100.);
                         engine.setUtauResamplerFile(resampler);
                         engine.setUtauRenderNoteSelection({ only });
                         engine.syncProject(project.snapshot());
@@ -6212,6 +6209,7 @@ public:
                         juce::String error;
                         juce::MemoryBlock bytes;
                         if (engine.exportWav(output, error)) output.loadFileAsData(bytes);
+                        if(bytes.isEmpty())std::cerr<<"Flag export: "<<error<<" "<<engine.activeRenderWarnings()<<std::endl;
                         output.deleteFile();
                         return bytes;
                     };
@@ -6223,8 +6221,8 @@ public:
                     const auto plainWithCurve = rendered(noteId);
                     project.setNotesUtauFlagCurveEnabled({ noteId }, false);
                     const auto plainWithout = rendered(noteId);
-                    heardInJie = jieWithCurve.getSize() > 0 && jieWithCurve != jieWithout;
-                    heardInPlain = plainWithCurve.getSize() > 0
+                    heardInJie = jieWithCurve.getSize() > 0 && !jieWithout.isEmpty() && jieWithCurve != jieWithout;
+                    heardInPlain = plainWithCurve.getSize() > 0 && !plainWithout.isEmpty()
                         && plainWithCurve != plainWithout;
                     renderedSizes = "|jie_bytes=" + juce::String(jieWithCurve.getSize())
                         + "|plain_bytes=" + juce::String(plainWithCurve.getSize());

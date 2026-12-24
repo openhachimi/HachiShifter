@@ -107,6 +107,7 @@ public:
     std::uint64_t queueSnapshot(std::shared_ptr<const ProjectData>,bool exportMode,
                                 WavExportComponent component=WavExportComponent::full,std::uint64_t document=0);
     void updateTrackMix(const ProjectData&,std::uint64_t document);
+    void previewTrackFader(const juce::String& id,bool pan,float value,std::uint64_t document);
     struct NativeUpdateReport {unsigned submitted=0,reused=0,skippedAssemblies=0,bridged=0;};
     NativeUpdateReport diagnosticNativeUpdate()const {const juce::ScopedReadLock lock(renderLock);return lastNativeUpdate;}
     void diagnosticHoldRenderQueue(bool hold);
@@ -501,7 +502,14 @@ private:
         double incomingStart=0.;
         std::size_t incomingMember=0;
     };
-    struct LiveMix {std::atomic<float> volume{1.f},pan{0.f};std::atomic<bool> audible{true};};
+    struct MixValues {float volume=1.f,pan=0.f;bool audible=true;};
+    struct LiveMix {
+        std::atomic<float> volume{1.f},pan{0.f};std::atomic<bool> audible{true};
+        // After publication only the audio callback accesses these copies.
+        MixValues block,next;
+    };
+    std::atomic<std::uint64_t> mixSequence{0};
+    std::vector<std::shared_ptr<LiveMix>> publishedMix;
     std::mutex liveMixMutex;
     std::uint64_t mixDocument=0;
     std::map<std::string,std::shared_ptr<LiveMix>> liveMix;
@@ -657,7 +665,7 @@ private:
     std::uint64_t publishedDocument=0;
     std::atomic<int> mergedPhraseCount { 0 };
     [[nodiscard]] bool pendingAudioInRange(double start, double end, bool localMix = false,
-                                           float mixPosition = 0.f) const; // renderLock held
+                                           float mixPosition = 0.f,bool useBlockMix=false) const; // renderLock held
     [[nodiscard]] float editingMixGain(const LoadedClip&, float position01) const noexcept; // renderLock held
     [[nodiscard]] bool startPlayback(bool localMix);
     static std::vector<LoadedClip> prepareEditingReference(const TrackData&, juce::AudioFormatManager&);

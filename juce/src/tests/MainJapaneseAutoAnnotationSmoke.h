@@ -110,8 +110,10 @@ void MainComponent::diagnosticJapaneseAutoAnnotationUi(const juce::File& output,
             // Existing bare-native note exactly matches a generated source row:
             // physical-path legacy propagation would falsely bind it on Save.
             const auto& first=plan->results[0].rows.front();run->seed.tracks[0].clips[0].notes[1].nativeSourceStartSeconds=first.regionStartSeconds;run->seed.tracks[0].clips[0].notes[1].nativeSourceEndSeconds=first.regionEndSeconds;
-            auto invalid=run->seed;invalid.tracks[0].clips[0].notes[0].materialAudioId=run->newId;safe->project.resetDocument(invalid);
-            run->check("secondary_new_ID_in_use_guard",!ui->publishConfirmed(error)&&error.isNotEmpty());safe->project.resetDocument(run->seed);run->musicHash=safe->project.contentFingerprint();
+            // Edit in the same document; a reset retires the annotation wizard
+            // and would test the wrong guard instead of a conflicting audio ID.
+            auto invalid=run->seed;invalid.tracks[0].clips[0].notes[0].materialAudioId=run->newId;safe->project.replace(invalid);
+            run->check("secondary_new_ID_in_use_guard",!ui->publishConfirmed(error)&&error.isNotEmpty());safe->project.replace(run->seed);run->musicHash=safe->project.contentFingerprint();
             safe->pendingNativeAnalyses=run->pendingBefore+1; // counter-only regression, no fake inference backend
             run->check("actual_confirm_button_with_unbound_native_and_pending_counter",run->press(ui,"japanese.confirm"));run->stage=5;
         }

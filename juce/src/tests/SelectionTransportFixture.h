@@ -35,6 +35,12 @@ inline bool MainComponent::diagnosticSelectionTransport()
     queue();selectedClipId="other-clip";check("clip_change_cancels_wait",rejected());selectedClipId=oldClip;
     pianoRoll.clearNoteSelection();audio.setPosition(2.5);armSelectionPlayback();
     check("empty_selection_preserves_cursor",audio.position()==2.5&&!playbackRun&&project.savePoint()==original);
+    queue();project.setTrackMuted(track.id,true);project.setTrackPan(track.id,.5f);cancelSupersededPlayback();
+    check("pending_play_survives_mix_batch",playWhenRenderReady&&pendingAuditionStart==.7&&pendingPlaybackScope==playbackRequestScope());
+    const bool undone=project.undo();cancelSupersededPlayback();
+    check("pending_play_survives_mix_undo",undone&&playWhenRenderReady&&pendingAuditionStart==.7);
+    project.setNoteLabel("0","music-change");project.setTrackVolume(track.id,.35f);
+    check("mix_does_not_mask_musical_edit",rejected());
     queue();project.setNoteLabel("0","edited");check("revision_cancels_wait",rejected());
     queue();project.resetDocument(data);check("new_document_same_ids_cancels_wait",rejected());
     for(auto type:{TrackType::hachi,TrackType::diffSinger}){

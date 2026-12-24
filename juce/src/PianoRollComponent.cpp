@@ -3836,6 +3836,12 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
 
     juce::PopupMenu menu;
     menu.addSectionHeader(strings.text("Note"));
+    if(!sourceEditMode&&nativeNoteTimingEnabled(noteId)){
+        menu.addItem(copyAudioNotesItem,strings.text("edit.copyAudioNotes"),bool(onCopyAudioNotes));
+        menu.addItem(cutAudioNotesItem,strings.text("edit.cutNotes"),bool(onCutAudioNotes));
+        menu.addItem(pasteAudioNotesItem,strings.text("edit.pasteAudioNotes"),canPasteAudioNotes&&canPasteAudioNotes());
+        menu.addSeparator();
+    }
     menu.addItem(33,strings.text("Replace material..."),!sourceEditMode && nativeNoteTimingEnabled(noteId)
         && (onRequestMaterialSourceInput!=nullptr||onRequestMaterialSourceSequence!=nullptr));
     if (const auto* track = trackOf(noteId); track && !track->referenceOnly && nativeNoteTimingEnabled(noteId))
@@ -3907,6 +3913,7 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
         {
             juce::PopupMenu actions;
             actions.addItem(virtualSelectGroupItem,strings.text("virtual.selectGroup"));
+            actions.addItem(virtualExpandItem,strings.text("virtual.sources"),true,expandedVirtualGroup==group.id);
             actions.addItem(virtualToggleGroupItem,strings.text("virtual.enabled"),true,group.enabled);
             actions.addItem(virtualGeneratePitchItem,strings.text("virtual.generatePitch"),group.enabled);
             actions.addItem(virtualResetPitchItem,strings.text("virtual.resetPitch"),!group.pitchCurve.empty()||!group.hopPitchCurves.empty());
@@ -4097,6 +4104,24 @@ std::vector<juce::String> PianoRollComponent::diagnosticNoteMenuLayout(
     return menuLayout(buildNoteMenu(noteId).menu);
 }
 
+bool PianoRollComponent::openPaintedNoteMenu(const juce::MouseEvent& event,bool includeWrittenTail)
+{
+    if(sourceEditMode||!event.mods.isPopupMenu())return false;
+    // Follow the visible stacking order, including the consonant before the
+    // nominal attack. Never use a hit iterator after notifying the host.
+    for(auto it=noteHits.rbegin();it!=noteHits.rend();++it){
+        const bool painted=it->bounds.contains(event.position);
+        if(!painted&&!(includeWrittenTail&&it->nominalBounds.contains(event.position)))continue;
+        const auto* owner=trackOf(it->id);
+        if(!owner||owner->referenceOnly||owner->scoreReferenceOnly)continue;
+        if(!includeWrittenTail&&!trackShowsAllNativeRegions(*owner)
+            &&(!trackUsesVoicebankSynthesis(*owner)||event.position.x>=it->nominalBounds.getRight()))continue;
+        const auto id=it->id;automaticMaterialMenuScope=selectedNoteIds();
+        cancelPointDrag();selectClickedNote(id,{});repaint();showNoteContextMenu(id,event.getScreenPosition());return true;
+    }
+    return false;
+}
+
 void PianoRollComponent::showNoteContextMenu(const juce::String& noteId,
                                               juce::Point<int> screenPosition)
 {
@@ -4109,11 +4134,19 @@ void PianoRollComponent::showNoteContextMenu(const juce::String& noteId,
     automaticMaterialMenuScope.reset();
     const auto document = model.documentIdentity();
     juce::Component::SafePointer<PianoRollComponent> keep(this);
-    built.menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(
-        { screenPosition.x, screenPosition.y, 1, 1 }),
-        [keep, document, noteId, split, contextSeconds, mergeIds = std::move(mergeIds), automaticScope = std::move(automaticScope)](int result)
+    juce::Rectangle<int> anchor(screenPosition.x,screenPosition.y,1,1);
+    for(const auto& hit:noteHits)if(hit.id==noteId){
+        auto rect=(hit.bounds.contains(local.toFloat())?hit.bounds:hit.nominalBounds).getSmallestIntegerContainer();
+        if(auto* viewport=findParentComponentOfClass<juce::Viewport>())rect=rect.getIntersection(viewport->getViewArea());
+        if(!rect.isEmpty())anchor=localAreaToGlobal(juce::Rectangle<int>(std::clamp(local.x,rect.getX(),rect.getRight()-1),rect.getY(),1,rect.getHeight()));
+        break;
+    }
+    built.menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(anchor),
+        [keep, document, noteId, split, contextSeconds, serial=++noteMenuSerial, revision=model.revisionNumber(),scope=selectedNotes,owner=focusedTrack,mergeIds = std::move(mergeIds), automaticScope = std::move(automaticScope)](int result)
         {
-            if (keep == nullptr || keep->model.documentIdentity() != document) return;
+            if(!keep||keep->noteMenuSerial!=serial||keep->model.documentIdentity()!=document)return;
+            if(result&&(keep->sourceEditMode||!keep->isShowing()||keep->focusedTrack!=owner||keep->selectedNotes!=scope
+                ||(keep->model.revisionNumber()!=revision&&!keep->model.onlyTrackMixSince(document,revision))))return;
             if (result == automaticMaterialNoteMenuItem && keep->onRequestAutomaticMaterialSelection)
             { const auto callback = keep->onRequestAutomaticMaterialSelection; callback(automaticScope); return; }
             keep->applyNoteMenuChoice(noteId, result, split, mergeIds, contextSeconds);
@@ -4129,6 +4162,9 @@ void PianoRollComponent::applyNoteMenuChoice(
     const std::vector<juce::String>& mergeIds, double contextSeconds)
 {
     if (result == 0) { closeNativeOverlapSelector(); return; }
+    if(result==copyAudioNotesItem){if(onCopyAudioNotes)onCopyAudioNotes();return;}
+    if(result==cutAudioNotesItem){if(onCutAudioNotes)onCutAudioNotes();return;}
+    if(result==pasteAudioNotesItem){if(onPasteAudioNotes&&std::isfinite(contextSeconds))onPasteAudioNotes(contextSeconds);return;}
     if (result == automaticMaterialNoteMenuItem && onRequestAutomaticMaterialSelection)
     {
         auto ids=selectedNoteIds();
@@ -4256,6 +4292,10 @@ void PianoRollComponent::applyNoteMenuChoice(
         if(group==current.nativeVirtualGroups.end())return;
         juce::String error;
         if(result==virtualSelectGroupItem)setSelectedNoteIds(group->orderedNoteIds);
+        else if(result==virtualExpandItem){
+            expandedVirtualGroup=expandedVirtualGroup==group->id?juce::String{}:group->id;
+            repaint();return;
+        }
         else if(result==virtualToggleGroupItem)model.setNativeVirtualConnectionEnabled(group->id,!group->enabled,error);
         else if(result==virtualMovementItem)model.setNativeVirtualMovementCoupled(group->id,!group->coupledMovement,error);
         else if(result==virtualGeneratePitchItem)
@@ -4583,12 +4623,19 @@ void PianoRollComponent::showGapContextMenu(const GapInfo& gap,
     juce::PopupMenu menu;
     menu.addItem(1, I18n::uiText("删除空格"), true, false);
     menu.addItem(2, I18n::uiText("插入四分之一小节音符"), true, false);
+    if(canPasteAudioNotes&&canPasteAudioNotes())menu.addItem(pasteAudioNotesItem,strings.text("edit.pasteAudioNotes"));
+    const auto pasteAt=std::max(0.,(getLocalPoint(nullptr,screenPosition).x-58.)/pixelsPerSecond);
     juce::Component::SafePointer<PianoRollComponent> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(
         { screenPosition.x, screenPosition.y, 1, 1 }),
-        [safe, gap](int result)
+        [safe,gap,pasteAt,doc=model.documentIdentity(),rev=model.revisionNumber(),owner=focusedTrack](int result)
         {
             if (safe == nullptr || result == 0) return;
+            if(result==pasteAudioNotesItem){
+                if(safe->isVisible()&&safe->model.documentIdentity()==doc&&safe->model.revisionNumber()==rev
+                    &&safe->focusedTrack==owner&&safe->onPasteAudioNotes)safe->onPasteAudioNotes(pasteAt);
+                return;
+            }
             if (result == 1)
                 safe->model.closeGapBeforeNote(gap.nextId,
                                                gap.toSeconds - gap.fromSeconds);
@@ -6663,7 +6710,12 @@ void PianoRollComponent::setSelectedNoteIds(const std::vector<juce::String>& not
     std::unordered_set<std::string> requested;
     for (const auto& id : noteIds) if (id.isNotEmpty()) requested.insert(id.toStdString());
     const auto requestedNote = noteIds.empty() ? juce::String{} : noteIds.front();
-    if (requested == selectedNotes && requestedNote == selectedNote) return;
+    if (requested == selectedNotes && requestedNote == selectedNote) {
+        // Explicitly selecting the parent exits phoneme-only editing. Never
+        // notify the host recursively for an unchanged set of note IDs.
+        if(notify&&hasSelectedCvvcPhoneme()){cvvcSelectedNote.clear();cvvcSelectedPart=0;repaint();}
+        return;
+    }
     if (nativeOverlapSelector && (noteIds.empty() || noteIds.front()!=nativeOverlapSelector->targetNoteId)) closeNativeOverlapSelector();
     clearPointSelection();
     cvvcSelectedNote.clear(); cvvcSelectedPart = 0;
@@ -8160,7 +8212,29 @@ void PianoRollComponent::paintVirtualConnections(juce::Graphics& g)
             for(int i=0;i<=samples;++i){const auto t=from+(to-from)*i/samples;const auto x=timeToX(t),y=midiToY(evaluatePitchCurve(pitchView->points,t))+rowHeight*.5f;if(first){pitch.startNewSubPath(x,y);first=false;}else pitch.lineTo(x,y);}
             g.setColour(colour);dashed(pitch,1.7f);
         }
-        if(expandedVirtualGroup!=view.id)continue;
+        if(expandedVirtualGroup!=view.id||plan.members.empty())continue;
+        // Read-only source spans use the same time axis as the handover
+        // handles. Stay clear of the note bodies, even in compact mode.
+        float bottom=visible.getY(),top=visible.getBottom();
+        for(const auto midi:view.midi){const auto y=midiToY(midi);bottom=std::max(bottom,y+rowHeight);top=std::min(top,y);}
+        const auto height=std::min(visible.getHeight()*.35f,18.f*float(plan.members.size())+6.f);
+        const auto y=std::max(visible.getY(),bottom+height+12.f<=visible.getBottom()?bottom+8.f:top-height-8.f);
+        const auto stride=std::max(1.f,(height-6.f)/float(plan.members.size()));
+        juce::Graphics::ScopedSaveState save(g);
+        g.reduceClipRegion(visible.toNearestInt());g.setFont(11.f);
+        for(size_t i=0;i<plan.members.size();++i){
+            const auto& m=plan.members[i];const auto a=timeToX(m.from),b=timeToX(m.to);
+            if(!inView(a,b))continue;
+            const juce::Rectangle<float> bar(a,y+3.f+i*stride,std::max(2.f,b-a),std::max(1.f,stride-2.f));
+            g.setColour(Palette::panelRaised.withAlpha(.94f));g.fillRoundedRectangle(bar,2.f);
+            g.setColour(colour);g.drawRoundedRectangle(bar,2.f,1.f);
+            if(stride>=13.f){
+                const auto* n=findNote(m.noteId);
+                g.setColour(Palette::contrastingText(Palette::panelRaised));
+                g.drawFittedText(juce::String(int(i)+1)+"  "+(n?n->label:juce::String{})+"  "+juce::String(m.from,3)+"–"+juce::String(m.to,3)+" s",
+                    bar.getIntersection(visible).toNearestInt().reduced(3,0),juce::Justification::centredLeft,1);
+            }
+        }
     }
 }
 
@@ -11864,7 +11938,17 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     g.setColour(Palette::accentLight.withAlpha(active ? 1.f : .8f));
                     g.drawHorizontalLine(int(y), bounds.getX(), bounds.getRight());
                 }
-                if (note.connectedToPrevious&&(!simple||tool==Tool::noteSeparation||tool==Tool::noteSeparationType))
+                if((tool==Tool::noteSeparation||tool==Tool::noteSeparationType)&&nativeNoteTimingEnabled(note.id)){
+                    g.setColour(Palette::noteLight);
+                    if(note.connectedToPrevious)g.drawLine(bounds.getX(),bounds.getY(),bounds.getX(),bounds.getBottom(),1.f);
+                    for(bool first:{true,false})if(first?(!note.connectedToPrevious&&note.originallySoftPreviousNoteId.isNotEmpty())
+                                                       :(!note.connectedToNext&&note.originallySoftNextNoteId.isNotEmpty())){
+                        const float x=first?bounds.getX()+1.f:bounds.getRight()-1.f,tip=x+(first?4.f:-4.f);
+                        g.drawLine(x,bounds.getY(),x,bounds.getBottom(),1.5f);
+                        for(auto y:{bounds.getY(),bounds.getBottom()})g.drawLine(x,y,tip,y,1.5f);
+                    }
+                }
+                else if (note.connectedToPrevious&&!simple)
                 {
                     g.setColour(Palette::noteLight);
                     g.fillEllipse(bounds.getX() - 3.0f, bounds.getCentreY() - 3.0f, 6.0f, 6.0f);
@@ -12581,11 +12665,12 @@ std::pair<const PianoRollComponent::NoteHit*,const PianoRollComponent::NoteHit*>
 PianoRollComponent::nativeSeamAt(juce::Point<float> point,float tolerance) const
 {
     // Two stacked recordings may have exactly the same cut time. Only a
-    // reciprocal pair in one physical owner is a candidate for this gesture.
+    // reciprocal pair with verified provenance may span physical owners.
     const auto data=model.readSnapshot();
     std::map<juce::String,const ClipData*> owners;
     for(const auto& t:data->tracks)if(trackShowsAllNativeRegions(t)&&!t.referenceOnly)
-        for(const auto& c:t.clips)if(c.parts.empty())for(const auto& n:c.notes)owners.emplace(n.id,&c);
+        for(const auto& c:t.clips)if(c.parts.empty()||tool==Tool::noteSeparationType)
+            for(const auto& n:c.notes)if(const auto* owner=exactMaterialOwner(c,&n))owners.emplace(n.id,owner);
     std::pair<const NoteHit*,const NoteHit*> best{};
     float score=std::numeric_limits<float>::infinity();
     for(const auto& left:noteHits){
@@ -12594,7 +12679,9 @@ PianoRollComponent::nativeSeamAt(juce::Point<float> point,float tolerance) const
         if(dx>tolerance||!owners.contains(left.id))continue;
         for(const auto& right:noteHits){
             if(left.id==right.id||std::abs(seam-right.clipStartSeconds-right.startSeconds)>1.e-7
-                ||!owners.contains(right.id)||owners.at(left.id)!=owners.at(right.id))continue;
+                ||!owners.contains(right.id))continue;
+            if(owners.at(left.id)!=owners.at(right.id)&&(tool!=Tool::noteSeparationType
+                ||!ProjectModel::nativeSeparationState(*data,left.id,right.id).has_value()))continue;
             if(point.y<std::min(left.bounds.getY(),right.bounds.getY())-tolerance
                 ||point.y>std::max(left.bounds.getBottom(),right.bounds.getBottom())+tolerance)continue;
             const auto distance=dx+std::min(std::abs(point.y-left.bounds.getCentreY()),std::abs(point.y-right.bounds.getCentreY()));
@@ -12611,6 +12698,7 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
     if(tool==Tool::noteSeparation || tool==Tool::noteSeparationType)
     {
         cancelMaterialReclick();dragMode=DragMode::none;draggedNote.clear();pitchStroke.clear();separationDrag.reset();
+        if(event.mods.isPopupMenu()&&!sourceEditMode){rebuildNoteHits();openPaintedNoteMenu(event,true);return;}
         if(tool==Tool::noteSeparation && !sourceEditMode && event.mods.isLeftButtonDown() && !event.mods.isPopupMenu())
         {
             rebuildNoteHits();
@@ -13278,6 +13366,7 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
             for(const auto& left:noteHits){
                 if(left.id==right.id||!selectedNotes.contains(left.id.toStdString())||!nativeNoteTimingEnabled(left.id))continue;
                 if(std::abs(left.clipStartSeconds+left.startSeconds+left.durationSeconds-right.clipStartSeconds-right.startSeconds)>1.e-7)continue;
+                if(ProjectModel::nativeSeparationState(*model.readSnapshot(),left.id,right.id).value_or(false))continue;
                 sharedBoundaryIds={left.id,right.id};sharedBoundaryRevision=layoutRevision;sharedBoundaryDocument=model.documentIdentity();
                 selectedNote=draggedNote=left.id;dragStartSeconds=previewStartSeconds=left.startSeconds;
                 dragDurationSeconds=previewDurationSeconds=left.durationSeconds;dragClipStartSeconds=left.clipStartSeconds;
@@ -13460,15 +13549,7 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
     }
     // The painted consonant can cover the preceding note's grid. Resolve it
     // before the grid fallback, but after the explicit point/curve menus.
-    if(!sourceEditMode&&event.mods.isPopupMenu()){
-        for(auto it=noteHits.rbegin();it!=noteHits.rend();++it){
-            if(!it->bounds.contains(event.position)||event.position.x>=it->nominalBounds.getRight())continue;
-            const auto* owner=trackOf(it->id);
-            if(!owner||!trackUsesVoicebankSynthesis(*owner))continue;
-            const auto id=it->id;automaticMaterialMenuScope=selectedNoteIds();
-            cancelPointDrag();selectClickedNote(id,{});repaint();showNoteContextMenu(id,event.getScreenPosition());return;
-        }
-    }
+    if(openPaintedNoteMenu(event,false))return;
     for (auto it = noteHits.rbegin(); it != noteHits.rend(); ++it)
     {
         const auto hit=*it;
@@ -13681,7 +13762,8 @@ bool PianoRollComponent::noteSeparationEditable(const juce::String& id) const
         &&nativeNoteTimingEnabled(id)&&note->pronunciationKind==PronunciationKind::normal
         &&!note->nativeUnpitched&&!note->nativeScoreMaterialAligned
         &&note->materialRegionId.isEmpty()&&note->materialAudioId.isEmpty()
-        &&!note->connectedToPrevious&&!note->connectedToNext;
+        &&(!note->connectedToPrevious||note->originallySoftPreviousNoteId.isNotEmpty())
+        &&(!note->connectedToNext||note->originallySoftNextNoteId.isNotEmpty());
 }
 
 std::optional<double> PianoRollComponent::noteSeparationAt(const NoteHit& hit,juce::Point<float> at) const
@@ -13754,15 +13836,10 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& event)
         if(const auto [left,right]=nativeSeamAt(event.position,7.f);left&&right)
         {
             const auto leftId=left->id,rightId=right->id;
-            const auto data=model.readSnapshot();bool isSoft=false;
-            for(const auto& track:data->tracks)for(const auto& clip:track.clips)
-            {
-                const auto a=std::find_if(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return n.id==leftId;});
-                const auto b=std::find_if(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return n.id==rightId;});
-                if(a!=clip.notes.end()&&b!=clip.notes.end()){isSoft=a->connectedToNext&&b->connectedToPrevious;break;}
-            }
-            juce::String error;const auto changed=model.setNativeSeparationHard(leftId,rightId,isSoft,error);
-            if(!changed&&onEditRejected&&error.isNotEmpty())onEditRejected(error);else refreshFromModel();
+            const auto state=ProjectModel::nativeSeparationState(*model.readSnapshot(),leftId,rightId);
+            juce::String error;const auto changed=model.setNativeSeparationHard(leftId,rightId,!state.value_or(true),error);
+            if(!changed&&onEditRejected&&error.isNotEmpty())onEditRejected(error);
+            else if(changed){refreshFromModel();setSelectedNoteIds({rightId});}
         }
         return;
     }
@@ -14813,6 +14890,16 @@ void PianoRollComponent::mouseUp(const juce::MouseEvent& event)
     }
     if (openSelectionMenu && selectedNote.isNotEmpty() && nativeNoteTimingEnabled(selectedNote))
         showNoteContextMenu(selectedNote, event.getScreenPosition());
+    else if(openSelectionMenu&&selectedNote.isEmpty()&&canPasteAudioNotes&&canPasteAudioNotes()){
+        juce::PopupMenu menu;menu.addItem(pasteAudioNotesItem,strings.text("edit.pasteAudioNotes"));
+        const auto pt=event.getScreenPosition();const auto at=std::max(0.,(event.position.x-58.)/pixelsPerSecond);
+        juce::Component::SafePointer<PianoRollComponent> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({pt.x,pt.y,1,1}),
+            [safe,at,doc=model.documentIdentity(),rev=model.revisionNumber(),owner=focusedTrack](int choice){
+                if(choice&&safe&&safe->isVisible()&&safe->model.documentIdentity()==doc&&safe->model.revisionNumber()==rev
+                    &&safe->focusedTrack==owner&&safe->onPasteAudioNotes)safe->onPasteAudioNotes(at);
+            });
+    }
 }
 
 void PianoRollComponent::finishDrag()

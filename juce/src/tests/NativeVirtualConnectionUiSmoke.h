@@ -45,8 +45,12 @@ inline bool runNativeVirtualConnectionUiSmoke(const juce::File& output)
     check("AB_disable_keeps_exact_group_and_source_identities",model.snapshot().nativeVirtualGroups.size()==1&&!model.snapshot().nativeVirtualGroups[0].enabled&&roll.diagnosticVirtualGroupViewCount()==1);
     roll.applyNoteMenuChoice("front",PianoRollComponent::virtualToggleGroupItem,0,{});
     check("AB_reenable_uses_same_group",model.snapshot().nativeVirtualGroups[0].enabled&&model.snapshot().nativeVirtualGroups[0].id==group);
+    const auto beforePrompt=model.contentFingerprint();
     roll.applyNoteMenuChoice("front",PianoRollComponent::virtualGeneratePitchItem,0,{});
-    check("generate_glide_action_calls_same_group_not_old_graph_writer",model.snapshot().nativeVirtualGroups[0].automaticPitch&&model.snapshot().nativeConnections.empty());
+    auto* prompt=dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+    check("glide_requires_explicit_amplitude_and_preserves_unpitched_source",prompt&&prompt->getTextEditor("amplitude")
+        &&model.contentFingerprint()==beforePrompt&&model.snapshot().nativeConnections.empty());
+    if(prompt)prompt->exitModalState(0);
     roll.applyNoteMenuChoice("front",PianoRollComponent::virtualDissolveItem,0,{});
     check("explicit_dissolve_clears_only_virtual_connection",model.snapshot().nativeVirtualGroups.empty()&&model.snapshot().logicalTransitions.size()==1&&roll.diagnosticLogicalTransitionMemberCount()==2&&roll.diagnosticVirtualGroupViewCount()==0&&roll.diagnosticExpandedVirtualGroup().isEmpty());
     model.undo();roll.refreshFromModel();check("undo_dissolve_restores_original_connection_view",model.snapshot().nativeVirtualGroups.size()==1&&model.snapshot().nativeVirtualGroups[0].id==group&&roll.diagnosticVirtualGroupViewCount()==1);

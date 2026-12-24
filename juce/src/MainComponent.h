@@ -733,9 +733,10 @@ private:
     void saveProject(std::function<void(bool)> completion = {});
     void saveProjectAs(std::function<void(bool)> completion = {});
     bool saveProjectTo(const juce::File& file);
+    bool saveProjectWithMaterials(const juce::File&,bool& cacheSaved,juce::String& error);
     bool projectSavePending=false;
     void saveProjectAsync(juce::File,std::function<void(bool)>);
-    void finishProjectSave(const juce::File&,std::uint64_t revision,ProjectModel::SavePoint);
+    bool finishProjectSave(const juce::File&,std::uint64_t revision,ProjectModel::SavePoint);
     bool hasUnsavedProject() const {return project.savePoint()!=savedPoint;}
     void markCurrentSaved(){savedPoint=project.savePoint();savedProjectRevision=project.revisionNumber();}
     ProjectModel::SavePoint savedPoint;
@@ -1363,6 +1364,8 @@ private:
     std::vector<NoteData> copiedNotes;
     std::vector<ClipData> copiedNativeClips;
     std::vector<NativeConnection> copiedNativeConnections;
+    std::vector<NativeVirtualGroup> copiedNativeGroups;
+    std::vector<NativeLogicalTransition> copiedNativeTransitions;
     // Where the copied block sat on the timeline.  Pasting without saying
     // where puts it back at the same moment, on whichever track is in front.
     double copiedOriginSeconds = 0.0;

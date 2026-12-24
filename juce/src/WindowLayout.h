@@ -76,6 +76,29 @@ public:
     void closeButtonPressed() override { setVisible(false); }
 };
 
+// An existing modeless editor can outlive the display it was opened on.
+// Leave reachable windows alone, including intentionally straddled ones.
+inline void revealTitleBar(juce::DialogWindow& window)
+{
+    if(window.isFullScreen()||window.isMinimised())return;
+    auto& desktop=juce::Desktop::getInstance();
+    const auto& screens=desktop.getDisplays();
+    const auto rect=window.getScreenBounds();
+    const auto* display=screens.getDisplayForRect(rect);
+    if(!display||display->userArea.isEmpty()||rect.isEmpty())return;
+    const auto frame=nativeFrame(window);
+    const int height=std::max(1,frame.getTop());
+    const Bounds title(rect.getX(),rect.getY()-height,rect.getWidth(),height);
+    for(const auto& screen:screens.displays){
+        const auto visible=screen.userArea.getIntersection(title);
+        if(visible.getWidth()>=std::min(100,title.getWidth())&&visible.getHeight()>=std::min(12,height))return;
+    }
+    const auto area=clientArea(display->userArea,frame,desktop.getGlobalScaleFactor());
+    const auto scale=juce::Component::getApproximateScaleFactorForComponent(&window);
+    const auto next=dialogBounds(window.getLocalBounds(),area,scale,area.getCentre());
+    window.setTopLeftPosition(next.getPosition());
+}
+
 inline juce::DialogWindow* createDialog(juce::DialogWindow::LaunchOptions& options)
 {
     auto* anchor = options.componentToCentreAround;

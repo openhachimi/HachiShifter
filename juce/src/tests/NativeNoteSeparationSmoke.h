@@ -55,10 +55,45 @@ inline bool runNativeNoteSeparationSmoke(const juce::File& output)
     check("shared_clock_split",first.size()==1);
     if(first.size()!=1)return false;
     const auto b=first.front();
-    check("dev_cut_defaults_hard_and_can_be_softened",!model.setNativeSeparationHard("a",b,true,error)
+    check("continuous_f6_cut_defaults_soft_and_can_roundtrip",ProjectModel::nativeSeparationState(model.snapshot(),"a",b)==false
+        &&model.setNativeSeparationHard("a",b,true,error)
         &&model.setNativeSeparationHard("a",b,false,error));
     check("new_seam_can_be_hardened",model.setNativeSeparationHard("a",b,true,error));
     const auto hard=model.snapshot();
+    {
+        // Slices of one continuous take refuse a virtual group by design. A
+        // glide is the connection an artist can author over this seam: F6 must
+        // keep it, say why in the UI language, and work once it is removed.
+        ProjectModel linked;linked.resetDocument(hard);juce::String why;
+        check("continuous_slices_refuse_virtual_group",!linked.setNativeVirtualConnectionForNotes({"a",b},true,false,why)&&linked.snapshot().nativeVirtualGroups.empty());
+        const bool joined=linked.setNotesPortamento({"a",b},true,why);
+        check("glide_over_hard_seam",joined&&linked.snapshot().nativeConnections.size()==1);
+        if(!joined)std::cout<<"glide: "<<why<<std::endl;
+        const auto baseline=linked.contentFingerprint();
+        check("f6_keeps_authored_glide",!linked.setNativeSeparationHard("a",b,false,why)&&linked.contentFingerprint()==baseline);
+        I18n labels;const auto previous=labels.getLanguage();labels.setLanguage(I18n::Language::zhCN);
+        const auto shown=I18n::message(why);labels.setLanguage(previous);
+        check("f6_refusal_is_translated",why.isNotEmpty()&&shown!=why&&!shown.startsWithChar('['));
+        check("f6_restores_after_removing_glide",linked.setNotesPortamento({"a",b},false,why)&&linked.snapshot().nativeConnections.empty()
+            &&linked.setNativeSeparationHard("a",b,false,why)&&ProjectModel::nativeSeparationState(linked.snapshot(),"a",b)==false);
+    }
+    {
+        ProjectModel detached;detached.resetDocument(hard);const auto baseline=detached.contentFingerprint();
+        const bool moved=detached.moveNativeNotes({b},.25,0.f,&error);
+        const auto after=detached.snapshot();const auto& pieces=after.tracks.front().clips;
+        const auto near=[](double x,double y){return std::abs(x-y)<1.e-7;};
+        check("hard_move_keeps_b_length_and_a_clock",moved&&pieces.size()==2&&pieces[0].notes.size()==1&&pieces[1].notes.size()==1
+            &&near(pieces[0].startSeconds,2.)&&near(pieces[0].durationSeconds,.5)&&near(pieces[0].sourceDurationSeconds,.5)
+            &&near(pieces[0].notes.front().durationSeconds,.5)&&near(pieces[1].startSeconds,2.75)
+            &&near(pieces[1].notes.front().durationSeconds,.5)&&near(pieces[1].sourceOffsetSeconds,.5)&&near(pieces[1].sourceDurationSeconds,.5));
+        const auto shifted=detached.contentFingerprint();
+        check("hard_gap_prevents_accidental_soft_join",!detached.setNativeSeparationHard("a",b,false,error)&&detached.contentFingerprint()==shifted);
+        check("hard_move_is_one_history_entry",detached.undo()&&detached.contentFingerprint()==baseline&&detached.redo()&&detached.contentFingerprint()==shifted);
+        ProjectModel cold;const auto path=output.getChildFile("hard-moved.hjpx");
+        check("hard_pair_restores_after_reopen_and_return",detached.save(path,error)&&cold.load(path,error)
+            &&cold.moveNativeNotes({b},-.25,0.f,&error)&&cold.setNativeSeparationHard("a",b,false,error)
+            &&ProjectModel::nativeSeparationState(cold.snapshot(),"a",b)==false);
+    }
     const auto& pair=hard.tracks.front().clips.front().notes;
     if(pair.size()!=2||pair[0].utauFlagCurves.empty()||pair[1].utauFlagCurves.empty())return false;
     bool flagSame=true;
@@ -130,6 +165,31 @@ inline bool runNativeNoteSeparationSmoke(const juce::File& output)
     tailNote.id="tail"; tailNote.clipPartId=tailSource.id; tailNote.startSeconds=.5; tailNote.durationSeconds=.5;
     tailNote.nativeSourceStartSeconds=.2; tailNote.nativeSourceEndSeconds=.9; tailNote.consonantSeconds=0.;
     parent.notes={headNote,tailNote};
+    {
+        ProjectModel nested;nested.resetDocument(joinedData);
+        const auto split=nested.splitNativeNotesAt({"tail"},parent.startSeconds+.75);
+        check("nested_split_has_exact_child",split.size()==1);
+        if(split.size()!=1)return false;
+        const auto moving=split.front();
+        check("nested_soft_to_hard",nested.setNativeSeparationHard("tail",moving,true,error));
+        const auto beforeMove=nested.contentFingerprint();
+        const auto intact=[&]{
+            const auto data=nested.snapshot();
+            for(const auto& c:data.tracks.front().clips)if(c.id==parent.id&&c.parts.size()==1&&c.parts.front().id==head.id)
+                return c.notes.size()==1&&c.notes.front().id=="head"&&c.notes.front().durationSeconds==.4&&c.startSeconds==parent.startSeconds;
+            return false;
+        };
+        check("nested_move_leaves_other_source_untouched",nested.moveNativeNotes({moving},.15,0.f,&error)&&intact());
+        const auto movedData=nested.snapshot();bool leftOk=false,rightOk=false;
+        for(const auto& c:movedData.tracks.front().clips)for(const auto& note:c.notes){
+            if(note.id=="tail")leftOk=std::abs(c.startSeconds+note.startSeconds-parent.startSeconds-.5)<1.e-7&&std::abs(note.durationSeconds-.25)<1.e-7;
+            if(note.id==moving)rightOk=std::abs(c.startSeconds+note.startSeconds-parent.startSeconds-.9)<1.e-7&&std::abs(note.durationSeconds-.25)<1.e-7;
+        }
+        check("nested_hard_move_preserves_clock",leftOk&&rightOk);
+        check("nested_move_undo",nested.undo()&&nested.contentFingerprint()==beforeMove);
+        check("nested_cut_keeps_other_take",nested.cutNativeAudioNotes({moving},nested.documentIdentity(),nested.revisionNumber())&&intact());
+        check("nested_cut_single_undo",nested.undo()&&nested.contentFingerprint()==beforeMove);
+    }
     model.resetDocument(joinedData);
     const auto childCuts=model.separateNotesAsTrills({"tail"});
     const auto childModel=model.snapshot();

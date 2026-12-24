@@ -146,10 +146,7 @@ void TrackListComponent::setRowHeight(float value)
 
 void TrackListComponent::changeListenerCallback(juce::ChangeBroadcaster*)
 {
-    if((volumeDragTrack.isNotEmpty()||panDragTrack.isNotEmpty())&&mixerDragRevision!=model.revisionNumber()){
-        volumeDragTrack.clear();panDragTrack.clear();volumeDragRow=-1;
-        if(onMixPreview)onMixPreview({},false,0.f,true);
-    }
+    if(mixerDragRevision!=model.revisionNumber())cancelMixPreview();
     snapshot = model.trackListSnapshot();
     const auto selectedStillExists = std::any_of(snapshot.tracks.begin(), snapshot.tracks.end(),
         [this](const auto& track) { return track.id == selectedTrack; });
@@ -532,7 +529,7 @@ void TrackListComponent::mouseExit(const juce::MouseEvent&)
 void TrackListComponent::mouseDown(const juce::MouseEvent& event)
 {
     if(reorderTrack.isNotEmpty())cancelReorder();
-    volumeDragTrack.clear();panDragTrack.clear();volumeDragRow=-1;
+    cancelMixPreview();
     const auto index = rowIndexAt(event.y, rulerHeight, rowHeight,
                                  static_cast<int>(snapshot.tracks.size()));
     if (index < 0)
@@ -564,9 +561,10 @@ void TrackListComponent::mouseDown(const juce::MouseEvent& event)
             if(onTrackGainRequested)onTrackGainRequested(id);return;
         }
         if(event.x>=166&&event.x<getWidth()-32&&((localY>=34&&localY<58)||(localY>=77&&localY<96))){
+            setWantsKeyboardFocus(true);if(isShowing())grabKeyboardFocus();
             mixerDragRevision=model.revisionNumber();
-            if(localY<58){volumeDragTrack=id;volumeDragRow=index;volumeDragPreview=clicked.volume;}
-            else{panDragTrack=id;panDragPreview=clicked.pan;}
+            if(localY<58){volumeDragTrack=id;volumeDragRow=index;}
+            else panDragTrack=id;
             mouseDrag(event);return;
         }
     }
@@ -654,13 +652,21 @@ void TrackListComponent::timerCallback()
     updateReorderTarget();
 }
 
+bool TrackListComponent::cancelMixPreview()
+{
+    if(volumeDragTrack.isEmpty()&&panDragTrack.isEmpty())return false;
+    volumeDragTrack.clear();panDragTrack.clear();volumeDragRow=-1;
+    if(onMixPreview)onMixPreview({},false,0.f,true);
+    repaint();return true;
+}
+
+void TrackListComponent::visibilityChanged(){if(!isShowing())cancelMixPreview();}
+void TrackListComponent::focusLost(juce::Component::FocusChangeType){cancelMixPreview();}
+
 bool TrackListComponent::keyPressed(const juce::KeyPress& key)
 {
     if(key==juce::KeyPress::escapeKey&&reorderTrack.isNotEmpty()){cancelReorder();return true;}
-    if(key==juce::KeyPress::escapeKey&&(volumeDragTrack.isNotEmpty()||panDragTrack.isNotEmpty())){
-        volumeDragTrack.clear();panDragTrack.clear();volumeDragRow=-1;
-        if(onMixPreview)onMixPreview({},false,0.f,true);repaint();return true;
-    }
+    if(key==juce::KeyPress::escapeKey)return cancelMixPreview();
     return false;
 }
 

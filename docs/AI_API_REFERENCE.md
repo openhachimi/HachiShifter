@@ -6,7 +6,7 @@
 
 生成命令：`python -B tools/generate-interface-reference.py`，追加 `--verify-index` 只读核验。词法提取不是 C++ 编译器，不能用条目数证明所有业务路径正确；新增边界类时需更新脚本 HEADERS。
 
-## ProjectModel（285 个声明）
+## ProjectModel（288 个声明）
 
 | 实际签名 | 类型 | 定义入口 |
 | --- | --- | --- |
@@ -48,255 +48,258 @@
 | `juce::String addTrack(const juce::String& name, bool compose = true, bool referenceOnly = false, bool accompaniment = false, TrackType type = TrackType::hachi)` | 业务／适配 | [ProjectModel.h:1365](../juce/src/ProjectModel.h#L1365) |
 | `void setTrackReferenceOnly(const juce::String& trackId, bool referenceOnly)` | 业务／适配 | [ProjectModel.h:1368](../juce/src/ProjectModel.h#L1368) |
 | `bool swapReferenceTrackRoles(const juce::String& editTrackId, const juce::String& referenceTrackId, juce::String& error)` | 业务／适配 | [ProjectModel.h:1369](../juce/src/ProjectModel.h#L1369) |
-| `bool setNativeSeparationHard(const juce::String& leftId, const juce::String& rightId, bool hard, juce::String& error)` | 业务／适配 | [ProjectModel.h:1371](../juce/src/ProjectModel.h#L1371) |
-| `bool moveNativeSeparation(const juce::String& leftId, const juce::String& rightId, double boundarySeconds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1373](../juce/src/ProjectModel.h#L1373) |
-| `bool moveNativeSeparations(const juce::String& leftId, const juce::String& rightId, double deltaSeconds, const std::vector<juce::String>& selectedNoteIds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1375](../juce/src/ProjectModel.h#L1375) |
-| `std::size_t captureScoreBaseline(const juce::String& trackId)` | 业务／适配 | [ProjectModel.h:1386](../juce/src/ProjectModel.h#L1386) |
-| `bool restoreNotesToScoreBaseline(const std::vector<juce::String>& noteIds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1392](../juce/src/ProjectModel.h#L1392) |
-| `bool setTrackReference(const juce::String& tunedTrackId,const juce::String& referenceTrackId,juce::String& error)` | 业务／适配 | [ProjectModel.h:1397](../juce/src/ProjectModel.h#L1397) |
-| `bool layerImportedScore(const std::vector<juce::String>& previousIds, std::vector<juce::String>& tuningIds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1403](../juce/src/ProjectModel.h#L1403) |
-| `juce::String createScoreReferenceLayers(const juce::String& referenceTrackId, const juce::String& tuningName, juce::String& error)` | 业务／适配 | [ProjectModel.h:1405](../juce/src/ProjectModel.h#L1405) |
-| `bool captureTuningFragment(const juce::String& trackId, const std::vector<juce::String>& noteIds, ProjectData& fragment, juce::StringArray& sourceFiles, juce::StringArray& sourceAudios, juce::String& error) const` | 业务／适配 | [ProjectModel.h:1420](../juce/src/ProjectModel.h#L1420) |
-| `juce::String applyTuningFragment(const ProjectData& fragment, const juce::String& trackId, double atSeconds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1423](../juce/src/ProjectModel.h#L1423) |
-| `juce::String appendScoreReferenceCopy(const TrackData& sourceTrack, const juce::String& tuningTrackId, const juce::String& referenceName, juce::String& error)` | 业务／适配 | [ProjectModel.h:1425](../juce/src/ProjectModel.h#L1425) |
-| `static juce::String scoreReferenceTargetId(const TrackData& tuning, const NoteData& referenceNote)` | 业务／适配 | [ProjectModel.h:1427](../juce/src/ProjectModel.h#L1427) |
-| `const TrackData* scoreReferenceFor(const ProjectData&, const juce::String& tuningTrackId) const` | 业务／适配 | [ProjectModel.h:1429](../juce/src/ProjectModel.h#L1429) |
-| `static bool projectScoreReferenceTargets(ProjectData& data, juce::String& trackId, std::vector<juce::String>& noteIds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1434](../juce/src/ProjectModel.h#L1434) |
-| `juce::String materializeScoreReferenceNote(const juce::String& referenceNoteId, juce::String& tuningTrackId, juce::String& error)` | 业务／适配 | [ProjectModel.h:1436](../juce/src/ProjectModel.h#L1436) |
-| `void setTrackName(const juce::String& trackId, const juce::String& name)` | 业务／适配 | [ProjectModel.h:1438](../juce/src/ProjectModel.h#L1438) |
-| `bool setClipNotesIfEmpty(const juce::String& clipId, std::vector<NoteData> notes)` | 业务／适配 | [ProjectModel.h:1439](../juce/src/ProjectModel.h#L1439) |
-| `std::size_t markNativeUnpitchedRegions(const juce::String& clipId)` | 业务／适配 | [ProjectModel.h:1440](../juce/src/ProjectModel.h#L1440) |
-| `bool setNativeTrimSourceAnalysis(const juce::File& file, const std::vector<NoteData>& sourceNotes, const juce::String& expectedSourceFingerprint = {}, std::uint64_t expectedDocument = 0)` | 业务／适配 | [ProjectModel.h:1441](../juce/src/ProjectModel.h#L1441) |
-| `bool restorePendingTrimAnalysis(const juce::File&,const juce::String& fingerprint,std::uint64_t document)` | 业务／适配 | [ProjectModel.h:1444](../juce/src/ProjectModel.h#L1444) |
-| `bool setClipAudioAnalysis(const juce::String& clipId, std::vector<NoteData> notes, const ClipData& importedClip = ClipData{}, std::uint64_t expectedDocument = 0)` | 业务／适配 | [ProjectModel.h:1445](../juce/src/ProjectModel.h#L1445) |
-| `bool addMidiFile(const juce::File& file, juce::String& error)` | 业务／适配 | [ProjectModel.h:1447](../juce/src/ProjectModel.h#L1447) |
-| `static std::vector<MidiTrackChoice> midiTrackChoices(const juce::File& file, juce::String& error)` | 业务／适配 | [ProjectModel.h:1457](../juce/src/ProjectModel.h#L1457) |
-| `juce::String addMidiTrack(const juce::File& file, int trackIndex, juce::String& error)` | 业务／适配 | [ProjectModel.h:1464](../juce/src/ProjectModel.h#L1464) |
-| `static bool writeMidiFile(const ProjectData& data, const juce::File& file, juce::String& error, const juce::String& trackId = {}, bool includeMuted = false)` | 业务／适配 | [ProjectModel.h:1472](../juce/src/ProjectModel.h#L1472) |
-| `bool addUstFile(const juce::File& file, juce::String& error, juce::StringArray& warnings, UstImportMode mode = UstImportMode::addTrack, juce::String* importedTrackId = nullptr, int encoding = 0, TrackType destinationType = TrackType::hachi)` | 业务／适配 | [ProjectModel.h:1490](../juce/src/ProjectModel.h#L1490) |
-| `bool exportUst(const juce::File& file, const juce::String& trackId, juce::String& error, juce::StringArray& warnings, int encoding = 0) const` | 业务／适配 | [ProjectModel.h:1495](../juce/src/ProjectModel.h#L1495) |
-| `void setTempo(double bpm, int numerator, int denominator = 4)` | 业务／适配 | [ProjectModel.h:1497](../juce/src/ProjectModel.h#L1497) |
-| `void setTempoChange(double quarterPosition, double bpm, bool synchronizeNotes = true)` | 业务／适配 | [ProjectModel.h:1500](../juce/src/ProjectModel.h#L1500) |
-| `juce::int64 contentFingerprint() const` | 业务／适配 | [ProjectModel.h:1504](../juce/src/ProjectModel.h#L1504) |
-| `static juce::String canonicalStateFingerprint(const ProjectData&)` | 业务／适配 | [ProjectModel.h:1507](../juce/src/ProjectModel.h#L1507) |
-| `static juce::String registrationMusicSourceFingerprint(const ProjectData&)` | 业务／适配 | [ProjectModel.h:1509](../juce/src/ProjectModel.h#L1509) |
-| `bool adoptRegisteredMaterialBindings(std::uint64_t expectedRevision, const juce::String& expectedFingerprint, const std::vector<ProjectMaterialRegistrationOwnerBinding>& owners, const std::vector<ProjectMaterialRegistrationNoteBinding>& notes, juce::String& error)` | 业务／适配 | [ProjectModel.h:1510](../juce/src/ProjectModel.h#L1510) |
-| `void setGridDivision(const juce::String& division)` | 业务／适配 | [ProjectModel.h:1515](../juce/src/ProjectModel.h#L1515) |
-| `void setNoteEditDivision(int division)` | 业务／适配 | [ProjectModel.h:1516](../juce/src/ProjectModel.h#L1516) |
-| `void setBaseScale(const juce::String& scale)` | 业务／适配 | [ProjectModel.h:1517](../juce/src/ProjectModel.h#L1517) |
-| `void setTrackCompose(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1518](../juce/src/ProjectModel.h#L1518) |
-| `void setTrackMuted(const juce::String& trackId, bool muted)` | 业务／适配 | [ProjectModel.h:1519](../juce/src/ProjectModel.h#L1519) |
-| `void setTrackSolo(const juce::String& trackId, bool solo)` | 业务／适配 | [ProjectModel.h:1520](../juce/src/ProjectModel.h#L1520) |
-| `void setTrackVolume(const juce::String& trackId, float volume)` | 业务／适配 | [ProjectModel.h:1521](../juce/src/ProjectModel.h#L1521) |
-| `void setClipGainEnvelope(const juce::String& clipId, std::vector<GainEnvelopePoint> points)` | 业务／适配 | [ProjectModel.h:1522](../juce/src/ProjectModel.h#L1522) |
-| `void setTrackPan(const juce::String& trackId, float pan)` | 业务／适配 | [ProjectModel.h:1523](../juce/src/ProjectModel.h#L1523) |
-| `void setTrackSmoothOverlaps(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1524](../juce/src/ProjectModel.h#L1524) |
-| `void setTrackNormalizeVolume(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1525](../juce/src/ProjectModel.h#L1525) |
-| `void setTrackNsfSmoothPitchTransitions(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1526](../juce/src/ProjectModel.h#L1526) |
-| `void setTrackNsfNoiseProtection(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1527](../juce/src/ProjectModel.h#L1527) |
-| `void setTrackNsfHnsepEnabled(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1528](../juce/src/ProjectModel.h#L1528) |
-| `void setTrackVoicebankDirectory(const juce::String& trackId, const juce::File& directory)` | 业务／适配 | [ProjectModel.h:1529](../juce/src/ProjectModel.h#L1529) |
-| `void setTrackUtauConsonantVelocity(const juce::String& trackId, int velocity)` | 业务／适配 | [ProjectModel.h:1531](../juce/src/ProjectModel.h#L1531) |
-| `void setTrackUtauGlobalFlags(const juce::String& trackId, const juce::String& flags)` | 业务／适配 | [ProjectModel.h:1532](../juce/src/ProjectModel.h#L1532) |
-| `void setTrackPianoPreview(const juce::String& trackId,bool enabled)` | 业务／适配 | [ProjectModel.h:1533](../juce/src/ProjectModel.h#L1533) |
-| `void setUtauMode(UtauMode mode)` | 业务／适配 | [ProjectModel.h:1534](../juce/src/ProjectModel.h#L1534) |
-| `void setTrackUtauMode(const juce::String& trackId, UtauMode mode)` | 业务／适配 | [ProjectModel.h:1535](../juce/src/ProjectModel.h#L1535) |
-| `void setTrackEditingType(const juce::String& trackId,TrackType type, std::optional<PitchAlgorithm> algorithm={},std::optional<UtauMode> mode={})` | 业务／适配 | [ProjectModel.h:1536](../juce/src/ProjectModel.h#L1536) |
-| `void setTrackChineseCvvc(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1538](../juce/src/ProjectModel.h#L1538) |
-| `void setTrackCvvcCurveCrossfade(const juce::String& trackId, bool curved)` | 业务／适配 | [ProjectModel.h:1539](../juce/src/ProjectModel.h#L1539) |
-| `void setTrackOutputEngine(const juce::String& trackId, UtauOutputEngine engine, const juce::File& resampler = {}, const juce::File& wavtool = {})` | 业务／适配 | [ProjectModel.h:1540](../juce/src/ProjectModel.h#L1540) |
-| `void setNotesVibrato(const std::vector<juce::String>& noteIds, const NoteData& parameters, bool enabled, std::optional<bool> realLine = std::nullopt)` | 业务／适配 | [ProjectModel.h:1542](../juce/src/ProjectModel.h#L1542) |
-| `void setNotesVibratoRealLine(const std::vector<juce::String>& noteIds, bool enabled)` | 业务／适配 | [ProjectModel.h:1545](../juce/src/ProjectModel.h#L1545) |
-| `bool bakeNoteVibratoIntoPitch(const juce::String& noteId)` | 业务／适配 | [ProjectModel.h:1549](../juce/src/ProjectModel.h#L1549) |
-| `void setNotesUtauSplice(const std::vector<juce::String>& noteIds, bool enabled)` | 业务／适配 | [ProjectModel.h:1550](../juce/src/ProjectModel.h#L1550) |
-| `bool setPointCurves(std::vector<PointCurveEdit> edits, std::uint64_t expectedRevision, juce::String* error = nullptr)` | 业务／适配 | [ProjectModel.h:1584](../juce/src/ProjectModel.h#L1584) |
-| `bool previewPointCurves(const std::vector<PointCurveEdit>& edits, std::uint64_t expectedRevision, PointCurvePlanPreview&, juce::String& error,bool paintOnly=false, PointCurvePlanPreview* spare=nullptr) const` | 业务／适配 | [ProjectModel.h:1586](../juce/src/ProjectModel.h#L1586) |
-| `bool resetCvvcBoundaries(const std::vector<juce::String>& noteIds, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1590](../juce/src/ProjectModel.h#L1590) |
-| `bool setCvvcBoundary(const juce::String& noteId, int rightPart, double position, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1591](../juce/src/ProjectModel.h#L1591) |
-| `bool setCvvcEnvelopes(std::vector<CvvcEnvelopeEdit>, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1592](../juce/src/ProjectModel.h#L1592) |
-| `bool setCvvcEnvelope(const juce::String& noteId, int part, const juce::String& flag, backend::CvvcEnvelopeCurve points, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1593](../juce/src/ProjectModel.h#L1593) |
-| `void setNotesUtauFlagCurveEnabled(const std::vector<juce::String>& noteIds, bool enabled)` | 业务／适配 | [ProjectModel.h:1595](../juce/src/ProjectModel.h#L1595) |
-| `bool resetNotesUtauFlagCurves(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1602](../juce/src/ProjectModel.h#L1602) |
-| `bool resetNotesUtauFlagCurve(const std::vector<juce::String>& noteIds, const juce::String& flag)` | 业务／适配 | [ProjectModel.h:1604](../juce/src/ProjectModel.h#L1604) |
-| `bool setNoteUtauFlagCurves(const juce::String& flag, const std::map<juce::String, std::vector<FlagCurvePoint>>& edits, std::optional<std::uint64_t> expectedRevision = std::nullopt, bool enabledOnly = true)` | 业务／适配 | [ProjectModel.h:1608](../juce/src/ProjectModel.h#L1608) |
-| `bool setNoteUtauFlagCurve(const juce::String& noteId, const juce::String& flag, std::vector<FlagCurvePoint> points)` | 业务／适配 | [ProjectModel.h:1611](../juce/src/ProjectModel.h#L1611) |
-| `void setNotesRegionFlags(const std::vector<juce::String>& noteIds, bool split, const juce::String& first, const juce::String& second, const juce::String& third, const juce::String& fourth)` | 业务／适配 | [ProjectModel.h:1613](../juce/src/ProjectModel.h#L1613) |
-| `void setNotesUtauJieSplitCleared(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1617](../juce/src/ProjectModel.h#L1617) |
-| `void setNotesUtauJieSplit(const std::vector<juce::String>& noteIds, double first, double second, double third)` | 业务／适配 | [ProjectModel.h:1618](../juce/src/ProjectModel.h#L1618) |
-| `void clearNotesUtauJieSplit(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1620](../juce/src/ProjectModel.h#L1620) |
-| `void setTrackPitchAlgorithm(const juce::String& trackId, PitchAlgorithm algorithm)` | 业务／适配 | [ProjectModel.h:1621](../juce/src/ProjectModel.h#L1621) |
-| `void setTrackStretchAlgorithm(const juce::String& trackId, StretchAlgorithm algorithm)` | 业务／适配 | [ProjectModel.h:1622](../juce/src/ProjectModel.h#L1622) |
-| `void setPitchAlgorithm(PitchAlgorithm algorithm)` | 业务／适配 | [ProjectModel.h:1623](../juce/src/ProjectModel.h#L1623) |
-| `void setStretchAlgorithm(StretchAlgorithm algorithm)` | 业务／适配 | [ProjectModel.h:1624](../juce/src/ProjectModel.h#L1624) |
-| `void setTrackRenderOrder(const juce::String& trackId, RenderOrder order, std::optional<bool> mergeContiguous = {})` | 业务／适配 | [ProjectModel.h:1625](../juce/src/ProjectModel.h#L1625) |
-| `void setTrackMld5UseNativeGrid(const juce::String& trackId, bool useNativeGrid)` | 业务／适配 | [ProjectModel.h:1627](../juce/src/ProjectModel.h#L1627) |
-| `void setRenderOrder(RenderOrder order)` | 业务／适配 | [ProjectModel.h:1628](../juce/src/ProjectModel.h#L1628) |
-| `void moveClip(const juce::String& clipId, double startSeconds)` | 业务／适配 | [ProjectModel.h:1629](../juce/src/ProjectModel.h#L1629) |
-| `bool canSplitClip(const juce::String& clipId, double absoluteSeconds) const` | 业务／适配 | [ProjectModel.h:1630](../juce/src/ProjectModel.h#L1630) |
-| `juce::String splitClip(const juce::String& clipId, double absoluteSeconds)` | 业务／适配 | [ProjectModel.h:1633](../juce/src/ProjectModel.h#L1633) |
-| `juce::String duplicateClip(const juce::String& clipId, double startSeconds = -1.0, const juce::String& targetTrackId = {}, std::map<juce::String,juce::String>* copiedIds=nullptr)` | 业务／适配 | [ProjectModel.h:1634](../juce/src/ProjectModel.h#L1634) |
-| `std::vector<juce::String> duplicateClips(const std::vector<juce::String>&,double,const juce::String&, std::map<juce::String,juce::String>&)` | 业务／适配 | [ProjectModel.h:1638](../juce/src/ProjectModel.h#L1638) |
-| `void resizeClip(const juce::String& clipId, double startSeconds, double durationSeconds)` | 业务／适配 | [ProjectModel.h:1640](../juce/src/ProjectModel.h#L1640) |
-| `bool trimClip(const juce::String& clipId, double startSeconds, double durationSeconds)` | 业务／适配 | [ProjectModel.h:1642](../juce/src/ProjectModel.h#L1642) |
-| `bool setClipEditableLength(const juce::String&,double,std::optional<ClipOutputDraft> output={}, std::optional<std::uint64_t> expectedRevision={})` | 业务／适配 | [ProjectModel.h:1644](../juce/src/ProjectModel.h#L1644) |
-| `void setClipGain(const juce::String& clipId, float gain)` | 业务／适配 | [ProjectModel.h:1646](../juce/src/ProjectModel.h#L1646) |
-| `void setClipFades(const juce::String& clipId, double fadeInSeconds, double fadeOutSeconds)` | 业务／适配 | [ProjectModel.h:1647](../juce/src/ProjectModel.h#L1647) |
-| `void setClipMuted(const juce::String& clipId, bool muted)` | 业务／适配 | [ProjectModel.h:1649](../juce/src/ProjectModel.h#L1649) |
-| `void setClipNoteHints(const juce::String& clipId, bool enabled)` | 业务／适配 | [ProjectModel.h:1650](../juce/src/ProjectModel.h#L1650) |
-| `void setClipNormalDisplay(const juce::String& clipId, bool enabled)` | 业务／适配 | [ProjectModel.h:1651](../juce/src/ProjectModel.h#L1651) |
-| `void removeClip(const juce::String& clipId)` | 业务／适配 | [ProjectModel.h:1652](../juce/src/ProjectModel.h#L1652) |
-| `void removeClips(const std::vector<juce::String>& clipIds)` | 业务／适配 | [ProjectModel.h:1653](../juce/src/ProjectModel.h#L1653) |
-| `bool canMergeClips(const std::vector<juce::String>& clipIds) const` | 业务／适配 | [ProjectModel.h:1654](../juce/src/ProjectModel.h#L1654) |
-| `juce::String mergeClips(const std::vector<juce::String>& clipIds)` | 业务／适配 | [ProjectModel.h:1655](../juce/src/ProjectModel.h#L1655) |
-| `void moveClips(const std::vector<juce::String>& clipIds, double deltaSeconds, int trackDelta = 0)` | 业务／适配 | [ProjectModel.h:1656](../juce/src/ProjectModel.h#L1656) |
-| `bool removeTrack(const juce::String& trackId,std::optional<std::uint64_t> expectedRevision={})` | 业务／适配 | [ProjectModel.h:1657](../juce/src/ProjectModel.h#L1657) |
-| `bool moveTrackBefore(const juce::String& id,const juce::String& before,std::optional<std::uint64_t> expectedRevision={})` | 业务／适配 | [ProjectModel.h:1658](../juce/src/ProjectModel.h#L1658) |
-| `juce::String duplicateTrack(const juce::String& trackId, std::map<juce::String,juce::String>* copiedIds=nullptr,juce::String* error=nullptr)` | 业务／适配 | [ProjectModel.h:1659](../juce/src/ProjectModel.h#L1659) |
-| `void transposeNote(const juce::String& noteId, float semitones)` | 业务／适配 | [ProjectModel.h:1661](../juce/src/ProjectModel.h#L1661) |
-| `void transposeNotes(const std::vector<juce::String>& noteIds, float semitones)` | 业务／适配 | [ProjectModel.h:1662](../juce/src/ProjectModel.h#L1662) |
-| `void quantizeNativeNotesToSemitones(const std::vector<juce::String>& noteIds, bool keepFineOffset = false)` | 业务／适配 | [ProjectModel.h:1663](../juce/src/ProjectModel.h#L1663) |
-| `bool setPitchGrid(PitchGrid grid)` | 业务／适配 | [ProjectModel.h:1666](../juce/src/ProjectModel.h#L1666) |
-| `PitchGrid currentPitchGrid() const` | 业务／适配 | [ProjectModel.h:1667](../juce/src/ProjectModel.h#L1667) |
-| `double currentReferencePitchHz() const` | 业务／适配 | [ProjectModel.h:1668](../juce/src/ProjectModel.h#L1668) |
-| `bool setReferencePitchHz(double hz)` | 业务／适配 | [ProjectModel.h:1669](../juce/src/ProjectModel.h#L1669) |
-| `void updateNotePitchCentres(const std::vector<juce::String>& noteIds, const std::function<std::optional<float>(const TrackData&, const NoteData&)>& target)` | 业务／适配 | [ProjectModel.h:1670](../juce/src/ProjectModel.h#L1670) |
-| `bool moveUtauNotes(const std::vector<juce::String>& noteIds, double deltaSeconds, float semitones, juce::String* error = nullptr)` | 业务／适配 | [ProjectModel.h:1675](../juce/src/ProjectModel.h#L1675) |
-| `bool moveNativeNotes(const std::vector<juce::String>& noteIds, double deltaSeconds, float semitones, juce::String* error = nullptr)` | 业务／适配 | [ProjectModel.h:1679](../juce/src/ProjectModel.h#L1679) |
-| `bool setNativeNoteTransition(const juce::String& noteId,std::optional<double> middleSourceSeconds,juce::String& error)` | 业务／适配 | [ProjectModel.h:1683](../juce/src/ProjectModel.h#L1683) |
-| `bool trimNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge)` | 业务／适配 | [ProjectModel.h:1684](../juce/src/ProjectModel.h#L1684) |
-| `bool resizeNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge)` | 业务／适配 | [ProjectModel.h:1685](../juce/src/ProjectModel.h#L1685) |
-| `bool stretchNativeNoteBoundary(const juce::String& leftId,const juce::String& rightId, double deltaSeconds,std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1686](../juce/src/ProjectModel.h#L1686) |
-| `bool scaleNativeNotes(const std::vector<juce::String>& ids,const juce::String& handle, double deltaSeconds,std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1688](../juce/src/ProjectModel.h#L1688) |
-| `bool alignNotePreutteranceToGrid(const juce::String& noteId, double quarterStep, juce::String& error)` | 业务／适配 | [ProjectModel.h:1692](../juce/src/ProjectModel.h#L1692) |
-| `void setNotesMidi(const std::vector<juce::String>& noteIds, float midiNote)` | 业务／适配 | [ProjectModel.h:1693](../juce/src/ProjectModel.h#L1693) |
-| `void averageNotesMidi(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1694](../juce/src/ProjectModel.h#L1694) |
-| `void quantizeNotesMidi(const std::vector<juce::String>& noteIds, float stepSemitones = 1.0f)` | 业务／适配 | [ProjectModel.h:1695](../juce/src/ProjectModel.h#L1695) |
-| `std::vector<juce::String> notesOverlapping( const juce::String& clipId, double fromSeconds, double toSeconds) const` | 业务／适配 | [ProjectModel.h:1699](../juce/src/ProjectModel.h#L1699) |
-| `std::vector<juce::String> insertNotes( const juce::String& clipId, const std::vector<NoteData>& noteTemplates, double absoluteStartSeconds)` | 业务／适配 | [ProjectModel.h:1701](../juce/src/ProjectModel.h#L1701) |
-| `std::vector<juce::String> insertNativeAudioClips( const juce::String& trackId, const std::vector<ClipData>& templates, const std::vector<NativeConnection>& connections, double atSeconds)` | 业务／适配 | [ProjectModel.h:1704](../juce/src/ProjectModel.h#L1704) |
-| `std::vector<juce::String> duplicateNotes( const std::vector<juce::String>& noteIds, const juce::String& targetClipId, double absoluteStartSeconds)` | 业务／适配 | [ProjectModel.h:1707](../juce/src/ProjectModel.h#L1707) |
-| `void resizeNote(const juce::String& noteId, double newStart, double newDuration)` | 业务／适配 | [ProjectModel.h:1710](../juce/src/ProjectModel.h#L1710) |
-| `juce::String splitNote(const juce::String& noteId, double localSeconds)` | 业务／适配 | [ProjectModel.h:1711](../juce/src/ProjectModel.h#L1711) |
-| `std::vector<juce::String> splitNativeNotesAt( const std::vector<juce::String>& noteIds, double absoluteSeconds)` | 业务／适配 | [ProjectModel.h:1713](../juce/src/ProjectModel.h#L1713) |
-| `std::vector<juce::String> separateNotesAsTrills( const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1715](../juce/src/ProjectModel.h#L1715) |
-| `juce::String mergeNotes(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1717](../juce/src/ProjectModel.h#L1717) |
-| `bool canJoinNativeNotes(const juce::String&,const juce::String&) const` | 业务／适配 | [ProjectModel.h:1718](../juce/src/ProjectModel.h#L1718) |
-| `juce::String joinNativeNotes(const juce::String&,const juce::String&)` | 业务／适配 | [ProjectModel.h:1719](../juce/src/ProjectModel.h#L1719) |
-| `std::vector<juce::String> removeNativeSeparations( const juce::String& leftId, const juce::String& rightId, const std::vector<juce::String>& selectedNoteIds)` | 业务／适配 | [ProjectModel.h:1721](../juce/src/ProjectModel.h#L1721) |
-| `void setNotesConnection(const std::vector<juce::String>& noteIds, bool enabled)` | 业务／适配 | [ProjectModel.h:1726](../juce/src/ProjectModel.h#L1726) |
-| `bool setNotesPortamento(const std::vector<juce::String>& noteIds, bool enabled, juce::String& error, double durationSeconds = 0.1)` | 业务／适配 | [ProjectModel.h:1729](../juce/src/ProjectModel.h#L1729) |
-| `bool forceNativeConnection(const std::vector<juce::String>& noteIds, bool enabled, juce::String& error, double durationSeconds = 0.1)` | 业务／适配 | [ProjectModel.h:1734](../juce/src/ProjectModel.h#L1734) |
-| `bool setConnectionPitchCurve(const juce::String& connectionId, std::vector<PitchCurveEditPoint> absolutePoints, juce::String& error)` | 业务／适配 | [ProjectModel.h:1740](../juce/src/ProjectModel.h#L1740) |
-| `bool setConnectionPitchPoint(const juce::String& connectionId, int pointIndex, PitchCurveEditPoint absolutePoint, juce::String& error)` | 业务／适配 | [ProjectModel.h:1742](../juce/src/ProjectModel.h#L1742) |
-| `juce::String createNativeVirtualConnection(const std::vector<juce::String>& orderedNoteIds, bool automaticPitch,juce::String& error,double durationSeconds=.1,bool automaticallyCreated=false, const NativeSplitTransitionEvidence* splitTransition=nullptr,bool sharedPitch=false)` | 业务／适配 | [ProjectModel.h:1746](../juce/src/ProjectModel.h#L1746) |
-| `bool setNativeVirtualConnectionForNotes(const std::vector<juce::String>& noteIds,bool enabled, bool automaticPitch,juce::String& error,double durationSeconds=.1,bool automaticallyCreated=false, const NativeSplitTransitionEvidence* splitTransition=nullptr,bool sharedPitch=false)` | 业务／适配 | [ProjectModel.h:1751](../juce/src/ProjectModel.h#L1751) |
-| `bool setNativeVirtualConnectionEnabled(const juce::String& groupId,bool enabled,juce::String& error)` | 业务／适配 | [ProjectModel.h:1754](../juce/src/ProjectModel.h#L1754) |
-| `bool setNativeVirtualMovementCoupled(const juce::String& groupId,bool coupled,juce::String& error)` | 业务／适配 | [ProjectModel.h:1755](../juce/src/ProjectModel.h#L1755) |
-| `bool removeNativeVirtualConnection(const juce::String& groupId,juce::String& error)` | 业务／适配 | [ProjectModel.h:1756](../juce/src/ProjectModel.h#L1756) |
-| `bool setNativeVirtualPitchCurve(const juce::String& groupId, const std::vector<PitchCurveEditPoint>& absolutePoints,juce::String& error)` | 业务／适配 | [ProjectModel.h:1757](../juce/src/ProjectModel.h#L1757) |
-| `bool generateNativeVirtualPitch(const juce::String& groupId,juce::String& error, bool replaceExplicitControls=false,juce::String* diagnostic=nullptr, double automaticGlideAmplitude=1.0)` | 业务／适配 | [ProjectModel.h:1762](../juce/src/ProjectModel.h#L1762) |
-| `bool resetNativeVirtualPitchCurve(const juce::String& groupId,juce::String& error)` | 业务／适配 | [ProjectModel.h:1765](../juce/src/ProjectModel.h#L1765) |
-| `bool setNativeVirtualHandoverWindow(const juce::String& groupId,const juce::String& leftNoteId, const juce::String& rightNoteId,double absoluteFrom,double absoluteTo,juce::String& error)` | 业务／适配 | [ProjectModel.h:1766](../juce/src/ProjectModel.h#L1766) |
-| `bool resetNativeVirtualHandoverWindow(const juce::String& groupId,const juce::String& leftNoteId, const juce::String& rightNoteId,juce::String& error)` | 业务／适配 | [ProjectModel.h:1768](../juce/src/ProjectModel.h#L1768) |
-| `juce::String mergeMelodyneConsonant(const NativeConsonantMergeEvidence&,juce::String& error)` | 业务／适配 | [ProjectModel.h:1770](../juce/src/ProjectModel.h#L1770) |
-| `bool restoreMelodyneConsonant(const juce::String& mergedNoteId,bool discardMergedEdits,juce::String& error)` | 业务／适配 | [ProjectModel.h:1771](../juce/src/ProjectModel.h#L1771) |
-| `bool disconnectNativeAudio(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1772](../juce/src/ProjectModel.h#L1772) |
-| `bool linkNativeAudio(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1773](../juce/src/ProjectModel.h#L1773) |
-| `bool setNativeAudioOverlap(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1774](../juce/src/ProjectModel.h#L1774) |
-| `juce::String insertPrefixNote(const juce::String& noteId, double targetOverlapSeconds)` | 业务／适配 | [ProjectModel.h:1779](../juce/src/ProjectModel.h#L1779) |
-| `void setNoteModulation(const juce::String& noteId, float modulation)` | 业务／适配 | [ProjectModel.h:1781](../juce/src/ProjectModel.h#L1781) |
-| `bool canSetNotesModulation(const std::vector<juce::String>& noteIds, juce::String& error) const` | 业务／适配 | [ProjectModel.h:1782](../juce/src/ProjectModel.h#L1782) |
-| `bool setNotesModulation(const std::vector<juce::String>& noteIds, float modulation, std::uint64_t expectedRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:1783](../juce/src/ProjectModel.h#L1783) |
-| `void setNoteDrift(const juce::String& noteId, float drift)` | 业务／适配 | [ProjectModel.h:1785](../juce/src/ProjectModel.h#L1785) |
-| `bool canSetNotesDrift(const std::vector<juce::String>& noteIds, juce::String& error) const` | 业务／适配 | [ProjectModel.h:1788](../juce/src/ProjectModel.h#L1788) |
-| `bool setNotesDrift(const std::vector<juce::String>& noteIds, float drift, std::uint64_t expectedRevision, juce::String& error, bool requireEditableSource = true)` | 业务／适配 | [ProjectModel.h:1789](../juce/src/ProjectModel.h#L1789) |
-| `bool setNoteBodyResidualScale(const juce::String& id, float value, juce::String& error)` | 业务／适配 | [ProjectModel.h:1792](../juce/src/ProjectModel.h#L1792) |
-| `bool applyNativeTuning(const std::vector<NativeTuningPatch>&,std::uint64_t document, std::uint64_t expectedRevision,bool preview,juce::String& error)` | 业务／适配 | [ProjectModel.h:1798](../juce/src/ProjectModel.h#L1798) |
-| `void setNoteTension(const juce::String& noteId, float tension)` | 业务／适配 | [ProjectModel.h:1800](../juce/src/ProjectModel.h#L1800) |
-| `void setNoteBreath(const juce::String& noteId, float breath)` | 业务／适配 | [ProjectModel.h:1801](../juce/src/ProjectModel.h#L1801) |
-| `void setNoteFormant(const juce::String& noteId, float semitones)` | 业务／适配 | [ProjectModel.h:1802](../juce/src/ProjectModel.h#L1802) |
-| `bool editWcsLane(const juce::String& trackId,const std::vector<juce::String>& ids,const backend::WcsLane& lane,std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1803](../juce/src/ProjectModel.h#L1803) |
-| `bool editWcsSelection(const juce::String& trackId,const std::vector<juce::String>& ids, const std::optional<backend::WcsLane>& lane,bool continuous,int kernelChoice,std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1804](../juce/src/ProjectModel.h#L1804) |
-| `bool editNoteFormants(const std::vector<juce::String>& ids, float semitones, bool relative, std::optional<std::uint64_t> expectedRevision = {})` | 业务／适配 | [ProjectModel.h:1806](../juce/src/ProjectModel.h#L1806) |
-| `void setNoteGain(const juce::String& noteId, float gain)` | 业务／适配 | [ProjectModel.h:1808](../juce/src/ProjectModel.h#L1808) |
-| `bool setNoteGains(const std::map<juce::String,float>&,std::optional<std::uint64_t> expectedRevision={})` | 业务／适配 | [ProjectModel.h:1809](../juce/src/ProjectModel.h#L1809) |
-| `bool toggleNativeNoteAmplitudeMute(const juce::String& noteId)` | 业务／适配 | [ProjectModel.h:1810](../juce/src/ProjectModel.h#L1810) |
-| `bool setNotesTailFade(const std::vector<juce::String>& noteIds, int mode)` | 业务／适配 | [ProjectModel.h:1811](../juce/src/ProjectModel.h#L1811) |
-| `bool setNotesNativeEnvelope(const std::vector<juce::String>& noteIds, const backend::NativeEnvelopeSettings& settings)` | 业务／适配 | [ProjectModel.h:1812](../juce/src/ProjectModel.h#L1812) |
-| `bool setNotesTailFade(const std::vector<juce::String>& noteIds, int mode, const backend::TailFadeSettings& settings)` | 业务／适配 | [ProjectModel.h:1813](../juce/src/ProjectModel.h#L1813) |
-| `void setNotesAmplitudeEnvelopeBase(const std::vector<juce::String>& noteIds, float basePercent)` | 业务／适配 | [ProjectModel.h:1815](../juce/src/ProjectModel.h#L1815) |
-| `bool editTimeHandle(const juce::String& id,double from,double to,bool release,std::uint64_t expected,juce::String& error,bool restore=false)` | 业务／适配 | [ProjectModel.h:1818](../juce/src/ProjectModel.h#L1818) |
-| `bool editTimeHandles(std::vector<std::pair<juce::String,double>> pins,double delta,bool restore,std::uint64_t expected,juce::String& error)` | 业务／适配 | [ProjectModel.h:1819](../juce/src/ProjectModel.h#L1819) |
-| `void setNoteAttack(const juce::String& noteId, double consonantSeconds, float attackSpeed)` | 业务／适配 | [ProjectModel.h:1820](../juce/src/ProjectModel.h#L1820) |
-| `void setNoteAttackSpeed(const juce::String& noteId, float attackSpeed)` | 业务／适配 | [ProjectModel.h:1821](../juce/src/ProjectModel.h#L1821) |
-| `void setNoteLabel(const juce::String& noteId, const juce::String& label)` | 业务／适配 | [ProjectModel.h:1822](../juce/src/ProjectModel.h#L1822) |
-| `int convertTrackLyricsToPinyin(const juce::String& trackId)` | 业务／适配 | [ProjectModel.h:1826](../juce/src/ProjectModel.h#L1826) |
-| `void setNoteLabels(const std::vector<std::pair<juce::String, juce::String>>& labels)` | 业务／适配 | [ProjectModel.h:1830](../juce/src/ProjectModel.h#L1830) |
-| `void setNoteUtauFlags(const juce::String& noteId, const juce::String& flags)` | 业务／适配 | [ProjectModel.h:1834](../juce/src/ProjectModel.h#L1834) |
-| `void setNotesUtauFlags(const std::vector<juce::String>& noteIds, const juce::String& flags)` | 业务／适配 | [ProjectModel.h:1835](../juce/src/ProjectModel.h#L1835) |
-| `bool setNotesUtauConsonantVelocity(const std::vector<juce::String>& noteIds, int velocity, juce::String* error = nullptr)` | 业务／适配 | [ProjectModel.h:1838](../juce/src/ProjectModel.h#L1838) |
-| `void setNoteUtauOto(const juce::String& noteId, const backend::UtauOtoOverride& oto)` | 业务／适配 | [ProjectModel.h:1865](../juce/src/ProjectModel.h#L1865) |
-| `bool setNoteUtauOtoChecked(const juce::String& noteId, std::uint64_t expectedRevision, const backend::UtauOtoOverride& value, std::uint64_t& resultingRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:1868](../juce/src/ProjectModel.h#L1868) |
-| `void clearNotesUtauOto(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1873](../juce/src/ProjectModel.h#L1873) |
-| `void setNotesUtauStp(const std::vector<juce::String>& noteIds, double seconds)` | 业务／适配 | [ProjectModel.h:1875](../juce/src/ProjectModel.h#L1875) |
-| `void setNoteUtauTimingOverrides(const juce::String& noteId, bool enabled, double preutteranceSeconds, double overlapSeconds)` | 业务／适配 | [ProjectModel.h:1876](../juce/src/ProjectModel.h#L1876) |
-| `void setNoteRobustPitchCurve(const juce::String& noteId, bool enabled)` | 业务／适配 | [ProjectModel.h:1879](../juce/src/ProjectModel.h#L1879) |
-| `bool rememberDiffSingerParameters(const std::map<juce::String, std::vector<FlagCurve>>& curves)` | 业务／适配 | [ProjectModel.h:1880](../juce/src/ProjectModel.h#L1880) |
-| `bool applyDiffSingerParameters(std::uint64_t expectedRevision, const std::map<juce::String, std::vector<FlagCurve>>& curves)` | 业务／适配 | [ProjectModel.h:1881](../juce/src/ProjectModel.h#L1881) |
-| `bool setDiffSingerParameterCurve(const juce::String& id, const juce::String& key, std::vector<FlagCurvePoint> points)` | 业务／适配 | [ProjectModel.h:1883](../juce/src/ProjectModel.h#L1883) |
-| `bool setDiffSingerPitchOffset(const juce::String& noteId, std::vector<PitchCurveEditPoint> points)` | 业务／适配 | [ProjectModel.h:1885](../juce/src/ProjectModel.h#L1885) |
-| `bool setNotePitchCurve(const juce::String& noteId, std::vector<PitchCurveEditPoint> points, bool storeControlPoints = false, bool authorPitchSupport = false, bool userAuthored = false)` | 业务／适配 | [ProjectModel.h:1887](../juce/src/ProjectModel.h#L1887) |
-| `bool applyDiffSingerTiming(std::uint64_t expectedRevision, const std::vector<std::pair<juce::String, juce::String>>& timings)` | 业务／适配 | [ProjectModel.h:1891](../juce/src/ProjectModel.h#L1891) |
-| `bool applyDiffSingerPronunciation(std::uint64_t expectedRevision, const juce::String& trackId, const std::vector<std::pair<juce::String, juce::String>>& readings, const juce::String& dictionary)` | 业务／适配 | [ProjectModel.h:1893](../juce/src/ProjectModel.h#L1893) |
-| `bool restoreDiffSingerPitchPoint(std::uint64_t expectedRevision, const juce::String& noteId, const std::vector<PitchCurveEditPoint>& displayedPoints, int index)` | 业务／适配 | [ProjectModel.h:1895](../juce/src/ProjectModel.h#L1895) |
-| `bool applyDiffSingerPitch(std::uint64_t expectedRevision, const std::vector<std::pair<juce::String, std::vector<PitchCurveEditPoint>>>& curves, bool preserveOutsideNoteHandles = false)` | 业务／适配 | [ProjectModel.h:1897](../juce/src/ProjectModel.h#L1897) |
-| `void setDiffSingerOptions(const juce::String& trackId, const juce::String& language, const juce::String& speaker)` | 业务／适配 | [ProjectModel.h:1900](../juce/src/ProjectModel.h#L1900) |
-| `bool setNoteAmplitudeEnvelope(const juce::String& noteId, std::vector<AmplitudeEnvelopePoint> points)` | 业务／适配 | [ProjectModel.h:1902](../juce/src/ProjectModel.h#L1902) |
-| `int crossfadeNotes(std::vector<CrossfadeSpan> spans, std::uint64_t expectedRevision, bool curved = false)` | 业务／适配 | [ProjectModel.h:1914](../juce/src/ProjectModel.h#L1914) |
-| `bool rememberCvvcPhonemes(const std::vector<std::pair<juce::String,juce::String>>& caches, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1915](../juce/src/ProjectModel.h#L1915) |
-| `bool setNotesAmplitudeEnvelopes( std::vector<std::pair<juce::String, std::vector<AmplitudeEnvelopePoint>>> envelopes, std::optional<std::uint64_t> expectedRevision={},std::optional<std::uint64_t> expectedDocument={})` | 业务／适配 | [ProjectModel.h:1917](../juce/src/ProjectModel.h#L1917) |
-| `static PlannedNote plannedNoteFor(double startSeconds, double requestedSeconds, double clipSeconds, const std::vector<NoteSpan>& occupied)` | 业务／适配 | [ProjectModel.h:1944](../juce/src/ProjectModel.h#L1944) |
-| `juce::String addClip(const juce::String& trackId, double startSeconds, double durationSeconds)` | 业务／适配 | [ProjectModel.h:1952](../juce/src/ProjectModel.h#L1952) |
-| `bool canAddEmptyTuningClip(const juce::String& trackId, double startSeconds) const` | 业务／适配 | [ProjectModel.h:1954](../juce/src/ProjectModel.h#L1954) |
-| `bool setSpliceLanes(const juce::String& trackId, const std::vector<SpliceKind>& lanes, juce::String& error)` | 业务／适配 | [ProjectModel.h:1955](../juce/src/ProjectModel.h#L1955) |
-| `bool insertSpliceClips(const juce::String& trackId, std::vector<ClipData> clips, juce::String& error)` | 业务／适配 | [ProjectModel.h:1956](../juce/src/ProjectModel.h#L1956) |
-| `bool editSpliceNote(const juce::String& trackId,const juce::String& noteId,double start,double duration, double gain,double fadeIn,double fadeOut,std::uint64_t expectedRevision,juce::String& error)` | 业务／适配 | [ProjectModel.h:1957](../juce/src/ProjectModel.h#L1957) |
-| `bool editSpliceClip(const juce::String& trackId, const juce::String& clipId, int lane, double start, double duration, double gain, double fadeIn, double fadeOut, std::uint64_t expectedRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:1959](../juce/src/ProjectModel.h#L1959) |
-| `bool removeSpliceClip(const juce::String& trackId, const juce::String& clipId, juce::String& error)` | 业务／适配 | [ProjectModel.h:1962](../juce/src/ProjectModel.h#L1962) |
-| `bool splitSpliceClip(const juce::String& trackId, const juce::String& clipId, double absoluteSeconds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1963](../juce/src/ProjectModel.h#L1963) |
-| `juce::String addEmptyTuningClip(const juce::String& trackId, double startSeconds, double durationSeconds = 10.0)` | 业务／适配 | [ProjectModel.h:1966](../juce/src/ProjectModel.h#L1966) |
-| `static std::vector<std::size_t> regionsToImport( const std::vector<RegionSpan>& regions)` | 业务／适配 | [ProjectModel.h:1983](../juce/src/ProjectModel.h#L1983) |
-| `void flattenNotePitch(const std::vector<juce::String>& noteIds, bool snapNativeToSemitone = false)` | 业务／适配 | [ProjectModel.h:1999](../juce/src/ProjectModel.h#L1999) |
-| `bool restoreNativeSourcePitch(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:2000](../juce/src/ProjectModel.h#L2000) |
-| `static double firstFreeStartFrom(double startSeconds, const std::vector<NoteSpan>& occupied)` | 业务／适配 | [ProjectModel.h:2001](../juce/src/ProjectModel.h#L2001) |
-| `juce::String addNote(const juce::String& preferredClipId, double absoluteStart, double duration, float midiNote)` | 业务／适配 | [ProjectModel.h:2004](../juce/src/ProjectModel.h#L2004) |
-| `juce::String addNoteFrom(const juce::String& preferredClipId, double absoluteFromSeconds, double maximumDuration, float midiNote)` | 业务／适配 | [ProjectModel.h:2012](../juce/src/ProjectModel.h#L2012) |
-| `void removeNote(const juce::String& noteId)` | 业务／适配 | [ProjectModel.h:2015](../juce/src/ProjectModel.h#L2015) |
-| `void removeNotes(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:2016](../juce/src/ProjectModel.h#L2016) |
-| `void removeNotesRippling(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:2020](../juce/src/ProjectModel.h#L2020) |
-| `void insertGapBeforeNote(const juce::String& noteId, double seconds)` | 业务／适配 | [ProjectModel.h:2024](../juce/src/ProjectModel.h#L2024) |
-| `void closeGapBeforeNote(const juce::String& noteId, double seconds)` | 业务／适配 | [ProjectModel.h:2027](../juce/src/ProjectModel.h#L2027) |
-| `void toggleNoteConnection(const juce::String& noteId)` | 业务／适配 | [ProjectModel.h:2028](../juce/src/ProjectModel.h#L2028) |
-| `MaterialUpdateReport applySourceSettingsWithReport( const juce::File& source, const std::vector<SampleRegionSetting>& rows, bool apply = true, const juce::String& audioVariantScope = {})` | 业务／适配 | [ProjectModel.h:2049](../juce/src/ProjectModel.h#L2049) |
-| `void applySourceSettings(const juce::File& source, const std::vector<SampleRegionSetting>& rows)` | 业务／适配 | [ProjectModel.h:2052](../juce/src/ProjectModel.h#L2052) |
-| `bool applyWrenchRegions(const juce::String& clipId,std::uint64_t document,std::uint64_t expectedRevision, const juce::File& recording,const juce::String& sha,const std::vector<SampleRegionSetting>& rows, bool preview,juce::String& error,bool projectOnly=false)` | 业务／适配 | [ProjectModel.h:2054](../juce/src/ProjectModel.h#L2054) |
-| `void setNoteMaterialLocalOverride(const juce::String& noteId, bool enabled)` | 业务／适配 | [ProjectModel.h:2057](../juce/src/ProjectModel.h#L2057) |
-| `bool getNoteMaterialLocalBinding(const juce::String& noteId, NoteMaterialLocalBinding&, SampleRegionSetting& row, juce::String& error) const` | 业务／适配 | [ProjectModel.h:2069](../juce/src/ProjectModel.h#L2069) |
-| `bool applyNoteMaterialLocalRow(const NoteMaterialLocalBinding&, const SampleRegionSetting&, std::uint64_t& resultingRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:2071](../juce/src/ProjectModel.h#L2071) |
-| `bool restoreNoteMaterialLocalRow(const NoteMaterialLocalBinding&, SampleRegionSetting& restored, std::uint64_t& resultingRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:2073](../juce/src/ProjectModel.h#L2073) |
-| `static bool makeClassicNoteMaterialOto(const SampleRegionSetting&, backend::UtauOtoOverride&, juce::String& error)` | 业务／适配 | [ProjectModel.h:2076](../juce/src/ProjectModel.h#L2076) |
-| `MaterialSourceReplacementReport applyAutomaticMaterialSources( const std::vector<MaterialSourceChoice>& choices, const std::vector<MaterialBridgeChoice>& bridges, std::uint64_t expectedRevision, juce::String& error, bool apply = true, const std::vector<juce::String>& missingNoteIds = {}, bool replaceSelectedConnections = false, const juce::String& referenceTargetTrackId = {}, bool coverEveryScoredNote = false, bool preserveExistingSources = false)` | 业务／适配 | [ProjectModel.h:2147](../juce/src/ProjectModel.h#L2147) |
-| `MaterialSourceReplacementReport replaceNotesMaterialSources( const std::vector<MaterialSourceChoice>& choices, std::uint64_t expectedRevision, juce::String& error, bool apply = true)` | 业务／适配 | [ProjectModel.h:2161](../juce/src/ProjectModel.h#L2161) |
-| `MaterialSourceReplacementReport replaceNoteMaterialSource( const juce::String& noteId, const juce::File& audio, const std::vector<SampleRegionSetting>& completeRows, const juce::String& audioId, const juce::String& regionId, const juce::String& chosenAlias, juce::String& error, bool apply = true, bool preserveLabel = false, bool followNewSourcePitch = false)` | 业务／适配 | [ProjectModel.h:2171](../juce/src/ProjectModel.h#L2171) |
-| `std::vector<MaterialSourceBindingTicket> pendingMaterialSourceAnalyses() const` | 业务／适配 | [ProjectModel.h:2177](../juce/src/ProjectModel.h#L2177) |
-| `bool completeMaterialSourceAnalysis(const MaterialSourceBindingTicket& ticket, const std::vector<NoteData>& fullFileSourceNotes, juce::String& error, std::uint64_t expectedDocument = 0)` | 业务／适配 | [ProjectModel.h:2182](../juce/src/ProjectModel.h#L2182) |
-| `bool save(const juce::File& file, juce::String& error) const` | 业务／适配 | [ProjectModel.h:2186](../juce/src/ProjectModel.h#L2186) |
-| `bool load(const juce::File& file, juce::String& error)` | 业务／适配 | [ProjectModel.h:2187](../juce/src/ProjectModel.h#L2187) |
-| `juce::MemoryBlock serializeState(const juce::File& origin = {}, bool includeDerived = true) const` | 业务／适配 | [ProjectModel.h:2190](../juce/src/ProjectModel.h#L2190) |
-| `bool loadSerializedState(const juce::MemoryBlock&, const juce::File& origin, juce::String& error)` | 业务／适配 | [ProjectModel.h:2191](../juce/src/ProjectModel.h#L2191) |
-| `static bool saveRecoverySnapshot(ProjectData data, const juce::File& recoveryFile, const juce::File& originalFile, juce::String& error)` | 业务／适配 | [ProjectModel.h:2192](../juce/src/ProjectModel.h#L2192) |
+| `static std::optional<bool> nativeSeparationState(const ProjectData&,const juce::String& leftId,const juce::String& rightId)` | 业务／适配 | [ProjectModel.h:1372](../juce/src/ProjectModel.h#L1372) |
+| `bool setNativeSeparationHard(const juce::String& leftId, const juce::String& rightId, bool hard, juce::String& error)` | 业务／适配 | [ProjectModel.h:1373](../juce/src/ProjectModel.h#L1373) |
+| `bool moveNativeSeparation(const juce::String& leftId, const juce::String& rightId, double boundarySeconds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1375](../juce/src/ProjectModel.h#L1375) |
+| `bool moveNativeSeparations(const juce::String& leftId, const juce::String& rightId, double deltaSeconds, const std::vector<juce::String>& selectedNoteIds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1377](../juce/src/ProjectModel.h#L1377) |
+| `std::size_t captureScoreBaseline(const juce::String& trackId)` | 业务／适配 | [ProjectModel.h:1388](../juce/src/ProjectModel.h#L1388) |
+| `bool restoreNotesToScoreBaseline(const std::vector<juce::String>& noteIds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1394](../juce/src/ProjectModel.h#L1394) |
+| `bool setTrackReference(const juce::String& tunedTrackId,const juce::String& referenceTrackId,juce::String& error)` | 业务／适配 | [ProjectModel.h:1399](../juce/src/ProjectModel.h#L1399) |
+| `bool layerImportedScore(const std::vector<juce::String>& previousIds, std::vector<juce::String>& tuningIds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1405](../juce/src/ProjectModel.h#L1405) |
+| `juce::String createScoreReferenceLayers(const juce::String& referenceTrackId, const juce::String& tuningName, juce::String& error)` | 业务／适配 | [ProjectModel.h:1407](../juce/src/ProjectModel.h#L1407) |
+| `bool captureTuningFragment(const juce::String& trackId, const std::vector<juce::String>& noteIds, ProjectData& fragment, juce::StringArray& sourceFiles, juce::StringArray& sourceAudios, juce::String& error) const` | 业务／适配 | [ProjectModel.h:1422](../juce/src/ProjectModel.h#L1422) |
+| `juce::String applyTuningFragment(const ProjectData& fragment, const juce::String& trackId, double atSeconds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1425](../juce/src/ProjectModel.h#L1425) |
+| `juce::String appendScoreReferenceCopy(const TrackData& sourceTrack, const juce::String& tuningTrackId, const juce::String& referenceName, juce::String& error)` | 业务／适配 | [ProjectModel.h:1427](../juce/src/ProjectModel.h#L1427) |
+| `static juce::String scoreReferenceTargetId(const TrackData& tuning, const NoteData& referenceNote)` | 业务／适配 | [ProjectModel.h:1429](../juce/src/ProjectModel.h#L1429) |
+| `const TrackData* scoreReferenceFor(const ProjectData&, const juce::String& tuningTrackId) const` | 业务／适配 | [ProjectModel.h:1431](../juce/src/ProjectModel.h#L1431) |
+| `static bool projectScoreReferenceTargets(ProjectData& data, juce::String& trackId, std::vector<juce::String>& noteIds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1436](../juce/src/ProjectModel.h#L1436) |
+| `juce::String materializeScoreReferenceNote(const juce::String& referenceNoteId, juce::String& tuningTrackId, juce::String& error)` | 业务／适配 | [ProjectModel.h:1438](../juce/src/ProjectModel.h#L1438) |
+| `void setTrackName(const juce::String& trackId, const juce::String& name)` | 业务／适配 | [ProjectModel.h:1440](../juce/src/ProjectModel.h#L1440) |
+| `bool setClipNotesIfEmpty(const juce::String& clipId, std::vector<NoteData> notes)` | 业务／适配 | [ProjectModel.h:1441](../juce/src/ProjectModel.h#L1441) |
+| `std::size_t markNativeUnpitchedRegions(const juce::String& clipId)` | 业务／适配 | [ProjectModel.h:1442](../juce/src/ProjectModel.h#L1442) |
+| `bool setNativeTrimSourceAnalysis(const juce::File& file, const std::vector<NoteData>& sourceNotes, const juce::String& expectedSourceFingerprint = {}, std::uint64_t expectedDocument = 0)` | 业务／适配 | [ProjectModel.h:1443](../juce/src/ProjectModel.h#L1443) |
+| `bool restorePendingTrimAnalysis(const juce::File&,const juce::String& fingerprint,std::uint64_t document)` | 业务／适配 | [ProjectModel.h:1446](../juce/src/ProjectModel.h#L1446) |
+| `bool setClipAudioAnalysis(const juce::String& clipId, std::vector<NoteData> notes, const ClipData& importedClip = ClipData{}, std::uint64_t expectedDocument = 0)` | 业务／适配 | [ProjectModel.h:1447](../juce/src/ProjectModel.h#L1447) |
+| `bool addMidiFile(const juce::File& file, juce::String& error)` | 业务／适配 | [ProjectModel.h:1449](../juce/src/ProjectModel.h#L1449) |
+| `static std::vector<MidiTrackChoice> midiTrackChoices(const juce::File& file, juce::String& error)` | 业务／适配 | [ProjectModel.h:1459](../juce/src/ProjectModel.h#L1459) |
+| `juce::String addMidiTrack(const juce::File& file, int trackIndex, juce::String& error)` | 业务／适配 | [ProjectModel.h:1466](../juce/src/ProjectModel.h#L1466) |
+| `static bool writeMidiFile(const ProjectData& data, const juce::File& file, juce::String& error, const juce::String& trackId = {}, bool includeMuted = false)` | 业务／适配 | [ProjectModel.h:1474](../juce/src/ProjectModel.h#L1474) |
+| `bool addUstFile(const juce::File& file, juce::String& error, juce::StringArray& warnings, UstImportMode mode = UstImportMode::addTrack, juce::String* importedTrackId = nullptr, int encoding = 0, TrackType destinationType = TrackType::hachi)` | 业务／适配 | [ProjectModel.h:1492](../juce/src/ProjectModel.h#L1492) |
+| `bool exportUst(const juce::File& file, const juce::String& trackId, juce::String& error, juce::StringArray& warnings, int encoding = 0) const` | 业务／适配 | [ProjectModel.h:1497](../juce/src/ProjectModel.h#L1497) |
+| `void setTempo(double bpm, int numerator, int denominator = 4)` | 业务／适配 | [ProjectModel.h:1499](../juce/src/ProjectModel.h#L1499) |
+| `void setTempoChange(double quarterPosition, double bpm, bool synchronizeNotes = true)` | 业务／适配 | [ProjectModel.h:1502](../juce/src/ProjectModel.h#L1502) |
+| `juce::int64 contentFingerprint() const` | 业务／适配 | [ProjectModel.h:1506](../juce/src/ProjectModel.h#L1506) |
+| `static juce::String canonicalStateFingerprint(const ProjectData&)` | 业务／适配 | [ProjectModel.h:1509](../juce/src/ProjectModel.h#L1509) |
+| `static juce::String registrationMusicSourceFingerprint(const ProjectData&)` | 业务／适配 | [ProjectModel.h:1511](../juce/src/ProjectModel.h#L1511) |
+| `bool adoptRegisteredMaterialBindings(std::uint64_t expectedRevision, const juce::String& expectedFingerprint, const std::vector<ProjectMaterialRegistrationOwnerBinding>& owners, const std::vector<ProjectMaterialRegistrationNoteBinding>& notes, juce::String& error)` | 业务／适配 | [ProjectModel.h:1512](../juce/src/ProjectModel.h#L1512) |
+| `void setGridDivision(const juce::String& division)` | 业务／适配 | [ProjectModel.h:1517](../juce/src/ProjectModel.h#L1517) |
+| `void setNoteEditDivision(int division)` | 业务／适配 | [ProjectModel.h:1518](../juce/src/ProjectModel.h#L1518) |
+| `void setBaseScale(const juce::String& scale)` | 业务／适配 | [ProjectModel.h:1519](../juce/src/ProjectModel.h#L1519) |
+| `void setTrackCompose(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1520](../juce/src/ProjectModel.h#L1520) |
+| `void setTrackMuted(const juce::String& trackId, bool muted)` | 业务／适配 | [ProjectModel.h:1521](../juce/src/ProjectModel.h#L1521) |
+| `bool applyTrackMix(const juce::String& trackId,std::uint64_t expectedRevision, std::optional<bool> muted,std::optional<bool> solo,std::optional<float> volume,std::optional<float> pan)` | 业务／适配 | [ProjectModel.h:1522](../juce/src/ProjectModel.h#L1522) |
+| `void setTrackSolo(const juce::String& trackId, bool solo)` | 业务／适配 | [ProjectModel.h:1524](../juce/src/ProjectModel.h#L1524) |
+| `void setTrackVolume(const juce::String& trackId, float volume)` | 业务／适配 | [ProjectModel.h:1525](../juce/src/ProjectModel.h#L1525) |
+| `void setClipGainEnvelope(const juce::String& clipId, std::vector<GainEnvelopePoint> points)` | 业务／适配 | [ProjectModel.h:1526](../juce/src/ProjectModel.h#L1526) |
+| `void setTrackPan(const juce::String& trackId, float pan)` | 业务／适配 | [ProjectModel.h:1527](../juce/src/ProjectModel.h#L1527) |
+| `void setTrackSmoothOverlaps(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1528](../juce/src/ProjectModel.h#L1528) |
+| `void setTrackNormalizeVolume(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1529](../juce/src/ProjectModel.h#L1529) |
+| `void setTrackNsfSmoothPitchTransitions(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1530](../juce/src/ProjectModel.h#L1530) |
+| `void setTrackNsfNoiseProtection(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1531](../juce/src/ProjectModel.h#L1531) |
+| `void setTrackNsfHnsepEnabled(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1532](../juce/src/ProjectModel.h#L1532) |
+| `void setTrackVoicebankDirectory(const juce::String& trackId, const juce::File& directory)` | 业务／适配 | [ProjectModel.h:1533](../juce/src/ProjectModel.h#L1533) |
+| `void setTrackUtauConsonantVelocity(const juce::String& trackId, int velocity)` | 业务／适配 | [ProjectModel.h:1535](../juce/src/ProjectModel.h#L1535) |
+| `void setTrackUtauGlobalFlags(const juce::String& trackId, const juce::String& flags)` | 业务／适配 | [ProjectModel.h:1536](../juce/src/ProjectModel.h#L1536) |
+| `void setTrackPianoPreview(const juce::String& trackId,bool enabled)` | 业务／适配 | [ProjectModel.h:1537](../juce/src/ProjectModel.h#L1537) |
+| `void setUtauMode(UtauMode mode)` | 业务／适配 | [ProjectModel.h:1538](../juce/src/ProjectModel.h#L1538) |
+| `void setTrackUtauMode(const juce::String& trackId, UtauMode mode)` | 业务／适配 | [ProjectModel.h:1539](../juce/src/ProjectModel.h#L1539) |
+| `void setTrackEditingType(const juce::String& trackId,TrackType type, std::optional<PitchAlgorithm> algorithm={},std::optional<UtauMode> mode={})` | 业务／适配 | [ProjectModel.h:1540](../juce/src/ProjectModel.h#L1540) |
+| `void setTrackChineseCvvc(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1542](../juce/src/ProjectModel.h#L1542) |
+| `void setTrackCvvcCurveCrossfade(const juce::String& trackId, bool curved)` | 业务／适配 | [ProjectModel.h:1543](../juce/src/ProjectModel.h#L1543) |
+| `void setTrackOutputEngine(const juce::String& trackId, UtauOutputEngine engine, const juce::File& resampler = {}, const juce::File& wavtool = {})` | 业务／适配 | [ProjectModel.h:1544](../juce/src/ProjectModel.h#L1544) |
+| `void setNotesVibrato(const std::vector<juce::String>& noteIds, const NoteData& parameters, bool enabled, std::optional<bool> realLine = std::nullopt)` | 业务／适配 | [ProjectModel.h:1546](../juce/src/ProjectModel.h#L1546) |
+| `void setNotesVibratoRealLine(const std::vector<juce::String>& noteIds, bool enabled)` | 业务／适配 | [ProjectModel.h:1549](../juce/src/ProjectModel.h#L1549) |
+| `bool bakeNoteVibratoIntoPitch(const juce::String& noteId)` | 业务／适配 | [ProjectModel.h:1553](../juce/src/ProjectModel.h#L1553) |
+| `void setNotesUtauSplice(const std::vector<juce::String>& noteIds, bool enabled)` | 业务／适配 | [ProjectModel.h:1554](../juce/src/ProjectModel.h#L1554) |
+| `bool setPointCurves(std::vector<PointCurveEdit> edits, std::uint64_t expectedRevision, juce::String* error = nullptr)` | 业务／适配 | [ProjectModel.h:1588](../juce/src/ProjectModel.h#L1588) |
+| `bool previewPointCurves(const std::vector<PointCurveEdit>& edits, std::uint64_t expectedRevision, PointCurvePlanPreview&, juce::String& error,bool paintOnly=false, PointCurvePlanPreview* spare=nullptr) const` | 业务／适配 | [ProjectModel.h:1590](../juce/src/ProjectModel.h#L1590) |
+| `bool resetCvvcBoundaries(const std::vector<juce::String>& noteIds, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1594](../juce/src/ProjectModel.h#L1594) |
+| `bool setCvvcBoundary(const juce::String& noteId, int rightPart, double position, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1595](../juce/src/ProjectModel.h#L1595) |
+| `bool setCvvcEnvelopes(std::vector<CvvcEnvelopeEdit>, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1596](../juce/src/ProjectModel.h#L1596) |
+| `bool setCvvcEnvelope(const juce::String& noteId, int part, const juce::String& flag, backend::CvvcEnvelopeCurve points, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1597](../juce/src/ProjectModel.h#L1597) |
+| `void setNotesUtauFlagCurveEnabled(const std::vector<juce::String>& noteIds, bool enabled)` | 业务／适配 | [ProjectModel.h:1599](../juce/src/ProjectModel.h#L1599) |
+| `bool resetNotesUtauFlagCurves(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1606](../juce/src/ProjectModel.h#L1606) |
+| `bool resetNotesUtauFlagCurve(const std::vector<juce::String>& noteIds, const juce::String& flag)` | 业务／适配 | [ProjectModel.h:1608](../juce/src/ProjectModel.h#L1608) |
+| `bool setNoteUtauFlagCurves(const juce::String& flag, const std::map<juce::String, std::vector<FlagCurvePoint>>& edits, std::optional<std::uint64_t> expectedRevision = std::nullopt, bool enabledOnly = true)` | 业务／适配 | [ProjectModel.h:1612](../juce/src/ProjectModel.h#L1612) |
+| `bool setNoteUtauFlagCurve(const juce::String& noteId, const juce::String& flag, std::vector<FlagCurvePoint> points)` | 业务／适配 | [ProjectModel.h:1615](../juce/src/ProjectModel.h#L1615) |
+| `void setNotesRegionFlags(const std::vector<juce::String>& noteIds, bool split, const juce::String& first, const juce::String& second, const juce::String& third, const juce::String& fourth)` | 业务／适配 | [ProjectModel.h:1617](../juce/src/ProjectModel.h#L1617) |
+| `void setNotesUtauJieSplitCleared(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1621](../juce/src/ProjectModel.h#L1621) |
+| `void setNotesUtauJieSplit(const std::vector<juce::String>& noteIds, double first, double second, double third)` | 业务／适配 | [ProjectModel.h:1622](../juce/src/ProjectModel.h#L1622) |
+| `void clearNotesUtauJieSplit(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1624](../juce/src/ProjectModel.h#L1624) |
+| `void setTrackPitchAlgorithm(const juce::String& trackId, PitchAlgorithm algorithm)` | 业务／适配 | [ProjectModel.h:1625](../juce/src/ProjectModel.h#L1625) |
+| `void setTrackStretchAlgorithm(const juce::String& trackId, StretchAlgorithm algorithm)` | 业务／适配 | [ProjectModel.h:1626](../juce/src/ProjectModel.h#L1626) |
+| `void setPitchAlgorithm(PitchAlgorithm algorithm)` | 业务／适配 | [ProjectModel.h:1627](../juce/src/ProjectModel.h#L1627) |
+| `void setStretchAlgorithm(StretchAlgorithm algorithm)` | 业务／适配 | [ProjectModel.h:1628](../juce/src/ProjectModel.h#L1628) |
+| `void setTrackRenderOrder(const juce::String& trackId, RenderOrder order, std::optional<bool> mergeContiguous = {})` | 业务／适配 | [ProjectModel.h:1629](../juce/src/ProjectModel.h#L1629) |
+| `void setTrackMld5UseNativeGrid(const juce::String& trackId, bool useNativeGrid)` | 业务／适配 | [ProjectModel.h:1631](../juce/src/ProjectModel.h#L1631) |
+| `void setRenderOrder(RenderOrder order)` | 业务／适配 | [ProjectModel.h:1632](../juce/src/ProjectModel.h#L1632) |
+| `void moveClip(const juce::String& clipId, double startSeconds)` | 业务／适配 | [ProjectModel.h:1633](../juce/src/ProjectModel.h#L1633) |
+| `bool canSplitClip(const juce::String& clipId, double absoluteSeconds) const` | 业务／适配 | [ProjectModel.h:1634](../juce/src/ProjectModel.h#L1634) |
+| `juce::String splitClip(const juce::String& clipId, double absoluteSeconds)` | 业务／适配 | [ProjectModel.h:1637](../juce/src/ProjectModel.h#L1637) |
+| `juce::String duplicateClip(const juce::String& clipId, double startSeconds = -1.0, const juce::String& targetTrackId = {}, std::map<juce::String,juce::String>* copiedIds=nullptr)` | 业务／适配 | [ProjectModel.h:1638](../juce/src/ProjectModel.h#L1638) |
+| `std::vector<juce::String> duplicateClips(const std::vector<juce::String>&,double,const juce::String&, std::map<juce::String,juce::String>&)` | 业务／适配 | [ProjectModel.h:1642](../juce/src/ProjectModel.h#L1642) |
+| `void resizeClip(const juce::String& clipId, double startSeconds, double durationSeconds)` | 业务／适配 | [ProjectModel.h:1644](../juce/src/ProjectModel.h#L1644) |
+| `bool trimClip(const juce::String& clipId, double startSeconds, double durationSeconds)` | 业务／适配 | [ProjectModel.h:1646](../juce/src/ProjectModel.h#L1646) |
+| `bool setClipEditableLength(const juce::String&,double,std::optional<ClipOutputDraft> output={}, std::optional<std::uint64_t> expectedRevision={})` | 业务／适配 | [ProjectModel.h:1648](../juce/src/ProjectModel.h#L1648) |
+| `void setClipGain(const juce::String& clipId, float gain)` | 业务／适配 | [ProjectModel.h:1650](../juce/src/ProjectModel.h#L1650) |
+| `void setClipFades(const juce::String& clipId, double fadeInSeconds, double fadeOutSeconds)` | 业务／适配 | [ProjectModel.h:1651](../juce/src/ProjectModel.h#L1651) |
+| `void setClipMuted(const juce::String& clipId, bool muted)` | 业务／适配 | [ProjectModel.h:1653](../juce/src/ProjectModel.h#L1653) |
+| `void setClipNoteHints(const juce::String& clipId, bool enabled)` | 业务／适配 | [ProjectModel.h:1654](../juce/src/ProjectModel.h#L1654) |
+| `void setClipNormalDisplay(const juce::String& clipId, bool enabled)` | 业务／适配 | [ProjectModel.h:1655](../juce/src/ProjectModel.h#L1655) |
+| `void removeClip(const juce::String& clipId)` | 业务／适配 | [ProjectModel.h:1656](../juce/src/ProjectModel.h#L1656) |
+| `void removeClips(const std::vector<juce::String>& clipIds)` | 业务／适配 | [ProjectModel.h:1657](../juce/src/ProjectModel.h#L1657) |
+| `bool canMergeClips(const std::vector<juce::String>& clipIds) const` | 业务／适配 | [ProjectModel.h:1658](../juce/src/ProjectModel.h#L1658) |
+| `juce::String mergeClips(const std::vector<juce::String>& clipIds)` | 业务／适配 | [ProjectModel.h:1659](../juce/src/ProjectModel.h#L1659) |
+| `void moveClips(const std::vector<juce::String>& clipIds, double deltaSeconds, int trackDelta = 0)` | 业务／适配 | [ProjectModel.h:1660](../juce/src/ProjectModel.h#L1660) |
+| `bool removeTrack(const juce::String& trackId,std::optional<std::uint64_t> expectedRevision={})` | 业务／适配 | [ProjectModel.h:1661](../juce/src/ProjectModel.h#L1661) |
+| `bool moveTrackBefore(const juce::String& id,const juce::String& before,std::optional<std::uint64_t> expectedRevision={})` | 业务／适配 | [ProjectModel.h:1662](../juce/src/ProjectModel.h#L1662) |
+| `juce::String duplicateTrack(const juce::String& trackId, std::map<juce::String,juce::String>* copiedIds=nullptr,juce::String* error=nullptr)` | 业务／适配 | [ProjectModel.h:1663](../juce/src/ProjectModel.h#L1663) |
+| `void transposeNote(const juce::String& noteId, float semitones)` | 业务／适配 | [ProjectModel.h:1665](../juce/src/ProjectModel.h#L1665) |
+| `void transposeNotes(const std::vector<juce::String>& noteIds, float semitones)` | 业务／适配 | [ProjectModel.h:1666](../juce/src/ProjectModel.h#L1666) |
+| `void quantizeNativeNotesToSemitones(const std::vector<juce::String>& noteIds, bool keepFineOffset = false)` | 业务／适配 | [ProjectModel.h:1667](../juce/src/ProjectModel.h#L1667) |
+| `bool setPitchGrid(PitchGrid grid)` | 业务／适配 | [ProjectModel.h:1670](../juce/src/ProjectModel.h#L1670) |
+| `PitchGrid currentPitchGrid() const` | 业务／适配 | [ProjectModel.h:1671](../juce/src/ProjectModel.h#L1671) |
+| `double currentReferencePitchHz() const` | 业务／适配 | [ProjectModel.h:1672](../juce/src/ProjectModel.h#L1672) |
+| `bool setReferencePitchHz(double hz)` | 业务／适配 | [ProjectModel.h:1673](../juce/src/ProjectModel.h#L1673) |
+| `void updateNotePitchCentres(const std::vector<juce::String>& noteIds, const std::function<std::optional<float>(const TrackData&, const NoteData&)>& target)` | 业务／适配 | [ProjectModel.h:1674](../juce/src/ProjectModel.h#L1674) |
+| `bool moveUtauNotes(const std::vector<juce::String>& noteIds, double deltaSeconds, float semitones, juce::String* error = nullptr)` | 业务／适配 | [ProjectModel.h:1679](../juce/src/ProjectModel.h#L1679) |
+| `bool moveNativeNotes(const std::vector<juce::String>& noteIds, double deltaSeconds, float semitones, juce::String* error = nullptr)` | 业务／适配 | [ProjectModel.h:1683](../juce/src/ProjectModel.h#L1683) |
+| `bool setNativeNoteTransition(const juce::String& noteId,std::optional<double> middleSourceSeconds,juce::String& error)` | 业务／适配 | [ProjectModel.h:1687](../juce/src/ProjectModel.h#L1687) |
+| `bool trimNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge)` | 业务／适配 | [ProjectModel.h:1688](../juce/src/ProjectModel.h#L1688) |
+| `bool resizeNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge)` | 业务／适配 | [ProjectModel.h:1689](../juce/src/ProjectModel.h#L1689) |
+| `bool stretchNativeNoteBoundary(const juce::String& leftId,const juce::String& rightId, double deltaSeconds,std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1690](../juce/src/ProjectModel.h#L1690) |
+| `bool scaleNativeNotes(const std::vector<juce::String>& ids,const juce::String& handle, double deltaSeconds,std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1692](../juce/src/ProjectModel.h#L1692) |
+| `bool alignNotePreutteranceToGrid(const juce::String& noteId, double quarterStep, juce::String& error)` | 业务／适配 | [ProjectModel.h:1696](../juce/src/ProjectModel.h#L1696) |
+| `void setNotesMidi(const std::vector<juce::String>& noteIds, float midiNote)` | 业务／适配 | [ProjectModel.h:1697](../juce/src/ProjectModel.h#L1697) |
+| `void averageNotesMidi(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1698](../juce/src/ProjectModel.h#L1698) |
+| `void quantizeNotesMidi(const std::vector<juce::String>& noteIds, float stepSemitones = 1.0f)` | 业务／适配 | [ProjectModel.h:1699](../juce/src/ProjectModel.h#L1699) |
+| `std::vector<juce::String> notesOverlapping( const juce::String& clipId, double fromSeconds, double toSeconds) const` | 业务／适配 | [ProjectModel.h:1703](../juce/src/ProjectModel.h#L1703) |
+| `std::vector<juce::String> insertNotes( const juce::String& clipId, const std::vector<NoteData>& noteTemplates, double absoluteStartSeconds)` | 业务／适配 | [ProjectModel.h:1705](../juce/src/ProjectModel.h#L1705) |
+| `bool cutNativeAudioNotes(const std::vector<juce::String>& ids,std::uint64_t document,std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1708](../juce/src/ProjectModel.h#L1708) |
+| `std::vector<juce::String> insertNativeAudioClips( const juce::String& trackId, const std::vector<ClipData>& templates, const std::vector<NativeConnection>& connections, double atSeconds, std::vector<NativeVirtualGroup> groups={},std::vector<NativeLogicalTransition> transitions={})` | 业务／适配 | [ProjectModel.h:1709](../juce/src/ProjectModel.h#L1709) |
+| `std::vector<juce::String> duplicateNotes( const std::vector<juce::String>& noteIds, const juce::String& targetClipId, double absoluteStartSeconds)` | 业务／适配 | [ProjectModel.h:1713](../juce/src/ProjectModel.h#L1713) |
+| `void resizeNote(const juce::String& noteId, double newStart, double newDuration)` | 业务／适配 | [ProjectModel.h:1716](../juce/src/ProjectModel.h#L1716) |
+| `juce::String splitNote(const juce::String& noteId, double localSeconds)` | 业务／适配 | [ProjectModel.h:1717](../juce/src/ProjectModel.h#L1717) |
+| `std::vector<juce::String> splitNativeNotesAt( const std::vector<juce::String>& noteIds, double absoluteSeconds)` | 业务／适配 | [ProjectModel.h:1719](../juce/src/ProjectModel.h#L1719) |
+| `std::vector<juce::String> separateNotesAsTrills( const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1721](../juce/src/ProjectModel.h#L1721) |
+| `juce::String mergeNotes(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1723](../juce/src/ProjectModel.h#L1723) |
+| `bool canJoinNativeNotes(const juce::String&,const juce::String&) const` | 业务／适配 | [ProjectModel.h:1724](../juce/src/ProjectModel.h#L1724) |
+| `juce::String joinNativeNotes(const juce::String&,const juce::String&)` | 业务／适配 | [ProjectModel.h:1725](../juce/src/ProjectModel.h#L1725) |
+| `std::vector<juce::String> removeNativeSeparations( const juce::String& leftId, const juce::String& rightId, const std::vector<juce::String>& selectedNoteIds)` | 业务／适配 | [ProjectModel.h:1727](../juce/src/ProjectModel.h#L1727) |
+| `void setNotesConnection(const std::vector<juce::String>& noteIds, bool enabled)` | 业务／适配 | [ProjectModel.h:1732](../juce/src/ProjectModel.h#L1732) |
+| `bool setNotesPortamento(const std::vector<juce::String>& noteIds, bool enabled, juce::String& error, double durationSeconds = 0.1)` | 业务／适配 | [ProjectModel.h:1735](../juce/src/ProjectModel.h#L1735) |
+| `bool forceNativeConnection(const std::vector<juce::String>& noteIds, bool enabled, juce::String& error, double durationSeconds = 0.1)` | 业务／适配 | [ProjectModel.h:1740](../juce/src/ProjectModel.h#L1740) |
+| `bool setConnectionPitchCurve(const juce::String& connectionId, std::vector<PitchCurveEditPoint> absolutePoints, juce::String& error)` | 业务／适配 | [ProjectModel.h:1746](../juce/src/ProjectModel.h#L1746) |
+| `bool setConnectionPitchPoint(const juce::String& connectionId, int pointIndex, PitchCurveEditPoint absolutePoint, juce::String& error)` | 业务／适配 | [ProjectModel.h:1748](../juce/src/ProjectModel.h#L1748) |
+| `juce::String createNativeVirtualConnection(const std::vector<juce::String>& orderedNoteIds, bool automaticPitch,juce::String& error,double durationSeconds=.1,bool automaticallyCreated=false, const NativeSplitTransitionEvidence* splitTransition=nullptr,bool sharedPitch=false)` | 业务／适配 | [ProjectModel.h:1752](../juce/src/ProjectModel.h#L1752) |
+| `bool setNativeVirtualConnectionForNotes(const std::vector<juce::String>& noteIds,bool enabled, bool automaticPitch,juce::String& error,double durationSeconds=.1,bool automaticallyCreated=false, const NativeSplitTransitionEvidence* splitTransition=nullptr,bool sharedPitch=false)` | 业务／适配 | [ProjectModel.h:1757](../juce/src/ProjectModel.h#L1757) |
+| `bool setNativeVirtualConnectionEnabled(const juce::String& groupId,bool enabled,juce::String& error)` | 业务／适配 | [ProjectModel.h:1760](../juce/src/ProjectModel.h#L1760) |
+| `bool setNativeVirtualMovementCoupled(const juce::String& groupId,bool coupled,juce::String& error)` | 业务／适配 | [ProjectModel.h:1761](../juce/src/ProjectModel.h#L1761) |
+| `bool removeNativeVirtualConnection(const juce::String& groupId,juce::String& error)` | 业务／适配 | [ProjectModel.h:1762](../juce/src/ProjectModel.h#L1762) |
+| `bool setNativeVirtualPitchCurve(const juce::String& groupId, const std::vector<PitchCurveEditPoint>& absolutePoints,juce::String& error)` | 业务／适配 | [ProjectModel.h:1763](../juce/src/ProjectModel.h#L1763) |
+| `bool generateNativeVirtualPitch(const juce::String& groupId,juce::String& error, bool replaceExplicitControls=false,juce::String* diagnostic=nullptr, double automaticGlideAmplitude=1.0)` | 业务／适配 | [ProjectModel.h:1768](../juce/src/ProjectModel.h#L1768) |
+| `bool resetNativeVirtualPitchCurve(const juce::String& groupId,juce::String& error)` | 业务／适配 | [ProjectModel.h:1771](../juce/src/ProjectModel.h#L1771) |
+| `bool setNativeVirtualHandoverWindow(const juce::String& groupId,const juce::String& leftNoteId, const juce::String& rightNoteId,double absoluteFrom,double absoluteTo,juce::String& error)` | 业务／适配 | [ProjectModel.h:1772](../juce/src/ProjectModel.h#L1772) |
+| `bool resetNativeVirtualHandoverWindow(const juce::String& groupId,const juce::String& leftNoteId, const juce::String& rightNoteId,juce::String& error)` | 业务／适配 | [ProjectModel.h:1774](../juce/src/ProjectModel.h#L1774) |
+| `juce::String mergeMelodyneConsonant(const NativeConsonantMergeEvidence&,juce::String& error)` | 业务／适配 | [ProjectModel.h:1776](../juce/src/ProjectModel.h#L1776) |
+| `bool restoreMelodyneConsonant(const juce::String& mergedNoteId,bool discardMergedEdits,juce::String& error)` | 业务／适配 | [ProjectModel.h:1777](../juce/src/ProjectModel.h#L1777) |
+| `bool disconnectNativeAudio(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1778](../juce/src/ProjectModel.h#L1778) |
+| `bool linkNativeAudio(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1779](../juce/src/ProjectModel.h#L1779) |
+| `bool setNativeAudioOverlap(const juce::String& trackId, bool enabled)` | 业务／适配 | [ProjectModel.h:1780](../juce/src/ProjectModel.h#L1780) |
+| `juce::String insertPrefixNote(const juce::String& noteId, double targetOverlapSeconds)` | 业务／适配 | [ProjectModel.h:1785](../juce/src/ProjectModel.h#L1785) |
+| `void setNoteModulation(const juce::String& noteId, float modulation)` | 业务／适配 | [ProjectModel.h:1787](../juce/src/ProjectModel.h#L1787) |
+| `bool canSetNotesModulation(const std::vector<juce::String>& noteIds, juce::String& error) const` | 业务／适配 | [ProjectModel.h:1788](../juce/src/ProjectModel.h#L1788) |
+| `bool setNotesModulation(const std::vector<juce::String>& noteIds, float modulation, std::uint64_t expectedRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:1789](../juce/src/ProjectModel.h#L1789) |
+| `void setNoteDrift(const juce::String& noteId, float drift)` | 业务／适配 | [ProjectModel.h:1791](../juce/src/ProjectModel.h#L1791) |
+| `bool canSetNotesDrift(const std::vector<juce::String>& noteIds, juce::String& error) const` | 业务／适配 | [ProjectModel.h:1794](../juce/src/ProjectModel.h#L1794) |
+| `bool setNotesDrift(const std::vector<juce::String>& noteIds, float drift, std::uint64_t expectedRevision, juce::String& error, bool requireEditableSource = true)` | 业务／适配 | [ProjectModel.h:1795](../juce/src/ProjectModel.h#L1795) |
+| `bool setNoteBodyResidualScale(const juce::String& id, float value, juce::String& error)` | 业务／适配 | [ProjectModel.h:1798](../juce/src/ProjectModel.h#L1798) |
+| `bool applyNativeTuning(const std::vector<NativeTuningPatch>&,std::uint64_t document, std::uint64_t expectedRevision,bool preview,juce::String& error)` | 业务／适配 | [ProjectModel.h:1804](../juce/src/ProjectModel.h#L1804) |
+| `void setNoteTension(const juce::String& noteId, float tension)` | 业务／适配 | [ProjectModel.h:1806](../juce/src/ProjectModel.h#L1806) |
+| `void setNoteBreath(const juce::String& noteId, float breath)` | 业务／适配 | [ProjectModel.h:1807](../juce/src/ProjectModel.h#L1807) |
+| `void setNoteFormant(const juce::String& noteId, float semitones)` | 业务／适配 | [ProjectModel.h:1808](../juce/src/ProjectModel.h#L1808) |
+| `bool editWcsLane(const juce::String& trackId,const std::vector<juce::String>& ids,const backend::WcsLane& lane,std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1809](../juce/src/ProjectModel.h#L1809) |
+| `bool editWcsSelection(const juce::String& trackId,const std::vector<juce::String>& ids, const std::optional<backend::WcsLane>& lane,bool continuous,int kernelChoice,std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1810](../juce/src/ProjectModel.h#L1810) |
+| `bool editNoteFormants(const std::vector<juce::String>& ids, float semitones, bool relative, std::optional<std::uint64_t> expectedRevision = {})` | 业务／适配 | [ProjectModel.h:1812](../juce/src/ProjectModel.h#L1812) |
+| `void setNoteGain(const juce::String& noteId, float gain)` | 业务／适配 | [ProjectModel.h:1814](../juce/src/ProjectModel.h#L1814) |
+| `bool setNoteGains(const std::map<juce::String,float>&,std::optional<std::uint64_t> expectedRevision={})` | 业务／适配 | [ProjectModel.h:1815](../juce/src/ProjectModel.h#L1815) |
+| `bool toggleNativeNoteAmplitudeMute(const juce::String& noteId)` | 业务／适配 | [ProjectModel.h:1816](../juce/src/ProjectModel.h#L1816) |
+| `bool setNotesTailFade(const std::vector<juce::String>& noteIds, int mode)` | 业务／适配 | [ProjectModel.h:1817](../juce/src/ProjectModel.h#L1817) |
+| `bool setNotesNativeEnvelope(const std::vector<juce::String>& noteIds, const backend::NativeEnvelopeSettings& settings)` | 业务／适配 | [ProjectModel.h:1818](../juce/src/ProjectModel.h#L1818) |
+| `bool setNotesTailFade(const std::vector<juce::String>& noteIds, int mode, const backend::TailFadeSettings& settings)` | 业务／适配 | [ProjectModel.h:1819](../juce/src/ProjectModel.h#L1819) |
+| `void setNotesAmplitudeEnvelopeBase(const std::vector<juce::String>& noteIds, float basePercent)` | 业务／适配 | [ProjectModel.h:1821](../juce/src/ProjectModel.h#L1821) |
+| `bool editTimeHandle(const juce::String& id,double from,double to,bool release,std::uint64_t expected,juce::String& error,bool restore=false)` | 业务／适配 | [ProjectModel.h:1824](../juce/src/ProjectModel.h#L1824) |
+| `bool editTimeHandles(std::vector<std::pair<juce::String,double>> pins,double delta,bool restore,std::uint64_t expected,juce::String& error)` | 业务／适配 | [ProjectModel.h:1825](../juce/src/ProjectModel.h#L1825) |
+| `void setNoteAttack(const juce::String& noteId, double consonantSeconds, float attackSpeed)` | 业务／适配 | [ProjectModel.h:1826](../juce/src/ProjectModel.h#L1826) |
+| `void setNoteAttackSpeed(const juce::String& noteId, float attackSpeed)` | 业务／适配 | [ProjectModel.h:1827](../juce/src/ProjectModel.h#L1827) |
+| `void setNoteLabel(const juce::String& noteId, const juce::String& label)` | 业务／适配 | [ProjectModel.h:1828](../juce/src/ProjectModel.h#L1828) |
+| `int convertTrackLyricsToPinyin(const juce::String& trackId)` | 业务／适配 | [ProjectModel.h:1832](../juce/src/ProjectModel.h#L1832) |
+| `void setNoteLabels(const std::vector<std::pair<juce::String, juce::String>>& labels)` | 业务／适配 | [ProjectModel.h:1836](../juce/src/ProjectModel.h#L1836) |
+| `void setNoteUtauFlags(const juce::String& noteId, const juce::String& flags)` | 业务／适配 | [ProjectModel.h:1840](../juce/src/ProjectModel.h#L1840) |
+| `void setNotesUtauFlags(const std::vector<juce::String>& noteIds, const juce::String& flags)` | 业务／适配 | [ProjectModel.h:1841](../juce/src/ProjectModel.h#L1841) |
+| `bool setNotesUtauConsonantVelocity(const std::vector<juce::String>& noteIds, int velocity, juce::String* error = nullptr)` | 业务／适配 | [ProjectModel.h:1844](../juce/src/ProjectModel.h#L1844) |
+| `void setNoteUtauOto(const juce::String& noteId, const backend::UtauOtoOverride& oto)` | 业务／适配 | [ProjectModel.h:1871](../juce/src/ProjectModel.h#L1871) |
+| `bool setNoteUtauOtoChecked(const juce::String& noteId, std::uint64_t expectedRevision, const backend::UtauOtoOverride& value, std::uint64_t& resultingRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:1874](../juce/src/ProjectModel.h#L1874) |
+| `void clearNotesUtauOto(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:1879](../juce/src/ProjectModel.h#L1879) |
+| `void setNotesUtauStp(const std::vector<juce::String>& noteIds, double seconds)` | 业务／适配 | [ProjectModel.h:1881](../juce/src/ProjectModel.h#L1881) |
+| `void setNoteUtauTimingOverrides(const juce::String& noteId, bool enabled, double preutteranceSeconds, double overlapSeconds)` | 业务／适配 | [ProjectModel.h:1882](../juce/src/ProjectModel.h#L1882) |
+| `void setNoteRobustPitchCurve(const juce::String& noteId, bool enabled)` | 业务／适配 | [ProjectModel.h:1885](../juce/src/ProjectModel.h#L1885) |
+| `bool rememberDiffSingerParameters(const std::map<juce::String, std::vector<FlagCurve>>& curves)` | 业务／适配 | [ProjectModel.h:1886](../juce/src/ProjectModel.h#L1886) |
+| `bool applyDiffSingerParameters(std::uint64_t expectedRevision, const std::map<juce::String, std::vector<FlagCurve>>& curves)` | 业务／适配 | [ProjectModel.h:1887](../juce/src/ProjectModel.h#L1887) |
+| `bool setDiffSingerParameterCurve(const juce::String& id, const juce::String& key, std::vector<FlagCurvePoint> points)` | 业务／适配 | [ProjectModel.h:1889](../juce/src/ProjectModel.h#L1889) |
+| `bool setDiffSingerPitchOffset(const juce::String& noteId, std::vector<PitchCurveEditPoint> points)` | 业务／适配 | [ProjectModel.h:1891](../juce/src/ProjectModel.h#L1891) |
+| `bool setNotePitchCurve(const juce::String& noteId, std::vector<PitchCurveEditPoint> points, bool storeControlPoints = false, bool authorPitchSupport = false, bool userAuthored = false)` | 业务／适配 | [ProjectModel.h:1893](../juce/src/ProjectModel.h#L1893) |
+| `bool applyDiffSingerTiming(std::uint64_t expectedRevision, const std::vector<std::pair<juce::String, juce::String>>& timings)` | 业务／适配 | [ProjectModel.h:1897](../juce/src/ProjectModel.h#L1897) |
+| `bool applyDiffSingerPronunciation(std::uint64_t expectedRevision, const juce::String& trackId, const std::vector<std::pair<juce::String, juce::String>>& readings, const juce::String& dictionary)` | 业务／适配 | [ProjectModel.h:1899](../juce/src/ProjectModel.h#L1899) |
+| `bool restoreDiffSingerPitchPoint(std::uint64_t expectedRevision, const juce::String& noteId, const std::vector<PitchCurveEditPoint>& displayedPoints, int index)` | 业务／适配 | [ProjectModel.h:1901](../juce/src/ProjectModel.h#L1901) |
+| `bool applyDiffSingerPitch(std::uint64_t expectedRevision, const std::vector<std::pair<juce::String, std::vector<PitchCurveEditPoint>>>& curves, bool preserveOutsideNoteHandles = false)` | 业务／适配 | [ProjectModel.h:1903](../juce/src/ProjectModel.h#L1903) |
+| `void setDiffSingerOptions(const juce::String& trackId, const juce::String& language, const juce::String& speaker)` | 业务／适配 | [ProjectModel.h:1906](../juce/src/ProjectModel.h#L1906) |
+| `bool setNoteAmplitudeEnvelope(const juce::String& noteId, std::vector<AmplitudeEnvelopePoint> points)` | 业务／适配 | [ProjectModel.h:1908](../juce/src/ProjectModel.h#L1908) |
+| `int crossfadeNotes(std::vector<CrossfadeSpan> spans, std::uint64_t expectedRevision, bool curved = false)` | 业务／适配 | [ProjectModel.h:1920](../juce/src/ProjectModel.h#L1920) |
+| `bool rememberCvvcPhonemes(const std::vector<std::pair<juce::String,juce::String>>& caches, std::uint64_t expectedRevision)` | 业务／适配 | [ProjectModel.h:1921](../juce/src/ProjectModel.h#L1921) |
+| `bool setNotesAmplitudeEnvelopes( std::vector<std::pair<juce::String, std::vector<AmplitudeEnvelopePoint>>> envelopes, std::optional<std::uint64_t> expectedRevision={},std::optional<std::uint64_t> expectedDocument={})` | 业务／适配 | [ProjectModel.h:1923](../juce/src/ProjectModel.h#L1923) |
+| `static PlannedNote plannedNoteFor(double startSeconds, double requestedSeconds, double clipSeconds, const std::vector<NoteSpan>& occupied)` | 业务／适配 | [ProjectModel.h:1950](../juce/src/ProjectModel.h#L1950) |
+| `juce::String addClip(const juce::String& trackId, double startSeconds, double durationSeconds)` | 业务／适配 | [ProjectModel.h:1958](../juce/src/ProjectModel.h#L1958) |
+| `bool canAddEmptyTuningClip(const juce::String& trackId, double startSeconds) const` | 业务／适配 | [ProjectModel.h:1960](../juce/src/ProjectModel.h#L1960) |
+| `bool setSpliceLanes(const juce::String& trackId, const std::vector<SpliceKind>& lanes, juce::String& error)` | 业务／适配 | [ProjectModel.h:1961](../juce/src/ProjectModel.h#L1961) |
+| `bool insertSpliceClips(const juce::String& trackId, std::vector<ClipData> clips, juce::String& error)` | 业务／适配 | [ProjectModel.h:1962](../juce/src/ProjectModel.h#L1962) |
+| `bool editSpliceNote(const juce::String& trackId,const juce::String& noteId,double start,double duration, double gain,double fadeIn,double fadeOut,std::uint64_t expectedRevision,juce::String& error)` | 业务／适配 | [ProjectModel.h:1963](../juce/src/ProjectModel.h#L1963) |
+| `bool editSpliceClip(const juce::String& trackId, const juce::String& clipId, int lane, double start, double duration, double gain, double fadeIn, double fadeOut, std::uint64_t expectedRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:1965](../juce/src/ProjectModel.h#L1965) |
+| `bool removeSpliceClip(const juce::String& trackId, const juce::String& clipId, juce::String& error)` | 业务／适配 | [ProjectModel.h:1968](../juce/src/ProjectModel.h#L1968) |
+| `bool splitSpliceClip(const juce::String& trackId, const juce::String& clipId, double absoluteSeconds, juce::String& error)` | 业务／适配 | [ProjectModel.h:1969](../juce/src/ProjectModel.h#L1969) |
+| `juce::String addEmptyTuningClip(const juce::String& trackId, double startSeconds, double durationSeconds = 10.0)` | 业务／适配 | [ProjectModel.h:1972](../juce/src/ProjectModel.h#L1972) |
+| `static std::vector<std::size_t> regionsToImport( const std::vector<RegionSpan>& regions)` | 业务／适配 | [ProjectModel.h:1989](../juce/src/ProjectModel.h#L1989) |
+| `void flattenNotePitch(const std::vector<juce::String>& noteIds, bool snapNativeToSemitone = false)` | 业务／适配 | [ProjectModel.h:2005](../juce/src/ProjectModel.h#L2005) |
+| `bool restoreNativeSourcePitch(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:2006](../juce/src/ProjectModel.h#L2006) |
+| `static double firstFreeStartFrom(double startSeconds, const std::vector<NoteSpan>& occupied)` | 业务／适配 | [ProjectModel.h:2007](../juce/src/ProjectModel.h#L2007) |
+| `juce::String addNote(const juce::String& preferredClipId, double absoluteStart, double duration, float midiNote)` | 业务／适配 | [ProjectModel.h:2010](../juce/src/ProjectModel.h#L2010) |
+| `juce::String addNoteFrom(const juce::String& preferredClipId, double absoluteFromSeconds, double maximumDuration, float midiNote)` | 业务／适配 | [ProjectModel.h:2018](../juce/src/ProjectModel.h#L2018) |
+| `void removeNote(const juce::String& noteId)` | 业务／适配 | [ProjectModel.h:2021](../juce/src/ProjectModel.h#L2021) |
+| `void removeNotes(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:2022](../juce/src/ProjectModel.h#L2022) |
+| `void removeNotesRippling(const std::vector<juce::String>& noteIds)` | 业务／适配 | [ProjectModel.h:2026](../juce/src/ProjectModel.h#L2026) |
+| `void insertGapBeforeNote(const juce::String& noteId, double seconds)` | 业务／适配 | [ProjectModel.h:2030](../juce/src/ProjectModel.h#L2030) |
+| `void closeGapBeforeNote(const juce::String& noteId, double seconds)` | 业务／适配 | [ProjectModel.h:2033](../juce/src/ProjectModel.h#L2033) |
+| `void toggleNoteConnection(const juce::String& noteId)` | 业务／适配 | [ProjectModel.h:2034](../juce/src/ProjectModel.h#L2034) |
+| `MaterialUpdateReport applySourceSettingsWithReport( const juce::File& source, const std::vector<SampleRegionSetting>& rows, bool apply = true, const juce::String& audioVariantScope = {})` | 业务／适配 | [ProjectModel.h:2055](../juce/src/ProjectModel.h#L2055) |
+| `void applySourceSettings(const juce::File& source, const std::vector<SampleRegionSetting>& rows)` | 业务／适配 | [ProjectModel.h:2058](../juce/src/ProjectModel.h#L2058) |
+| `bool applyWrenchRegions(const juce::String& clipId,std::uint64_t document,std::uint64_t expectedRevision, const juce::File& recording,const juce::String& sha,const std::vector<SampleRegionSetting>& rows, bool preview,juce::String& error,bool projectOnly=false)` | 业务／适配 | [ProjectModel.h:2060](../juce/src/ProjectModel.h#L2060) |
+| `void setNoteMaterialLocalOverride(const juce::String& noteId, bool enabled)` | 业务／适配 | [ProjectModel.h:2063](../juce/src/ProjectModel.h#L2063) |
+| `bool getNoteMaterialLocalBinding(const juce::String& noteId, NoteMaterialLocalBinding&, SampleRegionSetting& row, juce::String& error) const` | 业务／适配 | [ProjectModel.h:2075](../juce/src/ProjectModel.h#L2075) |
+| `bool applyNoteMaterialLocalRow(const NoteMaterialLocalBinding&, const SampleRegionSetting&, std::uint64_t& resultingRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:2077](../juce/src/ProjectModel.h#L2077) |
+| `bool restoreNoteMaterialLocalRow(const NoteMaterialLocalBinding&, SampleRegionSetting& restored, std::uint64_t& resultingRevision, juce::String& error)` | 业务／适配 | [ProjectModel.h:2079](../juce/src/ProjectModel.h#L2079) |
+| `static bool makeClassicNoteMaterialOto(const SampleRegionSetting&, backend::UtauOtoOverride&, juce::String& error)` | 业务／适配 | [ProjectModel.h:2082](../juce/src/ProjectModel.h#L2082) |
+| `MaterialSourceReplacementReport applyAutomaticMaterialSources( const std::vector<MaterialSourceChoice>& choices, const std::vector<MaterialBridgeChoice>& bridges, std::uint64_t expectedRevision, juce::String& error, bool apply = true, const std::vector<juce::String>& missingNoteIds = {}, bool replaceSelectedConnections = false, const juce::String& referenceTargetTrackId = {}, bool coverEveryScoredNote = false, bool preserveExistingSources = false)` | 业务／适配 | [ProjectModel.h:2153](../juce/src/ProjectModel.h#L2153) |
+| `MaterialSourceReplacementReport replaceNotesMaterialSources( const std::vector<MaterialSourceChoice>& choices, std::uint64_t expectedRevision, juce::String& error, bool apply = true)` | 业务／适配 | [ProjectModel.h:2167](../juce/src/ProjectModel.h#L2167) |
+| `MaterialSourceReplacementReport replaceNoteMaterialSource( const juce::String& noteId, const juce::File& audio, const std::vector<SampleRegionSetting>& completeRows, const juce::String& audioId, const juce::String& regionId, const juce::String& chosenAlias, juce::String& error, bool apply = true, bool preserveLabel = false, bool followNewSourcePitch = false)` | 业务／适配 | [ProjectModel.h:2177](../juce/src/ProjectModel.h#L2177) |
+| `std::vector<MaterialSourceBindingTicket> pendingMaterialSourceAnalyses() const` | 业务／适配 | [ProjectModel.h:2183](../juce/src/ProjectModel.h#L2183) |
+| `bool completeMaterialSourceAnalysis(const MaterialSourceBindingTicket& ticket, const std::vector<NoteData>& fullFileSourceNotes, juce::String& error, std::uint64_t expectedDocument = 0)` | 业务／适配 | [ProjectModel.h:2188](../juce/src/ProjectModel.h#L2188) |
+| `bool save(const juce::File& file, juce::String& error) const` | 业务／适配 | [ProjectModel.h:2192](../juce/src/ProjectModel.h#L2192) |
+| `bool load(const juce::File& file, juce::String& error)` | 业务／适配 | [ProjectModel.h:2193](../juce/src/ProjectModel.h#L2193) |
+| `juce::MemoryBlock serializeState(const juce::File& origin = {}, bool includeDerived = true) const` | 业务／适配 | [ProjectModel.h:2196](../juce/src/ProjectModel.h#L2196) |
+| `bool loadSerializedState(const juce::MemoryBlock&, const juce::File& origin, juce::String& error)` | 业务／适配 | [ProjectModel.h:2197](../juce/src/ProjectModel.h#L2197) |
+| `static bool saveRecoverySnapshot(ProjectData data, const juce::File& recoveryFile, const juce::File& originalFile, juce::String& error)` | 业务／适配 | [ProjectModel.h:2198](../juce/src/ProjectModel.h#L2198) |
 
-## AudioEngine（115 个声明）
+## AudioEngine（116 个声明）
 
 | 实际签名 | 类型 | 定义入口 |
 | --- | --- | --- |
@@ -309,112 +312,113 @@
 | `std::uint64_t syncProjectAsync(ProjectData project, bool diffSingerExport = false, WavExportComponent component = WavExportComponent::full)` | 业务／适配 | [AudioEngine.h:105](../juce/src/AudioEngine.h#L105) |
 | `std::uint64_t queueSnapshot(std::shared_ptr<const ProjectData>,bool exportMode, WavExportComponent component=WavExportComponent::full,std::uint64_t document=0)` | 业务／适配 | [AudioEngine.h:107](../juce/src/AudioEngine.h#L107) |
 | `void updateTrackMix(const ProjectData&,std::uint64_t document)` | 业务／适配 | [AudioEngine.h:109](../juce/src/AudioEngine.h#L109) |
-| `NativeUpdateReport diagnosticNativeUpdate()const` | 诊断 | [AudioEngine.h:111](../juce/src/AudioEngine.h#L111) |
-| `void diagnosticHoldRenderQueue(bool hold)` | 诊断 | [AudioEngine.h:112](../juce/src/AudioEngine.h#L112) |
-| `bool preparationPending() const` | 业务／适配 | [AudioEngine.h:113](../juce/src/AudioEngine.h#L113) |
-| `std::uint64_t completedPreparationGeneration() const` | 业务／适配 | [AudioEngine.h:115](../juce/src/AudioEngine.h#L115) |
-| `unsigned diagnosticReusedPreparationTracks() const` | 诊断 | [AudioEngine.h:117](../juce/src/AudioEngine.h#L117) |
-| `unsigned diagnosticBuiltPreparationTracks() const` | 诊断 | [AudioEngine.h:118](../juce/src/AudioEngine.h#L118) |
-| `static juce::String componentExportIssue(const ProjectData& project, const juce::File& engine, const juce::String& trackId = {}, const std::vector<juce::String>& noteIds = {}, juce::Range<double> range = {}, const juce::String& auditionTrack = {}, UtauOutputEngine defaultEngine = UtauOutputEngine::resampler)` | 业务／适配 | [AudioEngine.h:119](../juce/src/AudioEngine.h#L119) |
-| `void setPlayUntil(double seconds)` | 业务／适配 | [AudioEngine.h:126](../juce/src/AudioEngine.h#L126) |
-| `void setUtauRenderNoteSelection(const std::vector<juce::String>& noteIds)` | 业务／适配 | [AudioEngine.h:127](../juce/src/AudioEngine.h#L127) |
-| `void setAuditionTrack(const juce::String& trackId)` | 业务／适配 | [AudioEngine.h:131](../juce/src/AudioEngine.h#L131) |
-| `void setEditingMixTrack(const juce::String& trackId)` | 业务／适配 | [AudioEngine.h:135](../juce/src/AudioEngine.h#L135) |
-| `void setEditingMixPosition(float position01) noexcept` | 业务／适配 | [AudioEngine.h:136](../juce/src/AudioEngine.h#L136) |
-| `bool playEditingMix()` | 业务／适配 | [AudioEngine.h:137](../juce/src/AudioEngine.h#L137) |
-| `static bool trackIsAudible(bool muted, bool solo, bool anySolo, bool referenceOnly, bool beingWorkedOn)` | 业务／适配 | [AudioEngine.h:140](../juce/src/AudioEngine.h#L140) |
-| `int selectEveryUtauNote(const ProjectData& project)` | 业务／适配 | [AudioEngine.h:146](../juce/src/AudioEngine.h#L146) |
-| `bool selectAllRenderedUtauNotes(const ProjectData* score=nullptr)` | 业务／适配 | [AudioEngine.h:147](../juce/src/AudioEngine.h#L147) |
-| `void setHifiganModelDirectory(const juce::File& directory)` | 业务／适配 | [AudioEngine.h:148](../juce/src/AudioEngine.h#L148) |
-| `void setUtauResamplerFile(const juce::File& executable)` | 业务／适配 | [AudioEngine.h:153](../juce/src/AudioEngine.h#L153) |
-| `static juce::File configuredUtauResampler(const juce::String&)` | 业务／适配 | [AudioEngine.h:154](../juce/src/AudioEngine.h#L154) |
-| `void applyUtauOutputPreferences(const juce::PropertySet&)` | 业务／适配 | [AudioEngine.h:155](../juce/src/AudioEngine.h#L155) |
-| `bool utauResamplerDisappeared() const` | 业务／适配 | [AudioEngine.h:156](../juce/src/AudioEngine.h#L156) |
-| `void setUtauOutputDefaults(UtauOutputEngine engine, const juce::File& wavtool)` | 业务／适配 | [AudioEngine.h:157](../juce/src/AudioEngine.h#L157) |
-| `UtauOutputEngine currentUtauOutputEngine() const` | 业务／适配 | [AudioEngine.h:158](../juce/src/AudioEngine.h#L158) |
-| `juce::File currentUtauWavtoolFile() const` | 业务／适配 | [AudioEngine.h:159](../juce/src/AudioEngine.h#L159) |
-| `juce::String outputEngineDisplayName(const TrackData& track) const` | 业务／适配 | [AudioEngine.h:160](../juce/src/AudioEngine.h#L160) |
-| `static juce::File bundledUtauResampler( const juce::File& executableDirectory)` | 业务／适配 | [AudioEngine.h:165](../juce/src/AudioEngine.h#L165) |
-| `static juce::File resolveUtauResampler( const juce::String& configured, const juce::File& executableDirectory)` | 业务／适配 | [AudioEngine.h:168](../juce/src/AudioEngine.h#L168) |
-| `juce::File diagnosticUtauResamplerFile() const` | 诊断 | [AudioEngine.h:175](../juce/src/AudioEngine.h#L175) |
-| `juce::File currentUtauResamplerFile() const` | 业务／适配 | [AudioEngine.h:179](../juce/src/AudioEngine.h#L179) |
-| `void setInferenceConfiguration(backend::InferenceBackend inference, int deviceIndex)` | 业务／适配 | [AudioEngine.h:183](../juce/src/AudioEngine.h#L183) |
-| `std::optional<double> probeDuration(const juce::File& file)` | 业务／适配 | [AudioEngine.h:184](../juce/src/AudioEngine.h#L184) |
-| `bool setAuditionFile(const juce::File& file)` | 业务／适配 | [AudioEngine.h:185](../juce/src/AudioEngine.h#L185) |
-| `void clearAuditionFile()` | 业务／适配 | [AudioEngine.h:186](../juce/src/AudioEngine.h#L186) |
-| `void play()` | 业务／适配 | [AudioEngine.h:188](../juce/src/AudioEngine.h#L188) |
-| `void stop()` | 业务／适配 | [AudioEngine.h:189](../juce/src/AudioEngine.h#L189) |
-| `void setPosition(double seconds)` | 业务／适配 | [AudioEngine.h:190](../juce/src/AudioEngine.h#L190) |
-| `double position() const` | 业务／适配 | [AudioEngine.h:191](../juce/src/AudioEngine.h#L191) |
-| `double nativeScorePrerollStart() const` | 业务／适配 | [AudioEngine.h:194](../juce/src/AudioEngine.h#L194) |
-| `float trackPeak(const juce::String& trackId) const` | 业务／适配 | [AudioEngine.h:195](../juce/src/AudioEngine.h#L195) |
-| `std::optional<double> renderProgress() const` | 业务／适配 | [AudioEngine.h:196](../juce/src/AudioEngine.h#L196) |
-| `bool playbackNeedsRender(double lookAheadSeconds = 0.75) const` | 业务／适配 | [AudioEngine.h:199](../juce/src/AudioEngine.h#L199) |
-| `bool hasPlayableRenderedAudio() const` | 业务／适配 | [AudioEngine.h:200](../juce/src/AudioEngine.h#L200) |
-| `bool hasCurrentRenderedAudio() const` | 业务／适配 | [AudioEngine.h:201](../juce/src/AudioEngine.h#L201) |
-| `bool rewindToFirstPlayableRenderedAudio(double leadInSeconds = 0.03)` | 业务／适配 | [AudioEngine.h:202](../juce/src/AudioEngine.h#L202) |
-| `juce::String activeRenderBackends() const` | 业务／适配 | [AudioEngine.h:203](../juce/src/AudioEngine.h#L203) |
-| `juce::String activeRenderWarnings() const` | 业务／适配 | [AudioEngine.h:204](../juce/src/AudioEngine.h#L204) |
-| `static juce::StringArray renderCapabilityWarnings( const ProjectData& project, UtauOutputEngine defaultEngine = UtauOutputEngine::resampler)` | 业务／适配 | [AudioEngine.h:210](../juce/src/AudioEngine.h#L210) |
-| `static bool clipsJoinAt(const ClipData& clip, const ClipData& neighbour, bool asNext)` | 业务／适配 | [AudioEngine.h:222](../juce/src/AudioEngine.h#L222) |
-| `static std::vector<std::vector<const ClipData*>> glideChains( const std::vector<const ClipData*>& orderedClips)` | 业务／适配 | [AudioEngine.h:230](../juce/src/AudioEngine.h#L230) |
-| `static backend::Mld5FileRenderRequest mergedRequestFor( const std::vector<const ClipData*>& group, const TrackData& track, const juce::File& hifiganModelDirectory, const backend::OrtExecutionConfig& inference, std::optional<bool> legacyUvCarrier = {}, bool skipSharedPitch = false, const SharedPitchLines* sharedLines = nullptr)` | 业务／适配 | [AudioEngine.h:236](../juce/src/AudioEngine.h#L236) |
-| `void setDiagnosticNsfRendering(bool incrementalRender, bool legacyUvCarrier = false, bool skipSharedPitch = false)` | 业务／适配 | [AudioEngine.h:246](../juce/src/AudioEngine.h#L246) |
-| `void setDiagnosticUtauTimelinePitch(bool enabled)` | 业务／适配 | [AudioEngine.h:256](../juce/src/AudioEngine.h#L256) |
-| `void setDiagnosticUtauOwnPitch(bool enabled)` | 业务／适配 | [AudioEngine.h:257](../juce/src/AudioEngine.h#L257) |
-| `void setDiagnosticUtauNominalBridge(bool enabled)` | 业务／适配 | [AudioEngine.h:258](../juce/src/AudioEngine.h#L258) |
-| `int diagnosticMergedPhraseCount() const` | 诊断 | [AudioEngine.h:261](../juce/src/AudioEngine.h#L261) |
-| `juce::var diagnosticMld5SourceSessions() const` | 诊断 | [AudioEngine.h:262](../juce/src/AudioEngine.h#L262) |
-| `std::optional<std::uint64_t> diagnosticLoadedNativeWaveformHash(const juce::String& clipId) const` | 诊断 | [AudioEngine.h:263](../juce/src/AudioEngine.h#L263) |
-| `std::uint64_t diagnosticScheduledNsfUtauRenders() const` | 诊断 | [AudioEngine.h:264](../juce/src/AudioEngine.h#L264) |
-| `double diagnosticRenderPriorityPosition() const` | 诊断 | [AudioEngine.h:265](../juce/src/AudioEngine.h#L265) |
-| `static std::vector<ProjectedNotePitch> projectTrackNotePitch( const TrackData&, const std::vector<NativeConnection>&)` | 业务／适配 | [AudioEngine.h:283](../juce/src/AudioEngine.h#L283) |
-| `static std::vector<float> diagnosticNativeTargetMidi( const ProjectData& project, int trackIndex, int clipIndex)` | 诊断 | [AudioEngine.h:289](../juce/src/AudioEngine.h#L289) |
-| `static std::vector<std::pair<double,float>> diagnosticPreparedNativeTargetMidi( const ProjectData& project, const juce::String& noteId)` | 诊断 | [AudioEngine.h:296](../juce/src/AudioEngine.h#L296) |
-| `static std::vector<PreparedOwnerTargets> diagnosticPreparedNativeTargetsAll(const ProjectData& project, juce::String& error)` | 诊断 | [AudioEngine.h:307](../juce/src/AudioEngine.h#L307) |
-| `static backend::Mld5FileRenderRequest diagnosticNativeRequest(const ClipData& clip,const TrackData& track)` | 诊断 | [AudioEngine.h:308](../juce/src/AudioEngine.h#L308) |
-| `std::shared_ptr<const std::vector<UtauNoteWaveform>> utauNoteWaveforms() const` | 业务／适配 | [AudioEngine.h:314](../juce/src/AudioEngine.h#L314) |
-| `void expectWaveformDocument(std::uint64_t document)` | 业务／适配 | [AudioEngine.h:316](../juce/src/AudioEngine.h#L316) |
-| `void refreshUtauWaveforms()` | 业务／适配 | [AudioEngine.h:321](../juce/src/AudioEngine.h#L321) |
-| `void refreshNativeWaveforms()` | 业务／适配 | [AudioEngine.h:322](../juce/src/AudioEngine.h#L322) |
-| `void prioritiseNativeWaveformRefresh(double fromSeconds,double toSeconds)` | 业务／适配 | [AudioEngine.h:326](../juce/src/AudioEngine.h#L326) |
-| `bool nativeWaveformRefreshPending() const` | 业务／适配 | [AudioEngine.h:329](../juce/src/AudioEngine.h#L329) |
-| `NativeWaveformRefreshStatus nativeWaveformRefreshStatus() const` | 业务／适配 | [AudioEngine.h:344](../juce/src/AudioEngine.h#L344) |
-| `std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeClipWaveforms() const` | 业务／适配 | [AudioEngine.h:345](../juce/src/AudioEngine.h#L345) |
-| `static std::uint64_t nativeClipWaveformHash(const ClipData&, const TrackData&, const std::vector<NativeVirtualGroup>* virtualGroups = nullptr)` | 业务／适配 | [AudioEngine.h:349](../juce/src/AudioEngine.h#L349) |
-| `static juce::var diagnosticNativePreparation(const TrackData&, const std::vector<NativeVirtualGroup>&)` | 诊断 | [AudioEngine.h:353](../juce/src/AudioEngine.h#L353) |
-| `static std::uint64_t utauNoteRenderHash(const NoteData& note)` | 业务／适配 | [AudioEngine.h:360](../juce/src/AudioEngine.h#L360) |
-| `static std::uint64_t utauNoteAudioHash(const NoteData& note)` | 业务／适配 | [AudioEngine.h:363](../juce/src/AudioEngine.h#L363) |
-| `static std::uint64_t utauNotePhonemeHash(const NoteData& note)` | 业务／适配 | [AudioEngine.h:364](../juce/src/AudioEngine.h#L364) |
-| `static std::uint64_t utauPhonemeMixContextHash(const TrackData& track)` | 业务／适配 | [AudioEngine.h:365](../juce/src/AudioEngine.h#L365) |
-| `static std::vector<backend::UtauNoteRenderSpec> diagnosticUtauRequestNotes( const ProjectData& project, const juce::String& clipId, const std::vector<juce::String>& selection = {})` | 诊断 | [AudioEngine.h:369](../juce/src/AudioEngine.h#L369) |
-| `static std::vector<backend::UtauNoteRenderSpec> utauRequestNotesForClip( const ProjectData& project, const juce::String& clipId)` | 业务／适配 | [AudioEngine.h:373](../juce/src/AudioEngine.h#L373) |
-| `static backend::RequestedVoicebankFamily diagnosticUtauRequestedFamily( const ProjectData& project, const juce::String& clipId)` | 诊断 | [AudioEngine.h:375](../juce/src/AudioEngine.h#L375) |
-| `static std::string diagnosticUtauRenderKey( const ProjectData& project, const juce::String& clipId, UtauOutputEngine defaultEngine = UtauOutputEngine::resampler, const juce::File& resampler = {}, const juce::File& wavtool = {})` | 诊断 | [AudioEngine.h:377](../juce/src/AudioEngine.h#L377) |
-| `std::unique_ptr<AudioEngine> createExportSession() const` | 业务／适配 | [AudioEngine.h:390](../juce/src/AudioEngine.h#L390) |
-| `bool exportWav(const juce::File& file, juce::String& error, const juce::String& trackId = {}, double fromSeconds = 0.0, double toSeconds = 0.0, WavExportOptions options = {}, ExportWait wait = {})` | 业务／适配 | [AudioEngine.h:391](../juce/src/AudioEngine.h#L391) |
-| `static bool exportQueuesForPreparation()` | 业务／适配 | [AudioEngine.h:395](../juce/src/AudioEngine.h#L395) |
-| `bool cancelPreparationAsync()` | 业务／适配 | [AudioEngine.h:401](../juce/src/AudioEngine.h#L401) |
-| `std::uint64_t cancelledPreparationGeneration() const` | 业务／适配 | [AudioEngine.h:404](../juce/src/AudioEngine.h#L404) |
-| `std::uint64_t requestedPreparationGeneration() const` | 业务／适配 | [AudioEngine.h:406](../juce/src/AudioEngine.h#L406) |
-| `std::optional<float> diagnosticNativeSourceEdgeGain(const juce::String& clipId,double localSeconds) const` | 诊断 | [AudioEngine.h:408](../juce/src/AudioEngine.h#L408) |
-| `std::vector<std::pair<double,int>> diagnosticInstallAllMld5HandoverSupport()` | 诊断 | [AudioEngine.h:409](../juce/src/AudioEngine.h#L409) |
-| `int diagnosticInstallMld5HandoverSupport(const juce::String& outgoing,const juce::String& bridge,const juce::String& incoming,double at)` | 诊断 | [AudioEngine.h:410](../juce/src/AudioEngine.h#L410) |
-| `bool diagnosticInstallMld5PhasePair(const juce::String& left,const juce::String& right,double from,double to)` | 诊断 | [AudioEngine.h:411](../juce/src/AudioEngine.h#L411) |
-| `void publishOwnerHandoverHold(const void* renderedKey,const std::vector<float>& rmsFrames,float meanRms)` | 业务／适配 | [AudioEngine.h:414](../juce/src/AudioEngine.h#L414) |
-| `std::vector<unsigned char> diagnosticPeriodicOwnerWindow(const juce::String& clipId,double start,int samples) const` | 诊断 | [AudioEngine.h:415](../juce/src/AudioEngine.h#L415) |
-| `std::vector<float> diagnosticWeightedOwnerWindow(const juce::String& clipId,double start,int samples,bool weighted=true) const` | 诊断 | [AudioEngine.h:416](../juce/src/AudioEngine.h#L416) |
-| `std::optional<float> diagnosticRenderedOwnerRms(const juce::String& clipId,double fromLocal,double toLocal) const` | 诊断 | [AudioEngine.h:417](../juce/src/AudioEngine.h#L417) |
-| `bool diagnosticDumpOwners(const juce::File& directory,const TrackData& sourceTrack, const juce::File& project,juce::String& error) const` | 诊断 | [AudioEngine.h:419](../juce/src/AudioEngine.h#L419) |
-| `double playbackSampleRate() const` | 业务／适配 | [AudioEngine.h:421](../juce/src/AudioEngine.h#L421) |
-| `bool isPlaying() const` | 业务／适配 | [AudioEngine.h:422](../juce/src/AudioEngine.h#L422) |
-| `bool playingProject()const` | 业务／适配 | [AudioEngine.h:423](../juce/src/AudioEngine.h#L423) |
-| `juce::AudioDeviceManager& devices()` | 业务／适配 | [AudioEngine.h:424](../juce/src/AudioEngine.h#L424) |
-| `bool ensureOutputDevice(juce::String& error)` | 业务／适配 | [AudioEngine.h:425](../juce/src/AudioEngine.h#L425) |
-| `OutputState pollPlaybackOutput()` | 业务／适配 | [AudioEngine.h:427](../juce/src/AudioEngine.h#L427) |
-| `bool outputReconnecting() const` | 业务／适配 | [AudioEngine.h:428](../juce/src/AudioEngine.h#L428) |
-| `void restoreDeviceState(juce::PropertiesFile& properties)` | 业务／适配 | [AudioEngine.h:429](../juce/src/AudioEngine.h#L429) |
-| `void saveDeviceState(juce::PropertiesFile& properties) const` | 业务／适配 | [AudioEngine.h:430](../juce/src/AudioEngine.h#L430) |
+| `void previewTrackFader(const juce::String& id,bool pan,float value,std::uint64_t document)` | 业务／适配 | [AudioEngine.h:110](../juce/src/AudioEngine.h#L110) |
+| `NativeUpdateReport diagnosticNativeUpdate()const` | 诊断 | [AudioEngine.h:112](../juce/src/AudioEngine.h#L112) |
+| `void diagnosticHoldRenderQueue(bool hold)` | 诊断 | [AudioEngine.h:113](../juce/src/AudioEngine.h#L113) |
+| `bool preparationPending() const` | 业务／适配 | [AudioEngine.h:114](../juce/src/AudioEngine.h#L114) |
+| `std::uint64_t completedPreparationGeneration() const` | 业务／适配 | [AudioEngine.h:116](../juce/src/AudioEngine.h#L116) |
+| `unsigned diagnosticReusedPreparationTracks() const` | 诊断 | [AudioEngine.h:118](../juce/src/AudioEngine.h#L118) |
+| `unsigned diagnosticBuiltPreparationTracks() const` | 诊断 | [AudioEngine.h:119](../juce/src/AudioEngine.h#L119) |
+| `static juce::String componentExportIssue(const ProjectData& project, const juce::File& engine, const juce::String& trackId = {}, const std::vector<juce::String>& noteIds = {}, juce::Range<double> range = {}, const juce::String& auditionTrack = {}, UtauOutputEngine defaultEngine = UtauOutputEngine::resampler)` | 业务／适配 | [AudioEngine.h:120](../juce/src/AudioEngine.h#L120) |
+| `void setPlayUntil(double seconds)` | 业务／适配 | [AudioEngine.h:127](../juce/src/AudioEngine.h#L127) |
+| `void setUtauRenderNoteSelection(const std::vector<juce::String>& noteIds)` | 业务／适配 | [AudioEngine.h:128](../juce/src/AudioEngine.h#L128) |
+| `void setAuditionTrack(const juce::String& trackId)` | 业务／适配 | [AudioEngine.h:132](../juce/src/AudioEngine.h#L132) |
+| `void setEditingMixTrack(const juce::String& trackId)` | 业务／适配 | [AudioEngine.h:136](../juce/src/AudioEngine.h#L136) |
+| `void setEditingMixPosition(float position01) noexcept` | 业务／适配 | [AudioEngine.h:137](../juce/src/AudioEngine.h#L137) |
+| `bool playEditingMix()` | 业务／适配 | [AudioEngine.h:138](../juce/src/AudioEngine.h#L138) |
+| `static bool trackIsAudible(bool muted, bool solo, bool anySolo, bool referenceOnly, bool beingWorkedOn)` | 业务／适配 | [AudioEngine.h:141](../juce/src/AudioEngine.h#L141) |
+| `int selectEveryUtauNote(const ProjectData& project)` | 业务／适配 | [AudioEngine.h:147](../juce/src/AudioEngine.h#L147) |
+| `bool selectAllRenderedUtauNotes(const ProjectData* score=nullptr)` | 业务／适配 | [AudioEngine.h:148](../juce/src/AudioEngine.h#L148) |
+| `void setHifiganModelDirectory(const juce::File& directory)` | 业务／适配 | [AudioEngine.h:149](../juce/src/AudioEngine.h#L149) |
+| `void setUtauResamplerFile(const juce::File& executable)` | 业务／适配 | [AudioEngine.h:154](../juce/src/AudioEngine.h#L154) |
+| `static juce::File configuredUtauResampler(const juce::String&)` | 业务／适配 | [AudioEngine.h:155](../juce/src/AudioEngine.h#L155) |
+| `void applyUtauOutputPreferences(const juce::PropertySet&)` | 业务／适配 | [AudioEngine.h:156](../juce/src/AudioEngine.h#L156) |
+| `bool utauResamplerDisappeared() const` | 业务／适配 | [AudioEngine.h:157](../juce/src/AudioEngine.h#L157) |
+| `void setUtauOutputDefaults(UtauOutputEngine engine, const juce::File& wavtool)` | 业务／适配 | [AudioEngine.h:158](../juce/src/AudioEngine.h#L158) |
+| `UtauOutputEngine currentUtauOutputEngine() const` | 业务／适配 | [AudioEngine.h:159](../juce/src/AudioEngine.h#L159) |
+| `juce::File currentUtauWavtoolFile() const` | 业务／适配 | [AudioEngine.h:160](../juce/src/AudioEngine.h#L160) |
+| `juce::String outputEngineDisplayName(const TrackData& track) const` | 业务／适配 | [AudioEngine.h:161](../juce/src/AudioEngine.h#L161) |
+| `static juce::File bundledUtauResampler( const juce::File& executableDirectory)` | 业务／适配 | [AudioEngine.h:166](../juce/src/AudioEngine.h#L166) |
+| `static juce::File resolveUtauResampler( const juce::String& configured, const juce::File& executableDirectory)` | 业务／适配 | [AudioEngine.h:169](../juce/src/AudioEngine.h#L169) |
+| `juce::File diagnosticUtauResamplerFile() const` | 诊断 | [AudioEngine.h:176](../juce/src/AudioEngine.h#L176) |
+| `juce::File currentUtauResamplerFile() const` | 业务／适配 | [AudioEngine.h:180](../juce/src/AudioEngine.h#L180) |
+| `void setInferenceConfiguration(backend::InferenceBackend inference, int deviceIndex)` | 业务／适配 | [AudioEngine.h:184](../juce/src/AudioEngine.h#L184) |
+| `std::optional<double> probeDuration(const juce::File& file)` | 业务／适配 | [AudioEngine.h:185](../juce/src/AudioEngine.h#L185) |
+| `bool setAuditionFile(const juce::File& file)` | 业务／适配 | [AudioEngine.h:186](../juce/src/AudioEngine.h#L186) |
+| `void clearAuditionFile()` | 业务／适配 | [AudioEngine.h:187](../juce/src/AudioEngine.h#L187) |
+| `void play()` | 业务／适配 | [AudioEngine.h:189](../juce/src/AudioEngine.h#L189) |
+| `void stop()` | 业务／适配 | [AudioEngine.h:190](../juce/src/AudioEngine.h#L190) |
+| `void setPosition(double seconds)` | 业务／适配 | [AudioEngine.h:191](../juce/src/AudioEngine.h#L191) |
+| `double position() const` | 业务／适配 | [AudioEngine.h:192](../juce/src/AudioEngine.h#L192) |
+| `double nativeScorePrerollStart() const` | 业务／适配 | [AudioEngine.h:195](../juce/src/AudioEngine.h#L195) |
+| `float trackPeak(const juce::String& trackId) const` | 业务／适配 | [AudioEngine.h:196](../juce/src/AudioEngine.h#L196) |
+| `std::optional<double> renderProgress() const` | 业务／适配 | [AudioEngine.h:197](../juce/src/AudioEngine.h#L197) |
+| `bool playbackNeedsRender(double lookAheadSeconds = 0.75) const` | 业务／适配 | [AudioEngine.h:200](../juce/src/AudioEngine.h#L200) |
+| `bool hasPlayableRenderedAudio() const` | 业务／适配 | [AudioEngine.h:201](../juce/src/AudioEngine.h#L201) |
+| `bool hasCurrentRenderedAudio() const` | 业务／适配 | [AudioEngine.h:202](../juce/src/AudioEngine.h#L202) |
+| `bool rewindToFirstPlayableRenderedAudio(double leadInSeconds = 0.03)` | 业务／适配 | [AudioEngine.h:203](../juce/src/AudioEngine.h#L203) |
+| `juce::String activeRenderBackends() const` | 业务／适配 | [AudioEngine.h:204](../juce/src/AudioEngine.h#L204) |
+| `juce::String activeRenderWarnings() const` | 业务／适配 | [AudioEngine.h:205](../juce/src/AudioEngine.h#L205) |
+| `static juce::StringArray renderCapabilityWarnings( const ProjectData& project, UtauOutputEngine defaultEngine = UtauOutputEngine::resampler)` | 业务／适配 | [AudioEngine.h:211](../juce/src/AudioEngine.h#L211) |
+| `static bool clipsJoinAt(const ClipData& clip, const ClipData& neighbour, bool asNext)` | 业务／适配 | [AudioEngine.h:223](../juce/src/AudioEngine.h#L223) |
+| `static std::vector<std::vector<const ClipData*>> glideChains( const std::vector<const ClipData*>& orderedClips)` | 业务／适配 | [AudioEngine.h:231](../juce/src/AudioEngine.h#L231) |
+| `static backend::Mld5FileRenderRequest mergedRequestFor( const std::vector<const ClipData*>& group, const TrackData& track, const juce::File& hifiganModelDirectory, const backend::OrtExecutionConfig& inference, std::optional<bool> legacyUvCarrier = {}, bool skipSharedPitch = false, const SharedPitchLines* sharedLines = nullptr)` | 业务／适配 | [AudioEngine.h:237](../juce/src/AudioEngine.h#L237) |
+| `void setDiagnosticNsfRendering(bool incrementalRender, bool legacyUvCarrier = false, bool skipSharedPitch = false)` | 业务／适配 | [AudioEngine.h:247](../juce/src/AudioEngine.h#L247) |
+| `void setDiagnosticUtauTimelinePitch(bool enabled)` | 业务／适配 | [AudioEngine.h:257](../juce/src/AudioEngine.h#L257) |
+| `void setDiagnosticUtauOwnPitch(bool enabled)` | 业务／适配 | [AudioEngine.h:258](../juce/src/AudioEngine.h#L258) |
+| `void setDiagnosticUtauNominalBridge(bool enabled)` | 业务／适配 | [AudioEngine.h:259](../juce/src/AudioEngine.h#L259) |
+| `int diagnosticMergedPhraseCount() const` | 诊断 | [AudioEngine.h:262](../juce/src/AudioEngine.h#L262) |
+| `juce::var diagnosticMld5SourceSessions() const` | 诊断 | [AudioEngine.h:263](../juce/src/AudioEngine.h#L263) |
+| `std::optional<std::uint64_t> diagnosticLoadedNativeWaveformHash(const juce::String& clipId) const` | 诊断 | [AudioEngine.h:264](../juce/src/AudioEngine.h#L264) |
+| `std::uint64_t diagnosticScheduledNsfUtauRenders() const` | 诊断 | [AudioEngine.h:265](../juce/src/AudioEngine.h#L265) |
+| `double diagnosticRenderPriorityPosition() const` | 诊断 | [AudioEngine.h:266](../juce/src/AudioEngine.h#L266) |
+| `static std::vector<ProjectedNotePitch> projectTrackNotePitch( const TrackData&, const std::vector<NativeConnection>&)` | 业务／适配 | [AudioEngine.h:284](../juce/src/AudioEngine.h#L284) |
+| `static std::vector<float> diagnosticNativeTargetMidi( const ProjectData& project, int trackIndex, int clipIndex)` | 诊断 | [AudioEngine.h:290](../juce/src/AudioEngine.h#L290) |
+| `static std::vector<std::pair<double,float>> diagnosticPreparedNativeTargetMidi( const ProjectData& project, const juce::String& noteId)` | 诊断 | [AudioEngine.h:297](../juce/src/AudioEngine.h#L297) |
+| `static std::vector<PreparedOwnerTargets> diagnosticPreparedNativeTargetsAll(const ProjectData& project, juce::String& error)` | 诊断 | [AudioEngine.h:308](../juce/src/AudioEngine.h#L308) |
+| `static backend::Mld5FileRenderRequest diagnosticNativeRequest(const ClipData& clip,const TrackData& track)` | 诊断 | [AudioEngine.h:309](../juce/src/AudioEngine.h#L309) |
+| `std::shared_ptr<const std::vector<UtauNoteWaveform>> utauNoteWaveforms() const` | 业务／适配 | [AudioEngine.h:315](../juce/src/AudioEngine.h#L315) |
+| `void expectWaveformDocument(std::uint64_t document)` | 业务／适配 | [AudioEngine.h:317](../juce/src/AudioEngine.h#L317) |
+| `void refreshUtauWaveforms()` | 业务／适配 | [AudioEngine.h:322](../juce/src/AudioEngine.h#L322) |
+| `void refreshNativeWaveforms()` | 业务／适配 | [AudioEngine.h:323](../juce/src/AudioEngine.h#L323) |
+| `void prioritiseNativeWaveformRefresh(double fromSeconds,double toSeconds)` | 业务／适配 | [AudioEngine.h:327](../juce/src/AudioEngine.h#L327) |
+| `bool nativeWaveformRefreshPending() const` | 业务／适配 | [AudioEngine.h:330](../juce/src/AudioEngine.h#L330) |
+| `NativeWaveformRefreshStatus nativeWaveformRefreshStatus() const` | 业务／适配 | [AudioEngine.h:345](../juce/src/AudioEngine.h#L345) |
+| `std::shared_ptr<const std::vector<NativeRenderedWaveform>> nativeClipWaveforms() const` | 业务／适配 | [AudioEngine.h:346](../juce/src/AudioEngine.h#L346) |
+| `static std::uint64_t nativeClipWaveformHash(const ClipData&, const TrackData&, const std::vector<NativeVirtualGroup>* virtualGroups = nullptr)` | 业务／适配 | [AudioEngine.h:350](../juce/src/AudioEngine.h#L350) |
+| `static juce::var diagnosticNativePreparation(const TrackData&, const std::vector<NativeVirtualGroup>&)` | 诊断 | [AudioEngine.h:354](../juce/src/AudioEngine.h#L354) |
+| `static std::uint64_t utauNoteRenderHash(const NoteData& note)` | 业务／适配 | [AudioEngine.h:361](../juce/src/AudioEngine.h#L361) |
+| `static std::uint64_t utauNoteAudioHash(const NoteData& note)` | 业务／适配 | [AudioEngine.h:364](../juce/src/AudioEngine.h#L364) |
+| `static std::uint64_t utauNotePhonemeHash(const NoteData& note)` | 业务／适配 | [AudioEngine.h:365](../juce/src/AudioEngine.h#L365) |
+| `static std::uint64_t utauPhonemeMixContextHash(const TrackData& track)` | 业务／适配 | [AudioEngine.h:366](../juce/src/AudioEngine.h#L366) |
+| `static std::vector<backend::UtauNoteRenderSpec> diagnosticUtauRequestNotes( const ProjectData& project, const juce::String& clipId, const std::vector<juce::String>& selection = {})` | 诊断 | [AudioEngine.h:370](../juce/src/AudioEngine.h#L370) |
+| `static std::vector<backend::UtauNoteRenderSpec> utauRequestNotesForClip( const ProjectData& project, const juce::String& clipId)` | 业务／适配 | [AudioEngine.h:374](../juce/src/AudioEngine.h#L374) |
+| `static backend::RequestedVoicebankFamily diagnosticUtauRequestedFamily( const ProjectData& project, const juce::String& clipId)` | 诊断 | [AudioEngine.h:376](../juce/src/AudioEngine.h#L376) |
+| `static std::string diagnosticUtauRenderKey( const ProjectData& project, const juce::String& clipId, UtauOutputEngine defaultEngine = UtauOutputEngine::resampler, const juce::File& resampler = {}, const juce::File& wavtool = {})` | 诊断 | [AudioEngine.h:378](../juce/src/AudioEngine.h#L378) |
+| `std::unique_ptr<AudioEngine> createExportSession() const` | 业务／适配 | [AudioEngine.h:391](../juce/src/AudioEngine.h#L391) |
+| `bool exportWav(const juce::File& file, juce::String& error, const juce::String& trackId = {}, double fromSeconds = 0.0, double toSeconds = 0.0, WavExportOptions options = {}, ExportWait wait = {})` | 业务／适配 | [AudioEngine.h:392](../juce/src/AudioEngine.h#L392) |
+| `static bool exportQueuesForPreparation()` | 业务／适配 | [AudioEngine.h:396](../juce/src/AudioEngine.h#L396) |
+| `bool cancelPreparationAsync()` | 业务／适配 | [AudioEngine.h:402](../juce/src/AudioEngine.h#L402) |
+| `std::uint64_t cancelledPreparationGeneration() const` | 业务／适配 | [AudioEngine.h:405](../juce/src/AudioEngine.h#L405) |
+| `std::uint64_t requestedPreparationGeneration() const` | 业务／适配 | [AudioEngine.h:407](../juce/src/AudioEngine.h#L407) |
+| `std::optional<float> diagnosticNativeSourceEdgeGain(const juce::String& clipId,double localSeconds) const` | 诊断 | [AudioEngine.h:409](../juce/src/AudioEngine.h#L409) |
+| `std::vector<std::pair<double,int>> diagnosticInstallAllMld5HandoverSupport()` | 诊断 | [AudioEngine.h:410](../juce/src/AudioEngine.h#L410) |
+| `int diagnosticInstallMld5HandoverSupport(const juce::String& outgoing,const juce::String& bridge,const juce::String& incoming,double at)` | 诊断 | [AudioEngine.h:411](../juce/src/AudioEngine.h#L411) |
+| `bool diagnosticInstallMld5PhasePair(const juce::String& left,const juce::String& right,double from,double to)` | 诊断 | [AudioEngine.h:412](../juce/src/AudioEngine.h#L412) |
+| `void publishOwnerHandoverHold(const void* renderedKey,const std::vector<float>& rmsFrames,float meanRms)` | 业务／适配 | [AudioEngine.h:415](../juce/src/AudioEngine.h#L415) |
+| `std::vector<unsigned char> diagnosticPeriodicOwnerWindow(const juce::String& clipId,double start,int samples) const` | 诊断 | [AudioEngine.h:416](../juce/src/AudioEngine.h#L416) |
+| `std::vector<float> diagnosticWeightedOwnerWindow(const juce::String& clipId,double start,int samples,bool weighted=true) const` | 诊断 | [AudioEngine.h:417](../juce/src/AudioEngine.h#L417) |
+| `std::optional<float> diagnosticRenderedOwnerRms(const juce::String& clipId,double fromLocal,double toLocal) const` | 诊断 | [AudioEngine.h:418](../juce/src/AudioEngine.h#L418) |
+| `bool diagnosticDumpOwners(const juce::File& directory,const TrackData& sourceTrack, const juce::File& project,juce::String& error) const` | 诊断 | [AudioEngine.h:420](../juce/src/AudioEngine.h#L420) |
+| `double playbackSampleRate() const` | 业务／适配 | [AudioEngine.h:422](../juce/src/AudioEngine.h#L422) |
+| `bool isPlaying() const` | 业务／适配 | [AudioEngine.h:423](../juce/src/AudioEngine.h#L423) |
+| `bool playingProject()const` | 业务／适配 | [AudioEngine.h:424](../juce/src/AudioEngine.h#L424) |
+| `juce::AudioDeviceManager& devices()` | 业务／适配 | [AudioEngine.h:425](../juce/src/AudioEngine.h#L425) |
+| `bool ensureOutputDevice(juce::String& error)` | 业务／适配 | [AudioEngine.h:426](../juce/src/AudioEngine.h#L426) |
+| `OutputState pollPlaybackOutput()` | 业务／适配 | [AudioEngine.h:428](../juce/src/AudioEngine.h#L428) |
+| `bool outputReconnecting() const` | 业务／适配 | [AudioEngine.h:429](../juce/src/AudioEngine.h#L429) |
+| `void restoreDeviceState(juce::PropertiesFile& properties)` | 业务／适配 | [AudioEngine.h:430](../juce/src/AudioEngine.h#L430) |
+| `void saveDeviceState(juce::PropertiesFile& properties) const` | 业务／适配 | [AudioEngine.h:431](../juce/src/AudioEngine.h#L431) |
 
 ## SampleSettings（38 个声明）
 
@@ -1286,7 +1290,7 @@
 | `bool diagnosticOutputEngine(const juce::File& folder, const juce::File& modelFolder, const juce::File& wavtool)` | 诊断 | [MainComponent.h:623](../juce/src/MainComponent.h#L623) |
 | `bool diagnosticChineseCvvc(const juce::File& folder, const juce::File& modelFolder)` | 诊断 | [MainComponent.h:624](../juce/src/MainComponent.h#L624) |
 
-## PianoRollComponent（361 个声明）
+## PianoRollComponent（364 个声明）
 
 | 实际签名 | 类型 | 定义入口 |
 | --- | --- | --- |
@@ -1625,32 +1629,35 @@
 | `std::vector<std::pair<juce::String,juce::String>> materialSourceFocusChoices(const juce::String&) const` | 业务／适配 | [PianoRollComponent.h:1042](../juce/src/PianoRollComponent.h#L1042) |
 | `void focusMaterialSource(const juce::String&)` | 业务／适配 | [PianoRollComponent.h:1043](../juce/src/PianoRollComponent.h#L1043) |
 | `std::function<void(const std::vector<juce::String>&,const juce::String& clickedNote)> onRequestMaterialSourceSequence` | 业务／适配 | [PianoRollComponent.h:1045](../juce/src/PianoRollComponent.h#L1045) |
-| `std::function<void(const std::vector<juce::String>&)> onRequestAutomaticMaterialSelection` | 业务／适配 | [PianoRollComponent.h:1052](../juce/src/PianoRollComponent.h#L1052) |
-| `std::function<void(const std::vector<juce::String>& noteIds)> onCaptureTuningFragment` | 业务／适配 | [PianoRollComponent.h:1060](../juce/src/PianoRollComponent.h#L1060) |
-| `std::function<void(const juce::String& fragmentId, const juce::String& contextNoteId, double atSeconds)> onApplyTuningFragment` | 业务／适配 | [PianoRollComponent.h:1062](../juce/src/PianoRollComponent.h#L1062) |
-| `std::function<void(const juce::String& fragmentId)> onRemoveTuningFragment` | 业务／适配 | [PianoRollComponent.h:1063](../juce/src/PianoRollComponent.h#L1063) |
-| `bool diagnosticBeginAliasEdit(const juce::String& noteId)` | 诊断 | [PianoRollComponent.h:1066](../juce/src/PianoRollComponent.h#L1066) |
-| `bool suspendInlineAliasInput(const juce::String& noteId)` | 业务／适配 | [PianoRollComponent.h:1067](../juce/src/PianoRollComponent.h#L1067) |
-| `void resumeInlineAliasInput(const juce::String& noteId, bool discard = false)` | 业务／适配 | [PianoRollComponent.h:1068](../juce/src/PianoRollComponent.h#L1068) |
-| `std::function<void(const juce::String&)> onOpenRegionEditor` | 业务／适配 | [PianoRollComponent.h:1070](../juce/src/PianoRollComponent.h#L1070) |
-| `std::function<void()> onOpenNativeEnvelope` | 业务／适配 | [PianoRollComponent.h:1071](../juce/src/PianoRollComponent.h#L1071) |
-| `std::size_t diagnosticVirtualGroupViewCount() const` | 诊断 | [PianoRollComponent.h:1077](../juce/src/PianoRollComponent.h#L1077) |
-| `std::size_t diagnosticVirtualMarkerCount() const` | 诊断 | [PianoRollComponent.h:1078](../juce/src/PianoRollComponent.h#L1078) |
-| `std::optional<juce::Point<float>> diagnosticVirtualHandoverGrip(const juce::String& group,const juce::String& left,const juce::String& right,bool start) const` | 诊断 | [PianoRollComponent.h:1079](../juce/src/PianoRollComponent.h#L1079) |
-| `std::optional<std::pair<double,double>> diagnosticVirtualHandoverWindow(const juce::String& group,const juce::String& left,const juce::String& right) const` | 诊断 | [PianoRollComponent.h:1081](../juce/src/PianoRollComponent.h#L1081) |
-| `juce::Rectangle<float> diagnosticVirtualMarkerBounds(std::size_t index) const` | 诊断 | [PianoRollComponent.h:1083](../juce/src/PianoRollComponent.h#L1083) |
-| `juce::String diagnosticExpandedVirtualGroup() const` | 诊断 | [PianoRollComponent.h:1084](../juce/src/PianoRollComponent.h#L1084) |
-| `std::size_t diagnosticLogicalTransitionMemberCount() const` | 诊断 | [PianoRollComponent.h:1085](../juce/src/PianoRollComponent.h#L1085) |
-| `std::function<void(const juce::String& noteId)> onRevealMaterial` | 业务／适配 | [PianoRollComponent.h:1090](../juce/src/PianoRollComponent.h#L1090) |
-| `void setMaterialUseHighlight(std::vector<juce::String> noteIds)` | 业务／适配 | [PianoRollComponent.h:1091](../juce/src/PianoRollComponent.h#L1091) |
-| `const std::unordered_set<std::string>& diagnosticMaterialUseHighlight() const` | 诊断 | [PianoRollComponent.h:1092](../juce/src/PianoRollComponent.h#L1092) |
-| `std::function<void(const juce::String&)> onDiffSingerPronunciation, onDiffSingerPitch, onDiffSingerParameters` | 业务／适配 | [PianoRollComponent.h:1093](../juce/src/PianoRollComponent.h#L1093) |
-| `std::function<void(const juce::String&)> onOpenNoteOtoEditor` | 业务／适配 | [PianoRollComponent.h:1095](../juce/src/PianoRollComponent.h#L1095) |
-| `std::function<void(int, const SampleRegionSetting&, bool)> onSampleRegionEdited` | 业务／适配 | [PianoRollComponent.h:1096](../juce/src/PianoRollComponent.h#L1096) |
-| `bool diagnosticTimingPending() const` | 诊断 | [PianoRollComponent.h:1800](../juce/src/PianoRollComponent.h#L1800) |
-| `std::size_t diagnosticOverlapMarkerCount() const` | 诊断 | [PianoRollComponent.h:1837](../juce/src/PianoRollComponent.h#L1837) |
-| `std::optional<juce::Point<float>> diagnosticOverlapMarker(std::size_t index) const` | 诊断 | [PianoRollComponent.h:1838](../juce/src/PianoRollComponent.h#L1838) |
-| `bool applyNativeOverlapOrganize(std::size_t markerIndex, int action, juce::String& error)` | 业务／适配 | [PianoRollComponent.h:1842](../juce/src/PianoRollComponent.h#L1842) |
+| `std::function<void()> onCopyAudioNotes,onCutAudioNotes` | 业务／适配 | [PianoRollComponent.h:1050](../juce/src/PianoRollComponent.h#L1050) |
+| `std::function<void(double)> onPasteAudioNotes` | 业务／适配 | [PianoRollComponent.h:1051](../juce/src/PianoRollComponent.h#L1051) |
+| `std::function<bool()> canPasteAudioNotes` | 业务／适配 | [PianoRollComponent.h:1052](../juce/src/PianoRollComponent.h#L1052) |
+| `std::function<void(const std::vector<juce::String>&)> onRequestAutomaticMaterialSelection` | 业务／适配 | [PianoRollComponent.h:1057](../juce/src/PianoRollComponent.h#L1057) |
+| `std::function<void(const std::vector<juce::String>& noteIds)> onCaptureTuningFragment` | 业务／适配 | [PianoRollComponent.h:1065](../juce/src/PianoRollComponent.h#L1065) |
+| `std::function<void(const juce::String& fragmentId, const juce::String& contextNoteId, double atSeconds)> onApplyTuningFragment` | 业务／适配 | [PianoRollComponent.h:1067](../juce/src/PianoRollComponent.h#L1067) |
+| `std::function<void(const juce::String& fragmentId)> onRemoveTuningFragment` | 业务／适配 | [PianoRollComponent.h:1068](../juce/src/PianoRollComponent.h#L1068) |
+| `bool diagnosticBeginAliasEdit(const juce::String& noteId)` | 诊断 | [PianoRollComponent.h:1071](../juce/src/PianoRollComponent.h#L1071) |
+| `bool suspendInlineAliasInput(const juce::String& noteId)` | 业务／适配 | [PianoRollComponent.h:1072](../juce/src/PianoRollComponent.h#L1072) |
+| `void resumeInlineAliasInput(const juce::String& noteId, bool discard = false)` | 业务／适配 | [PianoRollComponent.h:1073](../juce/src/PianoRollComponent.h#L1073) |
+| `std::function<void(const juce::String&)> onOpenRegionEditor` | 业务／适配 | [PianoRollComponent.h:1075](../juce/src/PianoRollComponent.h#L1075) |
+| `std::function<void()> onOpenNativeEnvelope` | 业务／适配 | [PianoRollComponent.h:1076](../juce/src/PianoRollComponent.h#L1076) |
+| `std::size_t diagnosticVirtualGroupViewCount() const` | 诊断 | [PianoRollComponent.h:1082](../juce/src/PianoRollComponent.h#L1082) |
+| `std::size_t diagnosticVirtualMarkerCount() const` | 诊断 | [PianoRollComponent.h:1083](../juce/src/PianoRollComponent.h#L1083) |
+| `std::optional<juce::Point<float>> diagnosticVirtualHandoverGrip(const juce::String& group,const juce::String& left,const juce::String& right,bool start) const` | 诊断 | [PianoRollComponent.h:1084](../juce/src/PianoRollComponent.h#L1084) |
+| `std::optional<std::pair<double,double>> diagnosticVirtualHandoverWindow(const juce::String& group,const juce::String& left,const juce::String& right) const` | 诊断 | [PianoRollComponent.h:1086](../juce/src/PianoRollComponent.h#L1086) |
+| `juce::Rectangle<float> diagnosticVirtualMarkerBounds(std::size_t index) const` | 诊断 | [PianoRollComponent.h:1088](../juce/src/PianoRollComponent.h#L1088) |
+| `juce::String diagnosticExpandedVirtualGroup() const` | 诊断 | [PianoRollComponent.h:1089](../juce/src/PianoRollComponent.h#L1089) |
+| `std::size_t diagnosticLogicalTransitionMemberCount() const` | 诊断 | [PianoRollComponent.h:1090](../juce/src/PianoRollComponent.h#L1090) |
+| `std::function<void(const juce::String& noteId)> onRevealMaterial` | 业务／适配 | [PianoRollComponent.h:1095](../juce/src/PianoRollComponent.h#L1095) |
+| `void setMaterialUseHighlight(std::vector<juce::String> noteIds)` | 业务／适配 | [PianoRollComponent.h:1096](../juce/src/PianoRollComponent.h#L1096) |
+| `const std::unordered_set<std::string>& diagnosticMaterialUseHighlight() const` | 诊断 | [PianoRollComponent.h:1097](../juce/src/PianoRollComponent.h#L1097) |
+| `std::function<void(const juce::String&)> onDiffSingerPronunciation, onDiffSingerPitch, onDiffSingerParameters` | 业务／适配 | [PianoRollComponent.h:1098](../juce/src/PianoRollComponent.h#L1098) |
+| `std::function<void(const juce::String&)> onOpenNoteOtoEditor` | 业务／适配 | [PianoRollComponent.h:1100](../juce/src/PianoRollComponent.h#L1100) |
+| `std::function<void(int, const SampleRegionSetting&, bool)> onSampleRegionEdited` | 业务／适配 | [PianoRollComponent.h:1101](../juce/src/PianoRollComponent.h#L1101) |
+| `bool diagnosticTimingPending() const` | 诊断 | [PianoRollComponent.h:1807](../juce/src/PianoRollComponent.h#L1807) |
+| `std::size_t diagnosticOverlapMarkerCount() const` | 诊断 | [PianoRollComponent.h:1844](../juce/src/PianoRollComponent.h#L1844) |
+| `std::optional<juce::Point<float>> diagnosticOverlapMarker(std::size_t index) const` | 诊断 | [PianoRollComponent.h:1845](../juce/src/PianoRollComponent.h#L1845) |
+| `bool applyNativeOverlapOrganize(std::size_t markerIndex, int action, juce::String& error)` | 业务／适配 | [PianoRollComponent.h:1849](../juce/src/PianoRollComponent.h#L1849) |
 
 ## MCP 命令目录
 
@@ -1709,49 +1716,49 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `voicebank_import` | [backend/McpServer.cpp:882](../juce/src/backend/McpServer.cpp#L882) | Inspect a UTAU or native material folder without writing annotations / 只读检查 UTAU 或原生素材目录，不写入标注 |
 | `read_file` | [backend/McpServer.cpp:886](../juce/src/backend/McpServer.cpp#L886) | Read a byte range as base64 / 读取任意文件内容 |
 | `list_directory` | [backend/McpServer.cpp:894](../juce/src/backend/McpServer.cpp#L894) | List a directory with type and size / 列出目录内容 |
-| `editor_selection` | [MainComponentMcp.cpp:62](../juce/src/MainComponentMcp.cpp#L62) | Read ONLY notes currently selected in the editor / 读取当前选区。Use FIRST for 'these notes', 'this phrase', or 'what did I select'. Returns lyrics, note names, timing and tracks; empty selection returns no notes, NEVER the whole project. |
-| `editor_status` | [MainComponentMcp.cpp:65](../juce/src/MainComponentMcp.cpp#L65) | Read the connected window, current file, revision, selection, playback and DS state |
-| `material_listen` | [MainComponentMcp.cpp:66](../juce/src/MainComponentMcp.cpp#L66) | Export a bounded original WAV from the manager selection or one selected note's physical recording. No upload. Listen to the returned WAV before suggesting labels. Times are absolute source seconds. |
-| `material_annotation_preview` | [MainComponentMcp.cpp:74](../juce/src/MainComponentMcp.cpp#L74) | Validate proposed regions against the latest listening interval. No file or project changes. Show the user the draft before publication. |
-| `material_annotation_commit` | [MainComponentMcp.cpp:76](../juce/src/MainComponentMcp.cpp#L76) | After explicit approval, store a new annotation variant with a verified managed audio copy. Does not overwrite the source or edit project notes. |
-| `material_collection_list` | [MainComponentMcp.cpp:78](../juce/src/MainComponentMcp.cpp#L78) | Search personal material collections and legacy tuning favourites. Background job; no payload or raw audio returned. |
-| `material_collection_save` | [MainComponentMcp.cpp:82](../juce/src/MainComponentMcp.cpp#L82) | Create an editable favourite. Managed copies original recordings, reference keeps paths. Does not add the item to automatic selection. |
-| `material_collection_audition` | [MainComponentMcp.cpp:86](../juce/src/MainComponentMcp.cpp#L86) | Render a favourite with its stored settings to a temporary WAV. No live project changes. Poll editor_job_status. |
-| `material_collection_place` | [MainComponentMcp.cpp:88](../juce/src/MainComponentMcp.cpp#L88) | Place an editable favourite on a native track, preserving internal relative time. One Undo. Missing or changed media is rejected. |
-| `native_workflow_status` | [MainComponentMcp.cpp:91](../juce/src/MainComponentMcp.cpp#L91) | Inspect track roles, pairing, material binding and analysis readiness counts. Includes empty tuning lanes; no lyrics or curves. |
-| `native_materialize_reference` | [MainComponentMcp.cpp:92](../juce/src/MainComponentMcp.cpp#L92) | Create or reuse tuning targets for explicitly listed score reference notes on a paired native tuning track. One undo; reference never edited. Does not choose a recording. |
-| `native_tuning_preview` | [MainComponentMcp.cpp:106](../juce/src/MainComponentMcp.cpp#L106) | Validate edits to selected native notes without mutation. Returns parameter deltas (not audio) and a one-use preview_id. Request approval before committing. |
-| `native_expression_preview` | [MainComponentMcp.cpp:113](../juce/src/MainComponentMcp.cpp#L113) | Natural language assistant: interpret the request first, then give relative changes and optional end changes interpolated by chronological note onset. No automatic keyword guessing. Preserves lyrics, recordings, timing and manual pitch. Report skipped notes and audition before asking for approval. |
-| `native_engine_preview` | [MainComponentMcp.cpp:118](../juce/src/MainComponentMcp.cpp#L118) | Preview one whole native track engine change without editing. Selection limits only audition. Focus the track; obtain approval before commit. |
-| `native_tuning_commit` | [MainComponentMcp.cpp:120](../juce/src/MainComponentMcp.cpp#L120) | Commit the last native parameter, curve or whole-track engine preview as one Undo. Refuses changed document, revision or selection. |
-| `native_tuning_audition` | [MainComponentMcp.cpp:123](../juce/src/MainComponentMcp.cpp#L123) | Render before and proposed WAVs without modifying the project. One native track, up to 30 seconds. Engine previews use selected notes or the whole short track. Poll editor_job_status. |
-| `native_tuning_inspect` | [MainComponentMcp.cpp:126](../juce/src/MainComponentMcp.cpp#L126) | Selected native notes only. Sample editable note-local pitch before shared glides and render budgeting, expose source evidence and review flags. Not measured output F0. |
-| `native_curve_preview` | [MainComponentMcp.cpp:141](../juce/src/MainComponentMcp.cpp#L141) | Preview local pitch strokes and amplitude edits through the editor gesture planner. Use native_tuning_commit with the returned token for one Undo. |
-| `native_glide_preview` | [MainComponentMcp.cpp:143](../juce/src/MainComponentMcp.cpp#L143) | Plan pitch transitions for one existing enabled virtual group. Select every member including VC first. Does not rewrite timing or source bindings. Audition then commit the token. |
-| `editor_query` | [MainComponentMcp.cpp:146](../juce/src/MainComponentMcp.cpp#L146) | Read selected notes by default; scope=project with note_ids reads exact IDs across tracks. Ranges use absolute project seconds; curves are opt-in |
-| `editor_select` | [MainComponentMcp.cpp:152](../juce/src/MainComponentMcp.cpp#L152) | Change real GUI selection and focus; [] clears it |
-| `native_material_picker` | [MainComponentMcp.cpp:153](../juce/src/MainComponentMcp.cpp#L153) | Search without a popup for one selected native tuning note. Poll native_material_candidates. An alternate pronunciation does not edit the lyric or apply a recording. |
-| `native_material_candidates` | [MainComponentMcp.cpp:157](../juce/src/MainComponentMcp.cpp#L157) | Read ranked candidates or final picker status. Poll until ready/committed/closed/failed. Only committed denotes an actual change. |
-| `native_material_action` | [MainComponentMcp.cpp:162](../juce/src/MainComponentMcp.cpp#L162) | Use a specific picker candidate. Confirm the recording before choose; applying is asynchronous. Query native_material_candidates then re-read the binding. |
-| `editor_review_material` | [MainComponentMcp.cpp:165](../juce/src/MainComponentMcp.cpp#L165) | Open the existing replacement picker for exactly one bound native note. Read editor_query first. Opening is not a commit: only a user choice changes the project. Never modifies the bank or global ranking. |
-| `editor_batch` | [MainComponentMcp.cpp:174](../juce/src/MainComponentMcp.cpp#L174) | Apply up to 128 project edit commands atomically with one Undo; imports, file and transport commands are excluded |
-| `editor_job_status` | [MainComponentMcp.cpp:175](../juce/src/MainComponentMcp.cpp#L175) | Read a background job's state/result; completed does not imply success, check result.isError |
-| `editor_cancel_job` | [MainComponentMcp.cpp:176](../juce/src/MainComponentMcp.cpp#L176) | Cancel a pending job; staged edits are discarded, external file writes may already have completed |
-| `ds_generate_pitch` | [MainComponentMcp.cpp:177](../juce/src/MainComponentMcp.cpp#L177) | Regenerate DS pitch using GUI logic; selection required unless whole_track=true |
-| `ds_generate_parameters` | [MainComponentMcp.cpp:178](../juce/src/MainComponentMcp.cpp#L178) | Regenerate DS prediction parameters using GUI logic; preserve offsets and unselected notes |
-| `ds_query_phonemes` | [MainComponentMcp.cpp:179](../juce/src/MainComponentMcp.cpp#L179) | Predict phoneme timing in full phrase context, returning only selected notes by default; includes stable note IDs and timing context |
-| `ds_capabilities` | [MainComponentMcp.cpp:180](../juce/src/MainComponentMcp.cpp#L180) | Inspect the focused DS voicebank and its parameter support asynchronously |
-| `ds_set_pitch_offset` | [MainComponentMcp.cpp:181](../juce/src/MainComponentMcp.cpp#L181) | Set an independent additive semitone curve; preserves the original prediction reference |
-| `ds_set_parameter` | [MainComponentMcp.cpp:183](../juce/src/MainComponentMcp.cpp#L183) | Set a DS actual parameter or offset curve; supports only parameters exposed by this voicebank |
-| `ds_set_pronunciation` | [MainComponentMcp.cpp:186](../juce/src/MainComponentMcp.cpp#L186) | Set per-note pronunciation override; empty text restores automatic conversion |
-| `ds_set_timing` | [MainComponentMcp.cpp:188](../juce/src/MainComponentMcp.cpp#L188) | Set phoneme onset overrides from an inspected timing context; null restores prediction |
-| `hamood_analyse_audio` | [MainComponentMcp.cpp:190](../juce/src/MainComponentMcp.cpp#L190) | Analyse one accompaniment clip with Beat This! small0 + BTC; background job, cached by source audio/model hash. Read-only project operation. No pitch or tempo edits. |
-| `hamood_alignment_preview` | [MainComponentMcp.cpp:192](../juce/src/MainComponentMcp.cpp#L192) | Preview a small beat-phase offset against the existing project tempo grid. Does NOT resolve whole-bar ambiguity or change audio/tempo. Inspect start/middle/end windows before applying move_clip. |
-| `hamood_audio_context` | [MainComponentMcp.cpp:196](../juce/src/MainComponentMcp.cpp#L196) | Read cached timestamped chords, low-register chroma candidates, beats and downbeats on the CURRENT project timeline. Scores are not calibrated probabilities. Defaults to selected-note time range; explicit range or whole_clip required otherwise. |
-| `hamood_get_context` | [MainComponentMcp.cpp:201](../juce/src/MainComponentMcp.cpp#L201) | Read project-persisted HAMOOD settings, manual key ranges, chord timeline, section labels and confirmation states. Timeline positions use quarter notes. |
-| `hamood_set_context` | [MainComponentMcp.cpp:202](../juce/src/MainComponentMcp.cpp#L202) | Replace HAMOOD project metadata with one undo step; read hamood_get_context first and preserve unrelated entries. schema=1; settings object; chords, sections, key_predictions arrays. Chords require start_quarter/end_quarter, label, pitch_classes 0..11, score 0..1 and confirmed. Confirmed chords survive audio reanalysis. |
-| `hamood_preview` | [MainComponentMcp.cpp:204](../juce/src/MainComponentMcp.cpp#L204) | 只读预览和声方案 |
-| `hamood_generate` | [MainComponentMcp.cpp:204](../juce/src/MainComponentMcp.cpp#L204) | 生成独立和声轨道，一次撤销 |
+| `editor_selection` | [MainComponentMcp.cpp:70](../juce/src/MainComponentMcp.cpp#L70) | Read ONLY notes currently selected in the editor / 读取当前选区。Use FIRST for 'these notes', 'this phrase', or 'what did I select'. Returns lyrics, note names, timing and tracks; empty selection returns no notes, NEVER the whole project. |
+| `editor_status` | [MainComponentMcp.cpp:73](../juce/src/MainComponentMcp.cpp#L73) | Read the connected window, current file, revision, selection, playback and DS state |
+| `material_listen` | [MainComponentMcp.cpp:74](../juce/src/MainComponentMcp.cpp#L74) | Export a bounded original WAV from the manager selection or one selected note's physical recording. No upload. Listen to the returned WAV before suggesting labels. Times are absolute source seconds. |
+| `material_annotation_preview` | [MainComponentMcp.cpp:82](../juce/src/MainComponentMcp.cpp#L82) | Validate proposed regions against the latest listening interval. No file or project changes. Show the user the draft before publication. |
+| `material_annotation_commit` | [MainComponentMcp.cpp:84](../juce/src/MainComponentMcp.cpp#L84) | After explicit approval, store a new annotation variant with a verified managed audio copy. Does not overwrite the source or edit project notes. |
+| `material_collection_list` | [MainComponentMcp.cpp:86](../juce/src/MainComponentMcp.cpp#L86) | Search personal material collections and legacy tuning favourites. Background job; no payload or raw audio returned. |
+| `material_collection_save` | [MainComponentMcp.cpp:90](../juce/src/MainComponentMcp.cpp#L90) | Create an editable favourite. Managed copies original recordings, reference keeps paths. Does not add the item to automatic selection. |
+| `material_collection_audition` | [MainComponentMcp.cpp:94](../juce/src/MainComponentMcp.cpp#L94) | Render a favourite with its stored settings to a temporary WAV. No live project changes. Poll editor_job_status. |
+| `material_collection_place` | [MainComponentMcp.cpp:96](../juce/src/MainComponentMcp.cpp#L96) | Place an editable favourite on a native track, preserving internal relative time. One Undo. Missing or changed media is rejected. |
+| `native_workflow_status` | [MainComponentMcp.cpp:99](../juce/src/MainComponentMcp.cpp#L99) | Inspect track roles, pairing, material binding and analysis readiness counts. Includes empty tuning lanes; no lyrics or curves. |
+| `native_materialize_reference` | [MainComponentMcp.cpp:100](../juce/src/MainComponentMcp.cpp#L100) | Create or reuse tuning targets for explicitly listed score reference notes on a paired native tuning track. One undo; reference never edited. Does not choose a recording. |
+| `native_tuning_preview` | [MainComponentMcp.cpp:114](../juce/src/MainComponentMcp.cpp#L114) | Validate edits to selected native notes without mutation. Returns parameter deltas (not audio) and a one-use preview_id. Request approval before committing. |
+| `native_expression_preview` | [MainComponentMcp.cpp:121](../juce/src/MainComponentMcp.cpp#L121) | Natural language assistant: interpret the request first, then give relative changes and optional end changes interpolated by chronological note onset. No automatic keyword guessing. Preserves lyrics, recordings, timing and manual pitch. Report skipped notes and audition before asking for approval. |
+| `native_engine_preview` | [MainComponentMcp.cpp:126](../juce/src/MainComponentMcp.cpp#L126) | Preview one whole native track engine change without editing. Selection limits only audition. Focus the track; obtain approval before commit. |
+| `native_tuning_commit` | [MainComponentMcp.cpp:128](../juce/src/MainComponentMcp.cpp#L128) | Commit the last native parameter, curve or whole-track engine preview as one Undo. Refuses changed document, revision or selection. |
+| `native_tuning_audition` | [MainComponentMcp.cpp:131](../juce/src/MainComponentMcp.cpp#L131) | Render before and proposed WAVs without modifying the project. One native track, up to 30 seconds. Engine previews use selected notes or the whole short track. Poll editor_job_status. |
+| `native_tuning_inspect` | [MainComponentMcp.cpp:134](../juce/src/MainComponentMcp.cpp#L134) | Selected native notes only. Sample editable note-local pitch before shared glides and render budgeting, expose source evidence and review flags. Not measured output F0. |
+| `native_curve_preview` | [MainComponentMcp.cpp:149](../juce/src/MainComponentMcp.cpp#L149) | Preview local pitch strokes and amplitude edits through the editor gesture planner. Use native_tuning_commit with the returned token for one Undo. |
+| `native_glide_preview` | [MainComponentMcp.cpp:151](../juce/src/MainComponentMcp.cpp#L151) | Plan pitch transitions for one existing enabled virtual group. Select every member including VC first. Does not rewrite timing or source bindings. Audition then commit the token. |
+| `editor_query` | [MainComponentMcp.cpp:154](../juce/src/MainComponentMcp.cpp#L154) | Read selected notes by default; scope=project with note_ids reads exact IDs across tracks. Ranges use absolute project seconds; curves are opt-in |
+| `editor_select` | [MainComponentMcp.cpp:160](../juce/src/MainComponentMcp.cpp#L160) | Change real GUI selection and focus; [] clears it |
+| `native_material_picker` | [MainComponentMcp.cpp:161](../juce/src/MainComponentMcp.cpp#L161) | Search without a popup for one selected native tuning note. Poll native_material_candidates. An alternate pronunciation does not edit the lyric or apply a recording. |
+| `native_material_candidates` | [MainComponentMcp.cpp:165](../juce/src/MainComponentMcp.cpp#L165) | Read ranked candidates or final picker status. Poll until ready/committed/closed/failed. Only committed denotes an actual change. |
+| `native_material_action` | [MainComponentMcp.cpp:170](../juce/src/MainComponentMcp.cpp#L170) | Use a specific picker candidate. Confirm the recording before choose; applying is asynchronous. Query native_material_candidates then re-read the binding. |
+| `editor_review_material` | [MainComponentMcp.cpp:173](../juce/src/MainComponentMcp.cpp#L173) | Open the existing replacement picker for exactly one bound native note. Read editor_query first. Opening is not a commit: only a user choice changes the project. Never modifies the bank or global ranking. |
+| `editor_batch` | [MainComponentMcp.cpp:182](../juce/src/MainComponentMcp.cpp#L182) | Apply up to 128 project edit commands atomically with one Undo; imports, file and transport commands are excluded |
+| `editor_job_status` | [MainComponentMcp.cpp:183](../juce/src/MainComponentMcp.cpp#L183) | Read a background job's state/result; completed does not imply success, check result.isError |
+| `editor_cancel_job` | [MainComponentMcp.cpp:184](../juce/src/MainComponentMcp.cpp#L184) | Cancel a pending job; staged edits are discarded, external file writes may already have completed |
+| `ds_generate_pitch` | [MainComponentMcp.cpp:185](../juce/src/MainComponentMcp.cpp#L185) | Regenerate DS pitch using GUI logic; selection required unless whole_track=true |
+| `ds_generate_parameters` | [MainComponentMcp.cpp:186](../juce/src/MainComponentMcp.cpp#L186) | Regenerate DS prediction parameters using GUI logic; preserve offsets and unselected notes |
+| `ds_query_phonemes` | [MainComponentMcp.cpp:187](../juce/src/MainComponentMcp.cpp#L187) | Predict phoneme timing in full phrase context, returning only selected notes by default; includes stable note IDs and timing context |
+| `ds_capabilities` | [MainComponentMcp.cpp:188](../juce/src/MainComponentMcp.cpp#L188) | Inspect the focused DS voicebank and its parameter support asynchronously |
+| `ds_set_pitch_offset` | [MainComponentMcp.cpp:189](../juce/src/MainComponentMcp.cpp#L189) | Set an independent additive semitone curve; preserves the original prediction reference |
+| `ds_set_parameter` | [MainComponentMcp.cpp:191](../juce/src/MainComponentMcp.cpp#L191) | Set a DS actual parameter or offset curve; supports only parameters exposed by this voicebank |
+| `ds_set_pronunciation` | [MainComponentMcp.cpp:194](../juce/src/MainComponentMcp.cpp#L194) | Set per-note pronunciation override; empty text restores automatic conversion |
+| `ds_set_timing` | [MainComponentMcp.cpp:196](../juce/src/MainComponentMcp.cpp#L196) | Set phoneme onset overrides from an inspected timing context; null restores prediction |
+| `hamood_analyse_audio` | [MainComponentMcp.cpp:198](../juce/src/MainComponentMcp.cpp#L198) | Analyse one accompaniment clip with Beat This! small0 + BTC; background job, cached by source audio/model hash. Read-only project operation. No pitch or tempo edits. |
+| `hamood_alignment_preview` | [MainComponentMcp.cpp:200](../juce/src/MainComponentMcp.cpp#L200) | Preview a small beat-phase offset against the existing project tempo grid. Does NOT resolve whole-bar ambiguity or change audio/tempo. Inspect start/middle/end windows before applying move_clip. |
+| `hamood_audio_context` | [MainComponentMcp.cpp:204](../juce/src/MainComponentMcp.cpp#L204) | Read cached timestamped chords, low-register chroma candidates, beats and downbeats on the CURRENT project timeline. Scores are not calibrated probabilities. Defaults to selected-note time range; explicit range or whole_clip required otherwise. |
+| `hamood_get_context` | [MainComponentMcp.cpp:209](../juce/src/MainComponentMcp.cpp#L209) | Read project-persisted HAMOOD settings, manual key ranges, chord timeline, section labels and confirmation states. Timeline positions use quarter notes. |
+| `hamood_set_context` | [MainComponentMcp.cpp:210](../juce/src/MainComponentMcp.cpp#L210) | Replace HAMOOD project metadata with one undo step; read hamood_get_context first and preserve unrelated entries. schema=1; settings object; chords, sections, key_predictions arrays. Chords require start_quarter/end_quarter, label, pitch_classes 0..11, score 0..1 and confirmed. Confirmed chords survive audio reanalysis. |
+| `hamood_preview` | [MainComponentMcp.cpp:212](../juce/src/MainComponentMcp.cpp#L212) | 只读预览和声方案 |
+| `hamood_generate` | [MainComponentMcp.cpp:212](../juce/src/MainComponentMcp.cpp#L212) | 生成独立和声轨道，一次撤销 |
 
 ## 内联命令入口
 
@@ -1784,18 +1791,18 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--export-translations` | 至少 0 | [Main.cpp:1010](../juce/src/Main.cpp#L1010) |
 | `--finalize-native-auto-material-variant` | 至少 3 | [NativeAutoMaterialDiagnostics.cpp:541](../juce/src/NativeAutoMaterialDiagnostics.cpp#L541) |
 | `--import-dataset-annotations` | 至少 3 | [Main.cpp:622](../juce/src/Main.cpp#L622) |
-| `--import-mpd` | 至少 2 | [Main.cpp:21838](../juce/src/Main.cpp#L21838) |
-| `--inspect-analysis` | 至少 0 | [Main.cpp:21319](../juce/src/Main.cpp#L21319) |
-| `--inspect-audio` | 至少 1 | [Main.cpp:21803](../juce/src/Main.cpp#L21803) |
-| `--inspect-fcpe` | 至少 2 | [Main.cpp:21341](../juce/src/Main.cpp#L21341) |
-| `--inspect-melodyne-tracks` | 至少 1 | [Main.cpp:9694](../juce/src/Main.cpp#L9694) |
-| `--inspect-midi` | 至少 1 | [Main.cpp:21780](../juce/src/Main.cpp#L21780) |
-| `--inspect-mpd` | 至少 1 | [Main.cpp:21934](../juce/src/Main.cpp#L21934) |
-| `--inspect-mpd-joins` | 至少 2 | [Main.cpp:21927](../juce/src/Main.cpp#L21927) |
-| `--inspect-mpd-split-transitions` | 至少 2 | [Main.cpp:21873](../juce/src/Main.cpp#L21873) |
-| `--inspect-piano-project` | 至少 2 | [Main.cpp:21040](../juce/src/Main.cpp#L21040) |
-| `--inspect-project` | 至少 1 | [Main.cpp:21242](../juce/src/Main.cpp#L21242) |
-| `--inspect-settings` | 至少 0 | [Main.cpp:21279](../juce/src/Main.cpp#L21279) |
+| `--import-mpd` | 至少 2 | [Main.cpp:21836](../juce/src/Main.cpp#L21836) |
+| `--inspect-analysis` | 至少 0 | [Main.cpp:21317](../juce/src/Main.cpp#L21317) |
+| `--inspect-audio` | 至少 1 | [Main.cpp:21801](../juce/src/Main.cpp#L21801) |
+| `--inspect-fcpe` | 至少 2 | [Main.cpp:21339](../juce/src/Main.cpp#L21339) |
+| `--inspect-melodyne-tracks` | 至少 1 | [Main.cpp:9692](../juce/src/Main.cpp#L9692) |
+| `--inspect-midi` | 至少 1 | [Main.cpp:21778](../juce/src/Main.cpp#L21778) |
+| `--inspect-mpd` | 至少 1 | [Main.cpp:21932](../juce/src/Main.cpp#L21932) |
+| `--inspect-mpd-joins` | 至少 2 | [Main.cpp:21925](../juce/src/Main.cpp#L21925) |
+| `--inspect-mpd-split-transitions` | 至少 2 | [Main.cpp:21871](../juce/src/Main.cpp#L21871) |
+| `--inspect-piano-project` | 至少 2 | [Main.cpp:21038](../juce/src/Main.cpp#L21038) |
+| `--inspect-project` | 至少 1 | [Main.cpp:21240](../juce/src/Main.cpp#L21240) |
+| `--inspect-settings` | 至少 0 | [Main.cpp:21277](../juce/src/Main.cpp#L21277) |
 | `--list-material-roots` | 至少 0 | [Main.cpp:384](../juce/src/Main.cpp#L384) |
 | `--mcp` | 至少 0 | [Main.cpp:2328](../juce/src/Main.cpp#L2328) |
 | `--mcp-list-sessions` | 至少 0 | [Main.cpp:2308](../juce/src/Main.cpp#L2308) |
@@ -1809,7 +1816,7 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--prepare-native-auto-material-library` | 至少 4 | [NativeAutoMaterialDiagnostics.cpp:585](../juce/src/NativeAutoMaterialDiagnostics.cpp#L585) |
 | `--preview-japanese-batch` | 至少 3 | [NativeAutoMaterialDiagnostics.cpp:101](../juce/src/NativeAutoMaterialDiagnostics.cpp#L101) |
 | `--preview-note-dance` | 至少 1 | [Main.cpp:2285](../juce/src/Main.cpp#L2285) |
-| `--probe-melodyne-vst3-instance` | 至少 0 | [Main.cpp:9730](../juce/src/Main.cpp#L9730) |
+| `--probe-melodyne-vst3-instance` | 至少 0 | [Main.cpp:9728](../juce/src/Main.cpp#L9728) |
 | `--probe-mld5-formants` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:385](../juce/src/NativeAutoMaterialDiagnostics.cpp#L385) |
 | `--probe-native-vc-alternatives` | 至少 5 | [NativeAutoMaterialDiagnostics.cpp:252](../juce/src/NativeAutoMaterialDiagnostics.cpp#L252) |
 | `--probe-roundtrip` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:387](../juce/src/NativeAutoMaterialDiagnostics.cpp#L387) |
@@ -1828,15 +1835,15 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--render-mld5-orders` | 至少 2 | [Main.cpp:706](../juce/src/Main.cpp#L706) |
 | `--render-mld5-original-authoring` | 至少 2 | [Main.cpp:704](../juce/src/Main.cpp#L704) |
 | `--render-native-seam` | 至少 4 | [NativeSeamDiagnostics.cpp:127](../juce/src/NativeSeamDiagnostics.cpp#L127) |
-| `--render-project` | 至少 2 | [Main.cpp:21045](../juce/src/Main.cpp#L21045) |
-| `--render-project-mld3` | 至少 2 | [Main.cpp:21047](../juce/src/Main.cpp#L21047) |
-| `--render-project-mld3-no-transition` | 至少 2 | [Main.cpp:21050](../juce/src/Main.cpp#L21050) |
-| `--render-project-mld3-smooth` | 至少 2 | [Main.cpp:21046](../juce/src/Main.cpp#L21046) |
-| `--render-project-mld3-splice` | 至少 2 | [Main.cpp:21048](../juce/src/Main.cpp#L21048) |
-| `--render-project-mld5` | 至少 2 | [Main.cpp:21047](../juce/src/Main.cpp#L21047) |
-| `--render-project-mld5-no-transition` | 至少 2 | [Main.cpp:21049](../juce/src/Main.cpp#L21049) |
-| `--render-project-mld5-splice` | 至少 2 | [Main.cpp:21048](../juce/src/Main.cpp#L21048) |
-| `--render-project-world` | 至少 2 | [Main.cpp:21045](../juce/src/Main.cpp#L21045) |
+| `--render-project` | 至少 2 | [Main.cpp:21043](../juce/src/Main.cpp#L21043) |
+| `--render-project-mld3` | 至少 2 | [Main.cpp:21045](../juce/src/Main.cpp#L21045) |
+| `--render-project-mld3-no-transition` | 至少 2 | [Main.cpp:21048](../juce/src/Main.cpp#L21048) |
+| `--render-project-mld3-smooth` | 至少 2 | [Main.cpp:21044](../juce/src/Main.cpp#L21044) |
+| `--render-project-mld3-splice` | 至少 2 | [Main.cpp:21046](../juce/src/Main.cpp#L21046) |
+| `--render-project-mld5` | 至少 2 | [Main.cpp:21045](../juce/src/Main.cpp#L21045) |
+| `--render-project-mld5-no-transition` | 至少 2 | [Main.cpp:21047](../juce/src/Main.cpp#L21047) |
+| `--render-project-mld5-splice` | 至少 2 | [Main.cpp:21046](../juce/src/Main.cpp#L21046) |
+| `--render-project-world` | 至少 2 | [Main.cpp:21043](../juce/src/Main.cpp#L21043) |
 | `--render-saved-nsf-three` | 至少 3 | [Main.cpp:777](../juce/src/Main.cpp#L777) |
 | `--render-teio-full-virtual` | 至少 3 | [Main.cpp:794](../juce/src/Main.cpp#L794) |
 | `--repair-mou-oto` | 至少 1 | [Main.cpp:3489](../juce/src/Main.cpp#L3489) |
@@ -1844,31 +1851,31 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--replay-native-material-selection` | 至少 3 | [NativeAutoMaterialDiagnostics.cpp:1231](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1231) |
 | `--smoke-accompaniment` | 至少 1 | [Main.cpp:1500](../juce/src/Main.cpp#L1500) |
 | `--smoke-accompaniment-tempo` | 至少 1 | [Main.cpp:1484](../juce/src/Main.cpp#L1484) |
-| `--smoke-active-resampler` | 至少 0 | [Main.cpp:15791](../juce/src/Main.cpp#L15791) |
+| `--smoke-active-resampler` | 至少 0 | [Main.cpp:15789](../juce/src/Main.cpp#L15789) |
 | `--smoke-adjacent-pronunciation` | 至少 1 | [Main.cpp:1288](../juce/src/Main.cpp#L1288) |
 | `--smoke-advanced-envelope` | 至少 1 | [Main.cpp:1870](../juce/src/Main.cpp#L1870) |
 | `--smoke-advanced-envelope-panel` | 至少 1 | [Main.cpp:1870](../juce/src/Main.cpp#L1870) |
 | `--smoke-ai-sidebar` | 至少 0 | [Main.cpp:2069](../juce/src/Main.cpp#L2069) |
 | `--smoke-ai-tool-contract` | 恰好 1 | [Main.cpp:1066](../juce/src/Main.cpp#L1066) |
-| `--smoke-amplitude-waveform` | 至少 0 | [Main.cpp:10524](../juce/src/Main.cpp#L10524) |
+| `--smoke-amplitude-waveform` | 至少 0 | [Main.cpp:10522](../juce/src/Main.cpp#L10522) |
 | `--smoke-analysis-cache` | 至少 3 | [Main.cpp:2061](../juce/src/Main.cpp#L2061) |
 | `--smoke-analysis-delivery` | 恰好 1 | [Main.cpp:532](../juce/src/Main.cpp#L532) |
-| `--smoke-anchor-frequency` | 至少 0 | [Main.cpp:15894](../juce/src/Main.cpp#L15894) |
-| `--smoke-asset-audio` | 至少 2 | [Main.cpp:18732](../juce/src/Main.cpp#L18732) |
+| `--smoke-anchor-frequency` | 至少 0 | [Main.cpp:15892](../juce/src/Main.cpp#L15892) |
+| `--smoke-asset-audio` | 至少 2 | [Main.cpp:18730](../juce/src/Main.cpp#L18730) |
 | `--smoke-asset-context` | 至少 1 | [Main.cpp:1390](../juce/src/Main.cpp#L1390) |
-| `--smoke-asset-manager` | 至少 0 | [Main.cpp:18761](../juce/src/Main.cpp#L18761) |
-| `--smoke-asset-register-dir` | 至少 1 | [Main.cpp:18675](../juce/src/Main.cpp#L18675) |
-| `--smoke-asset-search` | 至少 1 | [Main.cpp:18752](../juce/src/Main.cpp#L18752) |
+| `--smoke-asset-manager` | 至少 0 | [Main.cpp:18759](../juce/src/Main.cpp#L18759) |
+| `--smoke-asset-register-dir` | 至少 1 | [Main.cpp:18673](../juce/src/Main.cpp#L18673) |
+| `--smoke-asset-search` | 至少 1 | [Main.cpp:18750](../juce/src/Main.cpp#L18750) |
 | `--smoke-audition-position` | 至少 1 | [Main.cpp:4999](../juce/src/Main.cpp#L4999) |
 | `--smoke-auto-crossfade` | 至少 1 | [Main.cpp:1845](../juce/src/Main.cpp#L1845) |
-| `--smoke-batch-lyrics` | 至少 0 | [Main.cpp:9901](../juce/src/Main.cpp#L9901) |
-| `--smoke-bundled-resampler` | 至少 0 | [Main.cpp:15836](../juce/src/Main.cpp#L15836) |
+| `--smoke-batch-lyrics` | 至少 0 | [Main.cpp:9899](../juce/src/Main.cpp#L9899) |
+| `--smoke-bundled-resampler` | 至少 0 | [Main.cpp:15834](../juce/src/Main.cpp#L15834) |
 | `--smoke-cache-project` | 至少 3 | [Main.cpp:2056](../juce/src/Main.cpp#L2056) |
 | `--smoke-candidate-note-row` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1260](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1260) |
 | `--smoke-chinese-cvvc` | 至少 1 | [Main.cpp:1678](../juce/src/Main.cpp#L1678) |
 | `--smoke-classic-flag-ui` | 至少 0 | [Main.cpp:1572](../juce/src/Main.cpp#L1572) |
 | `--smoke-classic-note-scope` | 至少 1 | [Main.cpp:481](../juce/src/Main.cpp#L481) |
-| `--smoke-clip-across-tracks` | 至少 0 | [Main.cpp:6890](../juce/src/Main.cpp#L6890) |
+| `--smoke-clip-across-tracks` | 至少 0 | [Main.cpp:6888](../juce/src/Main.cpp#L6888) |
 | `--smoke-clip-editor-scope` | 至少 1 | [Main.cpp:1940](../juce/src/Main.cpp#L1940) |
 | `--smoke-clip-gain-knob` | 至少 1 | [Main.cpp:2225](../juce/src/Main.cpp#L2225) |
 | `--smoke-clip-length` | 至少 1 | [Main.cpp:543](../juce/src/Main.cpp#L543) |
@@ -1880,9 +1887,9 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-community-import-gui` | 至少 2 | [Main.cpp:1174](../juce/src/Main.cpp#L1174) |
 | `--smoke-compressed-source` | 恰好 2 | [Main.cpp:2077](../juce/src/Main.cpp#L2077) |
 | `--smoke-connection-pitch-ui` | 至少 1 | [Main.cpp:1226](../juce/src/Main.cpp#L1226) |
-| `--smoke-consonant-edge` | 至少 1 | [Main.cpp:19386](../juce/src/Main.cpp#L19386) |
+| `--smoke-consonant-edge` | 至少 1 | [Main.cpp:19384](../juce/src/Main.cpp#L19384) |
 | `--smoke-consonant-hold` | 至少 0 | [Main.cpp:2895](../juce/src/Main.cpp#L2895) |
-| `--smoke-consonant-reset` | 至少 1 | [Main.cpp:19542](../juce/src/Main.cpp#L19542) |
+| `--smoke-consonant-reset` | 至少 1 | [Main.cpp:19540](../juce/src/Main.cpp#L19540) |
 | `--smoke-continuous-flag` | 至少 1 | [Main.cpp:1565](../juce/src/Main.cpp#L1565) |
 | `--smoke-cross-region-editing` | 至少 1 | [Main.cpp:1806](../juce/src/Main.cpp#L1806) |
 | `--smoke-cvvc-layout-cache` | 至少 2 | [Main.cpp:1840](../juce/src/Main.cpp#L1840) |
@@ -1890,8 +1897,8 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-cvvc-pitch-project` | 至少 3 | [Main.cpp:1898](../juce/src/Main.cpp#L1898) |
 | `--smoke-cvvc-position` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1276](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1276) |
 | `--smoke-decibel-input` | 至少 1 | [Main.cpp:555](../juce/src/Main.cpp#L555) |
-| `--smoke-delete-clip` | 至少 0 | [Main.cpp:8541](../juce/src/Main.cpp#L8541) |
-| `--smoke-deleted-notes-silent` | 至少 0 | [Main.cpp:8394](../juce/src/Main.cpp#L8394) |
+| `--smoke-delete-clip` | 至少 0 | [Main.cpp:8539](../juce/src/Main.cpp#L8539) |
+| `--smoke-deleted-notes-silent` | 至少 0 | [Main.cpp:8392](../juce/src/Main.cpp#L8392) |
 | `--smoke-dialog-enter` | 至少 0 | [Main.cpp:2775](../juce/src/Main.cpp#L2775) |
 | `--smoke-diffsinger` | 至少 2 | [Main.cpp:1671](../juce/src/Main.cpp#L1671) |
 | `--smoke-diffsinger-cache` | 至少 3 | [Main.cpp:1594](../juce/src/Main.cpp#L1594) |
@@ -1909,63 +1916,63 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-diffsinger-timing` | 至少 2 | [Main.cpp:1647](../juce/src/Main.cpp#L1647) |
 | `--smoke-diffsinger-timing-selection` | 至少 2 | [Main.cpp:1662](../juce/src/Main.cpp#L1662) |
 | `--smoke-diffsinger-ui` | 至少 2 | [Main.cpp:1662](../juce/src/Main.cpp#L1662) |
-| `--smoke-dragged-transition` | 至少 0 | [Main.cpp:14273](../juce/src/Main.cpp#L14273) |
-| `--smoke-draw-drag` | 至少 0 | [Main.cpp:8841](../juce/src/Main.cpp#L8841) |
-| `--smoke-draw-overlap` | 至少 0 | [Main.cpp:9013](../juce/src/Main.cpp#L9013) |
-| `--smoke-draw-unit` | 至少 0 | [Main.cpp:8638](../juce/src/Main.cpp#L8638) |
-| `--smoke-dropdown-arrow` | 至少 0 | [Main.cpp:9199](../juce/src/Main.cpp#L9199) |
+| `--smoke-dragged-transition` | 至少 0 | [Main.cpp:14271](../juce/src/Main.cpp#L14271) |
+| `--smoke-draw-drag` | 至少 0 | [Main.cpp:8839](../juce/src/Main.cpp#L8839) |
+| `--smoke-draw-overlap` | 至少 0 | [Main.cpp:9011](../juce/src/Main.cpp#L9011) |
+| `--smoke-draw-unit` | 至少 0 | [Main.cpp:8636](../juce/src/Main.cpp#L8636) |
+| `--smoke-dropdown-arrow` | 至少 0 | [Main.cpp:9197](../juce/src/Main.cpp#L9197) |
 | `--smoke-ds-history-fixture` | 恰好 1 | [Main.cpp:1626](../juce/src/Main.cpp#L1626) |
 | `--smoke-ds-jobs` | 恰好 1 | [Main.cpp:511](../juce/src/Main.cpp#L511) |
 | `--smoke-ds-scope` | 恰好 1 | [Main.cpp:524](../juce/src/Main.cpp#L524) |
 | `--smoke-ds-timing-fixture` | 恰好 1 | [Main.cpp:1654](../juce/src/Main.cpp#L1654) |
 | `--smoke-duplicate-track` | 至少 1 | [Main.cpp:575](../juce/src/Main.cpp#L575) |
-| `--smoke-edit-follow` | 至少 1 | [Main.cpp:20181](../juce/src/Main.cpp#L20181) |
+| `--smoke-edit-follow` | 至少 1 | [Main.cpp:20179](../juce/src/Main.cpp#L20179) |
 | `--smoke-editing-mix-audio` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:370](../juce/src/NativeAutoMaterialDiagnostics.cpp#L370) |
 | `--smoke-editing-mix-menu` | 至少 2 | [Main.cpp:720](../juce/src/Main.cpp#L720) |
 | `--smoke-empty-lyric-piano` | 至少 1 | [Main.cpp:1603](../juce/src/Main.cpp#L1603) |
 | `--smoke-empty-tuning-clip` | 至少 1 | [Main.cpp:1948](../juce/src/Main.cpp#L1948) |
 | `--smoke-engine-view-capabilities` | 至少 1 | [Main.cpp:603](../juce/src/Main.cpp#L603) |
-| `--smoke-envelope-base` | 至少 0 | [Main.cpp:10203](../juce/src/Main.cpp#L10203) |
-| `--smoke-envelope-lanes` | 至少 0 | [Main.cpp:9993](../juce/src/Main.cpp#L9993) |
+| `--smoke-envelope-base` | 至少 0 | [Main.cpp:10201](../juce/src/Main.cpp#L10201) |
+| `--smoke-envelope-lanes` | 至少 0 | [Main.cpp:9991](../juce/src/Main.cpp#L9991) |
 | `--smoke-envelope-point-selection` | 至少 1 | [Main.cpp:1860](../juce/src/Main.cpp#L1860) |
-| `--smoke-envelope-presets` | 至少 1 | [Main.cpp:20976](../juce/src/Main.cpp#L20976) |
-| `--smoke-envelope-shapes` | 至少 0 | [Main.cpp:20659](../juce/src/Main.cpp#L20659) |
-| `--smoke-export` | 至少 2 | [Main.cpp:21367](../juce/src/Main.cpp#L21367) |
+| `--smoke-envelope-presets` | 至少 1 | [Main.cpp:20974](../juce/src/Main.cpp#L20974) |
+| `--smoke-envelope-shapes` | 至少 0 | [Main.cpp:20657](../juce/src/Main.cpp#L20657) |
+| `--smoke-export` | 至少 2 | [Main.cpp:21365](../juce/src/Main.cpp#L21365) |
 | `--smoke-export-preparation-queue` | 至少 1 | [Main.cpp:1526](../juce/src/Main.cpp#L1526) |
 | `--smoke-export-targets` | 至少 0 | [Main.cpp:4893](../juce/src/Main.cpp#L4893) |
-| `--smoke-file-only-translation-ui` | 至少 1 | [Main.cpp:9799](../juce/src/Main.cpp#L9799) |
+| `--smoke-file-only-translation-ui` | 至少 1 | [Main.cpp:9797](../juce/src/Main.cpp#L9797) |
 | `--smoke-flag-curve-mode` | 至少 0 | [Main.cpp:6071](../juce/src/Main.cpp#L6071) |
 | `--smoke-flag-lane` | 至少 2 | [Main.cpp:3950](../juce/src/Main.cpp#L3950) |
-| `--smoke-flag-overlap` | 至少 2 | [Main.cpp:6346](../juce/src/Main.cpp#L6346) |
-| `--smoke-flag-point-value` | 至少 1 | [Main.cpp:6256](../juce/src/Main.cpp#L6256) |
-| `--smoke-flags-field` | 至少 2 | [Main.cpp:19942](../juce/src/Main.cpp#L19942) |
-| `--smoke-flatten-pitch-line` | 至少 0 | [Main.cpp:6574](../juce/src/Main.cpp#L6574) |
+| `--smoke-flag-overlap` | 至少 2 | [Main.cpp:6344](../juce/src/Main.cpp#L6344) |
+| `--smoke-flag-point-value` | 至少 1 | [Main.cpp:6254](../juce/src/Main.cpp#L6254) |
+| `--smoke-flags-field` | 至少 2 | [Main.cpp:19940](../juce/src/Main.cpp#L19940) |
+| `--smoke-flatten-pitch-line` | 至少 0 | [Main.cpp:6572](../juce/src/Main.cpp#L6572) |
 | `--smoke-focused-defaults` | 至少 1 | [Main.cpp:732](../juce/src/Main.cpp#L732) |
-| `--smoke-follow-rule` | 至少 0 | [Main.cpp:19811](../juce/src/Main.cpp#L19811) |
+| `--smoke-follow-rule` | 至少 0 | [Main.cpp:19809](../juce/src/Main.cpp#L19809) |
 | `--smoke-forced-portamento` | 至少 1 | [Main.cpp:1267](../juce/src/Main.cpp#L1267) |
 | `--smoke-forced-portamento-audio` | 至少 2 | [Main.cpp:1256](../juce/src/Main.cpp#L1256) |
-| `--smoke-forward-bend` | 至少 0 | [Main.cpp:14496](../juce/src/Main.cpp#L14496) |
+| `--smoke-forward-bend` | 至少 0 | [Main.cpp:14494](../juce/src/Main.cpp#L14494) |
 | `--smoke-full-source-fcpe` | 至少 3 | [Main.cpp:2080](../juce/src/Main.cpp#L2080) |
-| `--smoke-game-defaults` | 至少 1 | [Main.cpp:21313](../juce/src/Main.cpp#L21313) |
-| `--smoke-gap-menu` | 至少 1 | [Main.cpp:18886](../juce/src/Main.cpp#L18886) |
-| `--smoke-glide-seam` | 至少 0 | [Main.cpp:18159](../juce/src/Main.cpp#L18159) |
+| `--smoke-game-defaults` | 至少 1 | [Main.cpp:21311](../juce/src/Main.cpp#L21311) |
+| `--smoke-gap-menu` | 至少 1 | [Main.cpp:18884](../juce/src/Main.cpp#L18884) |
+| `--smoke-glide-seam` | 至少 0 | [Main.cpp:18157](../juce/src/Main.cpp#L18157) |
 | `--smoke-graph-pitch-edit-batch` | 至少 1 | [Main.cpp:1246](../juce/src/Main.cpp#L1246) |
-| `--smoke-gui198-layout` | 至少 1 | [Main.cpp:9804](../juce/src/Main.cpp#L9804) |
+| `--smoke-gui198-layout` | 至少 1 | [Main.cpp:9802](../juce/src/Main.cpp#L9802) |
 | `--smoke-hamood` | 至少 1 | [Main.cpp:1470](../juce/src/Main.cpp#L1470) |
 | `--smoke-hamood-persistence` | 至少 1 | [Main.cpp:1806](../juce/src/Main.cpp#L1806) |
 | `--smoke-hamood-utau` | 至少 3 | [Main.cpp:1464](../juce/src/Main.cpp#L1464) |
-| `--smoke-hanzi-pinyin` | 至少 0 | [Main.cpp:11242](../juce/src/Main.cpp#L11242) |
-| `--smoke-hf-daemon-owner` | 至少 2 | [Main.cpp:13610](../juce/src/Main.cpp#L13610) |
-| `--smoke-hf-prewarm` | 至少 1 | [Main.cpp:13623](../juce/src/Main.cpp#L13623) |
+| `--smoke-hanzi-pinyin` | 至少 0 | [Main.cpp:11240](../juce/src/Main.cpp#L11240) |
+| `--smoke-hf-daemon-owner` | 至少 2 | [Main.cpp:13608](../juce/src/Main.cpp#L13608) |
+| `--smoke-hf-prewarm` | 至少 1 | [Main.cpp:13621](../juce/src/Main.cpp#L13621) |
 | `--smoke-hifisampler` | 至少 2 | [Main.cpp:1757](../juce/src/Main.cpp#L1757) |
 | `--smoke-hifisampler-envelope` | 至少 1 | [Main.cpp:2316](../juce/src/Main.cpp#L2316) |
 | `--smoke-hifishifter-mel` | 至少 2 | [Main.cpp:1757](../juce/src/Main.cpp#L1757) |
 | `--smoke-hn-cache` | 至少 3 | [Main.cpp:1750](../juce/src/Main.cpp#L1750) |
 | `--smoke-host-pitch-projection` | 至少 1 | [Main.cpp:1236](../juce/src/Main.cpp#L1236) |
 | `--smoke-independent-zoom` | 至少 0 | [Main.cpp:2267](../juce/src/Main.cpp#L2267) |
-| `--smoke-insert-gap` | 至少 1 | [Main.cpp:19005](../juce/src/Main.cpp#L19005) |
-| `--smoke-integrated` | 至少 0 | [Main.cpp:9828](../juce/src/Main.cpp#L9828) |
-| `--smoke-integrated-ui` | 至少 1 | [Main.cpp:9819](../juce/src/Main.cpp#L9819) |
+| `--smoke-insert-gap` | 至少 1 | [Main.cpp:19003](../juce/src/Main.cpp#L19003) |
+| `--smoke-integrated` | 至少 0 | [Main.cpp:9826](../juce/src/Main.cpp#L9826) |
+| `--smoke-integrated-ui` | 至少 1 | [Main.cpp:9817](../juce/src/Main.cpp#L9817) |
 | `--smoke-isolated-export` | 恰好 1 | [Main.cpp:1507](../juce/src/Main.cpp#L1507) |
 | `--smoke-japanese-annotation-safety` | 至少 3 | [Main.cpp:1138](../juce/src/Main.cpp#L1138) |
 | `--smoke-japanese-auto-annotation` | 至少 2 | [Main.cpp:1160](../juce/src/Main.cpp#L1160) |
@@ -1983,12 +1990,12 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-legacy-native-source-usage` | 至少 1 | [Main.cpp:2128](../juce/src/Main.cpp#L2128) |
 | `--smoke-legacy-native-usage` | 至少 2 | [Main.cpp:736](../juce/src/Main.cpp#L736) |
 | `--smoke-live-edit` | 至少 1 | [Main.cpp:2051](../juce/src/Main.cpp#L2051) |
-| `--smoke-load-timing` | 至少 1 | [Main.cpp:6461](../juce/src/Main.cpp#L6461) |
+| `--smoke-load-timing` | 至少 1 | [Main.cpp:6459](../juce/src/Main.cpp#L6459) |
 | `--smoke-local-ai` | 至少 1 | [Main.cpp:1071](../juce/src/Main.cpp#L1071) |
 | `--smoke-local-material-scope` | 至少 1 | [Main.cpp:1221](../juce/src/Main.cpp#L1221) |
 | `--smoke-lyric-envelope` | 至少 3 | [Main.cpp:5041](../juce/src/Main.cpp#L5041) |
-| `--smoke-lyric-gate` | 至少 0 | [Main.cpp:7808](../juce/src/Main.cpp#L7808) |
-| `--smoke-lyric-tab` | 至少 0 | [Main.cpp:7905](../juce/src/Main.cpp#L7905) |
+| `--smoke-lyric-gate` | 至少 0 | [Main.cpp:7806](../juce/src/Main.cpp#L7806) |
+| `--smoke-lyric-tab` | 至少 0 | [Main.cpp:7903](../juce/src/Main.cpp#L7903) |
 | `--smoke-lyric-timing` | 至少 4 | [Main.cpp:5113](../juce/src/Main.cpp#L5113) |
 | `--smoke-main-async-project-open` | 至少 2 | [Main.cpp:443](../juce/src/Main.cpp#L443) |
 | `--smoke-main-auto-material-ui` | 至少 1 | [Main.cpp:468](../juce/src/Main.cpp#L468) |
@@ -2028,22 +2035,22 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-material-topology` | 至少 1 | [Main.cpp:1360](../juce/src/Main.cpp#L1360) |
 | `--smoke-material-topology-audio` | 至少 1 | [Main.cpp:1318](../juce/src/Main.cpp#L1318) |
 | `--smoke-material-variants` | 至少 1 | [Main.cpp:617](../juce/src/Main.cpp#L617) |
-| `--smoke-mcp-roots` | 至少 0 | [Main.cpp:14001](../juce/src/Main.cpp#L14001) |
-| `--smoke-mcp-schema` | 至少 0 | [Main.cpp:14108](../juce/src/Main.cpp#L14108) |
+| `--smoke-mcp-roots` | 至少 0 | [Main.cpp:13999](../juce/src/Main.cpp#L13999) |
+| `--smoke-mcp-schema` | 至少 0 | [Main.cpp:14106](../juce/src/Main.cpp#L14106) |
 | `--smoke-mcp-transport-guard` | 恰好 1 | [Main.cpp:515](../juce/src/Main.cpp#L515) |
 | `--smoke-melodyne-japanese-slice-contract` | 至少 1 | [Main.cpp:692](../juce/src/Main.cpp#L692) |
 | `--smoke-melodyne-japanese-slices` | 至少 3 | [Main.cpp:696](../juce/src/Main.cpp#L696) |
 | `--smoke-melodyne-optimization-entry` | 至少 1 | [Main.cpp:836](../juce/src/Main.cpp#L836) |
 | `--smoke-melodyne-pitch-support` | 至少 1 | [Main.cpp:708](../juce/src/Main.cpp#L708) |
-| `--smoke-melodyne-provider` | 至少 0 | [Main.cpp:9705](../juce/src/Main.cpp#L9705) |
+| `--smoke-melodyne-provider` | 至少 0 | [Main.cpp:9703](../juce/src/Main.cpp#L9703) |
 | `--smoke-melodyne-timing` | 至少 2 | [Main.cpp:1109](../juce/src/Main.cpp#L1109) |
 | `--smoke-melodyne-workflow` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1281](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1281) |
-| `--smoke-midi-export` | 至少 0 | [Main.cpp:14997](../juce/src/Main.cpp#L14997) |
+| `--smoke-midi-export` | 至少 0 | [Main.cpp:14995](../juce/src/Main.cpp#L14995) |
 | `--smoke-midi-export-scope` | 至少 1 | [Main.cpp:1324](../juce/src/Main.cpp#L1324) |
-| `--smoke-midi-track-import` | 至少 0 | [Main.cpp:14668](../juce/src/Main.cpp#L14668) |
+| `--smoke-midi-track-import` | 至少 0 | [Main.cpp:14666](../juce/src/Main.cpp#L14666) |
 | `--smoke-missing-alias-piano` | 至少 0 | [Main.cpp:5944](../juce/src/Main.cpp#L5944) |
 | `--smoke-mld3-melodic` | 至少 1 | [Main.cpp:730](../juce/src/Main.cpp#L730) |
-| `--smoke-mld5` | 至少 3 | [Main.cpp:21397](../juce/src/Main.cpp#L21397) |
+| `--smoke-mld5` | 至少 3 | [Main.cpp:21395](../juce/src/Main.cpp#L21395) |
 | `--smoke-mld5-continuous-audio` | 至少 1 | [Main.cpp:716](../juce/src/Main.cpp#L716) |
 | `--smoke-mld5-continuous-plan` | 至少 1 | [Main.cpp:718](../juce/src/Main.cpp#L718) |
 | `--smoke-mld5-false-uv-audio` | 至少 1 | [Main.cpp:710](../juce/src/Main.cpp#L710) |
@@ -2102,12 +2109,12 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-native-dataset-standalone-consonant` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1272](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1272) |
 | `--smoke-native-edge-profile-gui` | 至少 1 | [Main.cpp:669](../juce/src/Main.cpp#L669) |
 | `--smoke-native-envelope` | 至少 1 | [Main.cpp:1835](../juce/src/Main.cpp#L1835) |
-| `--smoke-native-envelope-base` | 至少 0 | [Main.cpp:18223](../juce/src/Main.cpp#L18223) |
+| `--smoke-native-envelope-base` | 至少 0 | [Main.cpp:18221](../juce/src/Main.cpp#L18221) |
 | `--smoke-native-final-pitch-editing` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1256](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1256) |
 | `--smoke-native-force-connection` | 至少 1 | [Main.cpp:1104](../juce/src/Main.cpp#L1104) |
 | `--smoke-native-force-connection-ui` | 至少 1 | [Main.cpp:1098](../juce/src/Main.cpp#L1098) |
 | `--smoke-native-gap-stretch` | 至少 1 | [Main.cpp:2141](../juce/src/Main.cpp#L2141) |
-| `--smoke-native-hjm` | 至少 0 | [Main.cpp:9834](../juce/src/Main.cpp#L9834) |
+| `--smoke-native-hjm` | 至少 0 | [Main.cpp:9832](../juce/src/Main.cpp#L9832) |
 | `--smoke-native-hnsep-default` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:535](../juce/src/NativeAutoMaterialDiagnostics.cpp#L535) |
 | `--smoke-native-import-display` | 至少 2 | [Main.cpp:2090](../juce/src/Main.cpp#L2090) |
 | `--smoke-native-import-performance` | 至少 2 | [Main.cpp:2194](../juce/src/Main.cpp#L2194) |
@@ -2147,8 +2154,8 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-native-partial-cut-drag-gesture` | 至少 1 | [Main.cpp:881](../juce/src/Main.cpp#L881) |
 | `--smoke-native-partial-cut-move` | 至少 1 | [Main.cpp:894](../juce/src/Main.cpp#L894) |
 | `--smoke-native-permanent-seam` | 至少 1 | [Main.cpp:742](../juce/src/Main.cpp#L742) |
-| `--smoke-native-pitch-points` | 至少 0 | [Main.cpp:7259](../juce/src/Main.cpp#L7259) |
-| `--smoke-native-pitch-seam` | 至少 0 | [Main.cpp:7187](../juce/src/Main.cpp#L7187) |
+| `--smoke-native-pitch-points` | 至少 0 | [Main.cpp:7257](../juce/src/Main.cpp#L7257) |
+| `--smoke-native-pitch-seam` | 至少 0 | [Main.cpp:7185](../juce/src/Main.cpp#L7185) |
 | `--smoke-native-pitch-visibility` | 至少 1 | [Main.cpp:2024](../juce/src/Main.cpp#L2024) |
 | `--smoke-native-point-first` | 至少 1 | [Main.cpp:2099](../juce/src/Main.cpp#L2099) |
 | `--smoke-native-preparation-cache` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1250](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1250) |
@@ -2175,7 +2182,7 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-native-split-transition-mixer` | 至少 1 | [Main.cpp:929](../juce/src/Main.cpp#L929) |
 | `--smoke-native-split-transition-plan` | 至少 1 | [Main.cpp:934](../juce/src/Main.cpp#L934) |
 | `--smoke-native-time-handles` | 恰好 1 | [Main.cpp:2155](../juce/src/Main.cpp#L2155) |
-| `--smoke-native-timing` | 至少 0 | [Main.cpp:9742](../juce/src/Main.cpp#L9742) |
+| `--smoke-native-timing` | 至少 0 | [Main.cpp:9740](../juce/src/Main.cpp#L9740) |
 | `--smoke-native-transition-detection` | 至少 1 | [Main.cpp:1024](../juce/src/Main.cpp#L1024) |
 | `--smoke-native-transition-shape` | 至少 1 | [Main.cpp:1034](../juce/src/Main.cpp#L1034) |
 | `--smoke-native-trim-edges` | 至少 1 | [Main.cpp:2146](../juce/src/Main.cpp#L2146) |
@@ -2218,34 +2225,34 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-native-virtual-waveform-hash` | 至少 1 | [Main.cpp:866](../juce/src/Main.cpp#L866) |
 | `--smoke-native-waveform-preview` | 至少 1 | [Main.cpp:2209](../juce/src/Main.cpp#L2209) |
 | `--smoke-native-workflow-e2e` | 至少 2 | [Main.cpp:1309](../juce/src/Main.cpp#L1309) |
-| `--smoke-new-track-draw` | 至少 0 | [Main.cpp:8732](../juce/src/Main.cpp#L8732) |
+| `--smoke-new-track-draw` | 至少 0 | [Main.cpp:8730](../juce/src/Main.cpp#L8730) |
 | `--smoke-normal-display` | 至少 1 | [Main.cpp:1924](../juce/src/Main.cpp#L1924) |
-| `--smoke-note-across-tracks` | 至少 0 | [Main.cpp:6734](../juce/src/Main.cpp#L6734) |
-| `--smoke-note-drag-threshold` | 至少 1 | [Main.cpp:20281](../juce/src/Main.cpp#L20281) |
+| `--smoke-note-across-tracks` | 至少 0 | [Main.cpp:6732](../juce/src/Main.cpp#L6732) |
+| `--smoke-note-drag-threshold` | 至少 1 | [Main.cpp:20279](../juce/src/Main.cpp#L20279) |
 | `--smoke-note-hints` | 至少 1 | [Main.cpp:1932](../juce/src/Main.cpp#L1932) |
 | `--smoke-note-material-local-override` | 至少 1 | [Main.cpp:1216](../juce/src/Main.cpp#L1216) |
-| `--smoke-note-menu-split` | 至少 0 | [Main.cpp:7626](../juce/src/Main.cpp#L7626) |
-| `--smoke-note-oto` | 至少 0 | [Main.cpp:16080](../juce/src/Main.cpp#L16080) |
-| `--smoke-note-stp` | 至少 0 | [Main.cpp:17336](../juce/src/Main.cpp#L17336) |
-| `--smoke-note-waveform` | 至少 2 | [Main.cpp:12238](../juce/src/Main.cpp#L12238) |
+| `--smoke-note-menu-split` | 至少 0 | [Main.cpp:7624](../juce/src/Main.cpp#L7624) |
+| `--smoke-note-oto` | 至少 0 | [Main.cpp:16078](../juce/src/Main.cpp#L16078) |
+| `--smoke-note-stp` | 至少 0 | [Main.cpp:17334](../juce/src/Main.cpp#L17334) |
+| `--smoke-note-waveform` | 至少 2 | [Main.cpp:12236](../juce/src/Main.cpp#L12236) |
 | `--smoke-nsf-native-expression` | 至少 1 | [Main.cpp:1352](../juce/src/Main.cpp#L1352) |
 | `--smoke-nsf-picker` | 至少 0 | [Main.cpp:1797](../juce/src/Main.cpp#L1797) |
 | `--smoke-nsf-pitch-transitions` | 至少 2 | [Main.cpp:1774](../juce/src/Main.cpp#L1774) |
 | `--smoke-nsf-project-note` | 至少 4 | [Main.cpp:2322](../juce/src/Main.cpp#L2322) |
 | `--smoke-nsf-regions` | 至少 2 | [Main.cpp:1766](../juce/src/Main.cpp#L1766) |
-| `--smoke-nsf-utau-f0` | 至少 0 | [Main.cpp:18387](../juce/src/Main.cpp#L18387) |
-| `--smoke-nsf-utau-mix` | 至少 0 | [Main.cpp:18432](../juce/src/Main.cpp#L18432) |
-| `--smoke-nsf-utau-phrase` | 至少 0 | [Main.cpp:18307](../juce/src/Main.cpp#L18307) |
-| `--smoke-nsf-utau-plan` | 至少 0 | [Main.cpp:18497](../juce/src/Main.cpp#L18497) |
-| `--smoke-nsf-utau-synth` | 至少 0 | [Main.cpp:18339](../juce/src/Main.cpp#L18339) |
-| `--smoke-oto-audio` | 至少 1 | [Main.cpp:18719](../juce/src/Main.cpp#L18719) |
+| `--smoke-nsf-utau-f0` | 至少 0 | [Main.cpp:18385](../juce/src/Main.cpp#L18385) |
+| `--smoke-nsf-utau-mix` | 至少 0 | [Main.cpp:18430](../juce/src/Main.cpp#L18430) |
+| `--smoke-nsf-utau-phrase` | 至少 0 | [Main.cpp:18305](../juce/src/Main.cpp#L18305) |
+| `--smoke-nsf-utau-plan` | 至少 0 | [Main.cpp:18495](../juce/src/Main.cpp#L18495) |
+| `--smoke-nsf-utau-synth` | 至少 0 | [Main.cpp:18337](../juce/src/Main.cpp#L18337) |
+| `--smoke-oto-audio` | 至少 1 | [Main.cpp:18717](../juce/src/Main.cpp#L18717) |
 | `--smoke-oto-continuity` | 至少 1 | [Main.cpp:1830](../juce/src/Main.cpp#L1830) |
 | `--smoke-oto-editor` | 至少 2 | [Main.cpp:2542](../juce/src/Main.cpp#L2542) |
-| `--smoke-oto-hjm-discipline` | 至少 1 | [Main.cpp:18605](../juce/src/Main.cpp#L18605) |
+| `--smoke-oto-hjm-discipline` | 至少 1 | [Main.cpp:18603](../juce/src/Main.cpp#L18603) |
 | `--smoke-oto-overlap` | 至少 1 | [Main.cpp:1819](../juce/src/Main.cpp#L1819) |
 | `--smoke-oto-playback` | 至少 0 | [Main.cpp:2342](../juce/src/Main.cpp#L2342) |
 | `--smoke-oto-provenance` | 至少 1 | [Main.cpp:486](../juce/src/Main.cpp#L486) |
-| `--smoke-oto-spectrum` | 至少 1 | [Main.cpp:21306](../juce/src/Main.cpp#L21306) |
+| `--smoke-oto-spectrum` | 至少 1 | [Main.cpp:21304](../juce/src/Main.cpp#L21304) |
 | `--smoke-otto-material` | 至少 0 | [Main.cpp:1436](../juce/src/Main.cpp#L1436) |
 | `--smoke-otto-material-batch` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1273](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1273) |
 | `--smoke-output-engine` | 至少 3 | [Main.cpp:1686](../juce/src/Main.cpp#L1686) |
@@ -2253,23 +2260,23 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-output-watch-fixture` | 恰好 1 | [Main.cpp:1623](../juce/src/Main.cpp#L1623) |
 | `--smoke-overlap-selector` | 至少 1 | [Main.cpp:1251](../juce/src/Main.cpp#L1251) |
 | `--smoke-pane-split` | 恰好 1 | [Main.cpp:548](../juce/src/Main.cpp#L548) |
-| `--smoke-paste-at-pointer` | 至少 0 | [Main.cpp:7483](../juce/src/Main.cpp#L7483) |
-| `--smoke-paste-notes` | 至少 1 | [Main.cpp:19210](../juce/src/Main.cpp#L19210) |
-| `--smoke-piano-roll` | 至少 1 | [Main.cpp:20992](../juce/src/Main.cpp#L20992) |
+| `--smoke-paste-at-pointer` | 至少 0 | [Main.cpp:7481](../juce/src/Main.cpp#L7481) |
+| `--smoke-paste-notes` | 至少 1 | [Main.cpp:19208](../juce/src/Main.cpp#L19208) |
+| `--smoke-piano-roll` | 至少 1 | [Main.cpp:20990](../juce/src/Main.cpp#L20990) |
 | `--smoke-piano-transport` | 至少 1 | [Main.cpp:1608](../juce/src/Main.cpp#L1608) |
 | `--smoke-pitch-curve-natural-local` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1257](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1257) |
-| `--smoke-pitch-line` | 至少 0 | [Main.cpp:9290](../juce/src/Main.cpp#L9290) |
+| `--smoke-pitch-line` | 至少 0 | [Main.cpp:9288](../juce/src/Main.cpp#L9288) |
 | `--smoke-pitch-overlay-sharing` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1258](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1258) |
 | `--smoke-pitch-point-selection` | 至少 1 | [Main.cpp:1850](../juce/src/Main.cpp#L1850) |
-| `--smoke-play-until` | 至少 1 | [Main.cpp:19883](../juce/src/Main.cpp#L19883) |
+| `--smoke-play-until` | 至少 1 | [Main.cpp:19881](../juce/src/Main.cpp#L19881) |
 | `--smoke-playback-priority` | 至少 2 | [Main.cpp:1875](../juce/src/Main.cpp#L1875) |
 | `--smoke-playback-recovery` | 恰好 2 | [Main.cpp:1619](../juce/src/Main.cpp#L1619) |
-| `--smoke-playhead-band` | 至少 1 | [Main.cpp:20487](../juce/src/Main.cpp#L20487) |
+| `--smoke-playhead-band` | 至少 1 | [Main.cpp:20485](../juce/src/Main.cpp#L20485) |
 | `--smoke-point-first-pitch` | 至少 2 | [Main.cpp:2115](../juce/src/Main.cpp#L2115) |
 | `--smoke-point-group` | 至少 1 | [Main.cpp:1855](../juce/src/Main.cpp#L1855) |
-| `--smoke-prefix-jie` | 至少 0 | [Main.cpp:16510](../juce/src/Main.cpp#L16510) |
+| `--smoke-prefix-jie` | 至少 0 | [Main.cpp:16508](../juce/src/Main.cpp#L16508) |
 | `--smoke-prefix-map` | 至少 2 | [Main.cpp:3448](../juce/src/Main.cpp#L3448) |
-| `--smoke-prefix-note` | 至少 0 | [Main.cpp:16664](../juce/src/Main.cpp#L16664) |
+| `--smoke-prefix-note` | 至少 0 | [Main.cpp:16662](../juce/src/Main.cpp#L16662) |
 | `--smoke-prefix-pair` | 恰好 1 | [Main.cpp:1231](../juce/src/Main.cpp#L1231) |
 | `--smoke-prefix-waveform` | 至少 3 | [Main.cpp:1908](../juce/src/Main.cpp#L1908) |
 | `--smoke-project-material-memory` | 至少 1 | [Main.cpp:1394](../juce/src/Main.cpp#L1394) |
@@ -2277,40 +2284,40 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-project-material-registration-model` | 至少 1 | [Main.cpp:1206](../juce/src/Main.cpp#L1206) |
 | `--smoke-project-safety` | 至少 1 | [Main.cpp:1916](../juce/src/Main.cpp#L1916) |
 | `--smoke-project-sharing` | 恰好 1 | [Main.cpp:1877](../juce/src/Main.cpp#L1877) |
-| `--smoke-project-voicebank-assets` | 至少 1 | [Main.cpp:18746](../juce/src/Main.cpp#L18746) |
+| `--smoke-project-voicebank-assets` | 至少 1 | [Main.cpp:18744](../juce/src/Main.cpp#L18744) |
 | `--smoke-pronunciation-timing` | 至少 1 | [Main.cpp:1283](../juce/src/Main.cpp#L1283) |
 | `--smoke-reference-layered-real-project` | 至少 3 | [Main.cpp:726](../juce/src/Main.cpp#L726) |
-| `--smoke-reference-track` | 至少 0 | [Main.cpp:7039](../juce/src/Main.cpp#L7039) |
+| `--smoke-reference-track` | 至少 0 | [Main.cpp:7037](../juce/src/Main.cpp#L7037) |
 | `--smoke-reference-tuning-layers` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:366](../juce/src/NativeAutoMaterialDiagnostics.cpp#L366) |
 | `--smoke-region-guides` | 至少 1 | [Main.cpp:5611](../juce/src/Main.cpp#L5611) |
-| `--smoke-region-split` | 至少 2 | [Main.cpp:19649](../juce/src/Main.cpp#L19649) |
+| `--smoke-region-split` | 至少 2 | [Main.cpp:19647](../juce/src/Main.cpp#L19647) |
 | `--smoke-registered-project-audio` | 至少 3 | [Main.cpp:1180](../juce/src/Main.cpp#L1180) |
 | `--smoke-registration-facts` | 至少 1 | [Main.cpp:1186](../juce/src/Main.cpp#L1186) |
 | `--smoke-registration-japanese-choice` | 至少 1 | [Main.cpp:694](../juce/src/Main.cpp#L694) |
-| `--smoke-render-capability` | 至少 0 | [Main.cpp:18554](../juce/src/Main.cpp#L18554) |
+| `--smoke-render-capability` | 至少 0 | [Main.cpp:18552](../juce/src/Main.cpp#L18552) |
 | `--smoke-render-key` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:389](../juce/src/NativeAutoMaterialDiagnostics.cpp#L389) |
-| `--smoke-render-order` | 至少 0 | [Main.cpp:17975](../juce/src/Main.cpp#L17975) |
+| `--smoke-render-order` | 至少 0 | [Main.cpp:17973](../juce/src/Main.cpp#L17973) |
 | `--smoke-rest-lyric` | 至少 2 | [Main.cpp:5781](../juce/src/Main.cpp#L5781) |
 | `--smoke-rest-playback` | 至少 3 | [Main.cpp:5685](../juce/src/Main.cpp#L5685) |
-| `--smoke-ripple-delete` | 至少 1 | [Main.cpp:19121](../juce/src/Main.cpp#L19121) |
-| `--smoke-roll-cull` | 至少 1 | [Main.cpp:20540](../juce/src/Main.cpp#L20540) |
-| `--smoke-roll-drag` | 至少 1 | [Main.cpp:20356](../juce/src/Main.cpp#L20356) |
-| `--smoke-roll-timing` | 至少 1 | [Main.cpp:20613](../juce/src/Main.cpp#L20613) |
+| `--smoke-ripple-delete` | 至少 1 | [Main.cpp:19119](../juce/src/Main.cpp#L19119) |
+| `--smoke-roll-cull` | 至少 1 | [Main.cpp:20538](../juce/src/Main.cpp#L20538) |
+| `--smoke-roll-drag` | 至少 1 | [Main.cpp:20354](../juce/src/Main.cpp#L20354) |
+| `--smoke-roll-timing` | 至少 1 | [Main.cpp:20611](../juce/src/Main.cpp#L20611) |
 | `--smoke-save-point` | 恰好 1 | [Main.cpp:1887](../juce/src/Main.cpp#L1887) |
 | `--smoke-score-baseline` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:368](../juce/src/NativeAutoMaterialDiagnostics.cpp#L368) |
-| `--smoke-scroll-sync` | 至少 1 | [Main.cpp:20100](../juce/src/Main.cpp#L20100) |
+| `--smoke-scroll-sync` | 至少 1 | [Main.cpp:20098](../juce/src/Main.cpp#L20098) |
 | `--smoke-scroll-zoom` | 至少 1 | [Main.cpp:2276](../juce/src/Main.cpp#L2276) |
 | `--smoke-selection-transport-fixture` | 恰好 1 | [Main.cpp:1599](../juce/src/Main.cpp#L1599) |
-| `--smoke-shared-pitch-line` | 至少 0 | [Main.cpp:11381](../juce/src/Main.cpp#L11381) |
+| `--smoke-shared-pitch-line` | 至少 0 | [Main.cpp:11379](../juce/src/Main.cpp#L11379) |
 | `--smoke-single-entry-ui` | 至少 1 | [Main.cpp:1344](../juce/src/Main.cpp#L1344) |
-| `--smoke-single-syllable` | 至少 0 | [Main.cpp:8287](../juce/src/Main.cpp#L8287) |
+| `--smoke-single-syllable` | 至少 0 | [Main.cpp:8285](../juce/src/Main.cpp#L8285) |
 | `--smoke-source-breathiness` | 至少 1 | [Main.cpp:2002](../juce/src/Main.cpp#L2002) |
 | `--smoke-source-edit-view` | 至少 1 | [Main.cpp:2833](../juce/src/Main.cpp#L2833) |
 | `--smoke-source-preview-ui` | 至少 1 | [Main.cpp:1120](../juce/src/Main.cpp#L1120) |
 | `--smoke-splice-editor` | 至少 1 | [Main.cpp:2176](../juce/src/Main.cpp#L2176) |
 | `--smoke-splice-envelope` | 至少 1 | [Main.cpp:2665](../juce/src/Main.cpp#L2665) |
-| `--smoke-stretch-items` | 至少 0 | [Main.cpp:17923](../juce/src/Main.cpp#L17923) |
-| `--smoke-syllable-cuts` | 至少 0 | [Main.cpp:8105](../juce/src/Main.cpp#L8105) |
+| `--smoke-stretch-items` | 至少 0 | [Main.cpp:17921](../juce/src/Main.cpp#L17921) |
+| `--smoke-syllable-cuts` | 至少 0 | [Main.cpp:8103](../juce/src/Main.cpp#L8103) |
 | `--smoke-teio-transition-registration` | 至少 3 | [Main.cpp:1019](../juce/src/Main.cpp#L1019) |
 | `--smoke-tempo-change` | 至少 0 | [Main.cpp:2293](../juce/src/Main.cpp#L2293) |
 | `--smoke-time-handles` | 至少 1 | [Main.cpp:2160](../juce/src/Main.cpp#L2160) |
@@ -2318,7 +2325,7 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-timeline-notes` | 至少 1 | [Main.cpp:2217](../juce/src/Main.cpp#L2217) |
 | `--smoke-timeline-pit` | 至少 0 | [Main.cpp:2302](../juce/src/Main.cpp#L2302) |
 | `--smoke-timeline-selection` | 至少 1 | [Main.cpp:2241](../juce/src/Main.cpp#L2241) |
-| `--smoke-track-area-menu` | 至少 0 | [Main.cpp:17822](../juce/src/Main.cpp#L17822) |
+| `--smoke-track-area-menu` | 至少 0 | [Main.cpp:17820](../juce/src/Main.cpp#L17820) |
 | `--smoke-track-editing-interfaces-ui` | 至少 1 | [Main.cpp:610](../juce/src/Main.cpp#L610) |
 | `--smoke-track-editor-view` | 至少 1 | [Main.cpp:560](../juce/src/Main.cpp#L560) |
 | `--smoke-track-gain-envelope` | 至少 1 | [Main.cpp:1956](../juce/src/Main.cpp#L1956) |
@@ -2326,7 +2333,7 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-track-pitch-scope` | 至少 1 | [Main.cpp:1262](../juce/src/Main.cpp#L1262) |
 | `--smoke-track-reorder` | 至少 1 | [Main.cpp:555](../juce/src/Main.cpp#L555) |
 | `--smoke-track-source-pitch` | 至少 1 | [Main.cpp:2118](../juce/src/Main.cpp#L2118) |
-| `--smoke-track-toggle-tips` | 至少 0 | [Main.cpp:17575](../juce/src/Main.cpp#L17575) |
+| `--smoke-track-toggle-tips` | 至少 0 | [Main.cpp:17573](../juce/src/Main.cpp#L17573) |
 | `--smoke-track-types` | 至少 1 | [Main.cpp:598](../juce/src/Main.cpp#L598) |
 | `--smoke-track-views` | 恰好 1 | [Main.cpp:565](../juce/src/Main.cpp#L565) |
 | `--smoke-transition-pair-import-options` | 至少 1 | [Main.cpp:734](../juce/src/Main.cpp#L734) |
@@ -2339,60 +2346,60 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | `--smoke-unified-draw-action` | 至少 1 | [Main.cpp:1330](../juce/src/Main.cpp#L1330) |
 | `--smoke-unified-material-editor` | 至少 1 | [Main.cpp:1378](../juce/src/Main.cpp#L1378) |
 | `--smoke-unsaved-project` | 至少 1 | [Main.cpp:1888](../juce/src/Main.cpp#L1888) |
-| `--smoke-ust` | 至少 1 | [Main.cpp:15586](../juce/src/Main.cpp#L15586) |
-| `--smoke-ust-encoding` | 至少 1 | [Main.cpp:15434](../juce/src/Main.cpp#L15434) |
+| `--smoke-ust` | 至少 1 | [Main.cpp:15584](../juce/src/Main.cpp#L15584) |
+| `--smoke-ust-encoding` | 至少 1 | [Main.cpp:15432](../juce/src/Main.cpp#L15432) |
 | `--smoke-ust-fidelity` | 至少 1 | [Main.cpp:1876](../juce/src/Main.cpp#L1876) |
-| `--smoke-ust-import` | 至少 0 | [Main.cpp:15290](../juce/src/Main.cpp#L15290) |
-| `--smoke-ust-pitch` | 至少 0 | [Main.cpp:13184](../juce/src/Main.cpp#L13184) |
-| `--smoke-ust-vibrato` | 至少 0 | [Main.cpp:13756](../juce/src/Main.cpp#L13756) |
+| `--smoke-ust-import` | 至少 0 | [Main.cpp:15288](../juce/src/Main.cpp#L15288) |
+| `--smoke-ust-pitch` | 至少 0 | [Main.cpp:13182](../juce/src/Main.cpp#L13182) |
+| `--smoke-ust-vibrato` | 至少 0 | [Main.cpp:13754](../juce/src/Main.cpp#L13754) |
 | `--smoke-ustx-importer` | 至少 1 | [Main.cpp:634](../juce/src/Main.cpp#L634) |
 | `--smoke-ustx-pitch-corners` | 至少 1 | [NativeAutoMaterialDiagnostics.cpp:1274](../juce/src/NativeAutoMaterialDiagnostics.cpp#L1274) |
-| `--smoke-utau` | 至少 0 | [Main.cpp:21694](../juce/src/Main.cpp#L21694) |
+| `--smoke-utau` | 至少 0 | [Main.cpp:21692](../juce/src/Main.cpp#L21692) |
 | `--smoke-utau-mode` | 至少 1 | [Main.cpp:3709](../juce/src/Main.cpp#L3709) |
-| `--smoke-utau-overlap` | 至少 0 | [Main.cpp:17021](../juce/src/Main.cpp#L17021) |
+| `--smoke-utau-overlap` | 至少 0 | [Main.cpp:17019](../juce/src/Main.cpp#L17019) |
 | `--smoke-utau-overlap-pitch` | 至少 2 | [Main.cpp:1893](../juce/src/Main.cpp#L1893) |
 | `--smoke-utau-resampler-settings` | 恰好 1 | [Main.cpp:582](../juce/src/Main.cpp#L582) |
-| `--smoke-utau-selection` | 至少 1 | [Main.cpp:21497](../juce/src/Main.cpp#L21497) |
+| `--smoke-utau-selection` | 至少 1 | [Main.cpp:21495](../juce/src/Main.cpp#L21495) |
 | `--smoke-utau-selection-playback` | 至少 1 | [Main.cpp:1613](../juce/src/Main.cpp#L1613) |
 | `--smoke-utau-selection-scope` | 至少 1 | [Main.cpp:519](../juce/src/Main.cpp#L519) |
-| `--smoke-utau-voicebank` | 至少 1 | [Main.cpp:21611](../juce/src/Main.cpp#L21611) |
-| `--smoke-utau-waveform` | 至少 2 | [Main.cpp:12544](../juce/src/Main.cpp#L12544) |
+| `--smoke-utau-voicebank` | 至少 1 | [Main.cpp:21609](../juce/src/Main.cpp#L21609) |
+| `--smoke-utau-waveform` | 至少 2 | [Main.cpp:12542](../juce/src/Main.cpp#L12542) |
 | `--smoke-variant-asset-ui` | 至少 1 | [Main.cpp:501](../juce/src/Main.cpp#L501) |
-| `--smoke-vertical-drag` | 至少 1 | [Main.cpp:20007](../juce/src/Main.cpp#L20007) |
+| `--smoke-vertical-drag` | 至少 1 | [Main.cpp:20005](../juce/src/Main.cpp#L20005) |
 | `--smoke-vibrato-bake` | 至少 1 | [Main.cpp:5212](../juce/src/Main.cpp#L5212) |
-| `--smoke-vibrato-end` | 至少 0 | [Main.cpp:10982](../juce/src/Main.cpp#L10982) |
-| `--smoke-vibrato-presets` | 至少 0 | [Main.cpp:19741](../juce/src/Main.cpp#L19741) |
-| `--smoke-view-menu` | 至少 0 | [Main.cpp:9581](../juce/src/Main.cpp#L9581) |
+| `--smoke-vibrato-end` | 至少 0 | [Main.cpp:10980](../juce/src/Main.cpp#L10980) |
+| `--smoke-vibrato-presets` | 至少 0 | [Main.cpp:19739](../juce/src/Main.cpp#L19739) |
+| `--smoke-view-menu` | 至少 0 | [Main.cpp:9579](../juce/src/Main.cpp#L9579) |
 | `--smoke-voicebank-family` | 至少 1 | [Main.cpp:506](../juce/src/Main.cpp#L506) |
 | `--smoke-voicebank-import` | 至少 2 | [Main.cpp:1780](../juce/src/Main.cpp#L1780) |
-| `--smoke-voicebank-index` | 至少 0 | [Main.cpp:12718](../juce/src/Main.cpp#L12718) |
+| `--smoke-voicebank-index` | 至少 0 | [Main.cpp:12716](../juce/src/Main.cpp#L12716) |
 | `--smoke-voicebank-multiselect` | 至少 1 | [Main.cpp:586](../juce/src/Main.cpp#L586) |
 | `--smoke-voicebank-selection` | 至少 2 | [Main.cpp:1786](../juce/src/Main.cpp#L1786) |
 | `--smoke-vowel-stretch-alignment` | 至少 1 | [Main.cpp:1293](../juce/src/Main.cpp#L1293) |
 | `--smoke-vowel-timing-audio` | 至少 2 | [Main.cpp:1277](../juce/src/Main.cpp#L1277) |
 | `--smoke-wav-export-options` | 至少 1 | [Main.cpp:1513](../juce/src/Main.cpp#L1513) |
-| `--smoke-waveform-alignment` | 至少 2 | [Main.cpp:12039](../juce/src/Main.cpp#L12039) |
-| `--smoke-waveform-toggle` | 至少 0 | [Main.cpp:10093](../juce/src/Main.cpp#L10093) |
+| `--smoke-waveform-alignment` | 至少 2 | [Main.cpp:12037](../juce/src/Main.cpp#L12037) |
+| `--smoke-waveform-toggle` | 至少 0 | [Main.cpp:10091](../juce/src/Main.cpp#L10091) |
 | `--smoke-wcs-case` | 至少 1 | [Main.cpp:1889](../juce/src/Main.cpp#L1889) |
 | `--smoke-wcs-dialect` | 恰好 1 | [Main.cpp:1912](../juce/src/Main.cpp#L1912) |
-| `--smoke-wcs-k2-length` | 至少 0 | [Main.cpp:18107](../juce/src/Main.cpp#L18107) |
+| `--smoke-wcs-k2-length` | 至少 0 | [Main.cpp:18105](../juce/src/Main.cpp#L18105) |
 | `--smoke-wcs-native` | 至少 1 | [Main.cpp:2171](../juce/src/Main.cpp#L2171) |
 | `--smoke-wcs-nonloop` | 至少 2 | [Main.cpp:1743](../juce/src/Main.cpp#L1743) |
-| `--smoke-wheel` | 至少 0 | [Main.cpp:10052](../juce/src/Main.cpp#L10052) |
+| `--smoke-wheel` | 至少 0 | [Main.cpp:10050](../juce/src/Main.cpp#L10050) |
 | `--smoke-world-source-assembly` | 至少 1 | [Main.cpp:688](../juce/src/Main.cpp#L688) |
 | `--version` | 至少 0 | [Main.cpp:357](../juce/src/Main.cpp#L357) |
 
 ## 范围与静态体量
 
-扫描自有 `juce/src` 非测试 `.h/.cpp/.inc`：372 个文件，187,558 行（包括注释和空行）。不含 juce/third_party、tests 和名称带 Smoke 的包含单元。
+扫描自有 `juce/src` 非测试 `.h/.cpp/.inc`：372 个文件，188,243 行（包括注释和空行）。不含 juce/third_party、tests 和名称带 Smoke 的包含单元。
 
 | 文件 | 行数 |
 | --- | --- |
-| [juce/src/Main.cpp](../juce/src/Main.cpp) | 22,149 |
-| [juce/src/ProjectModel.cpp](../juce/src/ProjectModel.cpp) | 16,179 |
-| [juce/src/PianoRollComponent.cpp](../juce/src/PianoRollComponent.cpp) | 15,247 |
-| [juce/src/MainComponent.cpp](../juce/src/MainComponent.cpp) | 11,168 |
-| [juce/src/AudioEngine.cpp](../juce/src/AudioEngine.cpp) | 9,684 |
+| [juce/src/Main.cpp](../juce/src/Main.cpp) | 22,147 |
+| [juce/src/ProjectModel.cpp](../juce/src/ProjectModel.cpp) | 16,443 |
+| [juce/src/PianoRollComponent.cpp](../juce/src/PianoRollComponent.cpp) | 15,334 |
+| [juce/src/MainComponent.cpp](../juce/src/MainComponent.cpp) | 11,234 |
+| [juce/src/AudioEngine.cpp](../juce/src/AudioEngine.cpp) | 9,735 |
 | [juce/src/NativeMaterialWaveformEditor.cpp](../juce/src/NativeMaterialWaveformEditor.cpp) | 3,148 |
 | [juce/src/backend/UtauRenderer.cpp](../juce/src/backend/UtauRenderer.cpp) | 3,049 |
 | [juce/src/OtoWaveformEditorComponent.cpp](../juce/src/OtoWaveformEditorComponent.cpp) | 2,960 |
@@ -2400,7 +2407,7 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 | [juce/src/AssetManagerComponent.cpp](../juce/src/AssetManagerComponent.cpp) | 2,398 |
 | [juce/src/SampleSettings.cpp](../juce/src/SampleSettings.cpp) | 2,372 |
 | [juce/src/backend/NsfHifiganRenderer.cpp](../juce/src/backend/NsfHifiganRenderer.cpp) | 2,359 |
-| [juce/src/ProjectModel.h](../juce/src/ProjectModel.h) | 2,345 |
+| [juce/src/ProjectModel.h](../juce/src/ProjectModel.h) | 2,353 |
 | [juce/src/backend/McpServer.cpp](../juce/src/backend/McpServer.cpp) | 2,281 |
 | [juce/src/NativeAutoMaterialIndex.cpp](../juce/src/NativeAutoMaterialIndex.cpp) | 2,275 |
 

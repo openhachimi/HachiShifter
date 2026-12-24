@@ -16,7 +16,11 @@ public:
     bool showExisting(const juce::String& key)
     {
         for(auto& item:windows)if(item.key==key&&item.window->isVisible())
-        {item.window->toFront(true);return true;}
+        {
+            if(item.window->isMinimised())item.window->setMinimised(false);
+            windowLayout::revealTitleBar(*item.window);
+            item.window->toFront(true);return true;
+        }
         return false;
     }
     juce::DialogWindow* show(juce::DialogWindow::LaunchOptions& options,const juce::String& key)

@@ -1,5 +1,35 @@
 ## 0.31 → dev 276 集成导航（优先）
 
+117 最终：`MainMaterialCycleSmoke.h` 区分真实手绘保护和未手绘对照。严格 86/86；外部记录 `qa117l-all.json`、`consonant-117.csv`。具体限制见迁移台账。
+
+117 续：`PianoRollComponent` 的 `virtualExpandItem` 显示只读贡献区间；`ProjectModel::setNotesPortamento` 区分纯乐谱与物理录音。DS 歌手及工作台本体验收按用户要求暂缓。
+
+117 外部 MCP 单轨纯混音：`MainComponentMcp.cpp` → `ProjectModel::applyTrackMix`，状态 `preparation_generation` 可用于核对混音不重排准备。
+
+117：真实工程路径由 `SpliceSmoke.h` 的隔离夹具接入，模型比对见 `FullSourceFcpeSmoke.h`；日语窗口同一工程冲突与重开文档分别处理。
+
+116：`cutNativeAudioNotes`、`editAcrossHardSeamsLocked` 和 `I18n::translationFile`；并排运行使用独立语言表。`AudioEngine::rebuildLoadedClips` 按请求冻结公共依赖，严格 81 项通过，另行联调待验。
+
+115 统一构建与离线结果以 [台账](MIGRATION-031.md) 为准，替代以下各项开发中的待测状态；外部运行依赖与实机仍未验收。
+
+QA：`tools/run-editor-smoke.py` 新增 `ds-jobs`、`native-separation-ui`、`native-note-copy-paste`、`native-partial-cut-move`、`native-partial-cut-drag-gesture`。外部输入与实机要求见交接第 5 节。
+
+G1c52c：`MainJapaneseAutoAnnotation.cpp` 处理标注会话与工程切换；`ModelessWindows::showExisting` → `windowLayout::revealTitleBar` 恢复离屏工具窗。真实模型与显示设备待统一验收。
+
+G1b7：`MainComponent::saveProjectWithMaterials` 汇合同步与 MCP 保存，异步入口 `saveProjectAsync` 同样通过 `ProjectModel::saveWithPendingTts` 迁移录音及更新引用。
+
+N2h：`MainComponent::scheduleAnalysis` 的任务身份与取消保护；`linkCopiedAnalysis` 和 `deliverCopiedAnalysis` 仍负责复制期间的收尾交付。
+
+N1j：`PianoRollComponent::openPaintedNoteMenu` 负责音身右键命中，`showNoteContextMenu` 处理锚点和异步作用域，F6 和主工具复用。
+
+V2m：`MainComponentMcp.cpp` 的 `editor_cancel_job`、`checkLiveDsJobs`、`pollLiveMcp` 处理取消、作用域与待播，实时播放和文件导出分别计算指纹。待统一验收。
+
+115 续：`NativeAudioClipboard.h` 收集选区内部连接与完整虚拟组，`insertNativeAudioClips` 重建引用。相应验收用例位于 `NativeNoteSeparationSmoke.h` 和 `SpliceSmoke.h`，待统一运行。
+
+115 续：两视图 F6 共用 `ProjectModel::nativeSeparationState` / `setNativeSeparationHard`；`editAcrossHardSeamsLocked` 首次位移时拆分，`NativeCoupledSelectionMove.h` 负责恢复后的联动。复制与粘贴走 `MainComponent::copySelectedNotes` / `pasteCopiedNotes`，不写入原录音。
+
+115 待合批：`AudioEngine::updateTrackMix` → `mixSequence` → `getNextAudioBlock` 统一混音快照；`cancelSupersededPlayback` 与 `finishPendingEditingMixPlayback` 区分纯混音和音乐修改。已推送的 `0.32-rc1` 对应 114，不含此项。
+
 114：`tests/WavExportSmoke.h` 的 `diagnosticIsolatedExport` 覆盖写入中途取消和播放回调交错；扩展组同时检查虚拟连接播放/导出一致性、MIDI 导出范围和编辑混音。
 
 113：界面 F8FQ-A = `mld5`，F8FQ-B 清脆 = `mld3`，平滑 = `mld3-smooth`。历史文档和命令继续使用内部标识。

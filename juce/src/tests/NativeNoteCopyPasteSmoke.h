@@ -24,6 +24,9 @@ inline bool MainComponent::diagnosticNativeNoteCopyPaste(const juce::File& folde
     TrackData empty=track;empty.id="destination";empty.name="destination";empty.clips.clear();ProjectData data;data.tracks={track,empty};project.replace(data);
     const auto middle=project.splitNote("head",.3);const auto tail=project.splitNote(middle,.6);
     check("three_native_segments_created",middle.isNotEmpty()&&tail.isNotEmpty());
+    juce::String seamIssue;
+    check("edit_shared_clock_before_copy",project.setNativeSeparationHard("head",middle,false,seamIssue)
+        &&project.setNativeSeparationHard(middle,tail,false,seamIssue));
     check("head_moved_and_middle_stretched",project.moveNativeNotes({"head"},-.2,1));
     check("middle_stretch_moves_tail",project.resizeNativeNoteEdge(middle,.5,false));
     check("tail_stretched",project.resizeNativeNoteEdge(tail,.3,false));
@@ -61,7 +64,7 @@ inline bool MainComponent::diagnosticNativeNoteCopyPaste(const juce::File& folde
     check("internal_connections_remapped",pastedData.nativeConnections.size()==adjusted.nativeConnections.size()*2);
     const auto beforeTarget=AudioEngine::diagnosticNativeTargetMidi(pastedData,0,0),afterTarget=AudioEngine::diagnosticNativeTargetMidi(pastedData,0,1);
     check("renderer_target_frames_match_original",beforeTarget==afterTarget);
-    AudioEngine engine;engine.prepareToPlay(256,48000);engine.syncProject(pastedData);
+    AudioEngine engine(false);engine.prepareToPlay(256,48000);engine.syncProject(pastedData);
     for(int i=0;i<1000&&engine.renderProgress();++i)juce::Thread::sleep(10);
     WavExportOptions options;options.sampleRate=48000;options.channels=2;options.bitDepth=32;juce::String error;
     const auto originalWav=folder.getChildFile("original-adjusted.wav"),copyWav=folder.getChildFile("pasted-adjusted.wav");
@@ -102,7 +105,7 @@ inline bool MainComponent::diagnosticNativeNoteCopyPaste(const juce::File& folde
         &&near(sparse.tracks[0].clips[2].startSeconds-sparse.tracks[0].clips[1].startSeconds,original.notes[2].startSeconds));
     project.undo();check("one_undo_removes_multiple_audio_regions",project.snapshot().tracks[0].clips.size()==1);
     const auto direct=project.duplicateNotes({"head",middle,tail},clip.id,12);check("model_duplicate_notes_carries_native_audio",direct.size()==3&&project.snapshot().tracks[0].clips.size()==2);
-    auto utau=adjusted;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;project.replace(utau);project.dispatchPendingMessages();focusClip(clip.id);
+    auto utau=adjusted;utau.tracks[0].trackType=TrackType::utau;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;project.replace(utau);project.dispatchPendingMessages();focusClip(clip.id);
     pianoRoll.setSelectedNoteIds({"head"});copySelectedNotes(false);check("utau_copy_clears_native_clipboard",copiedNativeClips.empty()&&copiedNativeConnections.empty()&&copiedNotes.size()==1);
     // A representative ordinary UTAU fixture for its existing ripple/replace check.
     juce::String ustText="[#VERSION]\nUST Version1.2\n[#SETTING]\nTempo=120\nTracks=1\n";

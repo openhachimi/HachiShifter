@@ -315,8 +315,8 @@ inline bool runSpliceSmoke(const juce::File& dir)
         check("tuning_updates_splice",m.moveNativeNotes({notes[1].id},.02,0));m.dispatchPendingMessages();
         check("splice_reflects_model",editor.current()&&std::abs(editor.current()->start-.37)<1.e-6);
         editor.choose(notes[0].id);editor.choose(notes[1].id,true);editor.execute(4,.37);
-        check("switch_soft",m.snapshot().tracks[0].clips[0].notes[0].connectedToNext);
-        editor.execute(4,.37);check("switch_back",!m.snapshot().tracks[0].clips[0].notes[0].connectedToNext);
+        check("switch_soft_to_hard",actual[0].connectedToNext&&ProjectModel::nativeSeparationState(m.snapshot(),notes[0].id,notes[1].id)==true);
+        editor.execute(4,.37);check("switch_back_to_soft",ProjectModel::nativeSeparationState(m.snapshot(),notes[0].id,notes[1].id)==false);
         editor.execute(3,.37);check("join_only_selected_pair",m.snapshot().tracks[0].clips[0].notes.size()==2);
     }
     m.resetDocument(seed);m.dispatchPendingMessages();drop(203,175);
@@ -362,13 +362,38 @@ inline bool runSpliceSmoke(const juce::File& dir)
         const auto splitNotes=main.pianoRoll.diagnosticNotes();
         check("splice_seam_in_tuning",tail.isNotEmpty()&&tail!=ids.back()&&std::any_of(splitNotes.begin(),splitNotes.end(),[&](const auto& n){
             return n.id==tail&&std::abs(n.start-cutTime)<1.e-7;}));
-        check("tuning_softens_splice_seam",p.setNativeSeparationHard(ids.back(),tail,false,err));main.setSpliceView(true);
+        check("tuning_softens_splice_seam",ProjectModel::nativeSeparationState(p.snapshot(),ids.back(),tail)==false
+            &&p.setNativeSeparationHard(ids.back(),tail,true,err)&&p.setNativeSeparationHard(ids.back(),tail,false,err));main.setSpliceView(true);
         check("splice_reads_soft_seam",view->current()&&view->current()->softLeft);
         view->choose(ids.back(),true);view->execute(4,cutTime);main.setSpliceView(false);
         check("splice_hardens_tuning_seam",!p.snapshot().tracks[0].clips.back().notes.front().connectedToNext);
         main.setSpliceView(true);
         view->clearSelection();check("clear_mirrors_without_mode_switch",main.pianoRoll.selectedNoteIds().empty()&&main.selectedNoteId.isEmpty());
+        view->choose(ids.back());view->choose(tail,true);
+        const auto beforePaste=p.contentFingerprint();
+        main.keyPressed(juce::KeyPress('C',juce::ModifierKeys::commandModifier,0));
         main.setSpliceView(false);
+        main.pianoRoll.onPasteAudioNotes(p.snapshot().durationSeconds()+1.);
+        const auto pasted=main.pianoRoll.selectedNoteIds();
+        check("splice_to_tuning_pastes_audio_and_fresh_ids",pasted.size()==2&&p.contentFingerprint()!=beforePaste
+            &&std::find(pasted.begin(),pasted.end(),tail)==pasted.end()&&ProjectModel::nativeSeparationState(p.snapshot(),pasted[0],pasted[1])==true);
+        main.pianoRoll.onCopyAudioNotes();main.setSpliceView(true);
+        const auto once=p.contentFingerprint();view->onPasteAudioNotes(p.snapshot().durationSeconds()+1.);
+        const auto twice=p.contentFingerprint();
+        check("tuning_to_splice_keeps_multiselection",twice!=once&&view->selectedNotes().size()==2&&main.pianoRoll.selectedNoteIds().size()==2);
+        check("audio_paste_history_independent_of_view",p.undo()&&p.contentFingerprint()==once&&p.redo()&&p.contentFingerprint()==twice);
+        p.dispatchPendingMessages();
+        view->choose(tail);const auto oldHash=juce::SHA256(wav).toHexString();
+        const bool cut=main.keyPressed(juce::KeyPress('X',juce::ModifierKeys::commandModifier,0));
+        p.dispatchPendingMessages();bool gone=true,kept=false;
+        const auto afterCut=p.snapshot();for(const auto& clip:afterCut.tracks[0].clips)for(const auto& note:clip.notes){
+            gone&=note.id!=tail;kept|=note.id==ids.back();
+        }
+        check("splice_ctrl_x_only_removes_selected_audio",cut&&gone&&kept&&juce::SHA256(wav).toHexString()==oldHash);
+        check("splice_cut_one_undo",p.undo()&&p.contentFingerprint()==twice);p.dispatchPendingMessages();
+        main.setSpliceView(false);
+        main.pianoRoll.onPasteAudioNotes(p.snapshot().durationSeconds()+1.);
+        check("cut_clipboard_survives_undo_and_view_change",main.pianoRoll.selectedNoteIds().size()==1&&p.contentFingerprint()!=twice);
     }
     editor.execute(5,.8);check("context_virtual_link",m.snapshot().nativeVirtualGroups.size()==1&&m.snapshot().tracks[0].clips.size()==2);
     if(!m.snapshot().nativeVirtualGroups.empty()){editor.execute(7,.8);check("disable_group",!m.snapshot().nativeVirtualGroups.front().enabled);editor.execute(8,.8);check("dissolve_group",m.snapshot().nativeVirtualGroups.empty());}

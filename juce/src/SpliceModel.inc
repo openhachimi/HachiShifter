@@ -324,6 +324,21 @@ bool ProjectModel::editSpliceNote(const juce::String& trackId,const juce::String
             pushUndoLocked();n.gain=float(gain);n.spliceFadeIn=fadeIn;n.spliceFadeOut=fadeOut;sendChangeMessage();return true;
         }
         if(duration<.01||isRawSpliceClip(*track,parent))return splice::reject(error,"splice.blocked");
+        const auto edge=stretch?std::optional<bool>(std::abs(shift)>1.e-9):std::nullopt;
+        const auto requested=stretch&&!edge.value_or(false)?duration-n.durationSeconds:shift;
+        if(auto detached=editAcrossHardSeamsLocked({id},requested,0.f,edge,&error))
+            return *detached;
+        if((n.connectedToPrevious&&parent.glideConnectedFromPrevious)||(n.connectedToNext&&parent.glideConnectedToNext)){
+            const auto mode=!stretch?NativeNoteTimeEdit::move:*edge?NativeNoteTimeEdit::leftEdge:NativeNoteTimeEdit::rightEdge;
+            auto coupled=planNativeCoupledSelectionMove(*track,project.nativeVirtualGroups,{id},requested,0.f,error,mode);
+            if(error.isNotEmpty())return false;
+            if(coupled.applicable){
+                if(coupled.replacements.empty())return splice::reject(error,"splice.blocked");
+                pushUndoLocked();
+                for(auto& [index,clip]:coupled.replacements)installTimingClip(track->clips[index],std::move(clip));
+                sendChangeMessage();return true;
+            }
+        }
         const bool nested=!parent.parts.empty();
         const auto siblings=std::count_if(parent.notes.begin(),parent.notes.end(),[&](const auto& other){return !nested||other.clipPartId==n.clipPartId;});
         auto* owner=&parent;

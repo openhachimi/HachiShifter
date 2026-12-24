@@ -3153,6 +3153,9 @@ void AudioEngine::restoreDeviceState(juce::PropertiesFile& properties)
 
 void AudioEngine::saveDeviceState(juce::PropertiesFile& properties) const
 {
+    // Closing settings or quitting during a reconnect must not forget the
+    // last working endpoint. An offline export owns no device preferences.
+    if(isolatedExport||!hasOutputDevice())return;
     if (const auto state = deviceManager.createStateXml())
     {
         properties.setValue("audio.deviceState", state->toString());
@@ -4550,18 +4553,39 @@ std::uint64_t AudioEngine::syncProjectAsync(ProjectData project, bool diffSinger
     return queueSnapshot(std::make_shared<const ProjectData>(std::move(project)),diffSingerExport,component);
 }
 
+void AudioEngine::previewTrackFader(const juce::String& id,bool pan,float value,std::uint64_t document)
+{
+    if(!document||isolatedExport||!std::isfinite(value))return;
+    const std::lock_guard guard(liveMixMutex);
+    if(document!=mixDocument)return;
+    const auto it=liveMix.find(id.toStdString());
+    if(it==liveMix.end()||!it->second)return;
+    mixSequence.fetch_add(1);
+    if(pan)it->second->pan.store(std::clamp(value,-1.f,1.f));
+    else it->second->volume.store(std::clamp(value,0.f,2.f));
+    mixSequence.fetch_add(1);
+}
+
 void AudioEngine::updateTrackMix(const ProjectData& data,std::uint64_t document)
 {
     if(!document||isolatedExport)return;
     const bool solo=std::any_of(data.tracks.begin(),data.tracks.end(),[](const auto& t){return !t.scoreReferenceOnly&&t.solo;});
     const std::lock_guard guard(liveMixMutex);
     if(document!=mixDocument){liveMix.clear();mixDocument=document;}
+    std::vector<std::pair<LiveMix*,MixValues>> writes;
+    writes.reserve(data.tracks.size());
     for(const auto& t:data.tracks)if(!t.scoreReferenceOnly){
-        auto& slot=liveMix[t.id.toStdString()];if(!slot)slot=std::make_shared<LiveMix>();
-        slot->volume.store(t.volume,std::memory_order_relaxed);
-        slot->pan.store(std::clamp(t.pan,-1.f,1.f),std::memory_order_relaxed);
-        slot->audible.store(!t.muted&&(!solo||t.solo),std::memory_order_relaxed);
+        const MixValues value{t.volume,std::clamp(t.pan,-1.f,1.f),!t.muted&&(!solo||t.solo)};
+        auto& slot=liveMix[t.id.toStdString()];
+        if(!slot){slot=std::make_shared<LiveMix>();slot->block=value;}
+        writes.emplace_back(slot.get(),value);
     }
+    // No allocation or locking between the two sequence markers.
+    mixSequence.fetch_add(1);
+    for(const auto& [slot,value]:writes){
+        slot->volume.store(value.volume);slot->pan.store(value.pan);slot->audible.store(value.audible);
+    }
+    mixSequence.fetch_add(1);
 }
 
 std::uint64_t AudioEngine::queueSnapshot(std::shared_ptr<const ProjectData> project,bool diffSingerExport,
@@ -5305,6 +5329,28 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& submitted, bool diffSing
     // pitch, overlap proof, source sessions and virtual peers read the complete
     // track. The Model codec is the authority for authoring + late analysis.
     std::map<const void*,juce::String> sourceReferenceDigests;
+    // File::existsAsFile on Windows may populate the path String's UTF-16
+    // conversion buffer. Do not race that lazy conversion on shared File
+    // objects from the per-track workers. Keep the cache byte order intact.
+    const auto stampFile=[](juce::MemoryOutputStream& bytes,const juce::File& file){
+        bytes.writeString(file.getFullPathName());
+        bytes.writeBool(file.existsAsFile());
+        bytes.writeInt64(file.getLastModificationTime().toMilliseconds());
+        bytes.writeInt64(file.getSize());
+    };
+    juce::MemoryOutputStream commonFiles;
+    stampFile(commonFiles,utauResamplerFile);stampFile(commonFiles,utauWavtoolFile);
+    auto modelRoot=hifiganModelDirectory.existsAsFile()?hifiganModelDirectory.getParentDirectory():hifiganModelDirectory;
+    if(!modelRoot.getChildFile("pc_nsf_hifigan.onnx").existsAsFile()){
+        const auto env=juce::SystemStats::getEnvironmentVariable("HACHISHIFTER_NSF_HIFIGAN_MODEL_DIR",{});
+        if(env.isNotEmpty())modelRoot=juce::File(env);
+        else if(hifiganModelDirectory==juce::File{})modelRoot=juce::File::getSpecialLocation(
+            juce::File::currentExecutableFile).getParentDirectory().getChildFile("models/nsf_hifigan");
+    }
+    for(const auto* file:{"pc_nsf_hifigan.onnx","config.json","hifisampler.json","hnsep/model.onnx","hnsep/config.json"})
+        stampFile(commonFiles,modelRoot.getChildFile(file));
+    std::once_flag wcsStampOnce;
+    juce::MemoryOutputStream wcsFiles;
     // The F0 payload memo is per request, not per track: the same immutable
     // reference is usually shared by hundreds of CVs. It is passed in so a
     // worker preparing one track cannot race another worker's memo; the caller
@@ -5428,16 +5474,10 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& submitted, bool diffSing
         bytes.writeBool(diagnosticSkipSharedPitch.value_or(false));
         bytes.writeString(juce::SystemStats::getEnvironmentVariable("HACHI_NSF_ASSEMBLY_CONTEXT_MS",{}));
         bytes.writeString(juce::SystemStats::getEnvironmentVariable("HACHISHIFTER_NSF_HIFIGAN_MODEL_DIR",{}));
-        const auto stamp = [&](const juce::File& file)
-        {
-            bytes.writeString(file.getFullPathName());
-            bytes.writeBool(file.existsAsFile());
-            bytes.writeInt64(file.getLastModificationTime().toMilliseconds());
-            bytes.writeInt64(file.getSize());
-        };
         std::function<void(const ClipData&)> source = [&](const ClipData& clip)
         {
-            stamp(clip.sourceFile);
+            const auto file=clip.sourceFile;
+            stampFile(bytes,file);
             // Runtime expansion/analysis flags are intentionally not all saved
             // by the project codec. Preserve those too, including empty refs.
             bytes.writeString(clip.nativePitchGroupId);
@@ -5448,20 +5488,14 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& submitted, bool diffSing
             for (const auto& part : clip.parts) source(part);
         };
         for (const auto& clip : author.clips) source(clip);
-        stamp(utauResamplerFile); stamp(utauWavtoolFile);
-        auto models = hifiganModelDirectory.existsAsFile() ? hifiganModelDirectory.getParentDirectory() : hifiganModelDirectory;
-        if (!models.getChildFile("pc_nsf_hifigan.onnx").existsAsFile())
-        {
-            const auto env = juce::SystemStats::getEnvironmentVariable("HACHISHIFTER_NSF_HIFIGAN_MODEL_DIR",{});
-            if (env.isNotEmpty()) models = juce::File(env);
-            else if (hifiganModelDirectory == juce::File{}) models = juce::File::getSpecialLocation(
-                juce::File::currentExecutableFile).getParentDirectory().getChildFile("models/nsf_hifigan");
-        }
-        for (const auto* file : { "pc_nsf_hifigan.onnx", "config.json", "hifisampler.json", "hnsep/model.onnx", "hnsep/config.json" })
-            stamp(models.getChildFile(file));
+        bytes.write(commonFiles.getData(),commonFiles.getDataSize());
         if(isWcsPitch(author.pitchAlgorithm)){
-            bytes.writeString(backend::wcs_neural::identity(hifiganModelDirectory,false));
-            bytes.writeString(backend::wcs_neural::identity(hifiganModelDirectory,true));}
+            std::call_once(wcsStampOnce,[&]{
+                wcsFiles.writeString(backend::wcs_neural::identity(hifiganModelDirectory,false));
+                wcsFiles.writeString(backend::wcs_neural::identity(hifiganModelDirectory,true));
+            });
+            bytes.write(wcsFiles.getData(),wcsFiles.getDataSize());
+        }
         const auto hashBeginMs=juce::Time::getMillisecondCounterHiRes();
         if(stampMs!=nullptr)*stampMs=hashBeginMs-canonicalBeginMs-(canonicalMs?*canonicalMs:0.);
         const auto digest=juce::SHA256(bytes.getData(),bytes.getDataSize()).toHexString();
@@ -7558,9 +7592,14 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& submitted, bool diffSing
             loaded.blockGainScratch.assign(reserveSamples, 0.0f);
         }
     }
+    std::vector<std::shared_ptr<LiveMix>> nextMix;
     if(liveTransport){
         const std::lock_guard guard(liveMixMutex);
         if(document!=mixDocument)return false;
+        for(const auto& t:submitted.tracks)if(!t.scoreReferenceOnly){
+            const auto it=liveMix.find(t.id.toStdString());
+            if(it!=liveMix.end())nextMix.push_back(it->second);
+        }
         const auto bind=[&](LoadedClip& c){const auto it=liveMix.find(c.trackId);if(it!=liveMix.end())c.mix=it->second;};
         for(auto& c:loadedClips)bind(*c);
         for(auto& c:localReferenceClips)bind(c);
@@ -7571,6 +7610,7 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& submitted, bool diffSing
         if (generation != requestedPreparation.load(std::memory_order_acquire)
             || capturedSettings != settingsGeneration) return false;
         this->loadedClips.swap(loadedClips);
+        publishedMix.swap(nextMix);
         lastNativeUpdate=update;publishedDocument=diffSingerExport?0:document;
         this->overlapScratchIndex.swap(overlapTrackIndex);
         this->overlapEnvelopeSumScratch.swap(overlapSumsNext);
@@ -8528,7 +8568,16 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& requeste
     const bool offline = offlineRendering.load(std::memory_order_relaxed);
     const bool localMix = !offline && editingMixPlayback.load(std::memory_order_relaxed);
     const float localFader = localMix ? editingMixPosition.load(std::memory_order_relaxed) : 1.0f;
-    if (!offline && pendingAudioInRange(blockStart, blockEnd, localMix, localFader)) {
+    // Use one coherent mix for readiness, overlaps and all voices. Never
+    // spin or lock if publication overlaps the callback: retain the prior mix.
+    if(!publishedMix.empty()){
+        const auto seq=mixSequence.load();
+        if(!(seq&1)){
+            for(const auto& slot:publishedMix)slot->next={slot->volume.load(),slot->pan.load(),slot->audible.load()};
+            if(seq==mixSequence.load())for(const auto& slot:publishedMix)slot->block=slot->next;
+        }
+    }
+    if (!offline && pendingAudioInRange(blockStart, blockEnd, localMix, localFader,true)) {
         mediaWaits.fetch_add(1,std::memory_order_relaxed);return;
     }
 
@@ -8583,7 +8632,7 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& requeste
     for (const auto& loaded : loadedClips)
     {
         if (!exportTrackFilter.empty() && loaded->trackId != exportTrackFilter) continue;
-        if (!loaded->smoothOverlaps||!loaded->audible()) continue;
+        if (!loaded->smoothOverlaps||(loaded->mix&&!loaded->mix->block.audible)) continue;
         // Clear this block's cached span before any early exit, so the mix pass
         // can never read an envelope left over from an earlier block (a
         // diffSinger owner may mix from before its clip start, where this pass
@@ -8656,9 +8705,9 @@ void AudioEngine::getNextAudioBlock(const juce::AudioSourceChannelInfo& requeste
 
     const auto mixClip = [&](LoadedClip* loaded, float monitorGain)
     {
-        if((loaded->displaySliceOnly&&!offline)||!loaded->audible())return;
-        const auto trackGain = monitorGain*(loaded->mix?loaded->mix->volume.load(std::memory_order_relaxed):loaded->trackGain);
-        const auto trackPan=loaded->mix?loaded->mix->pan.load(std::memory_order_relaxed):loaded->trackPan;
+        if((loaded->displaySliceOnly&&!offline)||(loaded->mix&&!loaded->mix->block.audible))return;
+        const auto trackGain = monitorGain*(loaded->mix?loaded->mix->block.volume:loaded->trackGain);
+        const auto trackPan=loaded->mix?loaded->mix->block.pan:loaded->trackPan;
         const auto& clip = loaded->clip;
         auto renderedState = loaded->rendered != nullptr
                 && loaded->rendered->ready.load(std::memory_order_acquire)
@@ -9070,13 +9119,14 @@ float AudioEngine::trackPeak(const juce::String& trackId) const
     return 0.0f;
 }
 
-bool AudioEngine::pendingAudioInRange(double start, double end, bool localMix, float mixPosition) const
+bool AudioEngine::pendingAudioInRange(double start, double end, bool localMix, float mixPosition,bool useBlockMix) const
 {
     const auto until = playUntilSeconds.load(std::memory_order_relaxed);
     if (until > start) end = std::min(end, until);
     for (const auto& loaded : loadedClips)
     {
-        if (!loaded->audible()||(localMix && editingMixGain(*loaded, mixPosition) <= 0.0f)) continue;
+        if (loaded->mix&&!(useBlockMix?loaded->mix->block.audible:loaded->audible()))continue;
+        if (localMix && editingMixGain(*loaded, mixPosition) <= 0.0f) continue;
         const auto& state = loaded->rendered;
         if(loaded->displaySliceOnly)continue;
         if(!loaded->clip.muted&&!loaded->suppressDryFallback&&loaded->reader
@@ -9517,6 +9567,7 @@ bool AudioEngine::exportWavPinned(std::unique_lock<std::mutex>& lane, const juce
             offline->overlapScratchIndex=overlapScratchIndex;
             offline->overlapEnvelopeSumScratch.resize(overlapScratchIndex.size());
             offline->overlapCountScratch.resize(overlapScratchIndex.size());
+            const std::lock_guard mixGuard(liveMixMutex);
             for(const auto& src:loadedClips) {
                 if(!src->audible())continue;
                 if(trackId.isNotEmpty()&&src->trackId!=trackId.toStdString())continue;

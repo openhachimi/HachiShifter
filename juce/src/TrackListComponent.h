@@ -136,6 +136,9 @@ private:
     std::uint64_t mixerDragRevision=0;
     void timerCallback() override;
     void cancelReorder();
+    bool cancelMixPreview();
+    void visibilityChanged() override;
+    void focusLost(juce::Component::FocusChangeType) override;
     void updateReorderTarget();
     juce::String reorderTrack;
     juce::Point<int> reorderScreenPoint;

@@ -35,9 +35,17 @@ bool readOnly(const juce::String& name)
     if(in(name,"native_workflow_status native_material_candidates native_tuning_inspect material_collection_list"))return true;
     return in(name, "hamood_get_context hamood_alignment_preview hamood_analyse_audio hamood_audio_context hamood_preview editor_selection editor_status editor_query editor_job_status project_snapshot render_status transport_status analysis_status analyse_audio read_file list_directory sample_settings_read ds_capabilities ds_query_phonemes");
 }
-juce::int64 renderEditFingerprint(const ProjectData& data)
+bool sameNoteScope(const std::vector<juce::String>& requested,const std::vector<juce::String>& current)
+{
+    if(requested==current)return true;
+    if(requested.size()!=current.size())return false;
+    auto a=requested,b=current;
+    std::sort(a.begin(),a.end());std::sort(b.begin(),b.end());return a==b;
+}
+juce::int64 renderEditFingerprint(const ProjectData& data,bool livePlayback=false)
 {
     auto copy=data;
+    if(livePlayback)for(auto& t:copy.tracks){t.volume=1.f;t.pan=0.f;t.solo=false;t.muted=false;}
     for(auto& t:copy.tracks)for(auto& c:t.clips)for(auto& n:c.notes)
         std::erase_if(n.utauFlagCurves,[](const auto& curve){return curve.flag.startsWith("DS:AUTO:");});
     ProjectModel model;model.replace(std::move(copy));return model.contentFingerprint();
@@ -301,6 +309,9 @@ juce::String validateValue(const juce::var& value,const juce::var& schema,const 
     const bool match=type.isArray()?std::any_of(type.getArray()->begin(),type.getArray()->end(),[&](const auto& t){return matches(t.toString());}):matches(type.toString());
     if(!match)return "Invalid type or non-finite value: "+path;
     if(value.isInt()||value.isInt64()||value.isDouble()){
+        if(path=="arguments.timeout_seconds"&&schema.hasProperty("minimum")&&schema.hasProperty("maximum")
+            &&(double(value)<double(schema["minimum"])||double(value)>double(schema["maximum"])))
+            return "timeout_seconds must be between "+schema["minimum"].toString()+" and "+schema["maximum"].toString();
         if(schema.hasProperty("minimum")&&double(value)<double(schema["minimum"]))return "Below minimum: "+path;
         if(schema.hasProperty("maximum")&&double(value)>double(schema["maximum"]))return "Above maximum: "+path;
     }
@@ -433,7 +444,7 @@ bool MainComponent::diagnosticMcpTransport(const juce::File& folder)
     const auto job=[&](const char* kind){
         auto j=mcp->add(kind,project.revisionNumber());j->documentSerial=project.documentIdentity();
         j->preparation=audio.completedPreparationGeneration();j->selection=pianoRoll.selectedNoteIds();j->track=selectedTrackId;
-        j->renderFingerprint=renderEditFingerprint(project.snapshot());return j;
+        j->renderFingerprint=renderEditFingerprint(project.snapshot(),j->kind=="transport_play");return j;
     };
     const auto call=[&](const char* name,juce::var args){
         auto request=obj(),params=obj();put(request,"id",1);put(request,"method","tools/call");put(params,"name",name);
@@ -567,6 +578,11 @@ bool MainComponent::diagnosticMcpTransport(const juce::File& folder)
     auto scope=job("transport_play");scope->selection={"stale"};pollLiveMcp();check("stale_selection_blocked",scope->state=="failed"&&juce::JSON::toString(scope->result).contains("SELECTION_CHANGED"));
     auto pending=job("transport_play");auto args=obj();put(args,"job_id",pending->id);
     check("cancel_precedes_poll",call("editor_cancel_job",args)&&pending->cancel->load()&&pending->state=="cancelled"&&!audio.isPlaying());
+    auto prediction=job("ds_generate_pitch");mcp->dsJob=prediction;put(args,"job_id",prediction->id);
+    check("ds_cancel_is_immediately_terminal",call("editor_cancel_job",args)&&prediction->state=="cancelled"&&prediction->cancel->load());
+    finishMcpDiffSinger(true);
+    check("late_prediction_cannot_overwrite_cancel",prediction->state=="cancelled"&&bool(prediction->result["isError"])&&!mcp->dsJob);
+    check("selection_order_is_not_a_scope_change",sameNoteScope({"a","b"},{"b","a"})&&!sameNoteScope({"a","b"},{"a","c"}));
     auto stopped=job("transport_play");playWhenRenderReady=true;pendingEditingMixTrack="mock";
     check("stop_disarms_all_pending_playback",call("transport_stop",obj())&&stopped->state=="cancelled"&&!playWhenRenderReady&&pendingEditingMixTrack.isEmpty());
     auto gui=job("transport_play");stopButton.onClick();check("gui_stop_cancels_live_request",gui->state=="cancelled"&&!audio.isPlaying());
@@ -668,6 +684,7 @@ juce::var MainComponent::liveMcpStatus() const
     for(const auto& track:data.tracks)for(const auto& clip:track.clips){int count=0;for(const auto& note:clip.notes)if(std::find(chosen.begin(),chosen.end(),note.id)!=chosen.end())++count;selectedNotes+=count;if(count)++selectedRegions;}
     put(v,"selected_note_count",selectedNotes);put(v,"selected_region_count",selectedRegions);
     put(v,"playing",audio.isPlaying());put(v,"position_seconds",audio.position());
+    put(v,"preparation_generation",juce::int64(audio.requestedPreparationGeneration()));
     const auto renderProgress=audio.renderProgress();put(v,"rendering",renderProgress.has_value());
     put(v,"render_progress",renderProgress.value_or(1.0));put(v,"backend",audio.activeRenderBackends());
     put(v,"render_warning",audio.activeRenderWarnings());put(v,"ds_busy",diffSingerBusy);
@@ -796,7 +813,7 @@ void MainComponent::checkLiveDsJobs()
         else if(j->documentSerial!=project.documentIdentity())issue="DOCUMENT_CHANGED: discarded DS request";
         else if(j->revision!=project.revisionNumber())issue="STALE_REVISION: discarded DS request";
         else if(j->track!=selectedTrackId||(j->kind!="ds_capabilities"&&!bool(j->args.getProperty("whole_track",false))
-                &&j->selection!=pianoRoll.selectedNoteIds()))issue="SELECTION_CHANGED: discarded DS request";
+                &&!sameNoteScope(j->selection,pianoRoll.selectedNoteIds())))issue="SELECTION_CHANGED: discarded DS request";
         else if((juce::Time::getMillisecondCounterHiRes()-j->began)*.001>=j->timeout)issue="TIMEOUT: DS request expired";
         if(issue.isEmpty())continue;
         j->cancel->store(true);j->state=issue=="Cancelled"?"cancelled":"failed";j->result=fail(issue);
@@ -865,7 +882,7 @@ void MainComponent::pollLiveMcp()
                 if(j->documentSerial!=project.documentIdentity())j->result=fail("DOCUMENT_CHANGED: export discarded");
                 else if(project.revisionNumber()!=j->revision&&renderEditFingerprint(project.snapshot())!=j->renderFingerprint)
                     j->result=fail("STALE_REVISION: document changed before rendering completed");
-                else if(j->selection!=pianoRoll.selectedNoteIds()||j->track!=selectedTrackId)
+                else if(!sameNoteScope(j->selection,pianoRoll.selectedNoteIds())||j->track!=selectedTrackId)
                     j->result=fail("SELECTION_CHANGED: playback/render scope changed; request again");
                 else if((juce::Time::getMillisecondCounterHiRes()-j->began)*.001>j->timeout)j->result=fail("Render timed out");
             }
@@ -882,9 +899,17 @@ void MainComponent::pollLiveMcp()
         if(audio.cancelledPreparationGeneration()==j->preparation){
             j->state="cancelled";j->result=fail("Audio preparation cancelled");continue;
         }
-        if(project.revisionNumber()!=j->revision && renderEditFingerprint(project.snapshot())!=j->renderFingerprint){j->state="failed";j->result=fail("STALE_REVISION: document changed before rendering completed");continue;}
+        if(project.revisionNumber()!=j->revision){
+            // A live fader edit does not change the prepared PCM. Never grant
+            // this exception to a file export or to a mixed music/mixer edit.
+            const bool mixerOnly=j->kind=="transport_play"&&project.onlyTrackMixSince(j->documentSerial,j->revision);
+            if(!mixerOnly&&renderEditFingerprint(project.snapshot(),j->kind=="transport_play")!=j->renderFingerprint){
+                j->state="failed";j->result=fail("STALE_REVISION: document changed before rendering completed");continue;
+            }
+            if(mixerOnly){audio.updateTrackMix(project.trackListSnapshot(),j->documentSerial);j->revision=project.revisionNumber();}
+        }
         if((juce::Time::getMillisecondCounterHiRes()-j->began)*.001>j->timeout){j->state="failed";j->result=fail("Render timed out");continue;}
-        if(j->selection!=pianoRoll.selectedNoteIds()||j->track!=selectedTrackId){j->state="failed";j->result=fail("SELECTION_CHANGED: playback/render scope changed; request again");continue;}
+        if(!sameNoteScope(j->selection,pianoRoll.selectedNoteIds())||j->track!=selectedTrackId){j->state="failed";j->result=fail("SELECTION_CHANGED: playback/render scope changed; request again");continue;}
         if(audio.completedPreparationGeneration()!=j->preparation||audio.renderProgress())continue;
         if(audio.activeRenderWarnings().isNotEmpty()){j->state="failed";j->result=fail(audio.activeRenderWarnings());continue;}
         if(j->kind=="transport_play")
@@ -1478,6 +1503,11 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                 {
                     j->cancel->store(true);
                     if(j->kind=="render:export_wav"&&exportMcpCompletion)exportCancelRequested=true;
+                    else if(in(j->kind,"ds_generate_pitch ds_generate_parameters ds_query_phonemes ds_capabilities")){
+                        // Publish cancellation in this response, not only on a
+                        // later timer tick. The worker still owns its cleanup.
+                        j->state="cancelled";j->result=fail("Cancelled by client; DS result discarded");
+                    }
                     else if(j->kind.startsWith("render:")||j->kind=="transport_play"){
                         j->state="cancelled";j->result=fail("Cancelled by client");
                         // The preview graph is shared with the GUI. Never cancel
@@ -1689,7 +1719,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                 return fail("STALE_REVISION: request playback again");
             auto j=mcp->add(name=="transport_play"?name:"render:"+name,revision,args);
             j->documentSerial=document;
-            j->renderFingerprint=renderEditFingerprint(captured);j->selection=pianoRoll.selectedNoteIds();j->track=selectedTrackId;
+            j->renderFingerprint=renderEditFingerprint(captured,name=="transport_play");j->selection=pianoRoll.selectedNoteIds();j->track=selectedTrackId;
             if(name=="transport_play"&&j->selection.empty())audio.selectAllRenderedUtauNotes(&captured);
             j->preparation=syncAudio(std::move(captured));
             return accepted(j);
@@ -1698,21 +1728,31 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         if(name=="project_snapshot")return mcp->server->executeTool(name,args);
         if(name=="project_save")
         {
-            if(projectSavePending)return fail("A project save is in progress");
-            // Use the same prediction collection, path bookkeeping and cache migration as Ctrl+S.
-            commitPendingProjectEdits();
-            rememberDiffSingerParameters();
-            rememberTrackEditorView();
-            juce::String error;const juce::File file(str(args,"path"));
-            ProjectModel::SavePoint point;std::uint64_t revision;
-            if(!ProjectModel::saveSnapshot(project.persistenceSnapshot(point,revision),file,error))return fail(error);
-            const bool cached=backend::DiffSingerRenderer::saveProjectCache(file);
-            savedPoint=point;savedProjectRevision=revision;
-            if(!hasUnsavedProject())discardProjectRecovery();
-            currentProjectFile=file;addRecentProject(file);mcp->server->allowFile(file);
+            // The same transaction as the editor, including staging, history
+            // and clipboard relocation. Do not mark a bare snapshot saved.
+            juce::String error;const juce::File file(str(args,"path"));bool cached=false;
+            if(!saveProjectWithMaterials(file,cached,error))return fail(error);
+            mcp->server->allowFile(file);
             auto v=liveMcpStatus();put(v,"cache_saved",cached);return ok(v);
         }
         if(name=="set_utau_resampler")return mcp->server->executeTool(name,args);
+        if(name=="set_track"&&args.getDynamicObject()&&(args.hasProperty("volume")||args.hasProperty("pan")
+            ||args.hasProperty("muted")||args.hasProperty("solo"))){
+            bool mixOnly=true;
+            for(const auto& field:args.getDynamicObject()->getProperties())
+                if(!in(field.name.toString(),"track_id expected_revision session_id document_id volume pan muted solo"))mixOnly=false;
+            if(mixOnly){
+                const auto id=str(args,"track_id");const auto expected=std::uint64_t(juce::int64(args["expected_revision"]));
+                const auto tracks=project.trackListSnapshot();
+                for(const auto& lane:tracks.tracks)if(lane.id==id&&lane.scoreReferenceOnly)return fail("READ_ONLY_REFERENCE: edit the paired tuning lane");
+                const auto flag=[&](const char* key)->std::optional<bool>{if(args.hasProperty(key))return bool(args[key]);return {};};
+                const auto level=[&](const char* key)->std::optional<float>{if(args.hasProperty(key))return float(double(args[key]));return {};};
+                if(!project.applyTrackMix(id,expected,flag("muted"),flag("solo"),level("volume"),level("pan")))return fail("Invalid mix or stale track revision");
+                project.dispatchPendingMessages();
+                auto result=Server::result("Track updated");put(result,"revision",juce::int64(project.revisionNumber()));
+                put(result,"changed",project.revisionNumber()!=expected);return result;
+            }
+        }
         const bool replacing=in(name,"project_new project_open import_melodyne");
         if(replacing&&hasUnsavedProject()&&!(bool)args.getProperty("discard_unsaved",false))
             return fail("UNSAVED_DOCUMENT: save first, or explicitly pass discard_unsaved=true");
@@ -1884,7 +1924,9 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                 if(j->kind=="ds_query_phonemes"||j->kind=="ds_capabilities")safe->checkLiveDsJobs();
                 if(j->state!="running")return;
                 if(j->cancel->load()){j->state="cancelled";j->result=fail("Cancelled; draft not applied");return;}
-                if(state->document!=document){j->state="failed";j->result=fail("DOCUMENT_CHANGED: draft discarded");return;}
+                if(state->document!=document||j->documentSerial!=safe->project.documentIdentity()){
+                    j->state="failed";j->result=fail("DOCUMENT_CHANGED: draft discarded");return;
+                }
                 j->result=apply(result);j->state=(bool)j->result["isError"]?"failed":"completed";
             });
         });return accepted(j);

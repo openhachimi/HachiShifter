@@ -1,5 +1,7 @@
 # 合作者交接：比较、修改和回退
 
+**114 后最新约定优先**：第 114 层以 `funnymdzz` 身份推送到 `openhachimi/HachiShifter` 新分支 `0.32-rc1`，提交 `acb6b23bea41aebf774e3ae399a8e8648cdc2041` 直接继承 `0.31`。本地迁移工作树仍在原基线。下文构建、逐层回放及验收命令等所有功能完成再统一运行；用户已授权统一验证修复完成后以相同身份追加到该分支，不提前推送或改写历史。
+
 先看[修改清单](CHANGELIST-031.md)、[迁移台账](MIGRATION-031.md)和 [AGENTS](../AGENTS.md)。源目录 `new-031` 与同级 `new-031-history` 必须一起交接；后者在 Git 仓库外，单独复制源码或拉远端分支拿不到未提交历史。原 0.31 分支是基线；01 是实际本地 dev，而非线上 dev。原开发目录、用户工程、在用二进制均只读。旧方向归档及个人路径日志不作为复现输入。
 
 ## 1. 先检查，再操作
@@ -62,6 +64,10 @@ Import-Csv -Delimiter "`t" "$h\05.tsv" | Where-Object path -like '*Material*'
 
 <a id="qa112"></a>
 ## 5. 验证与报告
+
+115 的统一结果为 76 通过、5 跳过，严格模式未通过。外部报告 `qa115c-all.json`，不能替代真实设备验收。恢复首次推送快照时，在父目录以全新目标执行 `& $py -B $tool $h restore .\review-rc1 --to 114`。只回到该层，不覆盖本地开发树。114 树为 `7118bdd1072c1718af1dd8a648a19a10e63aef49`。
+
+115 统一验收：用 `--profile all --strict --verify-index` 记录本层所有注册项目，不拼接旧程序的报告。另需经授权的隔离输入：GAME 模型目录、FCPE ONNX、同一单录音的分析工程及源录音（`--smoke-full-source-fcpe <工程副本> <模型> <新目录>`）；日语模型与录音（`--smoke-main-japanese-annotation <新目录> <模型目录> <录音副本>`）；UTAU/DS、工作台自有模型和测试工程副本。真实音频输出、跨屏、外部 MCP 仅在授权的测试会话操作。缺少输入或无法实操的项保持未验收。不得以本机在用安装代替独立运行目录。
 
 112 层 Check05 的 SHA-256 为 `6D4303175F8044C758CB95F522907247DB8C8BDD27E0F457DCB6A8876A364901`。仓库外的 `qa112-{maintenance,extended,wcsndm,nsf}.json` 保存逐项状态和程序标识；`source-112.json` 是本层文件散列，可在父目录执行 `& $py -B new-031/tools/source-inventory.py new-031-history 112 new-031-history/source-112.json --check` 核查。交接使用第 2 节的独立副本命令，不以当前 HEAD 代替第 112 层。
 

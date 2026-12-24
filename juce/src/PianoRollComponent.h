@@ -1045,6 +1045,11 @@ public:
     std::function<void(const std::vector<juce::String>&,const juce::String& clickedNote)> onRequestMaterialSourceSequence;
     static constexpr int alignNativePreutteranceMenuItem = 44003;
     static constexpr int separateNotesAsTrillsMenuItem = 44004;
+    static constexpr int copyAudioNotesItem=47001,pasteAudioNotesItem=47002;
+    static constexpr int cutAudioNotesItem=47003;
+    std::function<void()> onCopyAudioNotes,onCutAudioNotes;
+    std::function<void(double)> onPasteAudioNotes;
+    std::function<bool()> canPasteAudioNotes;
     static constexpr int placeScoreReferenceNoteMenuItem = 44002;
     static constexpr int placeAndChooseMaterialMenuItem = 44009;
     static constexpr int automaticMaterialNoteMenuItem = 44001;
@@ -1410,6 +1415,8 @@ private:
     // click resolves to the row the user saw even if the library changed since.
     mutable std::vector<juce::String> tuningFragmentMenuIds;
     std::optional<std::vector<juce::String>> automaticMaterialMenuScope;
+    std::uint64_t noteMenuSerial=0;
+    bool openPaintedNoteMenu(const juce::MouseEvent&,bool includeWrittenTail);
     void showNoteContextMenu(const juce::String& noteId,
                              juce::Point<int> screenPosition);
     void showNoteTimingDialog(const juce::String& noteId);

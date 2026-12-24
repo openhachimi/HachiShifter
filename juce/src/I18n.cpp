@@ -129,7 +129,14 @@ juce::String resolveText(const juce::String& requested,I18n::Language language)
 }
 
 juce::File I18n::translationFile()
-{return juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory().getChildFile("lang").getChildFile("translations.tsv");}
+{
+    const auto exe=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+    const auto folder=exe.getParentDirectory().getChildFile("lang");
+    // Side-by-side builds can ship a private catalog without replacing the
+    // installed editor's translations or changing its settings.
+    const auto sibling=folder.getChildFile(exe.getFileNameWithoutExtension()+".translations.tsv");
+    return sibling.existsAsFile()?sibling:folder.getChildFile("translations.tsv");
+}
 I18n::LoadReport I18n::loadTranslations(const juce::File& file)
 {
     LoadReport report;auto next=parseCatalog(file,report);

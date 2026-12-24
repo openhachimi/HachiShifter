@@ -30,6 +30,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         bool hasP()const{return marked&&!transition;}
         double support()const{return prefix+length+suffix;}
         bool softLeft=false,softRight=false,groupOn=false,pitchable=false;
+        bool hardLeft=false,hardRight=false;
         float midi=60;
         double anchor()const{return start+(hasP()?p:0.);}
         juce::String group;
@@ -121,7 +122,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         if(b.length>0)next.p*=next.length/b.length;
         return next;
     }
-    void report(juce::String s){message=s;if(onStatus&&s.isNotEmpty())onStatus(s);repaint();}
+    void report(juce::String s){s=I18n::message(s);message=s;if(onStatus&&s.isNotEmpty())onStatus(s);repaint();}
     bool ready(){if(!editable){report(tr("readOnly"));return false;}if((canEdit&&!canEdit())||document!=model.documentIdentity()||revision!=model.revisionNumber()){report(tr("stale"));return false;}return true;}
     void updateScroll()
     {
@@ -195,7 +196,8 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
     {
         seamLeft.clear();seamRight.clear();
         for(const auto& a:blocks)if(!a.raw&&a.lane==laneAt(int(at.y))&&std::abs(px(a.start+a.length)-at.x)<=7.f)
-            for(const auto& b:blocks)if(a.note!=b.note&&a.clip==b.clip&&b.lane==a.lane&&std::abs(a.start+a.length-b.start)<1.e-7)
+            for(const auto& b:blocks)if(a.note!=b.note&&b.lane==a.lane&&std::abs(a.start+a.length-b.start)<1.e-7
+                &&(a.clip==b.clip||(mode==separationType&&ProjectModel::nativeSeparationState(*model.readSnapshot(),a.note,b.note).has_value())))
             {seamLeft=a.note;seamRight=b.note;seamPreview=seamTime=b.start;return true;}
         return false;
     }
@@ -215,7 +217,8 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         if(command==1){separateAt(at);return;}
         if(command==2){auto made=model.separateNotesAsTrills(targets);ok=!made.empty();if(ok){selected=made.front();selection={made.begin(),made.end()};}}
         if(command==3&&targets.size()==2){auto joined=model.removeNativeSeparations(targets[0],targets[1],{});ok=!joined.empty();if(ok){selected=joined.front();selection={selected};}}
-        if(command==4&&targets.size()==2){const auto a=std::find_if(blocks.begin(),blocks.end(),[&](const auto& n){return n.note==targets[0];});ok=a!=blocks.end()&&model.setNativeSeparationHard(targets[0],targets[1],a->softRight,error);}
+        if(command==4&&targets.size()==2){const auto state=ProjectModel::nativeSeparationState(*model.readSnapshot(),targets[0],targets[1]);
+            ok=model.setNativeSeparationHard(targets[0],targets[1],!state.value_or(true),error);}
         if(command==5||command==6)ok=model.setNativeVirtualConnectionForNotes(targets,true,command==6,error);
         if(command==7)ok=model.setNativeVirtualConnectionEnabled(b.group,!b.groupOn,error);
         if(command==8)ok=model.removeNativeVirtualConnection(b.group,error);
@@ -232,6 +235,10 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
     {
         const auto* b=current();if(!b)return;
         juce::PopupMenu menu;const auto list=ids();
+        menu.addItem(19,strings.text("edit.copyAudioNotes"),bool(onCopyAudioNotes));
+        menu.addItem(21,strings.text("edit.cutNotes"),bool(onCutAudioNotes));
+        menu.addItem(20,strings.text("edit.pasteAudioNotes"),canPasteAudioNotes&&canPasteAudioNotes());
+        menu.addSeparator();
         menu.addItem(18,tr("zoomSample"));
         if(b->hasP()){menu.addItem(17,tr("seekP"));menu.addItem(16,tr("alignP"));}
         menu.addSeparator();
@@ -245,8 +252,15 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         menu.addItem(3,tr("join"),pitched&&list.size()==2);menu.addItem(4,strings.text("melodyne.separationTypeTool"),pitched&&list.size()==2);
         menu.addItem(10,tr("detach"),pitched&&list.size()>1&&b->shared&&b->group.isEmpty());
         juce::Component::SafePointer<SpliceEditor> self(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[self,at,list,id=selected,rev=revision,doc=document,owner=track](int v){
-            if(v&&self&&self->isVisible()&&self->document==doc&&self->track==owner&&self->revision==rev&&self->selected==id&&self->ids()==list)self->execute(v,at);});
+        const auto rect=bounds(*b).getSmallestIntegerContainer().getIntersection(body);
+        if(rect.isEmpty())return;
+        const auto anchor=localAreaToGlobal(juce::Rectangle<int>(std::clamp(int(px(at)),rect.getX(),rect.getRight()-1),rect.getY(),1,rect.getHeight()));
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(anchor),[self,at,list,id=selected,rev=revision,doc=document,owner=track](int v){
+            if(!v||!self||!self->isVisible()||self->document!=doc||self->track!=owner||self->revision!=rev||self->selected!=id||self->ids()!=list||!self->ready())return;
+            if(v==19){if(self->onCopyAudioNotes)self->onCopyAudioNotes();return;}
+            if(v==21){if(self->onCutAudioNotes)self->onCutAudioNotes();return;}
+            if(v==20){if(self->onPasteAudioNotes)self->onPasteAudioNotes(at);return;}
+            self->execute(v,at);});
     }
     void laneMenu(int index)
     {
@@ -372,7 +386,12 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         }
         g.setColour(picked?Palette::contrastingText(fill):col);g.drawRoundedRectangle(r.reduced(.8f),3.f,picked?2.f:1.f);
         if(b.group.isNotEmpty()){g.setColour(Palette::accentLight.withAlpha(b.groupOn?.95f:.35f));g.fillRect(r.withHeight(3.f));}
-        if(b.softRight){g.setColour(Palette::contrastingText(fill));const auto x=px(b.start+b.length);for(auto y=r.getY()+4;y<r.getBottom()-2;y+=7)g.drawLine(x,y,x,y+3,1.5f);}
+        if(b.softRight){g.setColour(Palette::contrastingText(fill));const auto x=px(b.start+b.length);g.drawLine(x,r.getY()+4,x,r.getBottom()-4,1.f);}
+        for(bool first:{true,false})if(first?b.hardLeft:b.hardRight){
+            const auto x=px(first?b.start:b.start+b.length)+(first?2.f:-2.f),tip=x+(first?4.f:-4.f);
+            const auto y=r.getCentreY();g.setColour(Palette::contrastingText(fill));
+            g.drawLine(x,y-7,x,y+7,1.6f);for(auto dy:{-7.f,7.f})g.drawLine(x,y+dy,tip,y+dy,1.6f);
+        }
         if(picked&&!b.raw&&!b.vowel.isEmpty())
         {
             g.setColour(Palette::contrastingText(fill).withAlpha(.84f));
@@ -394,6 +413,12 @@ public:
     std::function<std::vector<AmplitudeEnvelopePoint>(const juce::String&,std::uint64_t,std::uint64_t)> readEnvelope;
     std::function<int(int,const std::vector<juce::String>&,const juce::String&,std::uint64_t,std::uint64_t)> onPreset;
     std::function<void()> onModeChanged;
+    std::function<void()> onCopyAudioNotes,onCutAudioNotes;
+    std::function<void(double)> onPasteAudioNotes;
+    std::function<bool()> canPasteAudioNotes;
+    std::optional<double> pasteAnchor()const{
+        const auto p=getMouseXYRelative();return body.contains(p)?std::optional<double>(seconds(p.x)):std::nullopt;
+    }
     std::function<void(const juce::String&,const std::vector<juce::String>&)> onSelection;
     void selectTool(bool splitMode=false,bool typeMode=false){setMode(typeMode?separationType:splitMode?separate:pointer);if(isShowing())grabKeyboardFocus();}
     bool splitting()const{return mode==separate;}
@@ -591,6 +616,8 @@ public:
                     &&n.nativeRole!=NativeSegmentRole::transition&&n.nativeRole!=NativeSegmentRole::breath&&n.nativeRole!=NativeSegmentRole::noise
                     &&n.nativeRole!=NativeSegmentRole::silence&&!backend::isRestLyric(n.label);
                 b.softLeft=n.connectedToPrevious;b.softRight=n.connectedToNext;
+                b.hardLeft=!b.softLeft&&n.originallySoftPreviousNoteId.isNotEmpty();
+                b.hardRight=!b.softRight&&n.originallySoftNextNoteId.isNotEmpty();
                 if(const auto at=groups.find(n.id);at!=groups.end()){b.group=at->second->id;b.groupOn=at->second->enabled;}
                 b.independent=!synthetic&&!b.shared&&c.parts.empty()&&c.notes.size()==1&&std::abs(n.startSeconds)<1.e-8&&std::abs(c.durationSeconds-n.durationSeconds)<1.e-8&&!n.nativeScoreMaterialAligned;
                 b.continuous=src.notes.size()>1;
@@ -698,7 +725,8 @@ public:
         for(auto i=int(std::floor(offset/step));px(i*step)<getWidth();++i){float x=px(i*step);g.setColour(Palette::border);g.drawVerticalLine(int(x),63,70);g.setColour(Palette::contrastingText(Palette::panel,true));g.drawText(juce::String(i*step,2)+" s",int(x)+4,40,85,28,juce::Justification::centredLeft);}
         for(const auto& b:blocks)if(b.note!=selected)
         {
-            if((action==move||action==left||action==right)&&before.continuous&&b.clip==before.clip&&b.file==before.file)
+            if((action==move||action==left||action==right)&&before.continuous&&b.clip==before.clip&&b.file==before.file
+                &&!(b.start<before.start?before.hardLeft:before.hardRight))
                 drawBlock(g,linkedPreview(b));
             else drawBlock(g,b);
         }
@@ -747,13 +775,27 @@ public:
             else action=move;
             return;
         }
+        if(e.mods.isPopupMenu()){
+            if(!editable||!canPasteAudioNotes||!canPasteAudioNotes())return;
+            juce::PopupMenu menu;menu.addItem(20,strings.text("edit.pasteAudioNotes"));
+            juce::Component::SafePointer<SpliceEditor> self(this);const auto p=e.getScreenPosition();
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({p.x,p.y,1,1}),
+                [self,at=seconds(e.x),rev=revision,doc=document,owner=track](int result){
+                    if(result&&self&&self->isVisible()&&self->document==doc&&self->revision==rev&&self->track==owner
+                        &&self->ready()&&self->onPasteAudioNotes)self->onPasteAudioNotes(at);
+                });return;
+        }
         choose({});audio.setPosition(seconds(e.x));repaint();
     }
     void mouseDoubleClick(const juce::MouseEvent& e)override
     {
         if(mode==pointer||e.mods.isPopupMenu()||!editable||e.x<head||laneAt(e.y)<0)return;
         action=none;
-        if(seamAt(e.position)){selection={seamLeft,seamRight};choose(seamLeft,true);execute(mode==separate?3:4,seamTime);return;}
+        if(seamAt(e.position)){
+            const auto focus=seamRight;selection={seamLeft,seamRight};choose(seamLeft,true);execute(mode==separate?3:4,seamTime);
+            if(mode==separationType)choose(focus);
+            return;
+        }
         if(mode==separate&&current()&&bounds(*current()).contains(e.position))separateAt(seconds(e.x));
     }
     void mouseDrag(const juce::MouseEvent& e)override
@@ -774,9 +816,9 @@ public:
             const double end=before.start+before.length;
             for(const auto& b:blocks)if(b.clip==before.clip&&b.file==before.file&&b.note!=before.note)
             {
-                if(action!=right&&std::abs(b.start+b.length-before.start)<1.e-7)
+                if(!before.hardLeft&&action!=right&&std::abs(b.start+b.length-before.start)<1.e-7)
                 {ghost.start=std::max(ghost.start,b.start+std::min(.01,b.length));if(action==left)ghost.length=end-ghost.start;}
-                if(action!=left&&std::abs(b.start-end)<1.e-7)
+                if(!before.hardRight&&action!=left&&std::abs(b.start-end)<1.e-7)
                 {const auto limit=b.start+b.length-std::min(.01,b.length);if(action==move)ghost.start=std::min(ghost.start,limit-ghost.length);else ghost.length=std::min(ghost.length,limit-ghost.start);}
             }
         }

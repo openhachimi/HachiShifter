@@ -16,7 +16,7 @@ struct MainComponent::JapaneseAutoAnnotationState
     juce::Component::SafePointer<JapaneseAutoAnnotationDialog> wizard;
     juce::Component::SafePointer<NativeMaterialWaveformEditor> originEditor;
     bool stopping = false;
-    std::uint64_t expectedRevision = 0;
+    std::uint64_t expectedRevision = 0,document=0;
     juce::File currentAudio, requestedRoot;
     juce::String publicationTrace;
 };
@@ -83,13 +83,17 @@ void MainComponent::registerJapaneseMaterialLanguage(const juce::File& root,cons
                 if(answer!=1||token->load()||!current())return;
                 if(!safe->setAnnotationPublicationGate("material-japanese",true)){safe->showError(safe->strings.text("jaAuto.busy"));return;}
                 safe->materialLanguageCancel=token;
-                safe->ownedAnnotationExecutor()([safe,token,root,file,result]{
+                safe->ownedAnnotationExecutor()([safe,token,root,file,result,document=safe->project.documentIdentity()]{
                     juce::String error;bool saved=false;
                     try{saved=material_japanese::publish(*result,root,file,[token]{return token->load();},error);}
                     catch(const std::exception& e){error=e.what();}
-                    juce::MessageManager::callAsync([safe,token,file,result,saved,error]{
+                    juce::MessageManager::callAsync([safe,token,file,result,saved,error,document]{
                         if(!safe||safe->closingUI||safe->materialLanguageCancel!=token)return;
                         safe->setAnnotationPublicationGate("material-japanese",false);safe->materialLanguageCancel.reset();
+                        if(safe->project.documentIdentity()!=document){
+                            if(saved)backend::UtauRenderer::invalidateVoicebankCache();
+                            return;
+                        }
                         if(!saved){safe->showError(error);return;}
                         backend::UtauRenderer::invalidateVoicebankCache();
                         safe->materialSourcesChanged({file.getFullPathName()},false);
@@ -166,6 +170,13 @@ void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juc
     {showError(strings.text("jaAuto.saveOrDiscard"));return;}
     constexpr const char* windowKey = "japanese-auto-annotation";
     japaneseAutoAnnotationWindows.removeClosed();
+    if(japaneseAutoAnnotationState&&japaneseAutoAnnotationState->document!=project.documentIdentity()){
+        if(auto* previous=japaneseAutoAnnotationState->wizard.getComponent()){
+            if(previous->publicationInFlight()){showError(strings.text("jaAuto.busy"));return;}
+            previous->cancel();
+        }
+        japaneseAutoAnnotationWindows.clear();japaneseAutoAnnotationState.reset();
+    }
     if (japaneseAutoAnnotationState && japaneseAutoAnnotationState->wizard
         && (japaneseAutoAnnotationState->currentAudio != currentAudio || japaneseAutoAnnotationState->requestedRoot != root
             ||(origin&&japaneseAutoAnnotationState->originEditor.getComponent()!=origin)))
@@ -176,6 +187,8 @@ void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juc
     if (!japaneseAutoAnnotationState) japaneseAutoAnnotationState = std::make_shared<JapaneseAutoAnnotationState>();
     const auto state = japaneseAutoAnnotationState;
     state->currentAudio = currentAudio; state->requestedRoot = root;state->originEditor=origin;
+    const auto document=project.documentIdentity();
+    state->document=document;
     juce::Component::SafePointer<MainComponent> safe(this);
     JapaneseAutoAnnotationDialog::Host host;
     host.acoustics=backend::AnalysisService::configFromProperties(preferences.get());
@@ -186,13 +199,14 @@ void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juc
         if (acquiring && (safe->closingUI || state->stopping)) return;
         safe->setAnnotationPublicationGate(japaneseGateOwner, acquiring);
     };
-    host.preflight = [safe,state](const JapaneseAnnotationBatch::Plan& plan, juce::String& error)
+    host.preflight = [safe,state,document](const JapaneseAnnotationBatch::Plan& plan, juce::String& error)
     {
         error.clear();
         const auto reject = [&](const juce::String& text) { error = text; return false; };
         if (!safe || safe->closingUI || state->stopping || safe->japaneseAutoAnnotationState != state
             || !safe->annotationPublicationGateHeldBy(japaneseGateOwner))
             return reject(safe ? safe->strings.text("jaAuto.unavailable") : juce::String("Main unavailable"));
+        if(safe->project.documentIdentity()!=document)return reject(safe->strings.text("jaAuto.drift"));
         if (safe->importInProgress || safe->exportBlocksProjectEdits() || safe->projectRegistrationOperation)
             return reject(safe->strings.text("jaAuto.busy"));
         if (!safe->assetManager || !plan.ready || plan.results.empty() || plan.manifest != plan.root.getChildFile("otto.ini"))
@@ -231,9 +245,10 @@ void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juc
         state->expectedRevision = revision;state->publicationTrace="append-only OTTO proof passed; model references/timing unchanged";
         return true; // Batch owns exact source hashes + original manifest revision token
     };
-    host.published = [safe,state](const JapaneseAnnotationBatch::Plan& plan)
+    host.published = [safe,state,document](const JapaneseAnnotationBatch::Plan& plan)
     {
-        if (!safe || safe->closingUI || state->stopping || safe->japaneseAutoAnnotationState != state)
+        if (!safe || safe->closingUI || state->stopping || safe->japaneseAutoAnnotationState != state
+            ||safe->project.documentIdentity()!=document)
         { juce::Logger::writeToLog("Japanese annotation committed and retained: " + plan.root.getFullPathName()); return; }
         juce::String error;
         const bool registered = safe->assetManager && safe->assetManager->registerMaterialRoot(plan.root,error);
@@ -332,6 +347,7 @@ void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juc
     input.selectedFolderRoot = root; input.currentAudio = currentAudio;
     auto* dialog = new JapaneseAutoAnnotationDialog(strings,std::move(host),std::move(input)); state->wizard = dialog;
     juce::DialogWindow::LaunchOptions options;
+    options.componentToCentreAround=origin?static_cast<juce::Component*>(origin):static_cast<juce::Component*>(this);
     options.dialogTitle = strings.text("jaAuto.menu"); options.dialogBackgroundColour = Palette::panel;
     options.escapeKeyTriggersCloseButton = true; options.useNativeTitleBar = true; options.resizable = true; options.content.setOwned(dialog);
     if (auto* window = japaneseAutoAnnotationWindows.show(options,windowKey)) window->setResizeLimits(920,740,1800,1400);

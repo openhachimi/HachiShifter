@@ -102,6 +102,18 @@ inline NativeCoupledSelectionMove planNativeCoupledSelectionMove(const TrackData
     if(found!=moving.size())return result;
     struct Link{juce::String left,right;};std::vector<Link> links;
     struct SourceSpan{const ClipData* clip;const NoteData* note;double from,to,start,end;};
+    // An F6 hard seam can have been split into real owners by an earlier
+    // move. A restored pair is identified by its exact two note IDs, never
+    // by the file name alone. Owners may contain other syllables too.
+    for(const auto& owner:track.clips)for(const auto& a:owner.notes){
+        if(!a.connectedToNext||a.originallySoftNextNoteId.isEmpty()||!owner.glideConnectedToNext)continue;
+        const auto it=owners.find(a.originallySoftNextNoteId);if(it==owners.end())continue;
+        const auto& other=track.clips[it->second];
+        if(&owner==&other||!other.glideConnectedFromPrevious||owner.sourceFile!=other.sourceFile)continue;
+        for(const auto& b:other.notes)if(b.id==it->first&&b.originallySoftPreviousNoteId==a.id&&b.connectedToPrevious
+            &&std::abs(owner.startSeconds+a.startSeconds+a.durationSeconds-other.startSeconds-b.startSeconds)<1.e-7)
+            links.push_back({a.id,b.id});
+    }
     std::map<juce::String,std::vector<SourceSpan>> usages;
     for(const auto& clip:track.clips)
     {

@@ -8,6 +8,8 @@ struct NativeAudioClipboard
 {
     std::vector<ClipData> clips;
     std::vector<NativeConnection> connections;
+    std::vector<NativeVirtualGroup> groups;
+    std::vector<NativeLogicalTransition> transitions;
     double originSeconds = 0;
 };
 // Store source audio and its edited clock, not just target notes. Separate
@@ -31,9 +33,12 @@ inline NativeAudioClipboard copyNativeAudioNotes(const ProjectData& data,
             if(at==ordered.end())return;
             note.connectedToPrevious &= at!=ordered.begin()&&selected(std::prev(at)->note->id);
             note.connectedToNext &= std::next(at)!=ordered.end()&&selected(std::next(at)->note->id);
+            if(note.originallySoftPreviousNoteId.isNotEmpty())note.connectedToPrevious=at->note->connectedToPrevious&&selected(note.originallySoftPreviousNoteId);
+            if(note.originallySoftNextNoteId.isNotEmpty())note.connectedToNext=at->note->connectedToNext&&selected(note.originallySoftNextNoteId);
         };
         for(const auto& parent:track.clips)
         {
+        for(const auto& n:parent.notes)if(selected(n.id)&&!exactMaterialOwner(parent,&n))return {};
         const auto groupStart=result.clips.size();
         for(auto source:expandedClipParts(parent))
         {
@@ -83,6 +88,11 @@ inline NativeAudioClipboard copyNativeAudioNotes(const ProjectData& data,
             result.clips.erase(result.clips.begin()+static_cast<std::ptrdiff_t>(groupStart),result.clips.end());
             result.clips.push_back(assembledLinkedAudio(group));
         }
+        for(auto i=groupStart;i<result.clips.size();++i){
+            result.clips[i].spliceLane=parent.spliceLane;
+            result.clips[i].spliceLaneAssigned=parent.spliceLaneAssigned;
+            result.clips[i].spliceImported=parent.spliceImported;
+        }
         }
     }
     if(result.clips.empty())return result;
@@ -93,7 +103,17 @@ inline NativeAudioClipboard copyNativeAudioNotes(const ProjectData& data,
     {clip.startSeconds-=result.originSeconds;for(const auto& note:clip.notes)copiedIds.push_back(note.id);}
     const auto copied=[&](const auto& id){return std::find(copiedIds.begin(),copiedIds.end(),id)!=copiedIds.end();};
     for(auto connection:data.nativeConnections)if(copied(connection.leftNoteId)&&copied(connection.rightNoteId))
-    {connection.boundarySeconds-=result.originSeconds;result.connections.push_back(std::move(connection));}
+    {
+        connection.boundarySeconds-=result.originSeconds;
+        if(!connection.pitchCurveEndpointRelative)for(auto& p:connection.pitchCurve)p.timeSeconds-=result.originSeconds;
+        for(auto& p:connection.amplitudeCurve)p.timeSeconds-=result.originSeconds;
+        result.connections.push_back(std::move(connection));
+    }
+    for(const auto& group:data.nativeVirtualGroups)
+        if(group.orderedNoteIds.size()>=2&&std::all_of(group.orderedNoteIds.begin(),group.orderedNoteIds.end(),copied))
+            result.groups.push_back(group);
+    for(const auto& item:data.logicalTransitions)
+        if(copied(item.evidence.frontNoteId)&&copied(item.evidence.backNoteId))result.transitions.push_back(item);
     return result;
 }
 }

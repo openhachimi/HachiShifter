@@ -11,7 +11,7 @@
         notes[1].cvvcEnvelopes[3][""]={{0,-12,true},{1,-6,true}};
         ProjectModel model;model.resetDocument(state);I18n labels;PianoRollComponent roll(model,labels);
         roll.setSize(1200,750);roll.setFocusedTrack(track.id);roll.setFocusedClip(clip.id);
-        check("cvvc_reset_menu_name_without_layout",roll.diagnosticNoteMenuLabel("b",12)==juce::String::fromUTF8("强制重置"));
+        check("cvvc_reset_menu_name_without_layout",roll.diagnosticNoteMenuLabel("b",12)==I18n::uiText("强制重置"));
         const auto fingerprint=model.contentFingerprint();const auto beforeRevision=model.revisionNumber();
         roll.setSelectedNoteIds({"b"});roll.applyNoteMenuChoice("b",12,0,{});
         const auto resetState=model.snapshot();const auto& resetNote=resetState.tracks[0].clips[0].notes[1];
@@ -48,7 +48,7 @@
             ordinary.tracks[0].clips[0].notes[1].utauPreutteranceOverrideEnabled=true;
             ordinary.tracks[0].clips[0].notes[1].utauPreutteranceSeconds=.2;
             model.resetDocument(ordinary);roll.diagnosticRefresh();roll.setSelectedNoteIds({"b"});
-            check("ordinary_utau_keeps_consonant_reset_name",roll.diagnosticNoteMenuLabel("b",12)==juce::String::fromUTF8("辅音强制重置"));
+            check("ordinary_utau_keeps_consonant_reset_name",roll.diagnosticNoteMenuLabel("b",12)==I18n::uiText("辅音强制重置"));
             roll.applyNoteMenuChoice("b",12,0,{});const auto result=model.snapshot().tracks[0].clips[0].notes[1];
             check("ordinary_utau_keeps_consonant_reset_behavior",!result.utauPreutteranceOverrideEnabled
                 &&result.cvvcBoundaries==notes[1].cvvcBoundaries);

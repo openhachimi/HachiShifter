@@ -182,7 +182,10 @@ private:
             if (file == old) return next;
             if (file.isAChildOf(old)) return next.getChildFile(file.getRelativePathFrom(old));
         }
-        return target.getChildFile(file.getRelativePathFrom(source));
+        // A workbench can deliver another take while the save worker runs.
+        // Only publish references to entries that this transaction copied.
+        // A guessed destination can point at an unrelated same-named take.
+        return file;
     }
 
     juce::File source, target;

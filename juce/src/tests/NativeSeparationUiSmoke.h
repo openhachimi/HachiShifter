@@ -85,13 +85,14 @@ inline bool runNativeSeparationUiSmoke(const juce::File& audio)
     check("escape_cancels_boundary_drag", model.revisionNumber() == revision);
     check("F6_enters_boundary_type", roll.keyPressed(juce::KeyPress(juce::KeyPress::F6Key))
         && roll.currentTool() == PianoRollComponent::Tool::noteSeparationType);
-    const auto hard = model.contentFingerprint();
+    const auto soft = model.contentFingerprint();
+    check("both_f6_cuts_start_soft",split.tracks[0].clips[0].notes[0].connectedToNext&&split.tracks[0].clips[1].notes[0].connectedToNext);
     dbl();
     const auto changed=model.snapshot();
-    check("double_click_changes_boundary_type", model.revisionNumber() == revision + 1 && model.contentFingerprint() != hard
-        && changed.tracks[0].clips[0].notes[0].connectedToNext&&!changed.tracks[0].clips[1].notes[0].connectedToNext);
+    check("double_click_changes_boundary_type", model.revisionNumber() == revision + 1 && model.contentFingerprint() != soft
+        && !changed.tracks[0].clips[0].notes[0].connectedToNext&&changed.tracks[0].clips[1].notes[0].connectedToNext);
     dbl();
-    check("hard_boundary_restored", model.revisionNumber() == revision + 2&&model.contentFingerprint()==hard);
+    check("soft_boundary_restored", model.revisionNumber() == revision + 2&&model.contentFingerprint()==soft);
     check("F6_returns_to_cut_menu",roll.keyPressed(juce::KeyPress(juce::KeyPress::F6Key))
         &&roll.currentTool()==PianoRollComponent::Tool::noteSeparation);
     model.resetDocument(data);

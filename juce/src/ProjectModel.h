@@ -1368,6 +1368,8 @@ public:
     void setTrackReferenceOnly(const juce::String& trackId, bool referenceOnly);
     bool swapReferenceTrackRoles(const juce::String& editTrackId,
         const juce::String& referenceTrackId, juce::String& error);
+    // nullopt: not a reversible same-recording boundary. true: hard.
+    static std::optional<bool> nativeSeparationState(const ProjectData&,const juce::String& leftId,const juce::String& rightId);
     bool setNativeSeparationHard(const juce::String& leftId,
         const juce::String& rightId, bool hard, juce::String& error);
     bool moveNativeSeparation(const juce::String& leftId, const juce::String& rightId,
@@ -1517,6 +1519,8 @@ public:
     void setBaseScale(const juce::String& scale);
     void setTrackCompose(const juce::String& trackId, bool enabled);
     void setTrackMuted(const juce::String& trackId, bool muted);
+    bool applyTrackMix(const juce::String& trackId,std::uint64_t expectedRevision,
+        std::optional<bool> muted,std::optional<bool> solo,std::optional<float> volume,std::optional<float> pan);
     void setTrackSolo(const juce::String& trackId, bool solo);
     void setTrackVolume(const juce::String& trackId, float volume);
     void setClipGainEnvelope(const juce::String& clipId, std::vector<GainEnvelopePoint> points);
@@ -1701,9 +1705,11 @@ public:
     [[nodiscard]] std::vector<juce::String> insertNotes(
         const juce::String& clipId, const std::vector<NoteData>& noteTemplates,
         double absoluteStartSeconds);
+    bool cutNativeAudioNotes(const std::vector<juce::String>& ids,std::uint64_t document,std::uint64_t expectedRevision);
     [[nodiscard]] std::vector<juce::String> insertNativeAudioClips(
         const juce::String& trackId, const std::vector<ClipData>& templates,
-        const std::vector<NativeConnection>& connections, double atSeconds);
+        const std::vector<NativeConnection>& connections, double atSeconds,
+        std::vector<NativeVirtualGroup> groups={},std::vector<NativeLogicalTransition> transitions={});
     [[nodiscard]] std::vector<juce::String> duplicateNotes(
         const std::vector<juce::String>& noteIds, const juce::String& targetClipId,
         double absoluteStartSeconds);
@@ -2194,6 +2200,8 @@ public:
 
 private:
     friend class ProjectRecovery;
+    std::optional<bool> editAcrossHardSeamsLocked(const std::vector<juce::String>& ids,double delta,float pitch,
+        std::optional<bool> leftEdge,juce::String* error);
     bool stretchSelectedTiming(const std::vector<juce::String>& ids,const juce::String& handle,
         double deltaSeconds,std::uint64_t expectedRevision,bool pair);
     bool decodeProjectState(const juce::MemoryBlock&,const juce::File&,juce::String&,bool claimedRecovery);
