@@ -479,9 +479,9 @@ ativeBodyPitch::measure/projected 是唯一音身校准权威（prepare 与冷�
 | DS 参数实际值 | `PM::setDiffSingerParameterCurve` | ID、参数键、点集 → ABS 实参；与偏移层区分 |
 | DS 预测缓存回收 | `PM::rememberDiffSingerParameters` | 渲染回传的预测曲线 → 工程可用预测；不当作新人工参数 |
 | DS 单点恢复 | `PM::restoreDiffSingerPitchPoint` | 修订、点位置 → 还原预测参考 |
-| DS 合成 | `DiffSingerRenderer::render` | UtauRenderRequest → C++/Python 桥 → PCM；没有必要再建一套通用 RPC 层 |
+| DS 合成 | `DiffSingerRenderer::render` | UtauRenderRequest → 进程内 ONNX（`DiffSingerNative`）→ PCM；没有必要再建一套通用 RPC 层 |
 
-DS Python 桥的实际操作是 `inspect / phonemize / timing / pitch / parameters / render`，见 [bridge.py](../juce/engines/diffsinger/bridge.py#L427)。同一个 `invoke` 是进程适配边界，操作枚举有业务区别，不能因“只有一个接口”而隐藏这些区别。
+DS 引擎的实际操作是 `inspect / phonemize / timing / pitch / parameters / render`，见 [DiffSingerNative.cpp](../juce/src/backend/DiffSingerNative.cpp) 的 `process`。同一个 `invoke` 是推理边界，操作枚举有业务区别，不能因“只有一个接口”而隐藏这些区别。
 
 ### 分析、播放、导出、素材与自动化
 

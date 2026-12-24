@@ -4055,7 +4055,13 @@ juce::String MainComponent::validateDsScope(bool whole,const juce::String& noteI
     if(noteId.isNotEmpty()&&std::find(selected.begin(),selected.end(),noteId)==selected.end())selected={noteId};
     if(!whole&&selected.empty())return utf8("请选中音符，或明确选择整轨操作。");
     const auto data=project.readSnapshot();std::set<juce::String> available;
-    for(const auto& t:data->tracks)if(t.id==selectedTrackId&&trackIsDiffSinger(t)&&t.compose&&!t.accompaniment&&!t.scoreReferenceOnly&&!t.referenceOnly)
+    // A note-menu action belongs to the clicked note's track, as in the
+    // generators below, even when another track still has the focus.
+    const auto owns=[&](const TrackData& t){
+        if(noteId.isEmpty())return t.id==selectedTrackId;
+        return std::any_of(t.clips.begin(),t.clips.end(),[&](const auto& c){return std::any_of(c.notes.begin(),c.notes.end(),[&](const auto& n){return n.id==noteId;});});
+    };
+    for(const auto& t:data->tracks)if(owns(t)&&trackIsDiffSinger(t)&&t.compose&&!t.accompaniment&&!t.scoreReferenceOnly&&!t.referenceOnly)
         for(const auto& c:t.clips)if(!c.muted)for(const auto& n:c.notes)if(!n.nativeUnpitched&&n.id.isNotEmpty()){
             if(!available.insert(n.id).second)return utf8("音符标识重复，请检查工程。");
         }
@@ -4277,7 +4283,7 @@ bool MainComponent::canChangeEditor(const TrackData& track) const
 {
     return track.compose&&!track.accompaniment&&!track.referenceOnly&&!track.scoreReferenceOnly
         &&!diffSingerBusy&&!sourceEditActive&&!pianoRoll.registrationViewActive()&&!spliceView
-        &&!importInProgress&&!projectRegistrationOperation&&!materialInputSession
+        &&!importInProgress&&!projectRegistrationBusy()&&!materialInputSession
         &&!communityDatasetImportBlocksProjectEdits()&&!exportBlocksProjectEdits();
 }
 
@@ -6476,6 +6482,7 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster* source)
         traceChange("Main selection validated");
         // Control refresh already updates the inspector after selection validation.
         refreshProjectControls(&data);traceChange("Main controls refreshed");
+        refreshRegistrationFromProject();
         menuItemsChanged();traceChange("Main notification complete");
     }
 }
@@ -6579,7 +6586,15 @@ void MainComponent::timerCallback()
     // Which UTAU notes have audio to show.  The roll compares each against the
     // note still under it, so a render finishing here is what makes a waveform
     // appear and an edit is what makes it go.
-    rememberDiffSingerParameters();
+    {
+        // Storing the prediction of the render just finished is not an edit by
+        // the user: it must not cancel the playback waiting for that render.
+        cancelSupersededPlayback();
+        const auto before=project.revisionNumber();
+        const bool waiting=playWhenRenderReady&&pendingPlaybackScope.revision==before;
+        rememberDiffSingerParameters();
+        if(const auto after=project.revisionNumber();waiting&&playWhenRenderReady&&after==before+1)pendingPlaybackScope.revision=after;
+    }
     {
         const auto utauStartMs = juce::Time::getMillisecondCounterHiRes();
         pianoRoll.setUtauNoteWaveforms(audio.utauNoteWaveforms());
@@ -7053,6 +7068,7 @@ void MainComponent::focusClip(const juce::String& clipId,const ProjectData* curr
 void MainComponent::focusNote(const juce::String& noteId)
 {
     selectedNoteId = noteId;
+    if(pianoRoll.registrationViewActive()&&noteId.isNotEmpty())selectRegistrationNotes({noteId});
     // Defence in depth: focusing may refresh interfaces that re-enter selection
     // notification. A nested focus for the SAME note must not rebuild again.
     if (focusingNote && noteId == focusingNoteId) return;
@@ -7329,7 +7345,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         menu.addItem(10, strings.text("file.assets"));
         menu.addItem(850, strings.text("material.pronunciationInput"));
         menu.addItem(851, strings.text("autoMaterial.command"), automaticMaterialSelectionAvailable());
-        menu.addItem(863,strings.text("Register project source materials..."),!projectRegistrationOperation);
+        menu.addItem(863,strings.text("Register project source materials..."),!projectRegistrationBusy());
         menu.addItem(864,strings.text("Retry material folder registration"),!projectRegistrationRetryRoots.empty());
         menu.addSeparator();
         menu.addItem(7, strings.text("file.exit"));
@@ -10160,7 +10176,7 @@ bool MainComponent::materialViewCurrent(const std::shared_ptr<MaterialInputSessi
 void MainComponent::cycleMaterialSource(const juce::String& id,int steps)
 {
     if(closingUI||sourceEditActive)return;
-    if(communityDatasetImportBlocksProjectEdits()||projectRegistrationOperation||importInProgress)
+    if(communityDatasetImportBlocksProjectEdits()||projectRegistrationBusy()||importInProgress)
     {showStatusText(strings.text("autoMaterial.busy"),5000);return;}
     const auto revision=project.revisionNumber();const auto data=project.snapshot();if(project.revisionNumber()!=revision)return;
     auto session=materialInputSession;
@@ -10447,7 +10463,7 @@ void MainComponent::scheduleNativeTrimSourceAnalysis(const ProjectData& data)
     std::map<juce::String,juce::File> files;
     for(const auto& track:data.tracks)if(trackShowsAllNativeRegions(track))
         for(const auto& clip:track.clips)for(const auto* source:clipSourceRegions(clip))
-            if(source->nativeSourcePitchPending&&!source->materialSourceAnalysisPending&&source->sourceFile.existsAsFile())
+            if((source->nativeSourcePitchPending||splicePitchMissing(*source))&&!source->materialSourceAnalysisPending&&source->sourceFile.existsAsFile())
                 files[source->sourceFile.getFullPathName()]=source->sourceFile;
     for(const auto& [path,file]:files)
     {

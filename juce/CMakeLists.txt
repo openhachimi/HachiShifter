@@ -400,6 +400,10 @@ target_sources(HachiShifterNext PRIVATE
     src/backend/UtauRenderer.cpp
     src/backend/DiffSingerRenderer.cpp
     src/backend/DiffSingerRenderer.h
+    src/backend/DiffSingerNative.cpp
+    src/backend/DiffSingerNative.h
+    src/backend/DiffSingerLexicon.cpp
+    src/backend/DiffSingerLexicon.h
     src/backend/UtauRenderer.h
     src/backend/UtauOtoOverride.h
     src/backend/AmplitudeEnvelopeCurve.h
@@ -527,20 +531,9 @@ else()
     target_compile_definitions(HachiShifterNext PRIVATE HACHI_HAS_ONNX_ANALYSIS=0 HACHI_HAS_ORT_DML=0)
 endif()
 
-add_custom_command(TARGET HachiShifterNext POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:HachiShifterNext>/engines/diffsinger"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/bridge.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/expressions.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/variance_retake.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/compatibility.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/runtime.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/inference.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/timing.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/pronunciation.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/english_g2p.py"
-        "${CMAKE_CURRENT_SOURCE_DIR}/engines/diffsinger/requirements.txt"
-        "$<TARGET_FILE_DIR:HachiShifterNext>/engines/diffsinger")
+# DiffSinger inference is native (DiffSingerNative.cpp). Only its pronunciation
+# data ships; engines/diffsinger/*.py stay in the source tree as the reference
+# for tools/diffsinger-native/compare.py.
 
 # Translations are external runtime data, never compiled into the executable.
 # Use a dependency-tracked target so TSV-only edits also reach local builds.

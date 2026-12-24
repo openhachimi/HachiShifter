@@ -26,6 +26,8 @@ MAINTENANCE = {name: ('out',) for name in (
 EXTENDED = {
     "analysis-delivery": ("out",),
     "native-edge-profile-gui": ("out",),
+    "wrench-sync": ("out",),
+    "splice-pitch": ("out",),
     "joined-vibrato": ("out",),
     "native-virtual-connection-ui": ("out",),
     "native-force-connection-ui": ("out",),

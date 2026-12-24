@@ -13,6 +13,7 @@ struct MainComponent::ProjectRegistrationOperation
     juce::String fingerprint,error;
     std::vector<ProjectMaterialRegistration::Locator> owners;
     std::atomic_bool cancel{false};
+    bool confirmed=false; // the user asked for it: from the dialog to the result
     std::thread worker;
     std::unique_ptr<ProjectMaterialRegistration::Lease> lease;
     bool japanesePronunciation = false;
@@ -55,6 +56,9 @@ std::vector<ProjectMaterialRegistration::Locator> unregisteredProjectOwners(cons
     return result;
 }
 }
+
+bool MainComponent::projectRegistrationBusy() const
+{ return projectRegistrationOperation&&projectRegistrationOperation->confirmed; }
 
 void MainComponent::cancelProjectMaterialRegistration()
 {
@@ -125,6 +129,7 @@ void MainComponent::confirmProjectMaterialRegistration(const std::shared_ptr<Pro
     if(closingUI||operation->cancel||projectRegistrationOperation!=operation)return;
     if(project.revisionNumber()!=operation->revision)
     {cancelProjectMaterialRegistration();showError(strings.text("The project changed before registration. Reopen the registration action for the current project."));return;}
+    operation->confirmed=true;
     juce::Component::SafePointer<MainComponent> safe(this);
     auto* dialog=new juce::AlertWindow(strings.text("Register project source materials"),
         strings.text("registration.confirmWithRecognition"),juce::MessageBoxIconType::QuestionIcon,this);

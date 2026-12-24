@@ -69,7 +69,9 @@ inline bool runDiffSingerSmoke(const juce::File& bank, const juce::File& folder)
     ProjectModel loaded;
     ok = loaded.load(folder.getChildFile("DiffSinger-你好.hjpx"), error) && ok;
     ok = loaded.snapshot().tracks.front().diffSingerSpeaker == "embeds/umidaji-rainbow" && ok;
-    AudioEngine engine;
+    // This check pulls blocks itself; a live device would run the same
+    // callback on a second thread.
+    AudioEngine engine(false);
     engine.prepareToPlay(512, 44100);
     engine.selectEveryUtauNote(loaded.snapshot());
     engine.syncProject(loaded.snapshot());

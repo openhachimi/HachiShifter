@@ -2057,9 +2057,26 @@ public:
         bool apply = true, const juce::String& audioVariantScope = {});
     void applySourceSettings(const juce::File& source,
                              const std::vector<SampleRegionSetting>& rows);
+    // What the wrench showed before the edit. Rows equal to `baseline` leave
+    // their note alone; notes without a row were not shown and are kept.
+    struct WrenchPlacement
+    {
+        std::vector<SampleRegionSetting> baseline;
+        std::map<juce::String,juce::String> notes; // row id -> note id
+    };
     bool applyWrenchRegions(const juce::String& clipId,std::uint64_t document,std::uint64_t expectedRevision,
         const juce::File& recording,const juce::String& sha,const std::vector<SampleRegionSetting>& rows,
-        bool preview,juce::String& error,bool projectOnly=false);
+        bool preview,juce::String& error,bool projectOnly=false,const WrenchPlacement* placement=nullptr);
+    // Same, for one recording cut into several clips. One undo step.
+    bool applyWrenchRegions(const std::vector<juce::String>& clipIds,std::uint64_t document,std::uint64_t expectedRevision,
+        const juce::File& recording,const juce::String& sha,const std::vector<SampleRegionSetting>& rows,
+        bool preview,juce::String& error,bool projectOnly=false,const WrenchPlacement* placement=nullptr);
+    // Commit wrench rows whose notes live in different clips: outer edges crop
+    // or reveal the recording, removed pieces go (their span may be taken over
+    // by a neighbour). One undo step.
+    bool editWrenchPieces(const std::vector<juce::String>& clipIds,std::uint64_t document,std::uint64_t expectedRevision,
+        const juce::File& recording,const juce::String& sha,const std::vector<SampleRegionSetting>& rows,
+        const WrenchPlacement& placement,juce::String& error);
     void setNoteMaterialLocalOverride(const juce::String& noteId, bool enabled);
     struct NoteMaterialLocalBinding
     {

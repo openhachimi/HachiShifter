@@ -149,7 +149,7 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
     if (closingUI) return;
     if (communityDatasetImportBlocksProjectEdits())
     { statusLabel.setText(strings.text("csv.wait"), juce::dontSendNotification); return; }
-    if (importInProgress || exportBlocksProjectEdits() || projectRegistrationOperation)
+    if (importInProgress || exportBlocksProjectEdits() || projectRegistrationBusy())
     { showError(strings.text("csv.busy")); return; }
     constexpr const char* windowKey = "community-dataset-import";
     communityDatasetImportWindows.removeClosed();
@@ -178,7 +178,7 @@ void MainComponent::showCommunityDatasetImport(const juce::File& initialRoot)
             return reject(safe ? safe->strings.text("csv.unavailable") : juce::String("Main unavailable"));
         if(safe->project.documentIdentity()!=document||safe->project.readSnapshot()->materialBrowserSessionId!=session)
             return reject(safe->strings.text("csv.drift"));
-        if (safe->importInProgress || safe->exportBlocksProjectEdits() || safe->projectRegistrationOperation || safe->pendingNativeAnalyses > 0)
+        if (safe->importInProgress || safe->exportBlocksProjectEdits() || safe->projectRegistrationBusy() || safe->pendingNativeAnalyses > 0)
             return reject(safe->strings.text("csv.busy"));
         if (!safe->assetManager || !plan.ready || plan.published || plan.audio.empty() || plan.manifest != plan.dataset.root.getChildFile("otto.ini"))
             return reject(safe->strings.text("csv.unavailable"));

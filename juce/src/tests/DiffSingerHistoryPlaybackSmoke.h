@@ -1,5 +1,6 @@
 #pragma once
 #include "../MainComponent.h"
+#include "../backend/DiffSingerRenderer.h"
 #include <iostream>
 namespace hachi {
 inline bool MainComponent::diagnosticDiffSingerHistoryPlayback(const juce::File& bank,const juce::File& output)
@@ -52,8 +53,15 @@ inline bool MainComponent::diagnosticDiffSingerHistoryPlayback(const juce::File&
         &&audio.utauNoteWaveforms()->size()==2);
     pianoRoll.setSelectedNoteIds({});updateUtauRenderSelection();audio.setPosition(0);
     publish();check("clearing_selection_keeps_DS_display",visible(0)&&visible(1));
-    check("space_key_handled",keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)));
+    // Preparation runs in the background, so Space may first wait for it. The
+    // editor's own timer tick then starts playback; run that tick here.
+    const auto started=[&]{for(int i=0;i<400&&playWhenRenderReady;++i){juce::Thread::sleep(10);timerCallback();stopTimer();}return audio.isPlaying()&&!playWhenRenderReady;};
+    const auto reportBefore=juce::JSON::toString(backend::DiffSingerRenderer::inferenceReport());
+    check("space_key_handled",keyPressed(juce::KeyPress(juce::KeyPress::spaceKey))&&started());
+    std::cout<<"space_state playing="<<audio.isPlaying()<<" waiting="<<playWhenRenderReady<<" current="<<audio.hasCurrentRenderedAudio()
+        <<" progress="<<audio.renderProgress().has_value()<<" device="<<(audio.devices().getCurrentAudioDevice()!=nullptr)<<" warning="<<audio.activeRenderWarnings()<<std::endl;
     check("space_reuses_completed_DS_without_new_inference",audio.isPlaying()&&!playWhenRenderReady
+        &&reportBefore==juce::JSON::toString(backend::DiffSingerRenderer::inferenceReport())
         &&audio.hasCurrentRenderedAudio()&&!audio.renderProgress()&&audio.activeRenderWarnings().isEmpty());
     check("space_key_stops",keyPressed(juce::KeyPress(juce::KeyPress::spaceKey))&&!audio.isPlaying());
     check("history_capture",audio.exportWav(output.getChildFile("history.wav"),error));
@@ -72,10 +80,12 @@ inline bool MainComponent::diagnosticDiffSingerHistoryPlayback(const juce::File&
     if(matches)for(int ch=0;ch<2;++ch)for(int s=0;s<history.getNumSamples();++s)
     {const auto expected=first.getSample(ch,s)+second.getSample(ch,s),delta=history.getSample(ch,s)-expected;energy+=expected*expected;residual+=delta*delta;}
     check("history_PCM_contains_both_scopes_once",matches&&energy>1e-5&&residual/energy<1e-5);
-    for(int i=0;i<3;++i){audio.setPosition(.5);keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));
+    for(int i=0;i<3;++i){audio.setPosition(.5);keyPressed(juce::KeyPress(juce::KeyPress::spaceKey));started();
         check("repeat_space_keeps_cached_audio_and_red_line",audio.isPlaying()&&!audio.renderProgress()&&audio.position()>=.5&&audio.position()<.7);
         audio.stop();}
     project.setNoteLabel("note-0","RR");project.dispatchPendingMessages();
+    std::cout<<"edit_state pending="<<audio.preparationPending()<<" progress="<<audio.renderProgress().has_value()<<std::endl;
+    wait();
     check("edited_score_does_not_replay_stale_history",!audio.hasCurrentRenderedAudio());
     publish();check("score_edit_invalidates_stale_DS_display",!visible(0)&&!visible(1));
     // Explicit selection still requests fresh synthesis and obeys DS overlap rules.

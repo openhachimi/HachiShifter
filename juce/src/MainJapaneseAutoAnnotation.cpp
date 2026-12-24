@@ -42,7 +42,7 @@ void MainComponent::registerJapaneseMaterialLanguage(const juce::File& root,cons
         if(!safe||safe->closingUI)return false;
         if(safe->project.documentIdentity()!=document||safe->project.revisionNumber()!=revision
             ||safe->project.readSnapshot()->materialBrowserSessionId!=session){safe->showError(safe->strings.text("jaAuto.drift"));return false;}
-        if(!safe->assetManager||safe->importInProgress||safe->projectRegistrationOperation||safe->exportBlocksProjectEdits()
+        if(!safe->assetManager||safe->importInProgress||safe->projectRegistrationBusy()||safe->exportBlocksProjectEdits()
             ||safe->communityDatasetImportBlocksProjectEdits()||(safe->japaneseAutoAnnotationState&&safe->japaneseAutoAnnotationState->wizard)){
             safe->showError(safe->strings.text("jaAuto.busy"));return false;
         }
@@ -160,7 +160,7 @@ void MainComponent::cancelJapaneseAutoAnnotation()
 void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juce::File& currentAudio, NativeMaterialWaveformEditor* origin)
 {
     if (closingUI) return;
-    if (materialLanguageCancel || communityDatasetImportBlocksProjectEdits() || importInProgress || exportBlocksProjectEdits() || projectRegistrationOperation)
+    if (materialLanguageCancel || communityDatasetImportBlocksProjectEdits() || importInProgress || exportBlocksProjectEdits() || projectRegistrationBusy())
     { showError(strings.text("jaAuto.busy")); return; }
     if (!root.isDirectory() || (currentAudio != juce::File{} && (!currentAudio.existsAsFile() || !currentAudio.isAChildOf(root))))
     { showError(strings.text("jaAuto.unavailable")); return; }
@@ -207,7 +207,7 @@ void MainComponent::showJapaneseAutoAnnotation(const juce::File& root, const juc
             || !safe->annotationPublicationGateHeldBy(japaneseGateOwner))
             return reject(safe ? safe->strings.text("jaAuto.unavailable") : juce::String("Main unavailable"));
         if(safe->project.documentIdentity()!=document)return reject(safe->strings.text("jaAuto.drift"));
-        if (safe->importInProgress || safe->exportBlocksProjectEdits() || safe->projectRegistrationOperation)
+        if (safe->importInProgress || safe->exportBlocksProjectEdits() || safe->projectRegistrationBusy())
             return reject(safe->strings.text("jaAuto.busy"));
         if (!safe->assetManager || !plan.ready || plan.results.empty() || plan.manifest != plan.root.getChildFile("otto.ini"))
             return reject(safe->strings.text("jaAuto.unavailable"));

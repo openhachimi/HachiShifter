@@ -110,6 +110,70 @@ inline void refreshNativeTrimPitch(NoteData& note,ClipData& clip)
     note.sourceMidiCenter=centre;note.sourcePitchMeasured=true;
 }
 
+// A recording dropped into the splice view starts as one block at C4 with no
+// measured pitch. C4 as the exact source centre marks such a block, also when
+// it was cut or stretched before its analysis arrived.
+constexpr float splicePlaceholderMidi=60.f;
+inline bool splicePlaceholderNote(const NoteData& n)
+{
+    return !n.nativeUnpitched&&n.pronunciationKind==PronunciationKind::normal&&n.materialRegionId.isEmpty()
+        &&!n.nativeScoreMaterialAligned&&(!n.sourcePitchMeasured||n.sourceMidiCenter==splicePlaceholderMidi);
+}
+inline bool hasSplicePlaceholder(const ClipData& c)
+{
+    return c.spliceImported&&c.parts.empty()&&c.materialSourceFingerprint.isEmpty()&&!c.materialSourceAnalysisPending
+        &&std::any_of(c.notes.begin(),c.notes.end(),splicePlaceholderNote);
+}
+inline bool splicePitchMissing(const ClipData& c)
+{ return hasSplicePlaceholder(c)&&!(c.nativeSourcePitchComplete&&c.nativeSourcePitch&&c.nativeSourcePitch->size()>1); }
+
+// Give the block its measured pitch. The block stays one note; a pitch the
+// user already chose stays the target, only what it is shifted FROM changes.
+inline bool adoptSplicePitch(ClipData& c)
+{
+    if(!hasSplicePlaceholder(c)||splicePitchMissing(c))return false;
+    const auto clock=nativeClipClock(c);if(clock.size()<2)return false;
+    bool changed=false;
+    for(auto& n:c.notes)
+    {
+        if(!splicePlaceholderNote(n))continue;
+        const auto from=c.sourceOffsetSeconds+nativeSourceTimeAt(clock,n.startSeconds),to=c.sourceOffsetSeconds+nativeSourceTimeAt(clock,n.startSeconds+n.durationSeconds);
+        std::vector<std::pair<double,NativeSourcePitchPoint>> points;
+        const auto add=[&](double t,double source){if(const auto ref=nativeReferencePitchAt(c,source))points.push_back({t,*ref});
+            else points.push_back({t,NativeSourcePitchPoint{source,0.f,0.f,false}});};
+        add(0.,from);
+        for(const auto& p:*c.nativeSourcePitch)if(p.sourceSeconds>from+1.e-6&&p.sourceSeconds<to-1.e-6)
+        {
+            const auto t=nativeTargetTimeAt(clock,p.sourceSeconds-c.sourceOffsetSeconds)-n.startSeconds;
+            if(t>points.back().first+1.e-9&&t<n.durationSeconds-1.e-9)points.push_back({t,p});
+        }
+        add(n.durationSeconds,to);
+        std::vector<float> voiced;for(const auto& [t,p]:points)if(p.voiced)voiced.push_back(p.midi);
+        const bool first=!n.sourcePitchMeasured;
+        if(voiced.empty()){if(first){n.sourcePitchMeasured=true;changed=true;}continue;} // breath or noise: nothing to tune from
+        std::nth_element(voiced.begin(),voiced.begin()+voiced.size()/2,voiced.end());const auto centre=voiced[voiced.size()/2];
+        if(!first&&std::abs(centre-n.sourceMidiCenter)<1.e-4f)continue;
+        const bool authored=n.pitchUserAuthored||!n.pitchControlPoints.empty();
+        if(first&&!authored&&n.midiNote==splicePlaceholderMidi)n.midiNote=centre;
+        const auto old=n.contour;n.contour.clear();
+        for(const auto& [t,p]:points)
+        {
+            PitchPoint q;q.timeSeconds=t;q.voiced=p.voiced;
+            // Unvoiced points carry the centre, not a jump to zero.
+            q.relativeCents=p.voiced?(p.midi-centre)*100:0.f;q.withoutVibratoCents=p.voiced?(p.withoutVibratoMidi-centre)*100:0.f;
+            n.contour.push_back(q);
+        }
+        if(authored)for(auto& q:n.contour) // keep a hand-drawn target
+        {
+            const auto right=std::lower_bound(old.begin(),old.end(),q.timeSeconds,[](const auto& p,double t){return p.timeSeconds<t;});
+            if(old.empty())break;
+            const auto& near=right==old.end()?old.back():*right;q.hasManualTarget=near.hasManualTarget;q.manualTargetCents=near.manualTargetCents;
+        }
+        n.sourceMidiCenter=centre;n.sourcePitchMeasured=true;changed=true;
+    }
+    return changed;
+}
+
 inline void extendNativeTrimContour(NoteData& note,const NoteData& before,ClipData& clip,double headAdded)
 {
     const auto clock=nativeClipClock(clip);

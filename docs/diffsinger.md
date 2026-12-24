@@ -10,7 +10,7 @@ DF 参数曲线见内部更新 001；音源预检与反复试听加速见更新 
 1. 导入 MIDI 或创建音符，每个音符输入一个音节的歌词。
 2. 选择谋•UTAU 算法，选择 DiffSinger 音源根目录。后台预检通过后才切换音源；失败时显示缺失/不兼容文件，并保留原轨道音源。可在编辑菜单取消预检。
 3. 打开“音源库设置”，选择语言词典和音色。默认 `zh`，汉字结合相邻歌词转换无声调拼音；特殊读音可单独覆盖。
-4. 编辑 → **DiffSinger 生成 pitch**。未选音符时生成整轨；选中音符时仅重生成选中范围，现有音高作为锁定上下文。编辑菜单和音符右键均有入口。
+4. 编辑 → **DS 重新生成整轨 pitch** 生成整轨；选中音符后用 **DS 重生成选中音符 pitch** 仅重算选中范围，现有音高作为锁定上下文。编辑菜单和音符右键均有入口。
 5. 可手动编辑生成的曲线，播放或导出 WAV。Ctrl+Z 一次撤销整次生成。语言、音色和曲线随工程保存。
 
 生成过程中可继续编辑；若工程发生修改，生成结果会被丢弃，防止覆盖新修改。
@@ -86,7 +86,7 @@ DS 的完整 pitch 采样继续用于显示和合成；标点模式只把首尾�
 
 选中一个或多个音符 → **DS 局部重生成 pitch**。模型收到现有实际音高（含手调和颤音）以及选区掩码，未选音符与间隙作为锁定上下文，结果只写入所选音符；相隔的未选乐句不运行 pitch 推理。修改歌词、读音、音素时长或 PEXP 后，可用此入口更新相关音符。
 
-局部生成替换选中音符内部已有修音；边界 20 ms 内衔接原曲线，选区外控制点保留。选中音符的颤音会烘入新曲线，避免重复叠加；未选音符参数和控制点不变。若要重新处理全部音符，使用 **DS 重新生成整轨 pitch**，或取消选择后生成。缺少 retake 输入的音源会明确提示不支持局部生成，仍可整轨生成。
+局部生成替换选中音符内部已有修音；边界 20 ms 内衔接原曲线，选区外控制点保留。选中音符的颤音会烘入新曲线，避免重复叠加；未选音符参数和控制点不变。若要重新处理全部音符，使用 **DS 重新生成整轨 pitch**。缺少 retake 输入的音源会明确提示不支持局部生成，仍可整轨生成。
 
 可在编辑菜单取消任务；生成期间工程发生修改，结果不写回。一次写入可 Ctrl+Z 撤销。局部推理的粒度是相关乐句，不保证短选区的耗时按音符数量同比下降。
 
@@ -145,7 +145,7 @@ DF 曲线与 WCSNDM 曲线分别保存（工程中 DF 参数使用 `DS:` 前缀�
 
 ## 当前范围
 
-- Windows x64，ONNX Runtime CPU / DirectML GPU 推理；每个编辑器进程复用一个私有后台进程，最多保留一个音源的模型。闲置 120 秒释放模型与缓存；切换音源/语言/默认音色，或检测到音源文件修改时重新加载。取消任务会终止正在推理的后台，下次自动重建；退出编辑器也会终止后台。
+- Windows x64，ONNX Runtime CPU / DirectML GPU 推理；在编辑器进程内由一个专用线程执行，不启动 Python 或其他后台进程，最多保留一个音源的模型。闲置 120 秒释放模型与缓存；切换音源/语言/默认音色，或检测到音源文件修改时重新加载。取消任务会中断正在运行的模型，已载入的模型保留；退出编辑器会等待线程结束。
 - 乐句按间隙或约 15 秒拆分（连续延音除外）。复用时长布局和声码器；未改变的乐句复用合成结果，只修改 DYN 时使用原始声音重新计算响度。修改音素时长、pitch、发音或声学参数会使相应声音缓存失效。
 - 声音缓存上限 64 MiB、时长布局缓存上限 8 MiB，分别最多 32 项；另有两组各 16 MiB 的参数预测上下文/历史缓存，最多 16 / 32 项。模型本身的内存另计。首次加载仍需等待，GPU 支持与质量选择见更新 010。
 - 读取 `dsconfig.yaml`、TXT/JSON 音素表、语言 ID、说话人 embedding、`dsdur`、可选 `dspitch` / `dsvariance`。
@@ -175,10 +175,18 @@ https://github.com/Team-BRAPA/Umidaji-DiffSinger/releases/tag/v110
 
 ## 开发与验证
 
-适配器：`juce/engines/diffsinger/bridge.py`、`expressions.py`、`compatibility.py` 、`runtime.py` 和 `timing.py`，C++ 接入：`backend/DiffSingerRenderer.cpp`。
-发行版包括 `engines/python/python.exe`、适配器及 `engines/diffsinger/packages` 中的依赖。
-使用匹配 Python 版本的 `requirements.txt` 安装到 packages；不依赖开发机绝对路径。
-开发/测试可设置 `HACHI_DIFFSINGER_RUNTIME` 指向含 python 和 diffsinger 的 engines 目录。
+引擎：`backend/DiffSingerNative.cpp`（音源、规划、预测、合成、推理线程）与 `backend/DiffSingerLexicon.cpp`（拼音、CMUdict、英文生词预测）；工程缓存与请求入口：`backend/DiffSingerRenderer.cpp`。使用编辑器自带的 ONNX Runtime / DirectML，运行时只读取 `engines/diffsinger/pronunciation-data`。
+`HACHI_DIFFSINGER_RUNTIME` 可指向另一个含 `diffsinger/pronunciation-data` 的 engines 目录。
+引擎输出发生变化时，须修改 `DiffSingerRenderer.cpp` 中 `engine` 的标识，使旧工程缓存失效。
+
+`juce/engines/diffsinger/*.py` 是 0.31 的参考实现，只用于对比，不随程序部署。对比步骤（合成音源只需生成一次，需要 `onnx` 包）：
+1. `tools/diffsinger-native/make-banks.py <diffsinger 目录> <pc_nsf_hifigan.onnx> <新目录>`
+2. `tools/diffsinger-native/compare.py requests`，再运行 `reference`（原 Python 环境）
+3. `HachiShifter Next.exe --ds-native <请求.json> <pronunciation-data> <新目录>`
+4. `compare.py diff <参考目录> <原生目录> <请求.json>`
+合成音源是固定随机权重的接口模型，不是真实歌手，不能代替听感验收。
+
+与 OpenUtau 的关系：模型输入、时长分组、起始辅音、`max_depth` 单位（未启用连续加速时按 1000 步计）和采样接口对照其 C# 实现；歌词转换、参数锁定、局部重算沿用本软件原有规则。
 
 真实模型测试：`juce/tests/diffsinger_smoke.py <bridge.py> <音源目录> <输出目录>`。
 应用集成测试：`HachiShifter Next.exe --smoke-diffsinger <音源目录> <输出目录>`，覆盖 pitch 写入、过期结果拒绝、一次撤销/重做、工程保存读取、AudioEngine 播放和 WAV 导出。

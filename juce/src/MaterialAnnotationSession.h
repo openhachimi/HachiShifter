@@ -50,6 +50,12 @@ public:
     // Provisional regions are not edits: opening then leaving writes nothing.
     bool suggestBasicRegions(std::vector<SampleRegionSetting>,juce::String& error);
     bool provisional() const {return suggested;}
+    // Show the notes of one project placement instead of the library rows. The
+    // library rows which are not among them stay in `context`: shown for
+    // orientation, never edited here, and written back unchanged by save().
+    bool setPlacementRows(std::vector<SampleRegionSetting> rows,std::vector<SampleRegionSetting> context,juce::String& error);
+    void setContextRows(std::vector<SampleRegionSetting> context);
+    const std::vector<SampleRegionSetting>& contextRows() const { return context; }
     bool placementPending=false; // existing registration not yet applied to this raw clip
     const std::vector<SampleRegionSetting>& rows() const { return draft; }
     double durationSeconds() const { return duration; }
@@ -110,6 +116,7 @@ private:
     bool publishedAudioVariant = false;
     double duration = 0;
     std::vector<SampleRegionSetting> draft;
+    std::vector<SampleRegionSetting> context;
     std::vector<std::vector<SampleRegionSetting>> undoStates, redoStates;
 };
 }

@@ -19,7 +19,8 @@ std::shared_ptr<MaterialAnnotationSession> PianoRollComponent::registrationSessi
 std::vector<juce::String> PianoRollComponent::registrationSelection() const
 { return registration ? std::vector<juce::String>(registration->selected.begin(), registration->selected.end()) : std::vector<juce::String>{}; }
 
-void PianoRollComponent::enterRegistrationView(std::shared_ptr<MaterialAnnotationSession> session, const juce::String& focusRegionId)
+void PianoRollComponent::enterRegistrationView(std::shared_ptr<MaterialAnnotationSession> session, const juce::String& focusRegionId,
+    std::map<juce::String, float> noteMidi)
 {
     if (!session) return;
     finishRegistrationInput(false);
@@ -33,6 +34,9 @@ void PianoRollComponent::enterRegistrationView(std::shared_ptr<MaterialAnnotatio
     draggedNote.clear(); dragMode = DragMode::none;
     registration = std::make_unique<PianoRollRegistrationState>();
     registration->session = std::move(session);
+    registration->noteMidi = std::move(noteMidi);
+    if (const auto at = registration->noteMidi.find(focusRegionId); at != registration->noteMidi.end()) registration->fallbackMidi = at->second;
+    else if (!registration->noteMidi.empty()) registration->fallbackMidi = registration->noteMidi.begin()->second;
     registration->savedView = saved; registration->haveSavedView = haveSaved;
     juce::Component::SafePointer<PianoRollComponent> safe(this);
     registration->waveform.setOnChanged([safe] { if (safe) safe->repaint(); });
@@ -50,6 +54,53 @@ void PianoRollComponent::enterRegistrationView(std::shared_ptr<MaterialAnnotatio
     }
     grabKeyboardFocus();
     repaint();
+}
+
+void PianoRollComponent::setRegistrationSelection(const std::vector<juce::String>& regionIds)
+{
+    if (!registration) return;
+    const auto& rows = registration->session->rows();
+    std::set<juce::String> next;
+    for (const auto& id : regionIds)
+        if (std::any_of(rows.begin(), rows.end(), [&](const auto& r) { return r.materialRegionId == id; })) next.insert(id);
+    if (next == registration->selected) return;
+    registration->selected = std::move(next);
+    repaint();
+}
+
+void PianoRollComponent::setRegistrationParents(std::vector<PianoRollRegistrationParent> parents, bool live)
+{
+    if (!registration) return;
+    registration->parents = std::move(parents); registration->live = live;
+    repaint();
+}
+
+std::vector<PianoRollRegistrationParent> PianoRollComponent::registrationParents() const
+{ return registration ? registration->parents : std::vector<PianoRollRegistrationParent>{}; }
+
+juce::Rectangle<float> PianoRollComponent::registrationParentBounds(const PianoRollRegistrationParent& parent) const
+{
+    // Directly above the highest piece it contains, clear of the piece labels.
+    auto top = registration ? midiToY(registration->fallbackMidi) : 0.f; bool found = false;
+    const auto x0 = timeToX(parent.startSeconds), x1 = timeToX(parent.endSeconds);
+    for (const auto& blob : registrationLayout())
+        if (blob.bounds.getCentreX() > x0 && blob.bounds.getCentreX() < x1)
+        { top = found ? std::min(top, blob.bounds.getY()) : blob.bounds.getY(); found = true; }
+    return {x0, top - 38.f - 18.f * float(parent.level), std::max(24.f, x1 - x0), 16.f};
+}
+
+void PianoRollComponent::setRegistrationNotePitches(std::map<juce::String, float> midi)
+{ if (registration) { registration->noteMidi = std::move(midi); repaint(); } }
+
+void PianoRollComponent::registrationRowsReplaced()
+{
+    if (!registration) return;
+    const auto& rows = registration->session->rows();
+    std::erase_if(registration->selected, [&](const auto& id)
+    { return std::none_of(rows.begin(), rows.end(), [&](const auto& r) { return r.materialRegionId == id; }); });
+    if (registration->dragRegion.isNotEmpty() && std::none_of(rows.begin(), rows.end(), [&](const auto& r) { return r.materialRegionId == registration->dragRegion; }))
+        registration->drag = PianoRollRegistrationState::Drag::none;
+    updateCanvasSize(); repaint();
 }
 
 void PianoRollComponent::exitRegistrationView()
@@ -102,7 +153,8 @@ std::vector<PianoRollComponent::RegistrationBlob> PianoRollComponent::registrati
     const auto& rows = registration->session->rows();
     std::vector<std::optional<float>> pitch(rows.size());
     for (std::size_t i = 0; i < rows.size(); ++i)
-        if (registration->pitch) pitch[i] = medianMeasuredPitch(*registration->pitch, rows[i].regionStartSeconds, rows[i].regionEndSeconds);
+        if (const auto at = registration->noteMidi.find(rows[i].materialRegionId); at != registration->noteMidi.end()) pitch[i] = at->second;
+        else if (registration->pitch) pitch[i] = medianMeasuredPitch(*registration->pitch, rows[i].regionStartSeconds, rows[i].regionEndSeconds);
     for (std::size_t i = 0; i < rows.size(); ++i)
     {
         const auto& row = rows[i];
@@ -221,12 +273,29 @@ void PianoRollComponent::paintRegistrationView(juce::Graphics& g, juce::Rectangl
         }
         // Alias label above the blob, like a lyric.
         const auto label = (row.name.isNotEmpty() ? row.name : juce::String("-"))
-            + (blob.measured ? juce::String() : " · " + strings.text("registration.unmeasured"));
+            + (blob.measured ? juce::String() : juce::String::fromUTF8(" · ") + strings.text("registration.unmeasured"));
         g.setFont(juce::jlimit(9.f, 12.f, rowHeight - 6.f));
         const juce::Rectangle<float> tag(box.getX(), box.getY() - 16.f, std::max(28.f, g.getCurrentFont().getStringWidthFloat(label) + 8.f), 14.f);
         g.setColour(Palette::panelRaised.withAlpha(.92f)); g.fillRoundedRectangle(tag, 3.f);
         g.setColour(selected ? Palette::text : Palette::textMuted.brighter(.3f));
         g.drawText(label, tag.reduced(4.f, 0.f), juce::Justification::centredLeft, false);
+    }
+    for (const auto& parent : state.parents)
+    {
+        const auto bar = registrationParentBounds(parent);
+        if (!bar.intersects(visible)) continue;
+        bool all = false;
+        for (const auto& row : rows)
+        {
+            const auto middle = (row.regionStartSeconds + row.regionEndSeconds) * .5;
+            if (middle <= parent.startSeconds || middle >= parent.endSeconds) continue;
+            all = state.selected.count(row.materialRegionId) != 0;
+            if (!all) break;
+        }
+        g.setColour((all ? Palette::selection : Palette::panelRaised).withAlpha(all ? .55f : .92f)); g.fillRoundedRectangle(bar, 3.f);
+        g.setColour(Palette::selection.withAlpha(.9f)); g.drawRoundedRectangle(bar, 3.f, 1.f);
+        g.setColour(Palette::text); g.setFont(11.f);
+        g.drawText(parent.name.isEmpty() ? juce::String("-") : parent.name, bar.reduced(5.f, 0.f), juce::Justification::centredLeft, true);
     }
     // Live drag guide with the source time it will commit.
     if (state.drag != PianoRollRegistrationState::Drag::none && state.dragMoved)
@@ -248,16 +317,16 @@ void PianoRollComponent::paintRegistrationView(juce::Graphics& g, juce::Rectangl
     const auto file = state.session->sourceAudio().getFileName();
     juce::String title = strings.text("registration.title") + " · " + file + " · "
         + juce::String(int(rows.size())) + " " + strings.text("registration.count");
-    if (state.session->dirty()) title += " · " + strings.text("registration.unsaved");
-    if (state.pitchPending) title += " · " + strings.text("registration.pitchPending");
-    else if (!state.pitch) title += " · " + strings.text("registration.pitchMissing");
+    if (state.session->dirty()) title += juce::String::fromUTF8(" · ") + strings.text("registration.unsaved");
+    if (state.pitchPending) title += juce::String::fromUTF8(" · ") + strings.text("registration.pitchPending");
+    else if (!state.pitch && state.noteMidi.empty()) title += juce::String::fromUTF8(" · ") + strings.text("registration.pitchMissing");
     juce::Rectangle<float> banner(float(keyboardX + 64), visible.getY() + 6.f, std::min(980.f, visible.getWidth() - 76.f), 34.f);
     g.setColour(Palette::panelRaised.withAlpha(.95f)); g.fillRoundedRectangle(banner, 5.f);
     g.setColour(Palette::selection.withAlpha(.8f)); g.drawRoundedRectangle(banner, 5.f, 1.2f);
     auto content = banner.reduced(8.f, 3.f);
     const std::pair<int, juce::String> buttons[] {
         {regBack, strings.text("registration.back")}, {regClassic, strings.text("registration.classic")},
-        {regSave, strings.text(state.session->provisional()&&!state.session->hasPublishedAudioVariant()?"registration.keepLibrary":"registration.save")},
+        {regSave, strings.text(state.live||(state.session->provisional()&&!state.session->hasPublishedAudioVariant())?"registration.keepLibrary":"registration.save")},
         {regAudition,strings.text("registration.listenDraft")} };
     g.setFont(12.f);
     for (const auto& [action, text] : buttons)
@@ -276,7 +345,7 @@ void PianoRollComponent::paintRegistrationView(juce::Graphics& g, juce::Rectangl
     g.setColour(Palette::text); g.setFont(12.f);
     g.drawText(title, content.removeFromTop(15.f), juce::Justification::centredLeft, true);
     g.setColour(Palette::textMuted); g.setFont(10.5f);
-    g.drawText(strings.text(state.session->provisional()?"registration.basicHint":"registration.hint"), content, juce::Justification::centredLeft, true);
+    g.drawText(strings.text(state.live?"registration.liveHint":state.session->provisional()?"registration.basicHint":"registration.hint"), content, juce::Justification::centredLeft, true);
 }
 
 bool PianoRollComponent::registrationMouseDown(const juce::MouseEvent& event)
@@ -333,6 +402,15 @@ bool PianoRollComponent::registrationMouseDown(const juce::MouseEvent& event)
             { if (!state.selected.erase(it->id)) state.selected.insert(it->id); }
             else if (event.mods.isShiftDown()) state.selected.insert(it->id);
             else state.selected = {it->id};
+            repaint(); return true;
+        }
+    for (const auto& parent : state.parents)
+        if (registrationParentBounds(parent).contains(event.position))
+        {
+            if (!event.mods.isShiftDown() && !event.mods.isCtrlDown() && !event.mods.isCommandDown()) state.selected.clear();
+            for (const auto& row : rows)
+                if (const auto middle = (row.regionStartSeconds + row.regionEndSeconds) * .5; middle > parent.startSeconds && middle < parent.endSeconds)
+                    state.selected.insert(row.materialRegionId);
             repaint(); return true;
         }
     state.selected.clear();
@@ -471,7 +549,11 @@ bool PianoRollComponent::registrationKeyPressed(const juce::KeyPress& key)
     }
     if (command && key.getKeyCode() == 'S') { if (onRegistrationSaveRequested) onRegistrationSaveRequested(); return true; }
     if (command && (key.getKeyCode() == 'Y' || (key.getKeyCode() == 'Z' && mods.isShiftDown())))
-    { const bool ok = state.session->redo(); registrationEdited(ok, ok ? juce::String() : juce::String()); return true; }
+    {
+        if (!state.session->canRedo() && state.live && onRegistrationUndo) { onRegistrationUndo(true); return true; }
+        const bool ok = state.session->redo(); registrationEdited(ok, {}); return true;
+    }
+    if (command && key.getKeyCode() == 'Z' && !state.session->canUndo() && state.live && onRegistrationUndo) { onRegistrationUndo(false); return true; }
     if (command && key.getKeyCode() == 'Z') { const bool ok = state.session->undo(); registrationEdited(ok, {}); return true; }
     if (key.isKeyCode(juce::KeyPress::deleteKey) || key.isKeyCode(juce::KeyPress::backspaceKey))
     {
@@ -494,6 +576,8 @@ void PianoRollComponent::registrationEdited(bool ok, const juce::String& error)
         it = std::none_of(rows.begin(), rows.end(), [&](const auto& r) { return r.materialRegionId == *it; })
             ? registration->selected.erase(it) : std::next(it);
     if (ok && onRegistrationChanged) onRegistrationChanged();
+    if (!registration) return;
+    if (onRegistrationSelectionChanged) onRegistrationSelectionChanged();
     updateCanvasSize();
     repaint();
 }
@@ -526,7 +610,7 @@ bool PianoRollComponent::finishRegistrationInput(bool accept,int direction)
         for(int i=0;i<int(rows.size());++i)if(registration->selected.count(rows[size_t(i)].materialRegionId))
             at=direction>0?std::max(i,at):std::min(i,at);
         at+=direction;
-        if(at>=0&&at<int(rows.size())){registration->selected={rows[size_t(at)].materialRegionId};registrationRename();return true;}
+        if(at>=0&&at<int(rows.size())){registration->selected={rows[size_t(at)].materialRegionId};if(onRegistrationSelectionChanged)onRegistrationSelectionChanged();registrationRename();return true;}
     }
     grabKeyboardFocus();return true;
 }

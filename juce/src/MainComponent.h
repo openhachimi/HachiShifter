@@ -543,6 +543,8 @@ public:
     juce::var diagnosticMaterialPickerQueryEvidence() const;
     void diagnosticMaterialPickerExpireLookupForTest();
     bool diagnosticMaterialVariantHandoffUi(const juce::File& output);
+    bool diagnosticSplicePitch(const juce::File& output,const juce::File& song,const juce::StringArray& recordings);
+    bool diagnosticWrenchSync(const juce::File& output,const juce::File& song={});
     bool diagnosticProjectRegistrationUi(const juce::File& output);
     bool diagnosticRegistrationJapaneseChoiceUi(const juce::File& output);
     bool diagnosticSourcePreviewUi(const juce::File& output);
@@ -945,6 +947,21 @@ private:
     void auditionRegistration();
     std::shared_ptr<std::atomic_bool> registrationAuditionCancel;
     void finishRegistrationExit();
+    // The wrench as a live view of one placement's notes (MainRegistrationView.inc).
+    bool showPlacementInRegistration(const std::vector<ClipData>& clips,juce::String& error);
+    void updateRegistrationParents(const std::vector<ClipData>& clips);
+    // All clips holding pieces cut from the same take as `clipId`.
+    std::vector<ClipData> registrationPieces(const ProjectData& data,const juce::String& clipId) const;
+    static bool rawRegistrationClip(const TrackData& track,const ClipData& clip);
+    std::vector<juce::String> registrationClipIds;
+    void commitRegistrationEdit();
+    void refreshRegistrationFromProject();
+    void syncRegistrationSelectionToNotes();
+    void selectRegistrationNotes(const std::vector<juce::String>& noteIds);
+    bool registrationLive=false;
+    std::uint64_t registrationSeenRevision=0;
+    ProjectModel::WrenchPlacement registrationBinding;
+    std::vector<SampleRegionSetting> registrationLibraryRows;
     bool saveRegistration(juce::String& error);
     void openRegistrationInClassicView();
     void reloadRegistrationAfterPublication(const juce::File& changed);
@@ -1075,6 +1092,9 @@ private:
     bool communityDatasetImportBlocksProjectEdits() const;
     struct ProjectRegistrationOperation;
     std::shared_ptr<ProjectRegistrationOperation> projectRegistrationOperation;
+    // Registering, not merely offering to: the strip shown after opening a
+    // project with unregistered recordings waits for the user and blocks nothing.
+    bool projectRegistrationBusy() const;
     // Optional diagnostic host override; normal runs read only the dedicated
     // Japanese model-root preference and never borrow algorithm.hifiganPath.
     std::function<juce::File()> projectRegistrationJapaneseModelRootForTest;

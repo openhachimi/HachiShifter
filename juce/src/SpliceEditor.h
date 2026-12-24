@@ -136,7 +136,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
     {
         if(!retain)selection.clear();if(id.isNotEmpty())selection.insert(id);
         selected=id;const auto* b=current();const bool writable=b&&editable&&!b->note.startsWith("view-only:");
-        gain.setEnabled(writable);cut.setEnabled(writable&&b->independent);remove.setEnabled(writable&&b->independent);
+        gain.setEnabled(writable);cut.setEnabled(writable&&b->independent);remove.setEnabled(editable&&!ids().empty());
         presets.setEnabled(writable&&!selection.empty());
         for(auto* button:{&minus,&plus})button->setEnabled(writable);loop.setEnabled(b!=nullptr);
         clipLevel.setEnabled(writable&&b->independent);
@@ -210,6 +210,17 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         if(created.empty()){report(tr("softBlocked"));return;}
         selected=created.front();selection={created.begin(),created.end()};report({});model.dispatchPendingMessages();
     }
+    // The tuning view's own command: every selected note, whether it owns its
+    // clip or shares it, with its links, as one undo step.
+    void deleteSelection()
+    {
+        const auto targets=ids();if(targets.empty()||!ready())return;
+        action=none;stopLoop(false);
+        const auto before=model.revisionNumber();
+        model.removeNotes(targets);
+        if(model.revisionNumber()==before){report(tr("blocked"));return;}
+        clearSelection();report({});model.dispatchPendingMessages();
+    }
     void execute(int command,double at)
     {
         if(!ready()||!current())return;
@@ -238,6 +249,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         menu.addItem(19,strings.text("edit.copyAudioNotes"),bool(onCopyAudioNotes));
         menu.addItem(21,strings.text("edit.cutNotes"),bool(onCutAudioNotes));
         menu.addItem(20,strings.text("edit.pasteAudioNotes"),canPasteAudioNotes&&canPasteAudioNotes());
+        menu.addItem(22,tr("delete")+" (Del)",editable&&!list.empty());
         menu.addSeparator();
         menu.addItem(18,tr("zoomSample"));
         if(b->hasP()){menu.addItem(17,tr("seekP"));menu.addItem(16,tr("alignP"));}
@@ -259,6 +271,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
             if(!v||!self||!self->isVisible()||self->document!=doc||self->track!=owner||self->revision!=rev||self->selected!=id||self->ids()!=list||!self->ready())return;
             if(v==19){if(self->onCopyAudioNotes)self->onCopyAudioNotes();return;}
             if(v==21){if(self->onCutAudioNotes)self->onCutAudioNotes();return;}
+            if(v==22){self->deleteSelection();return;}
             if(v==20){if(self->onPasteAudioNotes)self->onPasteAudioNotes(at);return;}
             self->execute(v,at);});
     }
@@ -489,7 +502,7 @@ public:
         clipLevel.onDragEnd=setClipLevel;clipLevel.onValueChange=[this,setClipLevel]{if(!clipLevel.isMouseButtonDown())setClipLevel();};
         add.onClick=[this]{laneMenu(-1);};minus.onClick=[this]{adjust(-.001);};plus.onClick=[this]{adjust(.001);};
         less.onClick=[this]{zoom(.75,body.getCentreX());};more.onClick=[this]{zoom(1.333333,body.getCentreX());};
-        remove.onClick=[this]{if(auto* b=current();b&&ready()){juce::String e;model.removeSpliceClip(track,b->clip,e);report(e);}};
+        remove.setComponentID("splice.delete");remove.onClick=[this]{deleteSelection();};
         cut.onClick=[this]{if(auto* b=current();b&&ready()){juce::String e;model.splitSpliceClip(track,b->clip,audio.position(),e);report(e);model.dispatchPendingMessages();}};
         loop.onClick=[this]{if(looping){stopLoop();return;}if(auto* b=current()){juce::String err;if(!audio.ensureOutputDevice(err)){report(err);return;}loopStart=std::max(0.,b->start-.15);loopEnd=std::min(model.snapshot().durationSeconds(),b->start+b->length+.15);audio.setPosition(loopStart);audio.setPlayUntil(loopEnd);looping=true;loop.setToggleState(true,juce::dontSendNotification);audio.play();}};
         snap.onChange=[this]{repaint();};
@@ -842,7 +855,7 @@ public:
         if(k==juce::KeyPress::F1Key){setMode(pointer);return true;}
         if(k.isKeyCode('S')&&!k.getModifiers().isAnyModifierKeyDown()){if(editable&&current()&&!current()->raw)separateAt(audio.position());return true;}
         if(k==juce::KeyPress::escapeKey){setMode(pointer);stopLoop();repaint();return true;}
-        if(k==juce::KeyPress::deleteKey){if(remove.isEnabled())remove.triggerClick();return true;}
+        if(k.isKeyCode(juce::KeyPress::deleteKey)||k.isKeyCode(juce::KeyPress::backspaceKey)){deleteSelection();return true;}
         if(k.isKeyCode(juce::KeyPress::leftKey)||k.isKeyCode(juce::KeyPress::rightKey))
         {
             const double d=k.isKeyCode(juce::KeyPress::leftKey)?-.001:.001;

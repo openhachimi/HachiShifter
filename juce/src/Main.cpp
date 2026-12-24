@@ -57,6 +57,8 @@
 #include "tests/RegisteredProjectAudioSmoke.h"
 #include "tests/CommunityDatasetImportGuiSmoke.h"
 #include "tests/MainMaterialVariantHandoffSmoke.h"
+#include "tests/WrenchSyncSmoke.h"
+#include "tests/SplicePitchSmoke.h"
 #include "tests/MainProjectRegistrationUiSmoke.h"
 #include "tests/RegistrationJapaneseChoiceUiSmoke.h"
 #include "tests/OtoProvenanceSmoke.h"
@@ -319,6 +321,7 @@
 #include "tests/NativePointFirstSmoke.h"
 #include "tests/PointFirstPitchSmoke.h"
 #include "tests/TtsPluginSmoke.h"
+#include "backend/DiffSingerNative.h"
 
 namespace hachi
 {
@@ -520,6 +523,23 @@ public:
             MainComponent component;const auto folder=juce::File(arguments[1].unquoted());
             setApplicationReturnValue(!folder.exists()&&component.diagnosticUtauSelectionScope(folder)?0:4);
             juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()==4&&arguments[0]=="--ds-native"){
+            // Diagnostic: run recorded requests (a JSON array) through the native
+            // DiffSinger engine and write each result, for reference comparison.
+            const juce::File input(arguments[1].unquoted()),data(arguments[2].unquoted()),out(arguments[3].unquoted());
+            const auto requests=juce::JSON::parse(input);bool ok=requests.isArray()&&!out.exists()&&out.createDirectory().wasOk();
+            if(ok)for(int i=0;i<requests.size();++i){
+                juce::AudioBuffer<float> audio;double rate=0;
+                // "cancel_after_ms" exercises interruption of a running model.
+                const auto begun=juce::Time::getMillisecondCounterHiRes();const double limit=requests[i].getProperty("cancel_after_ms",-1.);
+                const auto result=backend::dsNative::execute(requests[i],data,[&]{return limit>=0&&juce::Time::getMillisecondCounterHiRes()-begun>=limit;},&audio,&rate);
+                ok&=out.getChildFile(juce::String(i)+".json").replaceWithText(juce::JSON::toString(result,true));
+                if(audio.getNumSamples()>0){auto raw=out.getChildFile(juce::String(i)+".f32").createOutputStream();
+                    ok&=raw&&raw->write(audio.getReadPointer(0),size_t(audio.getNumSamples())*sizeof(float));}
+            }
+            backend::dsNative::shutdown();
+            setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this]{quit();});return;
         }
         if(arguments.size()==2&&arguments[0]=="--smoke-ds-scope"){
             MainComponent component;setApplicationReturnValue(component.diagnosticDsScope()?0:4);
@@ -1187,6 +1207,16 @@ public:
         {
             setApplicationReturnValue(runProjectMaterialRegistrationFactsSmoke(juce::File(arguments[1].unquoted())) ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); }); return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-splice-pitch"){
+            auto component=std::make_unique<MainComponent>();juce::StringArray files;for(int i=3;i<arguments.size();++i)files.add(arguments[i].unquoted());
+            setApplicationReturnValue(component->diagnosticSplicePitch(juce::File(arguments[1].unquoted()),arguments.size()>2?juce::File(arguments[2].unquoted()):juce::File{},files)?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-wrench-sync"){
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticWrenchSync(juce::File(arguments[1].unquoted()),arguments.size()>2?juce::File(arguments[2].unquoted()):juce::File{})?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
         }
         if (arguments.size() >= 2 && arguments[0] == "--smoke-main-material-variants")
         {

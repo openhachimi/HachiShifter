@@ -13,7 +13,7 @@ void PianoRollComponent::cancelPointDrag()
 
 void PianoRollComponent::mouseDown(const juce::MouseEvent& event)
 {
-    if (registration) { registrationMouseDown(event); return; }
+    if (registration) { registrationMouseDown(event); if (registration && onRegistrationSelectionChanged) onRegistrationSelectionChanged(); return; }
     cancelMaterialReclick();
     if(timingSubtool()){timeMouseDown(event);return;}
     if(event.mods.isLeftButtonDown()||event.mods.isPopupMenu())if(const auto* hit=prefixBadgeAt(event.position)){

@@ -33,7 +33,7 @@ inline void MainComponent::diagnosticParameterRetake(const juce::File& output,
     backend::DiffSingerOptions opts;opts.backend=2;opts.preview=1;backend::DiffSingerRenderer::configure(opts);
     const auto capabilities=juce::JSON::parse(R"([{"key":"DS:DYN","supported":true},{"key":"DS:BREC","supported":true},{"key":"DS:TENC","supported":true},{"key":"DS:VOIC","supported":true}])");
     diffSingerCapabilities[bank.getFullPathName()]=capabilities;
-    ProjectData data;TrackData t;t.id="ds";t.compose=true;t.pitchAlgorithm=PitchAlgorithm::utau;
+    ProjectData data;TrackData t;t.id="ds";t.trackType=TrackType::diffSinger;t.compose=true;t.pitchAlgorithm=PitchAlgorithm::utau;
     t.utauMode=UtauMode::mou;t.voicebankDirectory=bank;
     ClipData c;c.id="clip";c.durationSeconds=2.4;
     for(int i=0;i<2;++i){

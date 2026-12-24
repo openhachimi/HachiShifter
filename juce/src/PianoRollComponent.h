@@ -32,6 +32,7 @@ namespace hachi
 class NativePitchVoicingCache;
 class MaterialAnnotationSession;
 struct PianoRollRegistrationState;
+struct PianoRollRegistrationParent { juce::String name; double startSeconds = 0, endSeconds = 0; int level = 0; };
 class PianoRollComponent final : public juce::Component,
                                  public juce::SettableTooltipClient,
                                  private juce::ChangeListener,
@@ -184,7 +185,8 @@ public:
     // Edits go to the SAME MaterialAnnotationSession the UTAU-style manager uses
     // (one draft model, saved to the same OTTO manifest). Project notes are not
     // shown or hit while it is active. The host owns save/exit decisions.
-    void enterRegistrationView(std::shared_ptr<MaterialAnnotationSession> session, const juce::String& focusRegionId);
+    void enterRegistrationView(std::shared_ptr<MaterialAnnotationSession> session, const juce::String& focusRegionId,
+        std::map<juce::String, float> noteMidi = {});
     void exitRegistrationView();
     [[nodiscard]] bool registrationViewActive() const;
     [[nodiscard]] std::shared_ptr<MaterialAnnotationSession> registrationSession() const;
@@ -196,6 +198,15 @@ public:
     std::function<void()> onRegistrationAudition;
     std::function<void()> onRegistrationOpenClassic;
     std::function<void()> onRegistrationChanged;
+    std::function<void()> onRegistrationSelectionChanged;
+    std::function<void(bool redo)> onRegistrationUndo; // project history, live mode
+    void setRegistrationSelection(const std::vector<juce::String>& regionIds);
+    void setRegistrationParents(std::vector<PianoRollRegistrationParent> parents, bool live);
+    void registrationRowsReplaced();
+    void setRegistrationNotePitches(std::map<juce::String, float> midi);
+    void registrationEdited(bool ok, const juce::String& error); // after a session edit
+    [[nodiscard]] std::vector<PianoRollRegistrationParent> registrationParents() const;
+    [[nodiscard]] juce::Rectangle<float> registrationParentBounds(const PianoRollRegistrationParent&) const;
     [[nodiscard]] int diagnosticRegistrationBlobCount() const;
     [[nodiscard]] bool diagnosticRegistrationMeasured() const;
     [[nodiscard]] std::optional<juce::Rectangle<float>> diagnosticRegistrationBlob(const juce::String& regionId) const;
@@ -1720,7 +1731,6 @@ private:
     void registrationMouseDoubleClick(const juce::MouseEvent&);
     void registrationMouseMove(const juce::MouseEvent&);
     bool registrationKeyPressed(const juce::KeyPress&);
-    void registrationEdited(bool ok, const juce::String& error);
     void registrationRename();
     struct RegistrationInput final : juce::TextEditor
     {

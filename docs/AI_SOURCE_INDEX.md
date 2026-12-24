@@ -1,5 +1,9 @@
 ## 0.31 → dev 276 集成导航（优先）
 
+121：扳手实时对应工程音符。入口 `MainRegistrationView.inc`（`showPlacementInRegistration`、`commitRegistrationEdit`、`refreshRegistrationFromProject`），诊断 `--smoke-wrench-sync <输出> [工程]`。124：拼接素材音高见 `NativeTrimSource.h` 的 `adoptSplicePitch`，诊断 `--smoke-splice-pitch`。122：跨片段分段见 `registrationPieces` 与 `ProjectModel::editWrenchPieces`。
+
+120：DiffSinger 改为 `DiffSingerNative.cpp`／`DiffSingerLexicon.cpp` 进程内 ONNX，不再启动 Python；参考对比见 `tools/diffsinger-native`。
+
 117 最终：`MainMaterialCycleSmoke.h` 区分真实手绘保护和未手绘对照。严格 86/86；外部记录 `qa117l-all.json`、`consonant-117.csv`。具体限制见迁移台账。
 
 117 续：`PianoRollComponent` 的 `virtualExpandItem` 显示只读贡献区间；`ProjectModel::setNotesPortamento` 区分纯乐谱与物理录音。DS 歌手及工作台本体验收按用户要求暂缓。
@@ -983,7 +987,8 @@ PianoRoll 普通原生发音统一在音符级标签路径输出，不能按 C/V
 | [AudioFileReader.cpp](../juce/src/backend/AudioFileReader.cpp) / [AudioFileReader.h](../juce/src/backend/AudioFileReader.h) | 音频读取与转码缓存 |
 | [DiffSingerOptions.h](../juce/src/backend/DiffSingerOptions.h) | DS 设备和预览导出质量配置 |
 | [DiffSingerProjectCache.h](../juce/src/backend/DiffSingerProjectCache.h) | DS 工程缓存 |
-| [DiffSingerRenderer.cpp](../juce/src/backend/DiffSingerRenderer.cpp) / [DiffSingerRenderer.h](../juce/src/backend/DiffSingerRenderer.h) | DS C++ 请求、后台进程和合成桥 |
+| [DiffSingerRenderer.cpp](../juce/src/backend/DiffSingerRenderer.cpp) / [DiffSingerRenderer.h](../juce/src/backend/DiffSingerRenderer.h) | DS 请求入口、工程缓存和合成 |
+| [DiffSingerNative.cpp](../juce/src/backend/DiffSingerNative.cpp) / [DiffSingerLexicon.cpp](../juce/src/backend/DiffSingerLexicon.cpp) | DS 进程内 ONNX 推理、读音转换；对比工具 `tools/diffsinger-native`，诊断入口 `--ds-native` |
 | [DiffSingerTiming.h](../juce/src/backend/DiffSingerTiming.h) | DS 时长上下文与边界覆盖 |
 | [FcpeAnalyzer.cpp](../juce/src/backend/FcpeAnalyzer.cpp) / [FcpeAnalyzer.h](../juce/src/backend/FcpeAnalyzer.h) | FCPE 连续 F0 ONNX 分析 |
 | [GameAnalyzer.cpp](../juce/src/backend/GameAnalyzer.cpp) / [GameAnalyzer.h](../juce/src/backend/GameAnalyzer.h) | GAME 音符 ONNX 分析 |
@@ -1026,7 +1031,7 @@ PianoRoll 普通原生发音统一在音符级标签路径输出，不能按 C/V
 
 | 文件 | 功能 |
 | --- | --- |
-| [bridge.py](../juce/engines/diffsinger/bridge.py) | 音源和模型装载、分组、时长、pitch、variance、声学和声码器操作 |
+| [bridge.py](../juce/engines/diffsinger/bridge.py) | 0.31 参考实现，仅供对比，不部署；现行入口为 `DiffSingerNative.cpp` |
 | [compatibility.py](../juce/engines/diffsinger/compatibility.py) | 采样输入兼容和音源预检 |
 | [english_g2p.py](../juce/engines/diffsinger/english_g2p.py) | 英文读音预测 |
 | [expressions.py](../juce/engines/diffsinger/expressions.py) | 能力和参数采样、variance、音色混合 |

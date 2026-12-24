@@ -97,6 +97,7 @@ inline bool runDiffSingerTimingSmoke(const juce::File& bank, const juce::File& f
     const auto slurResult=backend::DiffSingerRenderer::invoke(slurJson);
     DiffSingerPhonemeEditor slur(slurResult,slurJson["notes"],{}, {}, "1", {"1"});
     const auto continuation=slur.displayedPhonemes();
+    for(const auto& row:continuation)std::cout<<"slur_row "<<row.token<<" "<<row.kind<<" "<<row.start<<".."<<row.end<<" "<<row.id<<" editable="<<row.editable<<" other="<<slur.noteVisible("0")<<" "<<slurResult["error"].toString()<<std::endl;
     check("single_slur_shows_its_vowel_read_only",(bool)slurResult["ok"] && continuation.size()==1
         && continuation[0].kind=="V" && !continuation[0].editable
         && std::abs(continuation[0].start-1.)<.012 && !slur.noteVisible("0"));

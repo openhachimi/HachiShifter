@@ -142,6 +142,25 @@ bool MaterialAnnotationSession::suggestBasicRegions(std::vector<SampleRegionSett
     cleanDraft=draft;undoStates.clear();redoStates.clear();dirtyCache=false;suggested=true;return true;
 }
 
+bool MaterialAnnotationSession::setPlacementRows(std::vector<SampleRegionSetting> rows,
+    std::vector<SampleRegionSetting> library,juce::String& error)
+{
+    if(scope!=EditScope::source)return rejected(error,"Only a source annotation can follow project notes");
+    for(auto& row:rows){row.materialAudioId=audioId;if(row.materialRegionId.isEmpty())row.materialRegionId=newId('p');}
+    auto previous=std::move(draft);auto undo=std::move(undoStates),redo=std::move(redoStates);
+    draft.clear();undoStates.clear();redoStates.clear();dirtyCache.reset();
+    if(!rows.empty()&&!commit(std::move(rows),error))
+    {draft=std::move(previous);undoStates=std::move(undo);redoStates=std::move(redo);dirtyCache.reset();return false;}
+    undoStates.clear();redoStates.clear();cleanDraft=draft;context=std::move(library);dirtyCache=false;suggested=true;
+    return true;
+}
+
+void MaterialAnnotationSession::setContextRows(std::vector<SampleRegionSetting> library)
+{
+    std::erase_if(draft,[&](const auto& row){return std::any_of(library.begin(),library.end(),[&](const auto& c){return c.materialRegionId==row.materialRegionId;});});
+    context=std::move(library);cleanDraft=draft;undoStates.clear();redoStates.clear();dirtyCache.reset();
+}
+
 bool MaterialAnnotationSession::dirty() const
 {
     if (!dirtyCache)
@@ -753,9 +772,19 @@ bool MaterialAnnotationSession::save(juce::String& error)
         dirtyCache.reset();
         return true;
     }
-    if (validatePublication && !validatePublication(draft, error)) return false;
-    if (!OttoMaterialIO::saveAudio(manifest, audioFile, draft, error, fingerprint, audioId)) return false;
-    if (!OttoMaterialIO::loadAudio(manifest, audioFile, draft, error, &fingerprint, audioId)) return false;
+    auto published = context;
+    published.insert(published.end(), draft.begin(), draft.end());
+    if (!context.empty() && !validate(published, error)) return false;
+    if (validatePublication && !validatePublication(published, error)) return false;
+    if (!OttoMaterialIO::saveAudio(manifest, audioFile, published, error, fingerprint, audioId)) return false;
+    if (!OttoMaterialIO::loadAudio(manifest, audioFile, published, error, &fingerprint, audioId)) return false;
+    std::vector<SampleRegionSetting> kept;
+    for (auto& row : published)
+    {
+        const bool outside = std::any_of(context.begin(), context.end(), [&](const auto& c) { return c.materialRegionId == row.materialRegionId; });
+        if (!outside) kept.push_back(std::move(row));
+    }
+    draft = std::move(kept);
     unpublishedEmptySource = false;
     publishedAudioVariant = true;
     suggested=false;

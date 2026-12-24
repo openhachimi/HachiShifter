@@ -1,14 +1,10 @@
 #include "DiffSingerRenderer.h"
+#include "DiffSingerNative.h"
 #include "DiffSingerProjectCache.h"
 #include "AmplitudeEnvelopeCurve.h"
 #include "DiffSingerTiming.h"
 #include <chrono>
 #include <mutex>
-#if JUCE_WINDOWS
- #include <process.h>
-#else
- #include <unistd.h>
-#endif
 
 namespace hachi::backend
 {
@@ -34,55 +30,6 @@ struct WorkDirectory
     ~WorkDirectory() { if (file.isDirectory()) file.deleteRecursively(); }
 };
 
-struct Worker
-{
-    juce::ChildProcess process;
-    std::unique_ptr<WorkDirectory> directory;
-    juce::String signature;
-    ~Worker() { stop(); }
-    void stop()
-    {
-        if (process.isRunning())
-        {
-            process.kill();
-            process.waitForProcessToFinish(2000);
-        }
-        directory.reset();
-        signature.clear();
-    }
-    bool ensure(const juce::File& engines)
-    {
-        auto next = engines.getFullPathName();
-        for (const auto* name : { "bridge.py", "expressions.py", "compatibility.py", "runtime.py", "timing.py", "pronunciation.py", "english_g2p.py", "inference.py", "variance_retake.py" })
-        {
-            const auto file = engines.getChildFile("diffsinger").getChildFile(name);
-            if (!file.existsAsFile()) return false;
-            next += "|" + juce::String(file.getLastModificationTime().toMilliseconds())
-                + ":" + juce::String(file.getSize());
-        }
-        if (process.isRunning() && signature == next) return true;
-        stop();
-        directory = std::make_unique<WorkDirectory>();
-        if (directory->file.createDirectory().failed()) { stop(); return false; }
-        #if JUCE_WINDOWS
-        const auto parent = _getpid();
-        #else
-        const auto parent = getpid();
-        #endif
-        const juce::StringArray args { engines.getChildFile("python/python.exe").getFullPathName(),
-            "-I", engines.getChildFile("diffsinger/bridge.py").getFullPathName(), "--worker",
-            directory->file.getFullPathName(), juce::String(parent) };
-        if (!process.start(args, 0)) { stop(); return false; }
-        signature = next;
-        return true;
-    }
-};
-
-Worker& worker()
-{
-    static Worker instance;
-    return instance;
-}
 }
 
 void DiffSingerRenderer::openProjectCache(const juce::File& project) { dsCache::open(project); }
@@ -116,8 +63,9 @@ juce::var DiffSingerRenderer::inferenceReport()
 void DiffSingerRenderer::shutdown()
 {
     runtimeClosing.store(true);
+    // Stops running inference first, so a caller holding the mutex returns.
+    dsNative::shutdown();
     std::unique_lock guard(inferenceMutex);
-    worker().stop();
     dsCache::cleanupTemporary();
 }
 
@@ -136,49 +84,24 @@ juce::var DiffSingerRenderer::invoke(juce::var request,
     auto base = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getParentDirectory();
     const auto runtimeOverride = juce::SystemStats::getEnvironmentVariable("HACHI_DIFFSINGER_RUNTIME", {});
     auto engines = runtimeOverride.isNotEmpty() ? juce::File(runtimeOverride) : base.getChildFile("engines");
-    auto python = engines.getChildFile("python/python.exe");
-    auto script = engines.getChildFile("diffsinger/bridge.py");
-    if (!python.existsAsFile() || !script.existsAsFile())
-        return failure(juce::String::fromUTF8("缺少 DiffSinger 运行库，请使用完整新版配布包（engines/python 与 engines/diffsinger）。"));
+    const auto pronunciation = engines.getChildFile("diffsinger/pronunciation-data");
     if (request.getDynamicObject() == nullptr) return failure("Invalid DiffSinger request");
     request.getDynamicObject()->setProperty("vocoders", base.getChildFile("models/diffsinger/vocoders").getFullPathName());
     if(request["_cache_session"].toString().isEmpty())request.getDynamicObject()->setProperty("_cache_session",cacheSession());
+    // Part of the project cache key. Change it whenever the native engine's
+    // output changes, so stale renders are not reused.
+    request.getDynamicObject()->setProperty("engine","native-onnx-1");
     const auto cacheKey=dsCache::keyFor(request,engines);
     if(auto cached=dsCache::load(request,cacheKey,audio,rate);cached.isObject()) {
         if(cancelled && cancelled())return failure("DiffSinger cancelled");
         std::lock_guard lock(optionsMutex);lastInferenceReport=cached["inference"].clone();
         lastInferenceStatus=juce::String::fromUTF8("DiffSinger 工程缓存");return cached;
     }
-    auto& current = worker();
-    if (!current.ensure(engines)) return failure(juce::String::fromUTF8("无法启动 DiffSinger 后台，请检查 engines/diffsinger 运行库是否完整。"));
-    const auto input = current.directory->file.getChildFile("request.json");
-    const auto output = current.directory->file.getChildFile("result.json");
-    const auto requestId = juce::Uuid().toString();
-    request.getDynamicObject()->setProperty("request_id", requestId);
-    if (!output.deleteFile() || !output.withFileExtension("wav").deleteFile())
-    { current.stop(); return failure("Cannot clear previous DiffSinger result"); }
-    const auto temporary = current.directory->file.getChildFile("request.pending");
-    if (!temporary.replaceWithText(juce::JSON::toString(request)) || !temporary.moveFileTo(input))
-    { current.stop(); return failure("Cannot write DiffSinger request"); }
-    // Atomic files isolate requests without opening a network listener.
-    const auto started = juce::Time::getMillisecondCounterHiRes();
-    while (!output.existsAsFile())
-    {
-        if (runtimeClosing.load() || (cancelled && cancelled())
-            || juce::Time::getMillisecondCounterHiRes() - started > 900'000.0)
-        {
-            current.stop();
-            return failure(cancelled && cancelled() ? "DiffSinger cancelled"
-                : "DiffSinger timed out after 15 minutes");
-        }
-        if (!current.process.isRunning())
-        { current.stop(); return failure(juce::String::fromUTF8("DiffSinger 后台退出；请重试，后台会自动重新启动。")); }
-        juce::Thread::sleep(20);
-    }
-    auto result = juce::JSON::parse(output);
-    if (result.getDynamicObject() == nullptr || result["request_id"].toString() != requestId)
-    { current.stop(); return failure("Invalid DiffSinger worker response"); }
-    if (cancelled && cancelled()) { current.stop(); return failure("DiffSinger cancelled"); }
+    juce::AudioBuffer<float> rendered;
+    double renderedRate = 0;
+    auto result = dsNative::execute(request, pronunciation, [&cancelled]
+        { return runtimeClosing.load() || (cancelled && cancelled()); }, &rendered, &renderedRate);
+    if (cancelled && cancelled()) return failure("DiffSinger cancelled");
     if (result["inference"].isObject())
     {
         const auto state = result["inference"];
@@ -191,19 +114,22 @@ juce::var DiffSingerRenderer::invoke(juce::var request,
         lastInferenceReport = state;
     }
     if (!(bool) result["ok"]) return result;
-    if (audio != nullptr)
+    // The project cache keeps float WAV files next to its JSON records.
+    WorkDirectory temporary;
+    const auto wave = temporary.file.getChildFile("result.wav");
+    if (request["operation"].toString() == "render")
     {
-        juce::AudioFormatManager formats;
-        formats.registerBasicFormats();
-        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(output.withFileExtension("wav")));
-        if (reader == nullptr || reader->sampleRate <= 0 || reader->lengthInSamples <= 0
-            || reader->lengthInSamples / reader->sampleRate > 3600.1)
-            return failure("DiffSinger returned invalid audio");
-        audio->setSize(static_cast<int>(reader->numChannels), static_cast<int>(reader->lengthInSamples));
-        reader->read(audio, 0, audio->getNumSamples(), 0, true, true);
-        if (rate != nullptr) *rate = reader->sampleRate;
+        if (rendered.getNumSamples() == 0 || renderedRate <= 0) return failure("DiffSinger returned invalid audio");
+        std::unique_ptr<juce::OutputStream> stream;
+        if (temporary.file.createDirectory().wasOk()) stream = wave.createOutputStream();
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::AudioFormatWriter> writer(stream ? format.createWriterFor(stream.get(), renderedRate, 1, 32, {}, 0) : nullptr);
+        if (writer != nullptr) { stream.release(); writer->writeFromAudioSampleBuffer(rendered, 0, rendered.getNumSamples()); }
+        writer.reset();
+        if (audio != nullptr) *audio = std::move(rendered);
+        if (rate != nullptr) *rate = renderedRate;
     }
-    const auto stored=dsCache::store(request,cacheKey,result,output.withFileExtension("wav"));
+    const auto stored=dsCache::store(request,cacheKey,result,wave);
     auto* cache=new juce::DynamicObject();cache->setProperty("hit",false);cache->setProperty("stored",stored);cache->setProperty("key",cacheKey);
     result.getDynamicObject()->setProperty("disk_cache",juce::var(cache));
     return result;

@@ -1017,7 +1017,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         {
             if(str(args,"document_id")!=mcp->document)return fail("STALE_DOCUMENT");
             if(closingUI||sourceEditActive||exportBlocksProjectEdits()||importInProgress||materialInputSession
-                ||projectRegistrationOperation||communityDatasetImportBlocksProjectEdits()||diffSingerBusy)return fail("EDITOR_BUSY");
+                ||projectRegistrationBusy()||communityDatasetImportBlocksProjectEdits()||diffSingerBusy)return fail("EDITOR_BUSY");
             auto requested=ids(args["note_ids"]);std::set<juce::String> wanted(requested.begin(),requested.end());
             if(requested.empty()||requested.size()>128||wanted.size()!=requested.size())return fail("Expected 1..128 unique reference notes");
             const auto serial=project.documentIdentity();auto data=project.snapshot();auto track=str(args,"track_id");
@@ -1151,7 +1151,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
             if(pianoRoll.registrationViewActive())return fail("Finish registration before editing the project");
             if(str(args,"document_id")!=mcp->document)return fail("STALE_DOCUMENT: query the current project again");
             if(closingUI||sourceEditActive||exportBlocksProjectEdits()||importInProgress||materialInputSession
-                ||projectRegistrationOperation||communityDatasetImportBlocksProjectEdits()||diffSingerBusy)return fail("EDITOR_BUSY");
+                ||projectRegistrationBusy()||communityDatasetImportBlocksProjectEdits()||diffSingerBusy)return fail("EDITOR_BUSY");
             auto selection=pianoRoll.selectedNoteIds();std::sort(selection.begin(),selection.end());
             auto& pending=mcp->tuning;juce::String error;
             const bool applying=name=="native_tuning_commit"||name=="native_tuning_audition";
@@ -1439,7 +1439,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         {
             if(str(args,"document_id")!=mcp->document)return fail("STALE_DOCUMENT");
             if(name=="native_material_action"&&(closingUI||sourceEditActive||exportBlocksProjectEdits()||importInProgress
-                ||projectRegistrationOperation||communityDatasetImportBlocksProjectEdits()||diffSingerBusy))return fail("EDITOR_BUSY");
+                ||projectRegistrationBusy()||communityDatasetImportBlocksProjectEdits()||diffSingerBusy))return fail("EDITOR_BUSY");
             juce::String error;const auto value=liveMaterialChoice(name=="native_material_candidates"?"list":str(args,"action"),args,error);
             return error.isEmpty()?ok(value):fail(error);
         }
@@ -1447,7 +1447,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         {
             if(str(args,"document_id")!=mcp->document)return fail("STALE_DOCUMENT: query the current project again");
             if(closingUI||sourceEditActive||exportBlocksProjectEdits()||importInProgress||materialInputSession||diffSingerBusy||pianoRoll.registrationViewActive()
-                ||projectRegistrationOperation||communityDatasetImportBlocksProjectEdits())return fail("EDITOR_BUSY: finish the current edit first");
+                ||projectRegistrationBusy()||communityDatasetImportBlocksProjectEdits())return fail("EDITOR_BUSY: finish the current edit first");
             const auto id=str(args,"note_id");
             if(id.isEmpty())return fail("An exact note_id is required");
             if(name=="native_material_picker"&&pianoRoll.selectedNoteIds()!=std::vector<juce::String>{id})return fail("Select exactly this one tuning note first");
@@ -1594,7 +1594,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
         if(in(name,"material_listen material_annotation_preview material_annotation_commit"))
         {
             if(str(args,"document_id")!=mcp->document)return fail("STALE_DOCUMENT");
-            if(!preferences||closingUI||projectRegistrationOperation||communityDatasetImportBlocksProjectEdits())return fail("EDITOR_BUSY");
+            if(!preferences||closingUI||projectRegistrationBusy()||communityDatasetImportBlocksProjectEdits())return fail("EDITOR_BUSY");
             for(const auto& j:mcp->jobs)if(j->state=="running"&&j->kind.startsWith("material_"))return fail("Material operation pending");
             if(name=="material_annotation_preview")
             {

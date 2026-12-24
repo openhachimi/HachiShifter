@@ -32,9 +32,13 @@ def check(policy):
         if not any(p.casefold()==prefix or p.casefold().startswith(prefix+'/') for p in full):
             raise ValueError('Optional component has no full requirement: ' + entry)
     cmake=(ROOT/policy['version_source']).read_text('utf8')
-    ds=set(re.findall(r'\$\{CMAKE_CURRENT_SOURCE_DIR\}/(engines/diffsinger/[^"/]+\.(?:py|txt))"',cmake))
-    if len(ds)<10 or not ds.issubset(shared):
-        raise ValueError('Missing DiffSinger bridge or dependency')
+    # DiffSinger inference is native; only its pronunciation data is deployed.
+    data='engines/diffsinger/pronunciation-data'
+    ds={f'{data}/{name}' for name in ('checkpoint20.npz','cmudict.dict','pypinyin/pinyin_dict.json','pypinyin/phrases_dict.json')}
+    if not ds.issubset(shared) or f'"${{CMAKE_CURRENT_SOURCE_DIR}}/{data}"' not in cmake:
+        raise ValueError('Missing DiffSinger pronunciation data')
+    if any(p.startswith('engines/diffsinger/') and p.endswith('.py') for p in shared) or re.search(r'engines/diffsinger/\w+\.py"',cmake):
+        raise ValueError('DiffSinger must not deploy Python')
     for path in shared:
         if path.startswith('engines/diffsinger/') and not (ROOT/'juce'/path).is_file():
             raise ValueError('Missing source: ' + path)
@@ -52,7 +56,7 @@ if __name__=='__main__':
     policy=json.loads((ROOT/'packaging/profiles.json').read_text('utf8'))
     source=ROOT/'tools/package-windows-profiles.py'
     ast.parse(source.read_text('utf8'),filename=str(source))
-    print('shared, full requirements, light omissions, DS bridge inputs:',check(policy))
+    print('shared, full requirements, light omissions, DS data inputs:',check(policy))
     for key,entry in [('required_in_both','../invalid'),('required_in_full',policy['required_in_both'][0]),
                       ('exclude_file_patterns','*.onnx'),('exclude_components_in_light',{'path':'engines/diffsinger'})]:
         try:check({**policy,key:policy[key]+[entry]})

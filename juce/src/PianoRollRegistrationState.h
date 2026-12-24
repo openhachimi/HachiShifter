@@ -29,6 +29,10 @@ struct PianoRollRegistrationState
     bool haveSavedView = false;
     struct HeaderButton { juce::Rectangle<float> bounds; int action = 0; };
     std::vector<HeaderButton> headerButtons;
+    // Whole material above the pieces cut from it (click selects the pieces).
+    std::vector<PianoRollRegistrationParent> parents;
+    std::map<juce::String, float> noteMidi; // live rows sit where tuning shows them
+    bool live = false; // edits go straight to the project notes
     CandidateWaveformCache waveform;
 };
 }

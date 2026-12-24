@@ -187,12 +187,13 @@ inline bool runDiffSingerParametersSmoke(const juce::File& output, const juce::F
             &&!local.setDiffSingerParameterCurve("n","DS:ABS:BREC",{})&&!local.resetNotesUtauFlagCurves({"n"})&&!local.canUndo());
     }
     if (realBank.isDirectory()) {
-        auto real=data;real.tracks[0].voicebankDirectory=realBank;
+        auto real=data;real.tracks[0].trackType=TrackType::diffSinger;real.tracks[0].voicebankDirectory=realBank;
         backend::DiffSingerOptions options;options.backend=2;options.preview=1;backend::DiffSingerRenderer::configure(options);
         AudioEngine engine;engine.selectEveryUtauNote(real);engine.syncProject(real);
         for (int i=0;i<4800 && !engine.hasCurrentRenderedAudio();++i) {
             if(i>40 && !engine.renderProgress())break;juce::Thread::sleep(25);
         }
+        if(!engine.hasCurrentRenderedAudio())std::cout<<engine.activeRenderWarnings()<<std::endl;
         check("real_automatic_render",engine.hasCurrentRenderedAudio());engine.refreshUtauWaveforms();
         std::map<juce::String,std::vector<FlagCurve>> collected;
         const auto waves=engine.utauNoteWaveforms();

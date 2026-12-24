@@ -39,7 +39,7 @@ def text(repo, *args, index=None):
 
 
 def verify(history):
-    require(digest(history/'protected.tsv')=='0562655c83ce5ba8ddcb85f1d1a59b95e906551946bc227495f97b38534fc419','Changed voice contract')
+    require(digest(history/'protected.tsv')=='5d3325cbdcb5a4a101005680119202868f1a1e432d8e0994df5030a154325d19','Changed voice contract')
     manifest = json.loads((history/'manifest.json').read_text(encoding='utf8'))
     require(manifest['base'] == BASE and manifest['root'] == ROOT, 'Wrong baseline')
     require(digest(history/'baseline.bundle') == manifest['bundle_sha256'] == '9dc5ee2919ae' 'aadb95248c1ea6ffbe75a475046131d9f1a35dabfc3f48f5f667', 'Bad bundle')

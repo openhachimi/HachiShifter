@@ -242,7 +242,7 @@ Main.cpp                         程序启动、窗口、CLI、诊断命令
       RenderService              排队、取消、后端路由
         Native renderers         WORLD / LLSM2 / NSF 等录音调音
         UtauRenderer             OTO、传统重采样器、内置 HiFisampler
-        DiffSingerRenderer       C++ 请求与 Python 后台进程桥
+        DiffSingerRenderer       请求、工程缓存；DiffSingerNative／Lexicon 为进程内 ONNX 推理与读音
           diffsinger/*.py         音素、时长、pitch、variance、声学、声码器
 
 MCP headless -> McpServer -> 独立 ProjectModel 与 AudioEngine
@@ -430,7 +430,8 @@ OTO 路径包括音源选择、别名解析、全局／单音 OTO、先行发声
 | `DiffSingerPitchHandles.h` / `DiffSingerPitchRestore.h` / `PianoRollDiffSingerOffset.h` | pitch 参考、手动偏移、恢复、控制点与拖动 |
 | `backend/DiffSingerOptions.h` | auto／CPU／DirectML、设备、预览与导出质量、步数和 depth |
 | `backend/DiffSingerProjectCache.h` | 工程相关的预测缓存管理 |
-| `engines/diffsinger/bridge.py` | 模型／音源加载、词元、时长、pitch／variance／声学／声码器请求 |
+| `backend/DiffSingerNative.cpp` | 模型／音源加载、词元、时长、pitch／variance／声学／声码器请求（进程内 ONNX） |
+| `engines/diffsinger/*.py` | 0.31 参考实现，仅供 `tools/diffsinger-native` 对比，不部署 |
 | `runtime.py` | 常驻后台、请求缓存、指纹、进程存活与退出 |
 | `compatibility.py` / `inference.py` | 音源预检、旧／新采样接口、输入兼容、推理后端与会话 |
 | `pronunciation.py` / `english_g2p.py` | 多语言前缀、词典与中英文发音处理、英文预测 |
