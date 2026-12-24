@@ -25,7 +25,7 @@ bool JapanesePhonemeAsr::transcribe(const AnnotationAudio& audio, const juce::Fi
     if (const auto* object = vocabulary.getDynamicObject())
         for (const auto& property : object->getProperties())
         {
-            const auto id = std::int64_t(property.value);
+            const auto id = static_cast<std::int64_t>(static_cast<juce::int64>(property.value));
             if (id < 0 || symbols.contains(id)) { error = "Malformed Japanese ASR vocabulary"; return false; }
             symbols.emplace(id, property.name.toString());
         }
@@ -48,7 +48,11 @@ bool JapanesePhonemeAsr::transcribe(const AnnotationAudio& audio, const juce::Fi
         JapaneseAsrResult decoded;
         auto options = makeOrtSessionOptions(execution, decoded.activeBackend);
         const auto path = model.getFullPathName();
+#if JUCE_WINDOWS
         Ort::Session session(environment, path.toWideCharPointer(), options);
+#else
+        Ort::Session session(environment, path.toRawUTF8(), options);
+#endif
         if (session.GetInputCount() != 1 || session.GetOutputCount() != 1)
         { error = "Unexpected Japanese ASR tensor count"; return false; }
         const auto inputInfo = session.GetInputTypeInfo(0);

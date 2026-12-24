@@ -17,6 +17,7 @@ __pycache__/
 .env.*
 *.pem
 *.key
+.DS_Store
 
 # Runtime binaries and private/generated files are cloud artifacts, not source.
 *.exe

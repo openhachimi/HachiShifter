@@ -12,12 +12,22 @@
 #include <limits>
 #include <stdexcept>
 #include <iostream>
-#include <syncstream>
+#include <mutex>
+#include <sstream>
 
 namespace hachi::backend
 {
 namespace
 {
+// Apple's libc++ does not expose std::osyncstream. Buffer the diagnostic text
+// and serialise only the final write so concurrent renders stay atomic.
+void writeDiagnostic(const std::ostringstream& stream)
+{
+    static std::mutex mutex;
+    const std::scoped_lock lock(mutex);
+    std::cerr << stream.str() << std::flush;
+}
+
 // The library's bounded SourceS + terminal-gain composition only accepts 48 kHz.
 // The controlled period core accepts Fs/Fo as arguments. Use it directly on the
 // requested PCM grid at ordinary rates; keep the existing rate bridge for
@@ -150,10 +160,11 @@ struct Controls
         if(juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TEST_VC_64531_PERIOD",{}).isNotEmpty()
             && std::abs(targetDuration-.065)<.0001)
         {
-            std::osyncstream line(std::cerr);
+            std::ostringstream line;
             line<<"vc64531-candidate "<<sourceDuration<<' '<<targetDuration<<' '<<(request.targetMidi.empty()?-1.f:request.targetMidi.front());
             for(const auto& point:map)line<<' '<<point.targetSeconds<<':'<<point.sourceSeconds;
             line<<'\n';
+            writeDiagnostic(line);
         }
         if(map.size()==3&&std::abs(map[1].targetSeconds-.013020833333329)<1.e-8&&std::abs(map[1].sourceSeconds-.03)<1.e-8
             &&std::abs(map[2].targetSeconds-.064998665102834)<1.e-8&&std::abs(map[2].sourceSeconds-.0861)<1.e-8
@@ -205,7 +216,9 @@ struct Controls
             ++accepted;
         }
         if(accepted>=3)vcPeriodTrial=3;else measuredSourceCycle.clear();
-        std::osyncstream(std::cerr)<<"mld5-cycle-evidence anchor="<<anchor<<" accepted="<<accepted<<'\n';
+        std::ostringstream line;
+        line<<"mld5-cycle-evidence anchor="<<anchor<<" accepted="<<accepted<<'\n';
+        writeDiagnostic(line);
     }
     void preparePitchCarrier()
     {
@@ -670,7 +683,7 @@ juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequ
                     }
                     if(channel==0&&controlCount<500&&juce::SystemStats::getEnvironmentVariable("HACHI_SEAM_TEST_MLD5_EVENTS",{})=="1")
                     {
-                        std::osyncstream line(std::cerr);
+                        std::ostringstream line;
                         line<<"mld5-events input="<<pcm.getNumSamples()<<" output="<<workCount
                             <<" native="<<nativeElement<<" piecewise="<<bool(request.diagnosticPiecewisePitch)
                             <<" processedStartup="<<result.processed_startup<<" count="<<result.events.size()<<'\n';
@@ -682,6 +695,7 @@ juce::AudioBuffer<float> Mld5Renderer::render(const Mld5RenderRequest& inputRequ
                          if(workCount==3038&&pcm.getNumSamples()==2725)
                              for(const auto& s:result.overlap_trace)
                                  line<<"mld5-ola "<<s.index<<' '<<s.fresh<<' '<<s.combined<<'\n';
+                        writeDiagnostic(line);
                     }
                     samples=std::move(result.samples);
                     if(nativeElement&&request.terminalComponentKnown&&request.pendingQueueEmpty&&!request.allowZeroRemainder)

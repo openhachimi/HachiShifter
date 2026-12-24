@@ -71,8 +71,13 @@ private:
     void close() { if (auto* window = findParentComponentOfClass<juce::DialogWindow>()) window->exitModalState(0); }
     void browse(bool wavtool)
     {
+#if JUCE_WINDOWS
+        constexpr auto wildcard = "*.exe;*.bat;*.cmd";
+#else
+        constexpr auto wildcard = "*";
+#endif
         chooser = std::make_unique<juce::FileChooser>(strings.text(wavtool ? "settings.chooseUtauWavtool" : "settings.chooseUtauResampler"),
-            juce::File((wavtool ? synth : resampler).getText()), "*.exe;*.bat;*.cmd");
+            juce::File((wavtool ? synth : resampler).getText()), wildcard);
         juce::Component::SafePointer<UtauOutputEnginePanel> safe(this);
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safe, wavtool](const juce::FileChooser& chosen)

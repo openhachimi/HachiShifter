@@ -1,0 +1,111 @@
+# macOS 与 Linux 跨平台构建
+
+`dev` 分支的桌面版本现在可以在 macOS 和 Linux 上原生编译并打包：
+
+| 平台 | 产物 | 架构 | 最低系统 |
+| --- | --- | --- | --- |
+| macOS | `dist/HachiShifter-Next-dev-macOS-universal.dmg` | `arm64` + `x86_64` | macOS 13.3 |
+| Linux | `dist/HachiShifter-Next-dev-Linux-x86_64.AppImage` | `x86_64` | 使用构建机 glibc 2.44 内核基线 3.10 |
+
+两个包都不包含模型权重、Python 运行时或用户音源库；它们仍按原有方式作为
+可选外部资源提供。ONNX Runtime 1.22.0 CPU 运行时和 DiffSinger 适配脚本
+包含在安装包内。macOS 的 ONNX Runtime 使用官方 `universal2` 归档。
+
+## macOS Universal DMG
+
+需要装有 Xcode Command Line Tools、CMake 3.24 或更高版本，并能访问
+GitHub 下载 CMake 依赖。
+
+```bash
+./tools/build-macos-universal.sh
+```
+
+脚本用 `arm64;x86_64` 构建，设置 `CMAKE_OSX_DEPLOYMENT_TARGET=13.3`、
+`HACHI_ENABLE_ONNX_ANALYSIS=ON`，然后调用
+`tools/package-macos-dmg.sh` 生成并验证 UDZO DMG。输出及 SHA-256 位于
+`dist/`。
+
+打包脚本会校验主程序和 ONNX Runtime 动态库都包含两种架构，重新签名，
+用 `hdiutil verify` 校验镜像，再只读挂载并验证应用包。默认使用 ad-hoc
+签名；如果要分发给其他用户，可以设置自己的签名身份：
+
+```bash
+HACHI_CODESIGN_IDENTITY='Developer ID Application: Example (TEAMID)' \
+  ./tools/build-macos-universal.sh
+```
+
+脚本未实现 notarization。由于 ONNX Runtime 的 universal2 动态库本身要求
+macOS 13.3，本包的最低系统版本也设为 13.3。
+
+可调整的环境变量：
+
+- `HACHI_JOBS`：并行编译数。
+- `HACHI_DISPLAY_VERSION`：包版本标签，默认 `dev`。
+- `HACHI_MACOS_BUILD_DIR`：构建目录，默认 `build/macos-universal`。
+- `HACHI_FETCHCONTENT_BASE_DIR`：CMake FetchContent 缓存目录。
+- `HACHI_ONNXRUNTIME_SOURCE_DIR`、`HACHI_JUCE_SOURCE_DIR`、
+  `HACHI_YAML_CPP_SOURCE_DIR`：已有依赖源码目录，可避免重新下载。
+
+## Linux x86_64 AppImage
+
+需要 CMake、Ninja、GCC/Clang、`patchelf`、`file`、`appimagetool`，以及
+JUCE 所需的开发库：ALSA、FreeType、Fontconfig、libGL、X11/Xext/Xcursor/
+Xinerama/Xrender/Xrandr/Xfixes/Xi/Xxf86vm/Xss 和 libxkbcommon。可用发行版包
+安装，也可在 NixOS 上通过 `nix-shell` 提供。
+
+```bash
+APPIMAGETOOL=/path/to/appimagetool-x86_64.AppImage \
+  ./tools/build-linux-appimage.sh
+```
+
+脚本调用 `tools/package-linux-appimage.sh`，后者会把二进制、翻译、
+DiffSinger 脚本、ONNX Runtime、X11 运行库和 glibc 动态加载器一起放入
+AppDir。`AppRun` 显式使用包内加载器与其 `lib/` 目录，因此不依赖构建机的
+`/nix/store` 路径。`APPIMAGE_RUNTIME_FILE` 可传入
+[AppImage type2 runtime](https://github.com/AppImage/type2-runtime/releases)
+文件，避免打包工具临时联网下载。
+
+在 NixOS 等非 FHS 环境，CMake 不会把 `dlopen` 的 X11 库写入可执行文件
+的 `DT_NEEDED`，需要用 `HACHI_LINUX_EXTRA_LIBRARY_DIRS` 传入以冒号分隔的
+库目录；打包脚本会把其中的 X11/libGL 依赖及其传递依赖放进 AppDir。
+`HACHI_ONNXRUNTIME_SOURCE_DIR`、`HACHI_JUCE_SOURCE_DIR`、
+`HACHI_YAML_CPP_SOURCE_DIR` 与 macOS 脚本含义相同。
+
+没有 FUSE 用户态挂载环境的系统（例如未启用 AppImage 支持的 NixOS）可以
+直接运行解包模式，不需要额外安装 FUSE：
+
+```bash
+APPIMAGE_EXTRACT_AND_RUN=1 ./dist/HachiShifter-Next-dev-Linux-x86_64.AppImage
+```
+
+## 已做的跨平台源代码修复
+
+- 用 `std::atomic_load_explicit`/`std::atomic_store_explicit` 取代 Apple
+  libc++ 尚未实现的 `std::atomic<std::shared_ptr<T>>`。
+- 将 `<syncstream>` 诊断输出改为互斥锁保护的缓冲输出。
+- 浮点字符串解析改为严格的 `strtod` 整串解析（不依赖 macOS 26 才开始提供
+  的浮点 `std::from_chars`）。
+- 修正 macOS 大小写敏感编译时的相对头文件路径。
+- ONNX Runtime 模型路径在 Windows 使用宽字符、在 macOS/Linux 使用 UTF-8。
+- 修复 GCC 16 下 `juce::var` 到 `std::int64_t` 的歧义转换，以及 C 文件在
+  C23 默认模式下的 `bool` 定义冲突。
+- yaml-cpp 0.8.0 在 GCC 16 下补上 `<cstdint>`，并把 C 语言标准固定为 C11。
+- macOS 构建使用指向可执行文件目录的 `@executable_path` rpath，并把
+  ONNX Runtime universal2 动态库放到应用包内。
+- 非 Windows 的文件选择器可以选择无扩展名的 UTAU 渲染器，AI 会话记录
+  使用 JUCE 的跨平台应用数据目录。
+
+Windows 专用的可选集成（例如 MSIME、Melodyne 和本地 AI CLI 进程管理）
+保持原有行为；在没有对应 Windows 服务的平台上，它们会显示原有不可用
+提示，而不会阻止核心编辑器启动。
+
+## 本分支验证
+
+- macOS：`lipo -archs` 确认主程序与 ONNX Runtime 均为 `arm64 x86_64`；
+  `codesign --verify --deep --strict`、`hdiutil verify` 和只读挂载通过。
+- Linux：在 `192.168.1.8` 的 NixOS x86_64 上，通过虚拟 X 显示从打包后的
+  AppImage 运行了以下 smoke，全部退出码为 0：
+  `smoke-track-types`、`smoke-engine-view-capabilities`、`smoke-focused-defaults`、
+  `smoke-transition-pair-import-options`、`smoke-translation-file`、
+  `smoke-translation-no-file`、`smoke-mld5-false-uv-audio`、
+  `smoke-mld5-continuous-audio`、`smoke-mld5-render-order-ui`。
