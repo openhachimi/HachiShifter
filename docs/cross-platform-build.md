@@ -19,8 +19,8 @@
 `.github/workflows/cross-platform-build.yml` 在 `dev` 分支的 push 或手动
 `workflow_dispatch` 时构建四个作业：
 
-- macOS DMG `amd64`：`macos-15-intel` runner，`CMAKE_OSX_ARCHITECTURES=x86_64`
-- macOS DMG `aarch64`：`macos-15` runner，`CMAKE_OSX_ARCHITECTURES=arm64`
+- macOS DMG `amd64`：`macos-26-intel` runner，`CMAKE_OSX_ARCHITECTURES=x86_64`
+- macOS DMG `aarch64`：`macos-26` runner，`CMAKE_OSX_ARCHITECTURES=arm64`
 - Linux AppImage `amd64`：`ubuntu-24.04` runner
 - Linux AppImage `aarch64`：`ubuntu-24.04-arm` runner
 

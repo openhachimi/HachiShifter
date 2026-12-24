@@ -18,10 +18,10 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: macos-15-intel
+            runner: macos-26-intel
             cmake_arch: x86_64
           - arch: aarch64
-            runner: macos-15
+            runner: macos-26
             cmake_arch: arm64
     env:
       HACHI_MACOS_BUILD_DIR: build/macos-${{ matrix.arch }}
