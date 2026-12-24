@@ -90,4 +90,4 @@ Latest measured results through build13b, **not release acceptance**:
 
 ## Build
 
-`build-windows-native.ps1` defaults to `G:\hjs-tc`, with an isolated `build\hachishifter-integrated-otto` directory. It rejects a cache from a different source tree and isolates JUCE patches/binary state. Use `-Jobs 3`; no public version increment.
+Use the [guarded Ninja build](windows-build.md) for migration checks. The native setup script requires a fresh explicit build directory. Never reuse a working release directory or change the public version.

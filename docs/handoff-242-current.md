@@ -7,11 +7,13 @@
 
 | 项 | 值 |
 |---|---|
-| 已部署二进制（D 与 G 相同） | `5C48057B0EC47D0056D5AED5FE10BE07B1FDF27666F36653DAA5265F45FE0F85` |
-| 收据 | [工具栏/过渡修复部署](<G:/test/repair-242/toolbar-final-deploy134/deploy-receipt.json>) · [安装哈希核对](<G:/test/repair-242/toolbar-final-deploy134/installed-hashes.json>) |
+| 已部署二进制（D 与 G 相同） | `53D5E803C6A11A8A9FE8730AAB1680E206811BE89855695B1364B0DD923B434D` |
+| 收据 | [本轮部署](<G:/test/repair-242/toolbar-wrench138/deploy/deploy-receipt.json>) · [安装哈希核对](<G:/test/repair-242/toolbar-wrench138/deploy/installed-hashes.json>) |
 | 安装位置 | `D:\hjm\hachishifter\HachiShifter-0.2.6-dev\bin\HachiShifter Next.exe`、`G:\HachiShifter-0.2.4-Windows-x64\HachiShifter Next.exe` |
 | 公开版本 | `dev`（内部 tuple `0.0.0`，WCSNDM `0.0803`）——**不要自行升号** |
-| 当前构建 | 与已部署相同（`5C48057B…`）。[31/31 回归](<G:/test/repair-242/toolbar-final134/matrix/matrix.json>)：参考/调音轨分层、工具栏分割工具、Trill 分割、多选分割（插入/删除/移动）、Transition Inspector、端点重定型拒绝、A4 接线全部通过，`retyping_a_group_endpoint_never_leaves_a_dangling_bridge` 已修复。 |
+| 当前构建 | 与已部署相同（`53D5E803…`）。[43/43 回归](<G:/test/repair-242/toolbar-wrench138/matrix/matrix.json>)覆盖工具栏、虚拟路由端点保护、Trill 导出、原生 NSF 兼容性与 WORLD A4 实测。[真实窗口验证](<G:/test/repair-242/toolbar-wrench138/window/verification.txt#L50>)确认登记模式保留扳手高亮。对应源码提交 [`e7271fd`](https://github.com/openhachimi/HachiShifter/commit/e7271fdf49cf6795c96b59d15b77d1c2fea4a622)，[Windows Actions](https://github.com/openhachimi/HachiShifter/actions/runs/46259022023)。 |
+
+WORLD 设 A4=480 Hz 时，单源和组装路径的 A3 均实测 240 Hz。原生 NSF 的常规和 WCS 目标 F0 接入 A4；未单测 ONNX 输出音准。传统 UTAU 保留原换算。Trill 合成夹具的[分割前](<G:/test/repair-242/trill-listen137/smoke2/trill-before.wav>)、[分割后](<G:/test/repair-242/trill-listen137/smoke2/trill-after.wav>)均通过非静音检查，未重新调音时 WAV 字节一致，不代表真人录音听验。
 
 当前 tt11 [组合候选](<G:/test/repair-242/r429-persist-wo/combined.hjpx>)保留 Hamo `ka` 的真实 VC 与原曲线，并将 Main1 `wo` 的局部残差系数保存为 0.5。关闭诊断开关后的[整曲试听](<G:/test/repair-242/r430-combined-parity/combined.wav>)与 r385 原版仅在[两处局部区间](<G:/test/repair-242/r430-combined-parity/pcm-diff.json>)有差异；安装版冷读也复现了同一 `wo` 片段。候选未覆盖旧工程，局部音准改善不等同于整体听感验收。
 

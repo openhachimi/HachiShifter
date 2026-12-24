@@ -1,3 +1,379 @@
+## 0.31 → dev 276 集成导航（优先）
+
+121：扳手实时对应工程音符。入口 `MainRegistrationView.inc`（`showPlacementInRegistration`、`commitRegistrationEdit`、`refreshRegistrationFromProject`），诊断 `--smoke-wrench-sync <输出> [工程]`。124：拼接素材音高见 `NativeTrimSource.h` 的 `adoptSplicePitch`，诊断 `--smoke-splice-pitch`。122：跨片段分段见 `registrationPieces` 与 `ProjectModel::editWrenchPieces`。
+
+120：DiffSinger 改为 `DiffSingerNative.cpp`／`DiffSingerLexicon.cpp` 进程内 ONNX，不再启动 Python；参考对比见 `tools/diffsinger-native`。
+
+117 最终：`MainMaterialCycleSmoke.h` 区分真实手绘保护和未手绘对照。严格 86/86；外部记录 `qa117l-all.json`、`consonant-117.csv`。具体限制见迁移台账。
+
+117 续：`PianoRollComponent` 的 `virtualExpandItem` 显示只读贡献区间；`ProjectModel::setNotesPortamento` 区分纯乐谱与物理录音。DS 歌手及工作台本体验收按用户要求暂缓。
+
+117 外部 MCP 单轨纯混音：`MainComponentMcp.cpp` → `ProjectModel::applyTrackMix`，状态 `preparation_generation` 可用于核对混音不重排准备。
+
+117：真实工程路径由 `SpliceSmoke.h` 的隔离夹具接入，模型比对见 `FullSourceFcpeSmoke.h`；日语窗口同一工程冲突与重开文档分别处理。
+
+116：`cutNativeAudioNotes`、`editAcrossHardSeamsLocked` 和 `I18n::translationFile`；并排运行使用独立语言表。`AudioEngine::rebuildLoadedClips` 按请求冻结公共依赖，严格 81 项通过，另行联调待验。
+
+115 统一构建与离线结果以 [台账](MIGRATION-031.md) 为准，替代以下各项开发中的待测状态；外部运行依赖与实机仍未验收。
+
+QA：`tools/run-editor-smoke.py` 新增 `ds-jobs`、`native-separation-ui`、`native-note-copy-paste`、`native-partial-cut-move`、`native-partial-cut-drag-gesture`。外部输入与实机要求见交接第 5 节。
+
+G1c52c：`MainJapaneseAutoAnnotation.cpp` 处理标注会话与工程切换；`ModelessWindows::showExisting` → `windowLayout::revealTitleBar` 恢复离屏工具窗。真实模型与显示设备待统一验收。
+
+G1b7：`MainComponent::saveProjectWithMaterials` 汇合同步与 MCP 保存，异步入口 `saveProjectAsync` 同样通过 `ProjectModel::saveWithPendingTts` 迁移录音及更新引用。
+
+N2h：`MainComponent::scheduleAnalysis` 的任务身份与取消保护；`linkCopiedAnalysis` 和 `deliverCopiedAnalysis` 仍负责复制期间的收尾交付。
+
+N1j：`PianoRollComponent::openPaintedNoteMenu` 负责音身右键命中，`showNoteContextMenu` 处理锚点和异步作用域，F6 和主工具复用。
+
+V2m：`MainComponentMcp.cpp` 的 `editor_cancel_job`、`checkLiveDsJobs`、`pollLiveMcp` 处理取消、作用域与待播，实时播放和文件导出分别计算指纹。待统一验收。
+
+115 续：`NativeAudioClipboard.h` 收集选区内部连接与完整虚拟组，`insertNativeAudioClips` 重建引用。相应验收用例位于 `NativeNoteSeparationSmoke.h` 和 `SpliceSmoke.h`，待统一运行。
+
+115 续：两视图 F6 共用 `ProjectModel::nativeSeparationState` / `setNativeSeparationHard`；`editAcrossHardSeamsLocked` 首次位移时拆分，`NativeCoupledSelectionMove.h` 负责恢复后的联动。复制与粘贴走 `MainComponent::copySelectedNotes` / `pasteCopiedNotes`，不写入原录音。
+
+115 待合批：`AudioEngine::updateTrackMix` → `mixSequence` → `getNextAudioBlock` 统一混音快照；`cancelSupersededPlayback` 与 `finishPendingEditingMixPlayback` 区分纯混音和音乐修改。已推送的 `0.32-rc1` 对应 114，不含此项。
+
+114：`tests/WavExportSmoke.h` 的 `diagnosticIsolatedExport` 覆盖写入中途取消和播放回调交错；扩展组同时检查虚拟连接播放/导出一致性、MIDI 导出范围和编辑混音。
+
+113：界面 F8FQ-A = `mld5`，F8FQ-B 清脆 = `mld3`，平滑 = `mld3-smooth`。历史文档和命令继续使用内部标识。
+
+112：`project-voicebank-assets` 和 `asset-search` 加入扩展组。自动识别是唯一格式来源，不能因历史诊断恢复手动覆盖。交接范围见 [验收记录](AGENT_HANDOFF.md#qa112)。
+
+111：`Main.cpp` 的 `ust-pitch` 明确 UTAU，`ust-import` 验证替换谱面历史；素材别名与分区检查见 `MaterialBindingSmoke.h`、`MaterialInsertionSmoke.h`。扩展验收不含缺失的 WCSNDM 实测。
+
+110：`--check-mld-consonant-clocks` → `tests/ConsonantClockCheck.h`，再用 `tools/check-consonant-clocks.py` 独立检查 PCM，见[辅音时钟验收](CONSONANT-CLOCK-110.md)。
+
+109：`TrackListComponent::onMixPreview` / `ProjectModel::onlyTrackMixSince` → `AudioEngine::updateTrackMix` → `LoadedClip::mix`，混音控制不触发项目准备；音乐编辑仍按原有播放保护延后。
+
+108：`SpliceEditor::onSelection` 静默同步调音选区；`gain` 为音符、`clipLevel` 为独立片段。未调音拼接导入由 `resizeNativeNoteEdge` 复用 `splice::retimeOwner`。
+
+107：`SpliceEditor::envelopePicker` → `PianoRollComponent::applyEnvelopePresetToSelection` → `ProjectModel::setNotesAmplitudeEnvelopes`。显示 `displayedNoteEnvelope`，原声轨 `LoadedClip::rawSpliceEnvelope`，见 `SpliceSmoke.h`。
+
+106：`backend::openProjectReader` 为播放与缩略图提供无外部转码的读取路径；分析侧 `createAudioReader` 保留转码后备。压缩源共用分代 PCM，`audioReaderPending` / `audioReaderFailed` 区分未完成与失败。
+
+105：`nativeSeamAt` 定位 F6 同一录音边界；`sourceTrillCuts` 以源时钟找峰谷。`planNativeNoteJoin` 仅重建已证明的原始接缝。空隙折叠只针对链接代理的无音频区间。
+
+104：`PianoRollComponent::requestTimePreview` → `ProjectModel::projectTimingGesture` → `stretchSelectedTiming` → `planNativeNoteMove`；双选共边和多音尾部缩放共用 dev 的预览与提交。虚拟组、物理耦合来源不替换原路径。
+
+103：`restoreLegacyNativeSourceUsages` 只在载入旧工程时推断来源；`native-separation-ui` 传录音，`legacy-native-source-usage` 和 `native-gap-stretch` 传新目录及可选工程。六个新增入口均待集中测试。
+
+102：`UtauNoteWaveform::PrefixMix` → `PianoRollComponent::drawUtauNoteWaveforms`，仅同一次渲染的自动交叠窗口。五个真实声库相关诊断参数见迁移台账第 102 层，尚未运行。
+
+101：`NativeAutoMaterialDiagnostics.cpp` 接入 `native-auto-material` 及 `material-library-flow`；`Main.cpp` 接入手工拼接、自动选材 UI 和收藏。全部待集中测试，真实输入仅最终验收。
+
+100：`--smoke-material-source-cache <新目录>` 串联模型身份和 dev 缓存；`--smoke-main-community <目录>` 复用社区导入主窗。均待集中测试，99 层旧程序不可调用新参数。
+
+99：`AssetManagerComponent::setProjectVoicebanks` 处理嵌套录音临时目录；`ensureSearchFiles`、`requestManifestLoad` 分别隔离旧工程与旧请求。`--smoke-asset-context`、`--smoke-project-material-memory` 均传新目录。剩余入口见 [99 清单](cli-pending-099.tsv)。
+
+98：`JapaneseAnnotationBatch::verifyAppend` 供主窗和实际发布复用。上游 `--smoke-main-japanese <输出> <录音> <模型>` 与 dev `--smoke-main-japanese-annotation <输出> <模型> <录音>` 顺序相反，真实运行留验收。
+
+97：`AssetManagerComponent::onJapaneseMaterialLanguage` → `MainComponent::registerJapaneseMaterialLanguage` → `material_japanese::publish`。`--smoke-material-language-ui <新目录>` 只用人工别名，不调用推理。
+
+96：`MaterialJapaneseLanguage.h` 的 `prepareMaterialJapanese` → `JapaneseNoteAsr`；`--smoke-material-japanese-fixture <新目录>` 注入识别结果，真实 `--smoke-material-japanese-language <新目录> <录音> <模型>` 留验收。
+
+95：`OttoMaterialIO::Audio::originalLanguage` 按变体持久化，`AudioReplacement` 未指定保留，`JapaneseAnnotationBatch` 只写新变体，`AssetManagerComponent` 缓存显示。无模型检查 `--smoke-material-language-fixture <新目录>`。
+
+94：`MainJapanesePronunciation.cpp` 管理日语文字预览与选区校验。`--smoke-japanese-modes <新目录>` 不加载模型；`japanese-dialog`、`japanese-safety`、`japanese-packaged` 需要真实输入，留验收。
+
+93：`MainComponent::cancelSupersededPlayback` 校验待播范围；`SettingsComponent::resamplerPicked` 统一设置回调。`run-editor-smoke.py --only selection-transport-fixture output-selection utau-resampler-settings voicebank-multiselect` 仅用临时目录与路径占位。
+
+92：`MainComponent::armSelectionPlayback` → `PianoRollComponent::selectedNotesTimeSpan`。中间用 `--smoke-selection-transport-fixture`，空歌词钢琴、实际钢琴播放、UTAU 选区播放三项仅最终验收。
+
+91：中间检查 `--smoke-ds-timing-fixture`、`--smoke-ds-history-fixture` 均传新目录。`--smoke-diffsinger-timing-selection`、`--smoke-diffsinger-history-playback` 需要真实输入，留最终验收。
+
+90：`PianoRollComponent::batchLyricTargets` → `showBatchLyricDialog`，仅原生单音延续整句；`--smoke-utau-selection-scope <新目录>` 使用禁用合成的选区编辑夹具。
+
+89：`AudioEngine::OutputWatch::observe` → `pollPlaybackOutput` → `MainComponent` 定时器。中间验证仅用 `--smoke-output-watch-fixture <新目录>`；`--smoke-playback-recovery` 会操作本进程真实设备并调用外部重采样器，留最终验收。
+
+88：`AudioEngine::exportWavPinned` 对播放中直接导出隔离混音；`getNextAudioBlock` 截止到选区末采样。`--smoke-project-sharing` 增加无设备、无合成的临时伴奏 PCM 对照，非速度测试。
+
+87：`MainComponent::askToKeepTtsMaterials` → `finishTtsMaterialChoice` → 后台复制 → 消息线程复核保存点后继续。`--smoke-unsaved-project` 验证失败中止与保存后打开顺序。
+
+86：`ProjectRecovery::entries` → `restore` → `ProjectModel::decodeProjectState`，普通文件和内存导入不继承 TTS 暂存身份。复核 `--smoke-tts-transfer`、`--smoke-unsaved-project` 和 `--smoke-project-safety`，均需独立设置及新目录。
+
+85：`ProjectModel::readSnapshot` 按修订号共享 `publishedRead`，无修订变化的写入必须在锁内失效。`--smoke-project-sharing <新目录>` 为纯正确性夹具，不运行测速或真实合成。
+
+84：`MainComponent::applyPendingTrackEditorView` 按时间而非像素同步上下视口；`finishProjectLoad` 先调用 `TimelineComponent::prepareViewExtent`。`--smoke-track-views` 覆盖原生、UTAU、DS 及恢复，`--smoke-save-point` 检查空白关闭与撤销至已保存状态。
+
+83：`TimelineComponent::mouseUp` 区分片段数字单击与拖动。`--smoke-decibel-input`、`--smoke-track-reorder` 各取新目录；`--smoke-pane-split set` 和 `restore` 必须在两个进程共用同一份全新隔离设置，不能指向用户偏好。
+
+82：[三版命令差异](cli-review-082.tsv)。`--smoke-duplicate-track <新目录> [临时工程]` 复测复制、另存、重开与 MIDI 对照。钢琴项目检查和 MLD3 Smooth 有实际发声路径，不用于中间合成。
+
+81：命令修改后先 `python -B tools/generate-interface-reference.py`，核验 `--verify-index`，再构建。`python -B tools/run-editor-smoke.py --exe <隔离程序> --output <外部新目录> --profile maintenance --strict --verify-index` 先查二进制再跑维护组。未验收不使用 all 或其他引擎组。
+
+80：以[实际接口及命令索引](AI_API_REFERENCE.md)为准。`python -B tools/generate-interface-reference.py --verify-index` 和 `python -B tools/test-interface-index.py` 均为静态核对，不向程序传递未知开关。旧表格仅供追溯。
+
+79：`build-windows-native.ps1 -Offline -YamlSource <yaml-cpp> -BuildDirectory <新目录> -Jobs 16` 用于独立完整构建，参见 [离线配置](windows-build.md#build)。
+
+78：`tools/ci-model-free-resources.sh` 只用于 GitLab 无模型构建资源检查；GitHub 对应逻辑在 `windows-build.yml`。两者不可替代正式 full/light。旧单包入口已移除。
+
+77：`python -B tools/audit-profile-policy.py` 仅静态核对 [双版本规则](packaging.md) 和 DS 等共享输入。未验收不调用分包命令或真实安装目录。
+
+76：`tools/build-isolated.ps1 -BuildDirectory <build> -Profile Check05 -CheckOnly` 先预检；去掉 `-CheckOnly` 执行 16 线程 Ninja。仅用于已有专用清单，参见 [Windows 构建](windows-build.md)。
+
+75：`tools/source-inventory.py <历史目录> <层号> <外部新文件>`；加 `--check` 核对既有输出。见 [源码状态](SOURCE_STATUS.md)。指定层号不是产品版本或提交号。
+
+74：`tools/audit-external-inputs.py <build> <Check05>` 只读校验 Windows 离线缓存和运行库，见 [外部输入与声明](external-inputs.md) 及 [指纹](external-inputs.tsv)。
+
+73：`tools/hamood_audio/arrange_continuous_harmony.py --input <音符JSON> --output <新JSON>` 为标准库离线编配工具。输入 `notes` 各含 `id/midi/start_seconds/duration_seconds`；可选 `evidence` 以目标 MIDI 字符串为键，值含 0..1 的 `quantile/occupancy/mean/lead/chord/support`。`tools/test-hamood-plan.py` 提供示例。输出区分编配衔接与证据支持，非原曲还原，不接入自动渲染。
+
+72：`tools/hamood_audio/verify_kara2_portable.py` 仅用于最终验收，要求 `--runtime`、`--input` 和全新 `--output`，`--start` 指定 22 秒片段起点。中间检查只运行 `tools/audit-hamood-inputs.py`，不推理。
+
+71：`python -B tools/audit-hamood-inputs.py` 静态分类 HAMOOD 入口并核对 KARA2 文件名与校验值，不导入模型或执行旧工程脚本。编辑器入口见 `HamoodAudio.h::analyse`。
+
+70：`python -B tools/audit-build-inputs.py` 检查 [显式构建与许可指纹](build-inputs.tsv)。后续源码变化必须复核后用 `--write` 更新快照，再无参数检查；不配置、下载或安装依赖。
+
+69：`tools/audit-ui-translations.py::unique_aliases` 只生成内存候选；`docs/translation-alias-review.tsv` 记录 51 个冲突名。`--smoke-translation-file` 验证旧表优先级与场景译文。
+
+68：`tools/audit-ui-translations.py::catalog_data` 共用外部词库解析，`python -B tools/test-translation-aliases.py` 验证优先级与旧表。精简副本和历史内嵌词表已移除，运行时只使用主表。
+
+67：`resources/lang/translations.tsv` → `I18n.cpp` → FLAG、OTO 等界面。`python -B tools/validate-translations.py resources/lang/translations.tsv`，再分别运行 `--smoke-translation-file`、`--smoke-file-only-translation-ui`，各用全新目录。
+
+66：`WindowLayout.h::dialogBounds` → `MainComponentHamood.cpp`、`SettingsComponent::openAdvancedAudioPanel` 和高级包络；`--smoke-track-views` 与 `--smoke-hamood` 各用独立目录。
+
+65：`CodexChatTransport::run` → `LocalAiTurn.cpp::tuningProgram`；独立模式仍为 `localAiExecutablePath`。`--smoke-ai-tool-contract <新目录>` 仅用空文件检查启动路径，不执行夹具。
+
+64：`AiChatPanel::resized`、`LocalAiPanel::switchMode`、`LinkedChatHistory::mergePage`。`--smoke-ai-tool-contract <新目录>` 现含离线面板和纯内存历史，不使用会读取外部记录的旧 `local-ai` 入口。
+
+63：`MainComponentAi.cpp::capabilities/bindEditorRequest` → `AiChatSession::execute`。`--smoke-ai-tool-contract <新目录>` 仅验证调音工具权限，不启动独立客户端或读取历史。
+
+62：`tools/HachiAI.ps1` 默认 `--mcp-live-background` → `Main.cpp` → `LiveMcpBridge::runProxy` → `handleLiveMcp`。`juce/tests/mcp_proxy_modes.py` 仅使用私有模拟邮箱，参数为程序、全新目录和 PowerShell 路径。
+
+61：`MainMaterialSourcePicker.inc::liveMaterialChoice` 与 `MainComponentMcp.cpp::native_curve_preview`；`--smoke-material-owner`、`--smoke-mcp-transport-guard` 各用独立新目录，验证候选与曲线的过期拒绝。
+
+60：`backend/McpServer.cpp::validCurveRows` 和 `dispatch` 负责点数据及目标校验；`--smoke-mcp-transport-guard <新目录>` 同时验证独立分发和实时目录。
+
+59：`MainComponentMcp.cpp::native_engine_preview` → `native_tuning_audition/native_tuning_commit` → `ProjectModel::setTrackPitchAlgorithm`。`--smoke-mcp-transport-guard <新目录>` 验证无音频引擎切换契约。
+
+58：`McpServer::resolveUtauRenderSelection` 是实时与独立 `utau_render_selection` 的共同入口；`--smoke-mcp-transport-guard <新目录>` 覆盖空选、整工程与无效身份，不触发声库合成。
+
+57：`MainComponentMcp.cpp::toolsForWindow/validateValue/handleLiveMcp`；`--smoke-mcp-transport-guard <新目录>` 导出运行时 `tools.json`，整理为 `docs/mcp-live-tools.json`，与独立 `--smoke-mcp-schema` 分开核对。
+
+56：`MainComponent::placeClipBlock` → `ProjectModel::duplicateClips` → `duplicateGraphLocked`。`--smoke-timeline-selection`、`--smoke-duplicate-track` 各用独立新目录。
+
+55：`ProjectModel::duplicateClip/duplicateTrack` → `DuplicateTrack.inc::duplicateGraphLocked`。`--smoke-duplicate-track` 和 `--smoke-native-consonant-merge-model` 各用新目录，核实子片段与档案独立性。
+
+54：`NativeAudioOverlap.h::completeClipRoutes` → 时间线预览和 `ProjectModel::moveClips`；`duplicateClip` 校验粘贴目标。`--smoke-duplicate-track` 与 `--smoke-timeline-selection` 各用独立新目录。
+
+53：`ProjectModel::removeTrack/removeClips/removeNotes` → `detachRemovedOwners`；`--smoke-duplicate-track <新目录>` 覆盖删除、参考谱与撤销。
+
+52：`TrackListComponent::updateReorderTarget` → `ProjectModel::moveTrackBefore/exchangeTrackOrderLocked`。`--smoke-duplicate-track` 和 `--smoke-clip-length` 各用新目录，覆盖参考谱联动及拖放取消。
+
+51：`TrackListComponent::mouseDown` → `MainComponent::showTrackMixDialog`，片段入口 `showClipGainDialog`。`--smoke-clip-length <新目录>` 含读数分流与精度测试。
+
+50：`ParameterLaneTabs` → `MainComponent::setEnvelopeLane` / `PianoRollComponent::setBottomControlHeight`。`--smoke-track-views <新目录>` 包含标签和右下缩放控件避让。
+
+49：`WindowLayout.h` → `MainWindow::fitToDisplay` 和 `ModelessWindows::show`。`--smoke-track-views <新目录>` 含主窗与对话框几何测试。实际跨屏验收另行执行。
+
+48：`tools/tts-plugin/test-offline.py` 验证候选句、布局、裁剪和音色预设辅助逻辑。外部工作台边界见 `docs/tts-generator-plugin.md`；无需安装或打包即可运行离线测试。
+
+47：`AssetManagerComponent::setProjectHidden/restoreHiddenMaterials` → `saveProjectFolders` 和 `rebuildTreeRows`。`--smoke-tts-transfer <新目录>` 覆盖工程隐藏、搜索与恢复。
+
+46：`MainComponent::askToKeepTtsMaterials` → `TtsMaterialExport.h`，恢复归属见 `ProjectData::ttsStagingId`。`--smoke-save-point`、`--smoke-tts-transfer` 各用独立新目录和隔离设置。
+
+45：`TtsMaterialMove::pendingFolder` → `ProjectModel::saveWithPendingTts/adoptTtsSave` → `MainComponent::finishProjectSave`。`--smoke-tts-transfer <新目录>` 覆盖首次迁移和回滚；保留暂存原件。
+
+44：`AssetManagerComponent::folderActionsMenu` → `openTtsGenerator` → `importGeneratedAudio` → `registerProjectFolder`。`--smoke-tts-transfer <新目录>` 验证已保存工程 WAV 注册、碰撞与失败回滚。
+
+43：`AssetManagerComponent::registerProjectFolder` → `ProjectModel::setMaterialBrowserState`，独立于全局 `registerMaterialRoot`。`--smoke-tts-transfer` 包含工程切换、旧目录、保存点与重开。旧手动 OTO 断言冲突见台账 43。
+
+42：`TtsGeneratorPlugin.inc`（由 `AssetManagerComponent.cpp` 单次包含）、`TtsPluginLocation.h`、`tools/tts-plugin/hachi_bridge.py`。`--smoke-tts-transfer <新目录>` 使用预制 WAV，既不启动插件也不登记用户素材。
+
+41：`MainComponent::linkCopiedAnalysis` → `deliverCopiedAnalysis`；`--smoke-analysis-delivery <新目录>` 在后台队列分批交付预制音符，不启动推理。
+
+40：`ProjectModel::finishImportLocked` → `transferHistoryLocked`、`ProjectRecovery::tick`。`--smoke-project-safety` 与 `--smoke-save-point` 分别传新目录，覆盖分音晚于工程快照的情况。
+
+39：`ProjectModel::duplicateClip/duplicateTrack` → `MainComponent::linkCopiedAnalysis` → `setClipAudioAnalysis`。`--smoke-material-owner <新目录>` 包含分析中多接收者模拟。
+
+38：`MainComponent::scheduleAnalysis` → `ProjectModel::restorePendingTrimAnalysis` / `completeMaterialSourceAnalysis`。`--smoke-material-source-replacement <新目录>` 检查普通与精确缓存隔离、结构撤销和换文件。
+
+37：`MainComponent::applySelectedNoteParameter` → `ProjectModel::setNoteGains` → `saveLevelsLocked` / `transferHistoryLocked`。`--smoke-clip-length <新目录>` 含多音连续拖动与迟到源分析。
+
+36：`ProjectModel::saveClipFieldLocked` → `transferHistoryLocked`，`ClipData::requestedMute` 区分分析静音和用户选择。`--smoke-clip-length <新目录>` 含迟到源音高与片段混音回退。
+
+35：`ProjectModel::saveVirtualGroupLocked` → `recordHistoryLocked` → `transferHistoryLocked`。`--smoke-native-virtual-pitch-edit <新目录>` 验证混合历史和迟到预测。
+
+34：`PianoRollComponent::showConnectionPitchPointMenu` → `ProjectModel::generateNativeVirtualPitch` 支持精确接缝 ID；实体重叠见 `resolvedConnectionPitchCurves`。模型与请求验证用 `--smoke-native-virtual-generate-pitch`、`--smoke-native-virtual-pitch-request`，各用新目录。
+
+33：`MainComponent::materialViewCurrent` → `MainMaterialSourcePicker.inc` 与 `finishMaterialPronunciationInput`。`--smoke-material-owner <新目录>` 含模拟选区变化与旧会话拒绝，不运行真实声库。
+
+32：`PianoRollComponent::cancelToolGesture` 由切工具、轨道、源编辑和 Esc 共用。`--smoke-time-handles-mld5 <新目录>` 包含跨工具撤销及后续编辑验证。
+
+31：`PianoRollTimeHandles.inc::timeMouseDown/finishTimeHandle` → `NativeTimeHandleEdit.inc::editTimeHandle/editTimeHandles`。中间验证仅 `--smoke-time-handles-mld5 <新目录>`，原 `--smoke-time-handles` 涉及其他引擎，留待最终验收。
+
+30：`ProjectModel.cpp::readStoredWcsTone` 仅处理工程兼读；`ProjectModel::exportUst` 在副本上把 USTX 来源转为单轨 UST，不回写 USTX。`--smoke-wcs-dialect`、`--smoke-ustx-importer` 各传一个新目录。
+
+29：`MainComponent::checkLiveDsJobs` / `liveMcpDocumentChanged` → `AudioEngine::expectWaveformDocument`。`--smoke-ds-jobs` 和 `--smoke-ds-history-fixture` 各传新目录，模拟过期任务及旧图迟到发布。
+
+28：`MainComponent::stopEditorTransport` / `cancelPendingMcpPlayback` → `pollLiveMcp` 核对文档与准备代次。`--smoke-mcp-transport-guard <新目录>` 使用空工程检查任务状态，不播放音频。
+
+27：`MainComponent::validateDsScope` 供窗口与 `handleLiveMcp` 共用。`--smoke-ds-scope <新目录>` 在进程内验证局部请求、选区失败和清除边界，不调用推理。
+
+26：`PianoRollComponent::prefixBadges` 共用绘制与拾取几何，`PianoRollPointGroup.h::mouseDown` 拦截标记，`mouseDoubleClick` 编辑歌词。`--smoke-prefix-pair <新目录>` 包含 UTAU 三模式及预制 DS 音素右键检查。
+
+25：`PianoRollComponent::applyNoteMenuChoice` → `ProjectModel::insertPrefixNote` / `mergeNotes` → `mergeUtauPitch`。`--smoke-prefix-pair <新目录>` 见 `tests/PrefixPairSmoke.h`，仅模型和请求，不同于带音频的 `--smoke-prefix-note`。
+
+24：`UtauPitchPlan` / `utauPointCurves` → `AudioEngine.cpp::projectTrackPitchImpl` → `PianoRollComponent::pitchAnchorsFor`。用 `--smoke-host-pitch-projection <新目录>` 检查相邻手绘端点与显示边界。
+
+23：`AudioEngine.cpp::hasUstPitchLead` → `projectTrackPitchImpl` → `ProjectedNotePitch::ustTakeoverSeconds`；钢琴卷帘 `pitchLineBreaks` / `pitchHandleOffered`。`--smoke-host-pitch-projection <新目录>` 包含 Mode 2 实际文件导入和重开。
+
+22：`AudioEngine.cpp::prepareVoicebankPitch` → `makeUtauRequest` → `backend::UtauPitchTimeline::bind`；`--smoke-host-pitch-projection <新目录>` 验证跨片段头尾、局部选区与速度继承，不做合成。
+
+21：`MainComponent::outputEngineItemChosen(108, …)` → `ProjectModel::setTrackPianoPreview`；`AudioEngine::selectAllRenderedUtauNotes` / `blankPianoEligible` 只拓展无选区试听。`--smoke-ds-history-fixture` 和 `--smoke-track-editing-interfaces-ui` 各传一个新目录。
+
+20：`AudioEngine::selectAllRenderedUtauNotes` → `rebuildLoadedClips` → `DiffSingerHistory.inc` → `refreshUtauWaveformSnapshot`。`--smoke-ds-history-fixture <新目录>` 为预制采样夹具，不运行模型。
+
+19：`MainComponent::addEditorTypeMenu` / `selectTrackEditor` → `ProjectModel::setTrackEditingType`，轨头显示见 `TrackListComponent.cpp`。`--smoke-track-editing-interfaces-ui <新目录>` 检查三类界面、五个选项、只读切换和定向修改。
+
+18：`ProjectModel::setTrackEditingType` 显式转换，与 `setTrackVoicebankDirectory` 分开；`applyDiffSingerParameters` 校验整批后按通道替换。`--smoke-diffsinger-parameters <新目录>` 不传真实声库，仅模型/编辑器/请求测试。
+
+17：`ClipParts.h::exactMaterialOwner` → `MainComponent::resolveSelectedMaterial` / `MainMaterialSourcePicker.inc`；`--smoke-material-owner <新目录>` 见 `tests/MaterialOwnerSmoke.h`。语音源通过 `forVoicebankSample`，原生按物理子片段时钟定位。
+
+16：`clipContextMenu` → `ClipEditDialog` → `ProjectModel::setClipEditableLength`。不要用 `resizeClip` 代替编辑外框，它会改变音乐计时。`Main.cpp` 注册 `--smoke-clip-length <新目录>`，用例见 `tests/ClipLengthSmoke.h`。
+
+15：`ProjectModel.cpp::stageJoinedVirtualBake` 复用 `overlayNativeVirtualSingleLine` 和 `stageNativeVirtualPitchTarget`。`--smoke-joined-vibrato` 包含真实鼠标事件、工具切换、虚拟组重开及 MLD5 前后波形。
+
+14：`JoinedVibrato.h` 分组与参数复制，`JoinedVibratoBake.h` 将颤音转换为可编辑曲线；`ProjectModel::setNotesVibrato` 和 `bakeNoteVibratoIntoPitch` 为模型入口。`Main.cpp` 注册 `--smoke-joined-vibrato <新目录>`，仅音频部分用 MLD5。
+
+13：`PianoRollComponent::setFocusedTrack` → `MainComponent::rememberTrackEditorView/restoreTrackEditorView` → `ProjectModel::setTrackEditorView`；`--smoke-track-views <新目录>` 见 `tests/ProjectSafetySmoke.h`。视图状态不作为音乐变更，选区仅会话内有效。
+
+12：`MainComponent::duplicateTrackFromMenu` → `ProjectModel.cpp` 包含的 `DuplicateTrack.inc` → `backend/UstExchange.h::remapBaselineNotes`。`Main.cpp` 注册 `--smoke-duplicate-track <新目录>`；同步运行 `--smoke-native-consonant-merge-model` 和无外部探针的 `--smoke-ust-fidelity`。
+
+11：`AudioEngine::configuredUtauResampler` 统一路径判定；`applyUtauOutputPreferences` 区分显式配置和随附工具，`SettingsComponent::updateUtauResampler` 保持手动选择。`Main.cpp` → `tests/OutputSelectionSmoke.h`：`--smoke-output-selection <新目录>`，仅检查设置和持久化。
+
+10：`backend/UstxImporter.cpp` → `ProjectModel::addUstFile` → HJPX；`--smoke-ustx-importer` 现在含模型继承、撤销和重开，`--smoke-ustx-pitch-corners` 保留 dev 折点。`MainComponent`、`SettingsComponent` 共用 `VoicebankFolderChooser`，目录历史由 `--smoke-track-types` 核对。
+
+09：`flagCurveFitsNote` 校验归属，`AudioEngine.cpp` 的 `WcsFrameSampler` 与 `fitResamplerCurve` 分别处理原生和语音请求；`--smoke-wcs-dialect` 同时覆盖请求数据。独立 LLSM2 / PSOLA 非目标；旧长度诊断实际是 WCS K2，改名 `--smoke-wcs-k2-length`，仅最终验收可运行。
+
+08：`Main.cpp` → `tests/WcsDialectSmoke.h`（`--smoke-wcs-dialect <新目录>`）→ `ProjectModel.cpp` 方言读取、音色投影与重开；不调用合成器。进度报告必须列出未完成项和已做未验收项。
+
+按[清单](CHANGELIST-031.md)和[回退手册](AGENT_HANDOFF.md)核对每层 TSV 与源码，旧行号不是证据。`Main.cpp` 注册 `--smoke-isolated-export`、`--smoke-save-point`、`--smoke-project-safety`、`--smoke-auto-crossfade`。`NativeMaterialWaveformEditor` 是原生入口，`OtoWaveformEditorComponent` 是语音入口；`ProjectModel::savePoint` 不能替代异步 revision。`tools/migration_history.py` 管理离线相邻层。任何新入口必须补齐三方对比和逆向验证。
+
+## 276：拼接淡入淡出
+
+`NativeVocalEnvelope.h::bindSpliceFades/remaining` 仅在混音与显示投影中分配已配对的淡入淡出；`SpliceEditor` 复用原毫秒框。`VocalEnvelopeProject.h` 写 `-SpliceFades.hjpx`，替代 275 的窗口副本。
+
+## 275：人声包络
+
+`NativeVocalEnvelope.h`：音符、片段、交接、显示。`NativeLevelEnvelope.h`：源窗口测量和缓存。`tests/VocalEnvelopeProject.h`：`--native-vocal-envelope PROJECT OUT [write-copy]`。[说明](vocal-envelope-275.md)
+
+## 274：原生编曲与锁定播放版本
+
+`TimelineComponent::paint`、`SourceWaveformPreview.h` 管理概览；`MainComponent::syncAudioSnapshot/flushStoppedSong` 负责停播更新；`ProjectModel.h::visibleWcs` 控制三个选择入口。验证 `--smoke-splice-editor`、`--smoke-editing-mix-menu`、`--smoke-mld5-render-order-ui`、`--smoke-wcs-native`。[说明](native-playback-274.md)
+
+## 273：原生工具栏和简洁图层
+
+`EditorToolBank.h` 负责长按、拖选、单列弹层；`MainComponent::configureNativeTools/reflectNativeTools` 负责命令与状态；`Theme.cpp` 复用现有图标并增加同网格工具图形。`SpliceSmoke.h` 验证实际绘制、原谱开关和工具切换。见[说明](native-tools-273.md)。
+
+## 272：调音显示与局部试听
+
+`MainComponent` 的 `viewOptionsFrom / applyViewOptions / applyEditorViewChoice / menuItemSelected`、`PianoRollComponent::drawNativeNoteWaveforms / paintVirtualConnections`；`AudioEngine::rebuildLoadedClips / pendingAudioInRange / getNextAudioBlock`、`PlaybackRenderQueue::endUpdate`、`Mld5AnalysisBank`。`--smoke-live-edit OUT [HJPX]`、`--smoke-engine-view-capabilities OUT`、`--smoke-splice-editor OUT`。见[说明](native-tuning-272.md)。
+
+## 271：跨进程分析缓存
+
+`backend/NativeAnalysisCache.{h,cpp}` 管理有界内存、内容键、临时文件替换及校验。`backend/Mld5AnalysisBank.h` 与 `third_party/mld5-re/src/spectral_frame.*` 仅复用掩膜前的精确加窗 FFT；`backend/WcsAnalysisCache.*`、`third_party/wcs_k{0,1}/analysis_cache.inc` 读写源声学模型。`tests/AnalysisCacheSmoke.h`：`--smoke-analysis-cache` 和 `--smoke-cache-project`。[操作与验证](native-analysis-cache-271.md)
+
+## 270：原生时间锚点与起音工具
+
+`NativeTimeHandles.h`：物理归属、可动范围、实际起音区间。`NativeTimeHandleEdit.inc`：`ProjectModel::editTimeHandle` 和同次撤销的 `editTimeHandles`。`PianoRollTimeHandles.inc`：两种工具的手势、提示及选择；F5 顺序在 `PianoRollComponent::editorShortcuts`。`tests/TimeHandlesSmoke.h` → `--smoke-time-handles OUT [HJPX]`。[说明](native-time-handles-270.md)
+
+## 269：逐音内核、连续曲线、HF/HN
+
+`WcsTonePanel.h` → `ProjectModel::editWcsSelection`，工程属性 `nativeWcsKernel` 独立于轨道算法和 `nativeWcsTone`。`AudioEngine.cpp` 将单素材/同源乐句覆盖投影为 `wcsSpans`，虚拟组按成员 ID 写 `wcsPartKernels`。`backend/WcsRouting.inc` 分组，`WcsPower.inc` 物理功率与实测谐波，`WcsNeural.inc` 只复用 NSF 原生模型与推理设施。`--smoke-wcs-native OUT PROJECT` 要明确检查神经模型未跳过。[说明](wcs-native-269.md)
+
+## 268：原生连续相位与混合分量
+
+`third_party/wcs_k1/wcs_k1.cpp` 负责源声学分析、分源控制、连续相位和独立噪声时钟；`backend/WcsSynthesis.inc` 负责构造实测源 Hz、V1 谐波细化、混合能量和一次输出特效。`WcsNativeRenderer::Components` 仅测试时收集该次渲染的真实分量。`tests/WcsNativeSmoke.h` 配合 `tests/Mld5RenderOrderUiSmoke.h` 检查六核和两种顺序。[操作与覆盖范围](wcs-native-268.md)
+
+## 267：原生 WCSNDM
+
+`backend/WcsTone.h`、`WcsTonePanel.h`、`ProjectModel::editWcsLane` → `AudioEngine::makeRenderRequest`（文件内自由函数）、`mergedRequestFor`、`rebuildLoadedClips` → `RenderService::FileRenderJob` → `backend/WcsNativeRenderer.cpp` / `WcsSynthesis.inc`。`third_party/wcs_native` 仅 C DSP；`third_party/wcs_k0` 私有 C++ 静态内核。`tests/WcsNativeSmoke.h`：`--smoke-wcs-native OUT [PROJECT]`，可选工程按《冬の花》主唱轨和指定时间验证；`--smoke-mld5-render-order-ui OUT` 覆盖三项选择器及其他轨道不变。[说明](wcs-native-267.md)
+
+## 266：简洁调音与播放跟随
+
+`MainComponent::applyViewOptions` / `updatePlaybackFollow`、`SpliceEditor::followPlayback` / `Block::hasP`、`PianoRollComponent::nativeDisplayOrder` / `transitionInView` / `paintVirtualConnections`。菜单 616、617，偏好 `ui.cleanNotes`、`ui.followPlayback`。检查 `--smoke-splice-editor`（带真实工程）、`--smoke-engine-view-capabilities`、`--smoke-gui198-layout`、`--smoke-follow-rule`。
+
+## 265：拼接时间编辑器
+
+`EditorTimeGrid.h` 统一时间轴、调音、拼接的网格解析与时间换算；`SpliceReference.h` 仅持有节拍和配对参考音符的时间、名称、音高。`SpliceEditor::alignToReference` 调用 `ProjectModel::updateNotePitchCentres` 一次提交。`MainComponent::syncSpliceToolbar` 管理同一组控件。MIDI/UST/USTX 走 `layerImportedScore`；`ImportedScoreReference.h` 声明 MPD 原谱快照入口，由 `MelodyneImportOptimization.h` 在导入优化前调用，`ProjectModel.cpp` 与既有交付参考层共享轻量构造。
+
+`SpliceTiming.h` 确定可拉伸元音和 VC 中点；`SpliceModel.inc` 的 `editSpliceNote` 定位复合父片段内的真实录音，多音符连续源复用 `NativeNoteTiming.h` 的邻音规划。`AudioEngine::LoadedClip::prepareSpliceFades` 在丢弃音符前解析可听边界，混音与虚拟源拼装读取同一淡化。
+
+[设计和验收](splice-262.md)。`MainComponent::setSpliceView`、`SpliceEditor.h`、`SpliceModel.inc`（由 `ProjectModel.cpp` 引入）、`AudioEngine::rebuildLoadedClips`、`tests/SpliceSmoke.h`（`--smoke-splice-editor OUT`）。
+
+## 261：AI 模型和交互延迟
+
+[阶段实测](ai-performance-261.md)。`SettingsComponent`、`LocalAiPanel.h`、`MainComponentAi.cpp`、`backend/LocalAiTurn.cpp`（统一路径、模型）、`AudioEngine.cpp`（准备键）、`ProjectModel.cpp`、`NativeVirtualSinglePitch.h`、`NativeVirtualSharedPitch.h`、`PianoRollComponent.cpp`、`TimelineComponent.cpp`。
+
+## 260：原生 AI 侧栏与本机 CLI
+
+[操作说明](local-ai-260.md)。`MainComponentAi.cpp` 连接 `AiChatPanel.h`、`AiChatLink.inc`、`backend/CodexChatTransport`、`backend/LinkedChatHistory.h` 和 `backend/SharedChatLog.h` 到现有 Live MCP；`LocalAiPanel.h` 使用 `backend/LocalAiHistory`、`backend/LocalAiTurn` 对接真实会话。隔离诊断 `--smoke-local-ai OUT`。
+
+## 259：四轨工程交互与保存延迟
+
+[基准和剩余问题](performance-259.md)。`NativeAudioFocus.h`、`TimelineComponent`、`TrackListComponent`、`PianoRollComponent`、`ClipParts.h`、`ProjectModel`、`NativeVirtualPitchPlan.h`、`NativeVirtualRenderPlan.h`、`AudioEngine`、`MainComponent`、`MainComponentMcp.cpp`。测试入口 `--profile-interaction`（可选 `HACHI_PROFILE_SAVE_COPY=1`）、`--profile-main-native-pitch-editing`，均接 `PROJECT OUT`。
+
+## 258：原生演唱、连续音与批量校对
+
+[命令与边界](singing-258.md)。`NativeScoreLyric.h`、`NativeAutoMaterialDiagnostics.cpp`、`NativeAutoMaterialPitchModes.cpp`、`NativeAutoMaterialProjectBuilder.cpp`、`MaterialRegistrationAnalysis.cpp`、`backend/McpServer.cpp`、`MainComponentMcp.cpp`。
+
+## 257：连续创作与试听
+
+[操作、接口和测试](simple-creation-257.md)。`PianoRollRegistrationView.inc`、`MaterialAnnotationSession::nameSelection`、`MainRegistrationView.inc`、`ProjectModel::applyWrenchRegions`、`MainMaterialSourcePicker.inc`、`MaterialCollection.h::renderRange`、`MainComponentMcp.cpp`。
+
+## 256：扳手保存同步调音片段
+
+`MainRegistrationView.inc::saveRegistration` → `ProjectModel::applyWrenchRegions`，`ClipData::followsWrenchRegions` 持久化直拖来源。非直拖素材仍走 `applySourceSettingsWithReport`。隔离设置在输出目录下，`HACHI_TEST_INBOX=1` + `--smoke-main-material-variants`，另测 `material-topology`、`material-topology-audio`、`local-material-scope`。
+
+## 255：关于与精简语言表
+
+`MainComponent.cpp` 帮助菜单 50 → `AboutPanel.h`，`resources/lang/translations.tsv` 中 `help.aboutText`、`help.aboutProjects`、`help.aboutDisclaimer`。复测 `--smoke-translation-file`。
+
+## 254：原音直拖黄紫分色
+
+`ProjectModel.cpp::setClipNotesIfEmpty` 写入估算源 P；`NativeMaterialContinuity.h::nativeNoteVisualSpan` 兼容旧估算占位。回归 `--smoke-native-material-appearance`、`--smoke-main-material-variants`。
+
+## 253：钢琴窗直拖和选区表情
+
+[说明](roll-expression-253.md)：`MainComponent.cpp::filesDropped` → `MainRegistrationView.inc` → `MaterialAnnotationSession::suggestBasicRegions`；`MainComponentMcp.cpp::native_expression_preview` 复用 `ProjectModel::applyNativeTuning`。验证见 `MainMaterialVariantHandoffSmoke.h` 与 `native_tuning_live.mjs`。
+
+## 252：日语标注声学复核
+
+[复核与验证](japanese-evidence-252.md)：`JapaneseAnnotationBatch.cpp` 的 `reviewNucleus` 与 `preview`、`JapaneseAutoAnnotationDialog.cpp` 的配置交接、`MainJapaneseAutoAnnotation.cpp` 的追加发布通知。回归 `JapaneseAutoAnnotationSmoke.h`、`MainJapaneseAutoAnnotationSmoke.h`。
+
+## 251：录音收录与素材收藏
+
+[用法、边界和验收](material-collection-251.md)。`MaterialInbox.h`：源身份、托管、缓存、音频证据与发布；`MaterialCollection.h`：收藏存取、组装、试听；`TuningFragmentStore.h`：兼容旧库；`ProjectModel.cpp`：闭合连接和新 ID；`AssetManagerComponent.cpp`、`MainComponent.cpp`、`MainTuningFragments.inc`：拖放与菜单；`MainComponentMcp.cpp`：Live 工具；`juce/tests/native_tuning_live.mjs`：隔离窗口复测。
+
+## 250：MLD 默认顺序和静音分组并行
+
+[实现与验收](phrase-render-250.md)：`ProjectModel.cpp` 首次顺序，`MainComponent.cpp` 轨道选择，`AudioEngine.cpp` 支撑区间，`backend/PlaybackRenderQueue.h` 乐句调度，`backend/RenderService.cpp` 工作线程拼接，`backend/NsfHifiganRenderer.cpp` 共享设备锁。以下 249 为历史实验。
+
+## 249：先拼接后变调的烘焙
+
+[拼接烘焙修复](split-order-249.md)：`backend/MldSourceAssemblyTrial.h` 的 `mldBakeSinc` 与 formant 抵消。回归 `--smoke-mld5-recovered`、`--smoke-mld3-melodic`、`--smoke-mld5-continuous-audio`、`--smoke-native-virtual-multi-split`。
+
+## 248：原生编辑与 AI 辅助调音
+
+[原生工作流与 Live MCP](native-tuning-248.md)：`MainComponentMcp.cpp` 负责会话、预览和试听，`MainMaterialSourcePicker.inc` 复用候选与提交，`ProjectModel.cpp` 的 `applyNativeTuning`、`previewPointCurves`、`generateNativeVirtualPitch` 是编辑入口。钢琴窗参考音符菜单在 `PianoRollComponent.cpp`。真实窗口回归 `juce/tests/native_tuning_live.mjs`。
+
+## 247：MLD 辅音与衔接试听候选
+
+[声学验证](acoustic-247.md)：`backend/MldUvTransport.h`、`Mld3Renderer.cpp`、`Mld5Renderer.cpp`、`AudioEngine.cpp` 的预移和 VC 接收方、`Mld5ContinuousSource.h` 的同源计划。测试见 `Mld3MelodicSmoke.h`、`Mld5ContinuousAudioSmoke.h`。
+
+## 246：通用选材与角色参考中心
+
+[自然度实验](naturalness-246.md)：`NativeAutoMaterialPlan.h`、`NativeAutoMaterialProjectBuilder.cpp`、`NativeExpressionBudget.h`；`MainComponentMcp.cpp` 的 `editor_review_material` 只发起单音复核。
+
+## 245：原生合成与接缝分层验证
+
+[音源恢复、UV 时钟与交接试验](acoustic-245.md)：`backend/MldUvTransport.h`、`NativeSeamDiagnostics.cpp` 的 `HACHI_SEAM_TAP_OWNER_ID` 与 `AudioEngine.cpp` 的 `HACHI_SEAM_LOCAL_ENERGY`。仅实验，不改变默认拼接。
+
+## 244：引擎准备阶段性能（身份摘要化、相对锚点、按组并行）
+
+[准备阶段与渲染并行架构](<perf-parallel-architecture.md>)：键材料（render cache key、pitch context、source-session、虚拟组 blob、虚拟曲线后缀）改为定长摘要，绝对时间改为相对组/轨锚点（`HACHI_WAVE_IDENTITY_TRANSLATION`、`HACHI_VIRTUAL_PEER_IDENTITY_TRANSLATION`、`HACHI_VIRTUAL_PITCH_SUFFIX_TRANSLATION`、`HACHI_FP_TRACK_ANCHOR`；后者的 per-track 键在 [ProjectModel.cpp](<../juce/src/ProjectModel.cpp>) 的 `canonicalStateFingerprint` → `toValueTree`），虚拟渲染投影按组并行（[NativeVirtualRenderPlan.h](<../juce/src/NativeVirtualRenderPlan.h>)），准备期逐 clip 循环在 [AudioEngine.cpp](<../juce/src/AudioEngine.cpp>)。文档给出全部开关的源码默认值与 `=0` 回退语义、逐段前后数字、被实测否定而未做的方案与剩余限制；验证入口 `--smoke-native-async-preparation`、`--smoke-render-key`、`--smoke-score-baseline`、`--smoke-native-rendered-waveform` 与整曲 `--render-project-mld5` SHA。
+
 谱面导入计时：`--profile-native-score-import SCORE_UST_OR_USTX`（[NativeAutoMaterialDiagnostics.cpp](<../juce/src/NativeAutoMaterialDiagnostics.cpp>)）串行运行五次 Model 原生导入，分别报告首次和后四次耗时；不含界面、选材和渲染，不清除系统文件缓存。
 
 ## MLD5：原始 MPD 分析证据
@@ -147,6 +523,8 @@ ativeScoreArticulationBudget（逐音目标域连续V/支持/短差）供 Index 
 
 ## 当前209：真实接缝、最终F0、失声与冷开修正（验收中）
 
+- [非同源拼接：OpenUtau 对照与固定读速试验](<cross-source-splice-openutau.md>)：原生 `processedOwnerMix` 诊断候选，尚未启用默认播放／导出。
+- `--render-project-mld3 HJPX WAV`、`--render-project-mld5 HJPX WAV`：整曲同条件比较，分别选择 MLD3 Crisp / MLD5，只改内存快照的原生调音轨算法及先合成后拼接选项，不改工程。阶段试听专用 `--render-project-mld3-splice` / `--render-project-mld5-splice` 需显式设置 `HACHI_MLD_ASSEMBLY_ACCEPTANCE=1`，复用虚拟贡献几何，由 [MldSourceAssemblyTrial.h](../juce/src/backend/MldSourceAssemblyTrial.h) 先按素材时钟拼成 PCM，再交给各自的 MLD 渲染器；超出周期支持的帧保留拼接 PCM。不改变正常 UX 或默认路径。
 - `NativeSeamDiagnostics.{h,cpp}`：现有原生Model/AudioEngine的whole-owner/graph-closure有界WAV渲染、实测FCPE输出F0、全VC登记与完整同步准备profile；`--render-native-seam HJPX FROM TO OUT [off|on|project] [project|mld5]`、`--audit-native-output-pitch WAV JSON`、`--audit-native-vc-registration OTTO JSON`、`--profile-native-open HJPX OUT`。不另写数据格式/renderer/clock；原数据SHA核验。
 - `NsfHifiganSourcePart::gainDefinesSupport` / `nativeSourceAssemblyGainAt`：明确原absolute虚拟贡献已含半开支持时，不再重复使用origin相减的local门禁；普通外部part缺省仍local半开。NSF/WORLD共用，内部assembly缓存epoch4，不改公开版本。
 - `AudioEngine::NativePreparationContext`：每次sync栈上snapshot的canonical原字节复用，减少整轨parts展开/hash/请求重建；`diagnosticNativePreparation`验证缓存与canonical等价，不依赖revision、不删除源F0。`NativeVirtualRoute::processedOwnerMix`用于MLD5以及NSF/WORLD的真实先处理后拼接；NSF/WORLD仅先拼接后处理时走单次source assembly。
@@ -284,7 +662,7 @@ GitHub dev仓库继续根CMake、src、engines、resources、third_party布局�
 
 **最新入口（任意链／共享模式）：** 用户已确认音频链接也只能提交虚拟组，并为组增加 `sharedPitch`。`ProjectModel::linkNativeAudio` 跨源→同一 `setNativeVirtualConnectionForNotes(...sharedPitch=true)`，不绕回旧复合 writer。普通链不再限2／3／32；AudioEngine／贡献卡统一用无分配标量 `nativeVirtualMemberContribution`。新 [NativeVirtualSharedPitch.h](../juce/src/NativeVirtualSharedPitch.h) 临时投影复用 `sharedPitchLines`，原 owner／文件／ID 不变，UI 与请求均消费同一线。`--smoke-native-virtual-chain-shared out` 12项通过（含40成员、7源逐样本PCM、冷重开和真实卷帘共享线）；最终12专项全部 exit0。已有组延伸共享端点、多个两半桥共处长链、完整共享节点编辑及 peer 变更后的波形身份仍待完成。下文旧阶段说明是历史，不代表当前所有能力仍未接入。
 
-[设计及实施边界](native-virtual-connections-design.md)。[NativeVirtualConnectionPlan.h](../juce/src/NativeVirtualConnectionPlan.h) 只派生明确端点的双素材／带识别衔接音三素材窗口，不提交工程、不新增DSP。桥接身份来自 kind 与 source middle，不使用 `e_g` 等名称猜测。专项入口 `--smoke-native-virtual-plan out`；[NativeVirtualGroupIO.h](../juce/src/NativeVirtualGroupIO.h) 与 ProjectModel 已接持久组/撤销/解除，`--smoke-native-virtual-model out` 已验证基础往返。跨源旧操作转发 `setNativeVirtualConnectionForNotes`，`--smoke-native-virtual-entrypoints out` 检查没有第二套 legacy 写入。[NativeVirtualRenderPlan.h](../juce/src/NativeVirtualRenderPlan.h) 是 render-snapshot 路径投影，暂时抑制原内部直接边而保留原工程数据；AudioEngine LoadedClip 复用统一 fadeEnvelope 消费组权重，`--smoke-native-virtual-mixer out` 为控制 PCM 校验。后两项新专项实施中，以实际运行报告为准；能量谷补偿、独立源拆分、自动滑音、辅音合并和导入选项尚未完成，不能把规划／模型测试冒充用户试听验收。
+[设计及实施边界](native-virtual-connections-design.md)。[NativeMld5HandoverSupport.h](../juce/src/NativeMld5HandoverSupport.h) 是供 `--render-native-seam` 与 `--render-project-mld5` 的 `HACHI_SEAM_TEST_HANDOVER_SUPPORT=1` 有界诊断试验调用的资格与权重规划器（非默认），使用已对齐的三路 PCM，不以 F0 缺失推定静音；[当前实测边界](mld5-cross-source-reference-audit.md)。[Mld5SourceCycleEvidence.h](../juce/src/backend/Mld5SourceCycleEvidence.h) 是尚未接入渲染器的局部 PCM 周期复测模块，要求多个窗及自相关/归一化绝对差相互支持，不修改任何已保存曲线。[Mld5VcCandidateGuard.h](../juce/src/backend/Mld5VcCandidateGuard.h) 是合成后接受/回退判定（前中后分段、电平与样点台阶），[MldSourceAssemblyTrial.h](../juce/src/backend/MldSourceAssemblyTrial.h) 是显式 `HACHI_MLD_ASSEMBLY_ACCEPTANCE=1` 下的先拼接后合成诊断；两者均非默认。[NativeVirtualConnectionPlan.h](../juce/src/NativeVirtualConnectionPlan.h) 只派生明确端点的双素材／带识别衔接音三素材窗口，不提交工程、不新增DSP。桥接身份来自 kind 与 source middle，不使用 `e_g` 等名称猜测。专项入口 `--smoke-native-virtual-plan out`；[NativeVirtualGroupIO.h](../juce/src/NativeVirtualGroupIO.h) 与 ProjectModel 已接持久组/撤销/解除，`--smoke-native-virtual-model out` 已验证基础往返。跨源旧操作转发 `setNativeVirtualConnectionForNotes`，`--smoke-native-virtual-entrypoints out` 检查没有第二套 legacy 写入。[NativeVirtualRenderPlan.h](../juce/src/NativeVirtualRenderPlan.h) 是 render-snapshot 路径投影，暂时抑制原内部直接边而保留原工程数据；AudioEngine LoadedClip 复用统一 fadeEnvelope 消费组权重，`--smoke-native-virtual-mixer out` 为控制 PCM 校验。后两项新专项实施中，以实际运行报告为准；能量谷补偿、独立源拆分、自动滑音、辅音合并和导入选项尚未完成，不能把规划／模型测试冒充用户试听验收。
 
 [NativeVirtualPitchPlan.h](../juce/src/NativeVirtualPitchPlan.h) 的 `--smoke-native-virtual-pitch-plan out` 验证稳定有声锚点、目标走势、手工保护和跨无声桥参考规划（16 项通过）。已复用 `overlayResolvedConnectionPitchCurves` 接入原 request 路径，并加入仅作用于相关片段的组曲线缓存摘要；`--smoke-native-virtual-pitch-request out` 验证目标改变/UV保护/关闭恢复，不代替演唱试听。AudioEngine 的 `virtualBindingAt` 将组增益严格限制在成员实际支持内，支持 da_re 的 re 接组而 da 保持原 PCM；mixer 专项11项通过。`nativeVirtualOwnersIndependentlyRenderable` 现仅拒绝同一已混合 owner 内的实际重叠、无法分别加权的音符，而非所有多音符片段。
 
@@ -609,7 +987,8 @@ PianoRoll 普通原生发音统一在音符级标签路径输出，不能按 C/V
 | [AudioFileReader.cpp](../juce/src/backend/AudioFileReader.cpp) / [AudioFileReader.h](../juce/src/backend/AudioFileReader.h) | 音频读取与转码缓存 |
 | [DiffSingerOptions.h](../juce/src/backend/DiffSingerOptions.h) | DS 设备和预览导出质量配置 |
 | [DiffSingerProjectCache.h](../juce/src/backend/DiffSingerProjectCache.h) | DS 工程缓存 |
-| [DiffSingerRenderer.cpp](../juce/src/backend/DiffSingerRenderer.cpp) / [DiffSingerRenderer.h](../juce/src/backend/DiffSingerRenderer.h) | DS C++ 请求、后台进程和合成桥 |
+| [DiffSingerRenderer.cpp](../juce/src/backend/DiffSingerRenderer.cpp) / [DiffSingerRenderer.h](../juce/src/backend/DiffSingerRenderer.h) | DS 请求入口、工程缓存和合成 |
+| [DiffSingerNative.cpp](../juce/src/backend/DiffSingerNative.cpp) / [DiffSingerLexicon.cpp](../juce/src/backend/DiffSingerLexicon.cpp) | DS 进程内 ONNX 推理、读音转换；对比工具 `tools/diffsinger-native`，诊断入口 `--ds-native` |
 | [DiffSingerTiming.h](../juce/src/backend/DiffSingerTiming.h) | DS 时长上下文与边界覆盖 |
 | [FcpeAnalyzer.cpp](../juce/src/backend/FcpeAnalyzer.cpp) / [FcpeAnalyzer.h](../juce/src/backend/FcpeAnalyzer.h) | FCPE 连续 F0 ONNX 分析 |
 | [GameAnalyzer.cpp](../juce/src/backend/GameAnalyzer.cpp) / [GameAnalyzer.h](../juce/src/backend/GameAnalyzer.h) | GAME 音符 ONNX 分析 |
@@ -622,7 +1001,7 @@ PianoRoll 普通原生发音统一在音符级标签路径输出，不能按 C/V
 | [McpServer.cpp](../juce/src/backend/McpServer.cpp) / [McpServer.h](../juce/src/backend/McpServer.h) | 独立 MCP 工具 schema 和执行 |
 | [MelodyneImporter.cpp](../juce/src/backend/MelodyneImporter.cpp) / [MelodyneImporter.h](../juce/src/backend/MelodyneImporter.h) | 独立 MPD 解析和工程转换 |
 | [MelodyneProvider.cpp](../juce/src/backend/MelodyneProvider.cpp) / [MelodyneProvider.h](../juce/src/backend/MelodyneProvider.h) | 安装发现、VST3 探测和能力开关 |
-| [Mld3Renderer.cpp](../juce/src/backend/Mld3Renderer.cpp) / [Mld3Renderer.h](../juce/src/backend/Mld3Renderer.h) | MLD3 兼容和自有渲染实现 |
+| [Mld3Renderer.cpp](../juce/src/backend/Mld3Renderer.cpp) / [Mld3Renderer.h](../juce/src/backend/Mld3Renderer.h) | [MLD3 旋律 Case 5 / Case 6 集成及测试](mld3-melodic-integration.md) |
 | [Mld5Renderer.cpp](../juce/src/backend/Mld5Renderer.cpp) / [Mld5Renderer.h](../juce/src/backend/Mld5Renderer.h) | MLD5 兼容和自有渲染实现 |
 | [NativeAnalyzer.cpp](../juce/src/backend/NativeAnalyzer.cpp) / [NativeAnalyzer.h](../juce/src/backend/NativeAnalyzer.h) | 无神经模型的原生音频分析 |
 | [NsfHifiganRenderer.cpp](../juce/src/backend/NsfHifiganRenderer.cpp) / [NsfHifiganRenderer.h](../juce/src/backend/NsfHifiganRenderer.h) | NSF 模型、声学特征、帧对齐和 ONNX 推理 |
@@ -652,7 +1031,7 @@ PianoRoll 普通原生发音统一在音符级标签路径输出，不能按 C/V
 
 | 文件 | 功能 |
 | --- | --- |
-| [bridge.py](../juce/engines/diffsinger/bridge.py) | 音源和模型装载、分组、时长、pitch、variance、声学和声码器操作 |
+| [bridge.py](../juce/engines/diffsinger/bridge.py) | 0.31 参考实现，仅供对比，不部署；现行入口为 `DiffSingerNative.cpp` |
 | [compatibility.py](../juce/engines/diffsinger/compatibility.py) | 采样输入兼容和音源预检 |
 | [english_g2p.py](../juce/engines/diffsinger/english_g2p.py) | 英文读音预测 |
 | [expressions.py](../juce/engines/diffsinger/expressions.py) | 能力和参数采样、variance、音色混合 |
@@ -1029,7 +1408,7 @@ PianoRoll 普通原生发音统一在音符级标签路径输出，不能按 C/V
 | [make_fixtures.py](../tools/make_fixtures.py) | 测试素材生成 |
 | [make_mcp_doc.py](../tools/make_mcp_doc.py) | MCP 文档生成 |
 | [make_pinyin_table.py](../tools/make_pinyin_table.py) | 拼音表生成 |
-| [package-current-distribution.py](../tools/package-current-distribution.py) | 历史配布归档；默认仍指向旧 0.2.2，先核对路径 |
+| [audit-profile-policy.py](../tools/audit-profile-policy.py) | 双版本规则离线检查，不执行打包 |
 | [organize-distribution.py](../tools/organize-distribution.py) | 配布根目录整理；默认预览，`--apply` 将验证报告和旧 EXE 备份归入子目录，校验内容并记录迁移 |
 | [prepare-diffsinger-pronunciation.py](../tools/prepare-diffsinger-pronunciation.py) | DS 发音数据准备 |
 | [prepare-note-dance.py](../tools/prepare-note-dance.py) | 音符舞动资源准备 |

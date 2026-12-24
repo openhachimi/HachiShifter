@@ -1,4 +1,4 @@
-# MCP 连接当前编辑器窗口（0.25）
+# MCP 连接当前编辑器窗口
 
 先启动最新版编辑器，打开需要编辑的工程，再启动 MCP 客户端。此模式操作窗口里的真实工程、选区、撤销历史和音频引擎。连接端是一个独立的 stdio 代理进程，不会另建空白工程。
 
@@ -6,19 +6,19 @@
 {
   "mcpServers": {
     "hachishifter": {
-      "command": "E:/和声合成新UI/HachiShifter-整合版-0.25-DiffSinger/HachiShifter Next.exe",
-      "args": ["--mcp-live"]
+      "command": "C:/path/to/HachiShifter Next.exe",
+      "args": ["--mcp-live-background"]
     }
   }
 }
 ```
 
-仓库 `.mcp.json` 已改为连接窗口。原 `--mcp` 保留为无界面的独立工程模式，旧批处理脚本不用修改。
+替换示例中的程序路径。`tools/HachiAI.ps1 -Editor <已支持后台参数的程序路径>` 默认使用后台代理。`editor_review_material` 打开人工复核窗口，后台模式明确拒绝；请改用 `native_material_picker` 查询。仅在用户明确要求交互时使用 `-Interactive` 或 `--mcp-live`。后台并非只读，实际编辑仍须核对文档与修订。`--mcp` 是独立工程模式。
 
 ## 窗口选择
 
 - 只打开一个窗口时自动连接；多个窗口时不会猜测目标。
-- 用 `"HachiShifter Next.exe" --mcp-list-sessions` 获取窗口列表，然后使用 `--mcp-live --session=列表中的session_id`。
+- 用 `"HachiShifter Next.exe" --mcp-list-sessions` 获取窗口列表，然后使用 `--mcp-live-background --session=列表中的session_id`。
 - GUI 子系统没有控制台，需要从客户端管道读取输出。PowerShell 可用 `& '完整EXE路径' --mcp-list-sessions | Out-String`。
 - 每个代理连接后固定绑定这个窗口。窗口关闭或崩溃后返回连接错误，不会转去修改其他工程。崩溃窗口的心跳最多约 15 秒过期。
 - 本地临时目录 `HachiShifter-MCP/<随机会话ID>` 用作进程间邮箱，不开放网络端口。正常关闭自动清理本窗口目录。意外退出留下的目录不参与过期会话连接。
@@ -65,7 +65,9 @@
 
 ## 窗口与文件
 
-`editor_select` 更改真实选区和焦点；`note_ids: []` 清空选区。空选区查询不会变成全轨查询。旧 `utau_render_selection` 只选择渲染范围，保留旧接口含义。
+`native_engine_preview` 仅针对聚焦的可编辑原生轨，传 `document_id`、`expected_revision`、`track_id` 和 `pitch_algorithm`（`mld5`、`mld3`、`mld3-smooth`、`world`）。操作影响整轨，选中音符只限制 A/B 试听范围，含上下文最多 30 秒。预览本身不会写入；获得明确批准后用 `native_tuning_commit` 传相同文档及修订、`preview_id` 和 `confirmed:true`，可一次撤销。
+
+`editor_select` 更改真实选区和焦点；`note_ids: []` 清空选区。空选区查询不会变成全轨查询。`utau_render_selection` 只更新 UTAU/DS 试听范围，省略音符时取当前选区，`note_ids: []` 清空；只有 `whole_project: true` 才选择全部声库音符。范围互斥；过期、只读或有歧义的 ID 不会覆盖原范围。
 
 `project_save` 同步收集已完成的 DS 预测，更新 Ctrl+S 的文件路径与已保存状态，并迁移工程旁 DS 缓存。打开工程、新建工程和替换工程的 Melodyne 导入会重置选区、播放位置和缓存会话。工程未保存时，先保存，或在明确放弃当前修改时传 `discard_unsaved=true`。
 

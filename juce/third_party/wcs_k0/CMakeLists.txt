@@ -1,0 +1,67 @@
+add_library(hachi_wcs_k0 STATIC
+    wcs_k0.cpp
+    src/lib/Dsp/AdditiveSynth.cpp
+    src/lib/Dsp/BandFilter.cpp
+    src/lib/Dsp/BandSpectrum.cpp
+    src/lib/Dsp/BandSpectrumWorker.cpp
+    src/lib/Dsp/BiquadCurve.cpp
+    src/lib/Dsp/ComplexFft.cpp
+    src/lib/Dsp/CurveInterp.cpp
+    src/lib/Dsp/DesignerBlock.cpp
+    src/lib/Dsp/DpPathSearch.cpp
+    src/lib/Dsp/DualInterp.cpp
+    src/lib/Dsp/Excitation.cpp
+    src/lib/Dsp/FastExp.cpp
+    src/lib/Dsp/FftConvolve.cpp
+    src/lib/Dsp/FirFilter.cpp
+    src/lib/Dsp/FrameDecode.cpp
+    src/lib/Dsp/FramePhase.cpp
+    src/lib/Dsp/FreqAxis.cpp
+    src/lib/Dsp/HarmonicFit.cpp
+    src/lib/Dsp/Kalman.cpp
+    src/lib/Dsp/MinPhaseReconstruct.cpp
+    src/lib/Dsp/MovingAverage.cpp
+    src/lib/Dsp/NoiseShaping.cpp
+    src/lib/Dsp/OouraFft.cpp
+    src/lib/Dsp/PerceptualWeight.cpp
+    src/lib/Dsp/PulseMixer.cpp
+    src/lib/Dsp/Resample.cpp
+    src/lib/Dsp/RuntimeModel.cpp
+    src/lib/Dsp/SpectralBands.cpp
+    src/lib/Dsp/SpectralBandsResidual.cpp
+    src/lib/Dsp/SpectralBandsStft.cpp
+    src/lib/Dsp/Statistics.cpp
+    src/lib/Dsp/SynthParams.cpp
+    src/lib/Dsp/TableLerp.cpp
+    src/lib/Dsp/Viterbi.cpp
+    src/lib/Dsp/VoicingModel.cpp
+    src/lib/Dsp/Window.cpp
+    src/lib/Dsp/WindowBank.cpp
+    src/lib/Pitch/F0Candidates.cpp
+    src/lib/Pitch/F0CandidatesFrontEnd.cpp
+    src/lib/Pitch/F0Range.cpp
+    src/lib/Pitch/F0Refine.cpp
+    src/lib/Pitch/F0RefineTrack.cpp
+    src/lib/Pitch/F0Track.cpp
+    src/lib/Pitch/PitchScoreTable.cpp
+    src/lib/Pitch/PitchScoreTableData.cpp
+    src/lib/Pitch/PitchScoreWorker.cpp
+    src/lib/Pitch/PitchWarp.cpp
+    src/lib/Pitch/ShiftPitchFrame.cpp
+    src/lib/Synth/BuildExcitation.cpp
+    src/lib/Synth/GrainResynth.cpp
+    src/lib/Synth/ModifyLmix.cpp
+    src/lib/Synth/ModifyLmixProcess.cpp
+    src/lib/Synth/SynthHarmonicSegment.cpp
+    src/lib/WaveAnalysis/Lv1Analysis.cpp
+    src/lib/WaveAnalysis/Lv1Envelope.cpp
+    src/lib/WaveAnalysis/Lvl0Analysis.cpp
+    src/lib/WaveAnalysis/WaveAnalyzer.cpp
+    src/lib/WaveAnalysis/WaveAnalyzerSpectrumResidual.cpp
+    src/lib/WaveAnalysis/WaveAnalyzerSpectrumWeighting.cpp
+)
+target_compile_features(hachi_wcs_k0 PUBLIC cxx_std_17 PRIVATE cxx_std_20)
+target_include_directories(hachi_wcs_k0 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+if(MSVC)
+    target_compile_options(hachi_wcs_k0 PRIVATE /utf-8 /EHsc /Gy)
+endif()

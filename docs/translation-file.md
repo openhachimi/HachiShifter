@@ -40,10 +40,13 @@ key    zh-CN    zh-TW    ja-JP    ko-KR    en-US    note    aliases
 
 ```
 python tools/validate-translations.py resources/lang/translations.tsv
+python -B tools/test-translation-aliases.py
 python tools/generate-ui-literals.py
 python tools/generate-interface-reference.py
 ```
 
-旧 `generate-ui-literals.py` 现在只输出缺键 JSON 审计，不再生成 C++ 翻译数据。`UiLiterals.inc` 是未被运行时引用的历史文件，不是语言回退源。
+旧 `generate-ui-literals.py` 现在只输出缺键 JSON 审计，不再生成 C++ 翻译数据。旧内嵌字面量和精简副本已移出源码树，恢复方式见第 68 层逆向补丁。`python -B tools/audit-ui-translations.py resources/lang/translations.tsv <新报告路径>` 列出别名冲突、显式键遮蔽及待复核字面量。显式键优先，同名别名按键排序取首个；仅无 aliases 列的旧文件从中英文单元格补别名。静态候选仍需核对真实调用，不能自动填入主表。
+
+主表要求每个别名只有一个归属，旧外部词库继续按上述优先级读取。[第 69 层归属表](translation-alias-review.tsv) 中 `different_languages` 为各候选译文不同的语种，不表示修改了译文。同名不同义时使用场景键，例如重叠素材的后段用 `native.overlapLater`，恢复提示的稍后用 `recovery.later`，不能仅凭英文 `Later` 合并。
 
 专项：`--smoke-translation-file`（文件哨兵、五语、别名、重载、占位符、坏文件等）、`--smoke-translation-no-file`（新进程无编译翻译回退）、`--smoke-file-only-translation-ui`（五语言设置／HAMOOD／DS 发音／素材选择实际组件）。环境变量 `HACHI_TRANSLATION_AUDIT_FILE` 可将实际访问但缺失的键输出至指定的自有诊断文件，默认不写。

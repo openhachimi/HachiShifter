@@ -14,12 +14,12 @@ def decode(raw):
 def literals(arg):return [''.join(decode(raw) for raw in re.findall(LIT,run)) for run in re.findall(RUN,arg)]
 
 def main(report):
-    rows=migration.read(ROOT/'resources/lang/translations.tsv')
-    aliases={alias for row in rows.values() for alias in json.loads(row.get('aliases','[]'))}
+    _,aliases,duplicates,invalid,_,_=migration.legacy.catalog_data(ROOT/'resources/lang/translations.tsv')
+    if duplicates or invalid:raise ValueError('Resolve invalid rows or duplicate translation keys before discovery')
     discovered={};calls=re.compile(r'(?<![\w])(?:I18n::uiText|utf8|materialText|tr|u|text)\s*\(')
     files=['PianoRollComponent.cpp','AdvancedEnvelopePanel.h','MainComponentHamood.cpp','HamoodTimelinePanel.h','PronunciationCandidateBox.cpp','MainComponentDiffSinger.cpp','TrackListComponent.cpp','TimelineComponent.cpp','OtoWaveformEditorComponent.cpp','MaterialAnnotationEditor.cpp','SettingsComponent.cpp','AssetManagerComponent.cpp','JapaneseAutoAnnotationDialog.cpp','MainComponent.cpp','VoicebankSettingsComponent.cpp','DiffSingerPhonemeEditor.h','DiffSingerPronunciationEditor.h']
     for name in files:
-        p=ROOT/'src'/name;s=p.read_text(encoding='utf-8')
+        p=ROOT/'juce/src'/name;s=p.read_text(encoding='utf-8')
         for match in calls.finditer(s):
             # Only string-leading calls, never declarations or arbitrary std text().
             tail=s[match.end():]
@@ -45,7 +45,7 @@ def main(report):
             for key in values:
                 if not key or key in aliases:continue
                 item=discovered.setdefault(key,{'key':key,'zh-CN':source if source else (key if re.search('[\u3400-\u9fff]',key) else ''),'en-US':key if re.search('[A-Za-z]{3}',key) and not re.search('[\u3400-\u9fff]',key) else '', 'locations':[]})
-                item['locations'].append(f'src/{name}:{s.count(chr(10),0,match.start())+1}')
+                item['locations'].append(f'juce/src/{name}:{s.count(chr(10),0,match.start())+1}')
     report.parent.mkdir(parents=True,exist_ok=True);report.write_text(json.dumps(list(discovered.values()),ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print('new actual literal keys',len(discovered),report)
 if __name__=='__main__':

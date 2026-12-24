@@ -3,7 +3,7 @@
 import re,json
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-p=ROOT/'src/PianoRollComponent.cpp'
+p=ROOT/'juce/src/PianoRollComponent.cpp'
 s=p.read_text(encoding='utf-8')
 changes=[];token='juce::String::fromUTF8('
 for m in list(re.finditer(re.escape(token),s))[::-1]:

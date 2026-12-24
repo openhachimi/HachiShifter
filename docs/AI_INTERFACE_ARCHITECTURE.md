@@ -1,5 +1,35 @@
 # 实际功能主入口、数据流与架构审计
 
+> [迁移规则](../AGENTS.md)强制执行。对比 UI → 模型 → 渲染/持久化 → 重开及 MCP，不只比较文件名。复用 dev 权威入口，补入 0.31 更好的操作链路；改公共接口必须列出依赖、回退次序和复测项并更新[清单](CHANGELIST-031.md)。
+
+## 276：原拼接控件是唯一淡化入口
+
+不再增加独立交叉窗口。成对的原生音符淡入淡出通过虚拟组现有权重入口消费一次，已配对侧不再进入独立混音乘法。仅在调音投影显示综合曲线，拼接只显示原手柄与斜线。
+
+## 275：包络和接缝
+
+`PianoRollComponent` 与 `SpliceEditor` 从同一投影获取逐音曲线；`AudioEngine` 在帧控制、物理源分配、混音三个时钟分别计算对应层。虚拟交接使用既有成对 writer，保留撤销、重开与零宽边界语义。[说明](vocal-envelope-275.md)
+
+## 274：先改模型，停播再发布
+
+播放期间同文档编辑只置待同步标记；原有播放图和未完成任务继续执行。停播后在主线程读最终快照，经原来的异步入口更新。换文档与离线导出不继承待播放版本。详见[说明](native-playback-274.md)。
+
+## 273：模式与工具选择
+
+`MainComponent` 负责模式、分组可用性与参数，`EditorToolPalette` 只派发工具选择，`PianoRollComponent` 和 `SpliceEditor` 仍拥有编辑行为。退出扳手复用 `requestRegistrationExit` 的保存/放弃/取消分支。视图菜单单独管理图层，不重写编辑模式。[说明](native-tools-273.md)
+
+## 272：显示、试听和导出隔离
+
+`MainComponent::syncAudioSnapshot` 传文档身份给 `queueSnapshot`。渲染键与仅供试听的兼容性摘要分开；后者不可用于跳过重算。队列在发布时更新同一任务的多个放置范围。显示选项只修改 UI 偏好，不生成新的工程修订。[说明](native-tuning-272.md)
+
+## 271：源分析与渲染缓存分层
+
+`AnalysisService` 仍为分析入口。源 F0、分段、频谱在各算法原本的分析边界复用；工程与播放器原有渲染失效逻辑不变。手动重分析在工作线程持有 `acache::Refresh`，忽略已有条目并在成功后更新。视图菜单只通过工作线程收集统计，不扫描于音频回调。[说明](native-analysis-cache-271.md)
+
+## 270：时间和起音的编辑边界
+
+[时间锚点与起音](native-time-handles-270.md)。钢琴窗只负责预览、选择和提交；手势完成时校验文档和修订号。调音区按钮和编辑菜单与 F5 进入相同的 Tool，时间工具只水平移动。起音工具、速度框和速度滑块使用同一速度事务，时间锚点只重排相邻固定点之间的时钟。存档、裁剪历史和 MCP 读取沿用 `SourceTimePoint`，不写第二张映射。
+
 ## 240：选择事件幂等与“可听音核”资格权威
 
 [240实现与交付](<character-articulation-240.md>)。**选择通知只能是状态变化**：PianoRollComponent::setSelectedNoteIds 对相同集合+相同首音直接返回，MainComponent::focusNote/focusClip 另有同 id 重入守卫，防止 onNoteSelected → focusNote → focusClip → refreshProjectControls → refreshTrackEditingInterface → setSelectedNoteIds 自激（真实点选即栈耗尽 0xC0000409）。刷新函数不得把“重设一次选择”当刷新手段。
@@ -449,9 +479,9 @@ ativeBodyPitch::measure/projected 是唯一音身校准权威（prepare 与冷�
 | DS 参数实际值 | `PM::setDiffSingerParameterCurve` | ID、参数键、点集 → ABS 实参；与偏移层区分 |
 | DS 预测缓存回收 | `PM::rememberDiffSingerParameters` | 渲染回传的预测曲线 → 工程可用预测；不当作新人工参数 |
 | DS 单点恢复 | `PM::restoreDiffSingerPitchPoint` | 修订、点位置 → 还原预测参考 |
-| DS 合成 | `DiffSingerRenderer::render` | UtauRenderRequest → C++/Python 桥 → PCM；没有必要再建一套通用 RPC 层 |
+| DS 合成 | `DiffSingerRenderer::render` | UtauRenderRequest → 进程内 ONNX（`DiffSingerNative`）→ PCM；没有必要再建一套通用 RPC 层 |
 
-DS Python 桥的实际操作是 `inspect / phonemize / timing / pitch / parameters / render`，见 [bridge.py](../juce/engines/diffsinger/bridge.py#L427)。同一个 `invoke` 是进程适配边界，操作枚举有业务区别，不能因“只有一个接口”而隐藏这些区别。
+DS 引擎的实际操作是 `inspect / phonemize / timing / pitch / parameters / render`，见 [DiffSingerNative.cpp](../juce/src/backend/DiffSingerNative.cpp) 的 `process`。同一个 `invoke` 是推理边界，操作枚举有业务区别，不能因“只有一个接口”而隐藏这些区别。
 
 ### 分析、播放、导出、素材与自动化
 
