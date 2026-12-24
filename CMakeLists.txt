@@ -5,6 +5,14 @@ cmake_minimum_required(VERSION 3.24)
 project(HachiShifterNext VERSION 0.0.0 LANGUAGES C CXX)
 set(HACHI_DISPLAY_VERSION "dev" CACHE STRING "Public rolling development version label")
 
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" HACHI_SYSTEM_PROCESSOR_LOWER)
+if(HACHI_SYSTEM_PROCESSOR_LOWER MATCHES "^(aarch64|arm64)$"
+   OR (WIN32 AND "$ENV{VSCMD_ARG_TGT_ARCH}" STREQUAL "arm64"))
+    set(HACHI_TARGET_ARM64 TRUE)
+else()
+    set(HACHI_TARGET_ARM64 FALSE)
+endif()
+
 option(HACHI_ENABLE_ASAN "Enable AddressSanitizer for native crash diagnosis" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -176,14 +184,26 @@ endif()
 option(HACHI_ENABLE_ONNX_ANALYSIS "Enable GAME/FCPE/NSF-HiFiGAN ONNX inference" ON)
 if(HACHI_ENABLE_ONNX_ANALYSIS AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     set(HACHI_ORT_VERSION "1.22.0")
-    if(WIN32)
+    set(HACHI_ORT_USE_DML FALSE)
+    if(WIN32 AND HACHI_TARGET_ARM64)
+        set(HACHI_ORT_ARCHIVE
+            "https://github.com/microsoft/onnxruntime/releases/download/v${HACHI_ORT_VERSION}/onnxruntime-win-arm64-${HACHI_ORT_VERSION}.zip")
+        set(HACHI_ORT_HASH "SHA256=7008f7ff82f8e7de563a22f2b590e08e706a1289eba606b93de2b56edfb1e04b")
+        set(HACHI_ORT_INCLUDE_REL "include")
+        set(HACHI_ORT_LIBRARY_REL "lib/onnxruntime.lib")
+        set(HACHI_ORT_RUNTIME_REL "lib/onnxruntime.dll")
+        set(HACHI_ORT_PROVIDERS_REL "lib/onnxruntime_providers_shared.dll")
+        set(HACHI_ORT_PACKAGE_NAME "onnxruntime.dll")
+    elseif(WIN32)
         set(HACHI_ORT_ARCHIVE
             "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/${HACHI_ORT_VERSION}")
         set(HACHI_ORT_HASH "SHA256=29f9872d786236b79aa83f94482f3a17c14297e4833768d6d0ed4883ee732e60")
         set(HACHI_ORT_INCLUDE_REL "build/native/include")
         set(HACHI_ORT_LIBRARY_REL "runtimes/win-x64/native/onnxruntime.lib")
         set(HACHI_ORT_RUNTIME_REL "runtimes/win-x64/native/onnxruntime.dll")
+        set(HACHI_ORT_PROVIDERS_REL "runtimes/win-x64/native/onnxruntime_providers_shared.dll")
         set(HACHI_ORT_PACKAGE_NAME "onnxruntime.dll")
+        set(HACHI_ORT_USE_DML TRUE)
         FetchContent_Declare(directml_runtime
             URL "https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4"
             URL_HASH "SHA256=4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9"
@@ -200,6 +220,14 @@ if(HACHI_ENABLE_ONNX_ANALYSIS AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL 
         set(HACHI_ORT_LIBRARY_REL "lib/libonnxruntime.${HACHI_ORT_VERSION}.dylib")
         set(HACHI_ORT_RUNTIME_REL "lib/libonnxruntime.${HACHI_ORT_VERSION}.dylib")
         set(HACHI_ORT_PACKAGE_NAME "libonnxruntime.${HACHI_ORT_VERSION}.dylib")
+    elseif(HACHI_TARGET_ARM64)
+        set(HACHI_ORT_ARCHIVE
+            "https://github.com/microsoft/onnxruntime/releases/download/v${HACHI_ORT_VERSION}/onnxruntime-linux-aarch64-${HACHI_ORT_VERSION}.tgz")
+        set(HACHI_ORT_HASH "SHA256=bb76395092d150b52c7092dc6b8f2fe4d80f0f3bf0416d2f269193e347e24702")
+        set(HACHI_ORT_INCLUDE_REL "include")
+        set(HACHI_ORT_LIBRARY_REL "lib/libonnxruntime.so")
+        set(HACHI_ORT_RUNTIME_REL "lib/libonnxruntime.so.${HACHI_ORT_VERSION}")
+        set(HACHI_ORT_PACKAGE_NAME "libonnxruntime.so.1")
     else()
         set(HACHI_ORT_ARCHIVE
             "https://github.com/microsoft/onnxruntime/releases/download/v${HACHI_ORT_VERSION}/onnxruntime-linux-x64-${HACHI_ORT_VERSION}.tgz")
@@ -510,7 +538,7 @@ endif()
 if(TARGET hachi_onnxruntime)
     target_link_libraries(HachiShifterNext PRIVATE hachi_onnxruntime)
     target_compile_definitions(HachiShifterNext PRIVATE HACHI_HAS_ONNX_ANALYSIS=1)
-    if(WIN32)
+    if(HACHI_ORT_USE_DML)
         target_include_directories(HachiShifterNext PRIVATE "${directml_runtime_SOURCE_DIR}/include")
         target_compile_definitions(HachiShifterNext PRIVATE HACHI_HAS_ORT_DML=1)
     else()
@@ -523,8 +551,11 @@ if(TARGET hachi_onnxruntime)
     if(WIN32)
         add_custom_command(TARGET HachiShifterNext POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native/onnxruntime_providers_shared.dll"
-                "$<TARGET_FILE_DIR:HachiShifterNext>/onnxruntime_providers_shared.dll"
+                "${onnxruntime_SOURCE_DIR}/${HACHI_ORT_PROVIDERS_REL}"
+                "$<TARGET_FILE_DIR:HachiShifterNext>/onnxruntime_providers_shared.dll")
+    endif()
+    if(HACHI_ORT_USE_DML)
+        add_custom_command(TARGET HachiShifterNext POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${directml_runtime_SOURCE_DIR}/bin/x64-win/DirectML.dll"
                 "$<TARGET_FILE_DIR:HachiShifterNext>/DirectML.dll")

@@ -6,9 +6,12 @@ param(
     [hashtable]$DependencyDirectories = @{},
     [string]$CrtDirectory = '',
     [string]$SourceCommit = '',
-    [string]$PackageName = 'HachiShifterNext-windows-x64-app'
+    [string]$PackageName = 'HachiShifterNext-windows-x64-app',
+    [ValidateSet('amd64','aarch64')][string]$Architecture = 'amd64',
+    [switch]$SkipCrt
 )
 $ErrorActionPreference = 'Stop'
+$isArm64 = $Architecture -eq 'aarch64'
 function Get-PackageRelativePath([string]$Base,[string]$File) {
     $prefix = [IO.Path]::GetFullPath($Base).TrimEnd([char[]]'/\') + [IO.Path]::DirectorySeparatorChar
     $full = [IO.Path]::GetFullPath($File)
@@ -23,7 +26,9 @@ $stage = Join-Path $out $PackageName
 if (Test-Path -LiteralPath $stage) { throw "Refusing to merge an existing package: $stage" }
 New-Item -ItemType Directory -Force $stage | Out-Null
 # Explicit whitelist: never recurse through models, engines or the runtime folder.
-foreach ($name in @('HachiShifter Next.exe','onnxruntime.dll','onnxruntime_providers_shared.dll','DirectML.dll')) {
+$runtimes = @('HachiShifter Next.exe','onnxruntime.dll','onnxruntime_providers_shared.dll')
+if (-not $isArm64) { $runtimes += 'DirectML.dll' }
+foreach ($name in $runtimes) {
     $source = Join-Path $release $name
     if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Required runtime missing: $name" }
     Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name)
@@ -33,15 +38,18 @@ if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) { throw 'External tra
 New-Item -ItemType Directory -Force (Join-Path $stage 'lang') | Out-Null
 Copy-Item -LiteralPath $catalog -Destination (Join-Path $stage 'lang/translations.tsv')
 if ((Get-Item -LiteralPath (Join-Path $stage 'HachiShifter Next.exe')).VersionInfo.ProductVersion -ne 'dev') { throw 'Expected public version dev' }
-if (-not $CrtDirectory -and $env:VCToolsRedistDir) {
-    $crt = Get-ChildItem -LiteralPath (Join-Path $env:VCToolsRedistDir 'x64') -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
-    if ($crt) { $CrtDirectory = $crt.FullName }
-}
-if (-not $CrtDirectory) { $CrtDirectory = [Environment]::SystemDirectory }
-foreach ($name in @('msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_1.dll')) {
-    $source = Join-Path $CrtDirectory $name
-    if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "VC++ x64 redistributable missing: $name" }
-    Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name)
+if (-not $SkipCrt) {
+    if (-not $CrtDirectory -and $env:VCToolsRedistDir) {
+        $redistArch = if ($isArm64) { 'arm64' } else { 'x64' }
+        $crt = Get-ChildItem -LiteralPath (Join-Path $env:VCToolsRedistDir $redistArch) -Directory -Filter 'Microsoft.VC*.CRT' | Select-Object -First 1
+        if ($crt) { $CrtDirectory = $crt.FullName }
+    }
+    if (-not $CrtDirectory) { $CrtDirectory = [Environment]::SystemDirectory }
+    foreach ($name in @('msvcp140.dll','msvcp140_1.dll','vcruntime140.dll','vcruntime140_1.dll')) {
+        $source = Join-Path $CrtDirectory $name
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "VC++ $Architecture redistributable missing: $name" }
+        Copy-Item -LiteralPath $source -Destination (Join-Path $stage $name)
+    }
 }
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE')
 $licenses = Join-Path $stage 'licenses'
@@ -58,7 +66,9 @@ foreach ($relativeRoot in @('docs/licenses','third_party','assets/toolbar-icons'
 }
 if (-not $FetchDirectory) { $FetchDirectory = $env:FETCH_CACHE }
 if ($FetchDirectory -or $DependencyDirectories.Count) {
-    foreach ($dependency in @('juce','yaml_cpp','onnxruntime','directml_runtime')) {
+    $dependencies = @('juce','yaml_cpp','onnxruntime')
+    if (-not $isArm64) { $dependencies += 'directml_runtime' }
+    foreach ($dependency in $dependencies) {
         $base = if ($DependencyDirectories.ContainsKey($dependency)) { $DependencyDirectories[$dependency] } else { Join-Path $FetchDirectory "$dependency-src" }
         if (-not (Test-Path -LiteralPath $base)) { throw "Dependency notices missing: $dependency" }
         foreach ($file in Get-ChildItem -LiteralPath $base -Recurse -File | Where-Object { $_.Name -match '(?i)(licen[cs]e|copying|notice|copyright)' }) {
@@ -73,7 +83,7 @@ if (-not $SourceCommit) { $SourceCommit = $env:GITHUB_SHA }
 if (-not $SourceCommit) { $SourceCommit = (& git -C $root rev-parse HEAD).Trim() }
 $sourceUrl = "https://github.com/openhachimi/HachiShifter/tree/$SourceCommit"
 @("Corresponding source: $sourceUrl",'Lightweight program update: no models, Python, DiffSinger engine, voicebanks or user projects.', 'Preserve your existing models/engines folders when applying this update. MLD5 DSP is statically linked.', 'Neural analysis/NSF and DiffSinger still require separately installed resources.', 'Application LICENSE is not a blanket license for JUCE/WORLD/libLLSM2/ORT/DirectML/MSVC or other dependencies. See licenses/.', 'Microsoft Visual C++ redistributable components remain subject to Microsoft terms.') | Set-Content -LiteralPath (Join-Path $stage 'SOURCE-NOTICE.txt') -Encoding utf8
-$info = [ordered]@{ publicVersion='dev'; numericVersion='0.0.0'; update=207; wcsndmVersion='0.0803'; sourceCommit=$SourceCommit; source=$sourceUrl; modelsIncluded=$false; diffSingerEngineIncluded=$false; pythonIncluded=$false; translationSHA256=(Get-FileHash -LiteralPath $catalog -Algorithm SHA256).Hash.ToLowerInvariant(); executableSHA256=(Get-FileHash -LiteralPath (Join-Path $stage 'HachiShifter Next.exe') -Algorithm SHA256).Hash.ToLowerInvariant() }
+$info = [ordered]@{ publicVersion='dev'; numericVersion='0.0.0'; architecture=$Architecture; update=207; wcsndmVersion='0.0803'; sourceCommit=$SourceCommit; source=$sourceUrl; modelsIncluded=$false; diffSingerEngineIncluded=$false; pythonIncluded=$false; translationSHA256=(Get-FileHash -LiteralPath $catalog -Algorithm SHA256).Hash.ToLowerInvariant(); executableSHA256=(Get-FileHash -LiteralPath (Join-Path $stage 'HachiShifter Next.exe') -Algorithm SHA256).Hash.ToLowerInvariant() }
 $info | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'build-info.json') -Encoding utf8
 foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
     $relative = (Get-PackageRelativePath $stage $file.FullName).Replace('\','/')

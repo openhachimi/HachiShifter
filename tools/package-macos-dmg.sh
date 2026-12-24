@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Package an already-built Universal .app as a checksum-verified DMG.
+# Package an already-built macOS .app as a checksum-verified DMG.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -8,7 +8,12 @@ DIST_DIR="${HACHI_DIST_DIR:-$ROOT/dist}"
 VERSION="${HACHI_DISPLAY_VERSION:-dev}"
 MIN_MACOS="${HACHI_MACOS_MIN_VERSION:-13.3}"
 IDENTITY="${HACHI_CODESIGN_IDENTITY:--}"
-OUTPUT_NAME="HachiShifter-Next-${VERSION}-macOS-universal.dmg"
+ARCH_KIND="${HACHI_PACKAGE_ARCH:-universal}"
+case "$ARCH_KIND" in
+    universal|amd64|aarch64) ;;
+    *) echo "Unsupported macOS package architecture: $ARCH_KIND" >&2; exit 1 ;;
+esac
+OUTPUT_NAME="HachiShifter-Next-${VERSION}-macOS-${ARCH_KIND}.dmg"
 OUTPUT="$DIST_DIR/$OUTPUT_NAME"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
@@ -23,22 +28,47 @@ if [[ ! -d "$APP" || ! -x "$APP/Contents/MacOS/HachiShifter Next" ]]; then
     exit 1
 fi
 
-check_universal() {
+check_app_architecture() {
     local file="$1" archs
     archs="$(lipo -archs "$file")"
-    case " $archs " in
-        *" arm64 "*) ;;
-        *) echo "Missing arm64 slice: $file ($archs)" >&2; exit 1 ;;
-    esac
-    case " $archs " in
-        *" x86_64 "*) ;;
-        *) echo "Missing x86_64 slice: $file ($archs)" >&2; exit 1 ;;
+    case "$ARCH_KIND" in
+        universal)
+            [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]] ||
+                { echo "Expected arm64 and x86_64 slices: $file ($archs)" >&2; exit 1; }
+            ;;
+        amd64)
+            [[ "$archs" == "x86_64" ]] ||
+                { echo "Expected an x86_64-only app: $file ($archs)" >&2; exit 1; }
+            ;;
+        aarch64)
+            [[ "$archs" == "arm64" ]] ||
+                { echo "Expected an arm64-only app: $file ($archs)" >&2; exit 1; }
+            ;;
     esac
 }
 
-check_universal "$APP/Contents/MacOS/HachiShifter Next"
+check_dependency_architecture() {
+    local file="$1" archs
+    archs="$(lipo -archs "$file")"
+    case "$ARCH_KIND" in
+        universal)
+            [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]] ||
+                { echo "Expected arm64 and x86_64 dependency slices: $file ($archs)" >&2; exit 1; }
+            ;;
+        amd64)
+            [[ " $archs " == *" x86_64 "* ]] ||
+                { echo "Dependency has no x86_64 slice: $file ($archs)" >&2; exit 1; }
+            ;;
+        aarch64)
+            [[ " $archs " == *" arm64 "* ]] ||
+                { echo "Dependency has no arm64 slice: $file ($archs)" >&2; exit 1; }
+            ;;
+    esac
+}
+
+check_app_architecture "$APP/Contents/MacOS/HachiShifter Next"
 ONNX_LIBRARY="$APP/Contents/MacOS/libonnxruntime.1.22.0.dylib"
-if [[ -f "$ONNX_LIBRARY" ]]; then check_universal "$ONNX_LIBRARY"; fi
+if [[ -f "$ONNX_LIBRARY" ]]; then check_dependency_architecture "$ONNX_LIBRARY"; fi
 
 mkdir -p "$DIST_DIR"
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/hachi-dmg.XXXXXX")"
@@ -78,9 +108,9 @@ fi
 
 cat > "$STAGE/BUILD-INFO.txt" <<INFO
 HachiShifter Next ${VERSION}
-Platform: macOS Universal (arm64 + x86_64)
+Platform: macOS ${ARCH_KIND}
 Minimum macOS: ${MIN_MACOS}
-ONNX Runtime: 1.22.0 (CPU, Universal)
+ONNX Runtime: 1.22.0 (CPU, Universal2)
 Standalone app package with translation resources and DiffSinger adapter scripts.
 Model weights, Python runtimes and voicebanks are not included.
 INFO
@@ -93,9 +123,9 @@ fi
 codesign --verify --deep --strict --verbose=2 "$STAGE/HachiShifter Next.app"
 
 # Verify the copied app rather than relying only on the build-tree artifact.
-check_universal "$STAGE/HachiShifter Next.app/Contents/MacOS/HachiShifter Next"
+check_app_architecture "$STAGE/HachiShifter Next.app/Contents/MacOS/HachiShifter Next"
 if [[ -f "$STAGE/HachiShifter Next.app/Contents/MacOS/libonnxruntime.1.22.0.dylib" ]]; then
-    check_universal "$STAGE/HachiShifter Next.app/Contents/MacOS/libonnxruntime.1.22.0.dylib"
+    check_dependency_architecture "$STAGE/HachiShifter Next.app/Contents/MacOS/libonnxruntime.1.22.0.dylib"
 fi
 
 hdiutil create -volname "HachiShifter Next" -srcfolder "$STAGE" -ov -format UDZO "$OUTPUT" >/dev/null
@@ -106,7 +136,7 @@ MOUNT="$(mktemp -d "${TMPDIR:-/tmp}/hachi-dmg-mount.XXXXXX")"
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$MOUNT" "$OUTPUT" >/dev/null
 test -x "$MOUNT/HachiShifter Next.app/Contents/MacOS/HachiShifter Next"
 test -L "$MOUNT/Applications"
-check_universal "$MOUNT/HachiShifter Next.app/Contents/MacOS/HachiShifter Next"
+check_app_architecture "$MOUNT/HachiShifter Next.app/Contents/MacOS/HachiShifter Next"
 codesign --verify --deep --strict "$MOUNT/HachiShifter Next.app"
 hdiutil detach "$MOUNT" >/dev/null
 rmdir "$MOUNT"

@@ -1,0 +1,120 @@
+name: Cross-platform builds
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cross-platform-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  macos:
+    name: macOS DMG ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: macos-15-intel
+            cmake_arch: x86_64
+          - arch: aarch64
+            runner: macos-15
+            cmake_arch: arm64
+    env:
+      HACHI_MACOS_BUILD_DIR: build/macos-${{ matrix.arch }}
+      HACHI_MACOS_ARCHITECTURES: ${{ matrix.cmake_arch }}
+      HACHI_MACOS_MIN_VERSION: '13.3'
+      HACHI_DISPLAY_VERSION: dev
+      HACHI_CODESIGN_IDENTITY: '-'
+      HACHI_JOBS: 3
+      HACHI_FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.cache/macos-fetch
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check native tools
+        run: |
+          uname -m
+          cmake --version
+          clang --version | head -1
+      - name: Build and package DMG
+        run: ./tools/build-macos-universal.sh
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: HachiShifter-dev-macOS-${{ matrix.arch }}
+          path: |
+            dist/HachiShifter-Next-dev-macOS-${{ matrix.arch }}.dmg
+            dist/HachiShifter-Next-dev-macOS-${{ matrix.arch }}.dmg.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  linux:
+    name: Linux AppImage ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            appimage_arch: x86_64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            appimage_arch: aarch64
+    env:
+      HACHI_LINUX_BUILD_DIR: build/linux-${{ matrix.arch }}
+      HACHI_DISPLAY_VERSION: dev
+      HACHI_JOBS: 4
+      HACHI_FETCHCONTENT_BASE_DIR: ${{ github.workspace }}/.cache/linux-fetch
+      HACHI_DIST_DIR: ${{ github.workspace }}/dist
+      APPIMAGETOOL: ${{ github.workspace }}/.cache/tools/appimagetool.AppImage
+      APPIMAGE_RUNTIME_FILE: ${{ github.workspace }}/.cache/tools/appimage-runtime
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            cmake ninja-build g++ pkg-config patchelf file xvfb xauth \
+            libasound2-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev \
+            libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxrender-dev \
+            libxrandr-dev libxfixes-dev libxi-dev libxxf86vm-dev libxss-dev \
+            libxkbcommon-dev libxcomposite-dev
+      - name: Fetch AppImage tooling
+        run: |
+          uname -m
+          mkdir -p .cache/tools
+          curl --fail --location --retry 5 \
+            --output "$APPIMAGETOOL" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.appimage_arch }}.AppImage"
+          curl --fail --location --retry 5 \
+            --output "$APPIMAGE_RUNTIME_FILE" \
+            "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${{ matrix.appimage_arch }}"
+          chmod +x "$APPIMAGETOOL"
+      - name: Build and package AppImage
+        run: ./tools/build-linux-appimage.sh
+      - name: Smoke-test packaged AppImage
+        run: |
+          set -euo pipefail
+          app="./dist/HachiShifter-Next-dev-Linux-${{ matrix.arch }}.AppImage"
+          settings="$RUNNER_TEMP/hachi-settings-${{ matrix.arch }}"
+          for case in smoke-track-types smoke-engine-view-capabilities smoke-focused-defaults smoke-transition-pair-import-options smoke-translation-file smoke-translation-no-file smoke-mld5-false-uv-audio smoke-mld5-continuous-audio smoke-mld5-render-order-ui; do
+            out="$RUNNER_TEMP/hachi-${{ matrix.arch }}-$case"
+            mkdir -p "$out"
+            xvfb-run -a env \
+              HACHI_TEST_SETTINGS_DIR="$settings/$case" \
+              APPIMAGE_EXTRACT_AND_RUN=1 \
+              "$app" "--$case" "$out"
+          done
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: HachiShifter-dev-Linux-AppImage-${{ matrix.arch }}
+          path: |
+            dist/HachiShifter-Next-dev-Linux-${{ matrix.arch }}.AppImage
+            dist/HachiShifter-Next-dev-Linux-${{ matrix.arch }}.AppImage.sha256
+          if-no-files-found: error
+          retention-days: 30

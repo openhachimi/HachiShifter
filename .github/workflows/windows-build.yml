@@ -123,3 +123,81 @@ jobs:
             ${{ runner.temp }}/smoke-translation-no-file/
           if-no-files-found: ignore
           retention-days: 14
+
+  windows-arm64:
+    name: Windows aarch64 lightweight app
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      FETCH_CACHE: ${{ github.workspace }}\.cache\fetch-arm64
+      CMAKE_BUILD_PARALLEL_LEVEL: 2
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize Visual Studio arm64 SDK
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Check native tools
+        run: |
+          cmake --version
+          if ($LASTEXITCODE -ne 0) { throw 'CMake unavailable' }
+          ninja --version
+          if ($LASTEXITCODE -ne 0) { throw 'Ninja unavailable' }
+          if (-not (Get-Command cl -ErrorAction SilentlyContinue)) { throw 'MSVC cl unavailable' }
+          Get-Command cl | Select-Object -ExpandProperty Source
+      - name: Configure arm64 build
+        run: |
+          cmake -S . -B build-windows-arm64 -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DHACHI_ENABLE_ONNX_ANALYSIS=ON `
+            -DHACHI_DISPLAY_VERSION=dev `
+            "-DFETCHCONTENT_BASE_DIR=$env:FETCH_CACHE"
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+      - name: Build arm64 application
+        run: |
+          cmake --build build-windows-arm64 --target HachiShifterNext --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'CMake build failed' }
+      - name: Package app without model weights
+        run: |
+          & ./tools/package-windows-light.ps1 `
+            -ReleaseDirectory 'build-windows-arm64/HachiShifterNext_artefacts/Release' `
+            -PackageName 'HachiShifterNext-windows-aarch64-app' `
+            -Architecture aarch64 -SkipCrt
+      - name: Verify packaged arm64 executable and run smoke tests
+        run: |
+          $stage = Join-Path $PWD 'dist\HachiShifterNext-windows-aarch64-app'
+          $exe = Join-Path $stage 'HachiShifter Next.exe'
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne 'dev') {
+            throw 'Expected rolling dev executable metadata'
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $stage 'lang\translations.tsv'))) {
+            throw 'Packaged external translations are missing'
+          }
+          $env:HACHI_TEST_SETTINGS_DIR = "$env:RUNNER_TEMP\hachi-ci-arm64-settings"
+          foreach ($case in @('smoke-track-types','smoke-engine-view-capabilities','smoke-focused-defaults','smoke-transition-pair-import-options','smoke-translation-file','smoke-translation-no-file','smoke-mld5-false-uv-audio','smoke-mld5-continuous-audio','smoke-mld5-render-order-ui')) {
+            $out = Join-Path $env:RUNNER_TEMP "arm64-$case"
+            New-Item -ItemType Directory -Force $out | Out-Null
+            $process = Start-Process -FilePath $exe -ArgumentList @("--$case", $out) -PassThru -RedirectStandardOutput "$out\stdout.txt" -RedirectStandardError "$out\stderr.txt"
+            $handle = $process.Handle
+            if (-not $process.WaitForExit(180000)) { $process.Kill(); throw "$case timed out" }
+            if ($null -eq $process.ExitCode -or $process.ExitCode -ne 0) {
+              Get-Content "$out\stderr.txt" -Encoding utf8
+              throw "${case} failed: $($process.ExitCode)"
+            }
+            Get-Content "$out\stdout.txt"
+          }
+      - name: Upload arm64 app package
+        uses: actions/upload-artifact@v4
+        with:
+          name: HachiShifterNext-windows-aarch64-app
+          path: |
+            dist/HachiShifterNext-windows-aarch64-app.zip
+            dist/HachiShifterNext-windows-aarch64-app.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0

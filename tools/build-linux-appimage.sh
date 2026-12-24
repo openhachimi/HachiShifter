@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
-# Build the Linux x86_64 application and wrap it in an AppImage.
+# Build the Linux application (amd64 or aarch64) and wrap it in an AppImage.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUILD_DIR="${HACHI_LINUX_BUILD_DIR:-$ROOT/build/linux-x64}"
 JOBS="${HACHI_JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
-if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
-    echo "build-linux-appimage.sh requires x86_64 Linux." >&2
+if [[ "$(uname -s)" != "Linux" ]]; then
+    echo "build-linux-appimage.sh requires Linux." >&2
     exit 1
 fi
+case "$(uname -m)" in
+    x86_64|amd64) ARCH_LABEL=amd64 ;;
+    aarch64|arm64) ARCH_LABEL=aarch64 ;;
+    *) echo "Unsupported Linux architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+BUILD_DIR="${HACHI_LINUX_BUILD_DIR:-$ROOT/build/linux-$ARCH_LABEL}"
 
 configure=(
     -S "$ROOT" -B "$BUILD_DIR" -G Ninja

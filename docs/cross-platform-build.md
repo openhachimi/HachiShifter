@@ -5,13 +5,33 @@
 | 平台 | 产物 | 架构 | 最低系统 |
 | --- | --- | --- | --- |
 | macOS | `dist/HachiShifter-Next-dev-macOS-universal.dmg` | `arm64` + `x86_64` | macOS 13.3 |
-| Linux | `dist/HachiShifter-Next-dev-Linux-x86_64.AppImage` | `x86_64` | 使用构建机 glibc 2.44 内核基线 3.10 |
+| macOS | `dist/HachiShifter-Next-dev-macOS-amd64.dmg` | `x86_64` | macOS 13.3 |
+| macOS | `dist/HachiShifter-Next-dev-macOS-aarch64.dmg` | `arm64` | macOS 13.3 |
+| Linux | `dist/HachiShifter-Next-dev-Linux-amd64.AppImage` | `x86_64` | 使用构建机 glibc 2.44 内核基线 3.10 |
+| Linux | `dist/HachiShifter-Next-dev-Linux-aarch64.AppImage` | `aarch64` | 使用构建机 glibc 2.44 内核基线 3.10 |
 
-两个包都不包含模型权重、Python 运行时或用户音源库；它们仍按原有方式作为
+这些包都不包含模型权重、Python 运行时或用户音源库；它们仍按原有方式作为
 可选外部资源提供。ONNX Runtime 1.22.0 CPU 运行时和 DiffSinger 适配脚本
 包含在安装包内。macOS 的 ONNX Runtime 使用官方 `universal2` 归档。
 
-## macOS Universal DMG
+## GitHub Actions
+
+`.github/workflows/cross-platform-build.yml` 在 `dev` 分支的 push 或手动
+`workflow_dispatch` 时构建四个作业：
+
+- macOS DMG `amd64`：`macos-15-intel` runner，`CMAKE_OSX_ARCHITECTURES=x86_64`
+- macOS DMG `aarch64`：`macos-15` runner，`CMAKE_OSX_ARCHITECTURES=arm64`
+- Linux AppImage `amd64`：`ubuntu-24.04` runner
+- Linux AppImage `aarch64`：`ubuntu-24.04-arm` runner
+
+`.github/workflows/windows-build.yml` 保留原 `windows-2022` 的 Windows x64
+（amd64）作业，并新增 `windows-11-arm` 的 aarch64 作业。Windows arm64 使用
+MSVC ARM64 + Ninja、CPU 版 ONNX Runtime 和静态 MSVC 运行库；Windows amd64
+继续使用 Clang-CL + xwin 和 DirectML。每个作业都会上传 30 天有效的 zip、
+DMG 或 AppImage 以及对应 SHA-256 文件；Linux AppImage 作业还会在 Xvfb 下
+运行九项内置 smoke（与 Windows 一致）。
+
+## macOS DMG
 
 需要装有 Xcode Command Line Tools、CMake 3.24 或更高版本，并能访问
 GitHub 下载 CMake 依赖。
@@ -20,12 +40,21 @@ GitHub 下载 CMake 依赖。
 ./tools/build-macos-universal.sh
 ```
 
-脚本用 `arm64;x86_64` 构建，设置 `CMAKE_OSX_DEPLOYMENT_TARGET=13.3`、
+脚本默认用 `arm64;x86_64` 构建，设置 `CMAKE_OSX_DEPLOYMENT_TARGET=13.3`、
 `HACHI_ENABLE_ONNX_ANALYSIS=ON`，然后调用
 `tools/package-macos-dmg.sh` 生成并验证 UDZO DMG。输出及 SHA-256 位于
 `dist/`。
 
-打包脚本会校验主程序和 ONNX Runtime 动态库都包含两种架构，重新签名，
+单架构构建可通过 `HACHI_MACOS_ARCHITECTURES` 指定：
+
+```bash
+HACHI_MACOS_ARCHITECTURES=arm64 HACHI_MACOS_BUILD_DIR=build/macos-aarch64 \
+  ./tools/build-macos-universal.sh
+HACHI_MACOS_ARCHITECTURES=x86_64 HACHI_MACOS_BUILD_DIR=build/macos-amd64 \
+  ./tools/build-macos-universal.sh
+```
+
+打包脚本会按目标架构校验主程序，并验证 ONNX Runtime 依赖包含所需 slice，重新签名，
 用 `hdiutil verify` 校验镜像，再只读挂载并验证应用包。默认使用 ad-hoc
 签名；如果要分发给其他用户，可以设置自己的签名身份：
 
@@ -41,12 +70,14 @@ macOS 13.3，本包的最低系统版本也设为 13.3。
 
 - `HACHI_JOBS`：并行编译数。
 - `HACHI_DISPLAY_VERSION`：包版本标签，默认 `dev`。
+- `HACHI_MACOS_ARCHITECTURES`：`arm64;x86_64`（默认，Universal）、
+  `arm64` 或 `x86_64`。
 - `HACHI_MACOS_BUILD_DIR`：构建目录，默认 `build/macos-universal`。
 - `HACHI_FETCHCONTENT_BASE_DIR`：CMake FetchContent 缓存目录。
 - `HACHI_ONNXRUNTIME_SOURCE_DIR`、`HACHI_JUCE_SOURCE_DIR`、
   `HACHI_YAML_CPP_SOURCE_DIR`：已有依赖源码目录，可避免重新下载。
 
-## Linux x86_64 AppImage
+## Linux AppImage
 
 需要 CMake、Ninja、GCC/Clang、`patchelf`、`file`、`appimagetool`，以及
 JUCE 所需的开发库：ALSA、FreeType、Fontconfig、libGL、X11/Xext/Xcursor/
@@ -54,7 +85,7 @@ Xinerama/Xrender/Xrandr/Xfixes/Xi/Xxf86vm/Xss 和 libxkbcommon。可用发行版
 安装，也可在 NixOS 上通过 `nix-shell` 提供。
 
 ```bash
-APPIMAGETOOL=/path/to/appimagetool-x86_64.AppImage \
+APPIMAGETOOL=/path/to/appimagetool.AppImage \
   ./tools/build-linux-appimage.sh
 ```
 
@@ -68,6 +99,7 @@ AppDir。`AppRun` 显式使用包内加载器与其 `lib/` 目录，因此不依
 在 NixOS 等非 FHS 环境，CMake 不会把 `dlopen` 的 X11 库写入可执行文件
 的 `DT_NEEDED`，需要用 `HACHI_LINUX_EXTRA_LIBRARY_DIRS` 传入以冒号分隔的
 库目录；打包脚本会把其中的 X11/libGL 依赖及其传递依赖放进 AppDir。
+在普通 FHS 发行版上不设置该变量时，脚本会用 `ldconfig -p` 找到这些库。
 `HACHI_ONNXRUNTIME_SOURCE_DIR`、`HACHI_JUCE_SOURCE_DIR`、
 `HACHI_YAML_CPP_SOURCE_DIR` 与 macOS 脚本含义相同。
 
@@ -75,7 +107,7 @@ AppDir。`AppRun` 显式使用包内加载器与其 `lib/` 目录，因此不依
 直接运行解包模式，不需要额外安装 FUSE：
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./dist/HachiShifter-Next-dev-Linux-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./dist/HachiShifter-Next-dev-Linux-amd64.AppImage
 ```
 
 ## 已做的跨平台源代码修复

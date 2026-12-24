@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
-# Package an already-built Linux x86_64 app as a self-contained AppImage.
+# Package an already-built Linux amd64/aarch64 app as a self-contained AppImage.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_BIN="${1:-$ROOT/build/linux-x64/HachiShifterNext_artefacts/Release/HachiShifter Next}"
 DIST_DIR="${HACHI_DIST_DIR:-$ROOT/dist}"
 VERSION="${HACHI_DISPLAY_VERSION:-dev}"
-OUTPUT_NAME="HachiShifter-Next-${VERSION}-Linux-x86_64.AppImage"
-OUTPUT="$DIST_DIR/$OUTPUT_NAME"
 APPIMAGETOOL="${APPIMAGETOOL:-$(command -v appimagetool 2>/dev/null || true)}"
 
-if [[ "$(uname -s)" != "Linux" || "$(uname -m)" != "x86_64" ]]; then
-    echo "package-linux-appimage.sh requires x86_64 Linux." >&2
+if [[ "$(uname -s)" != "Linux" ]]; then
+    echo "package-linux-appimage.sh requires Linux." >&2
     exit 1
 fi
+case "$(uname -m)" in
+    x86_64|amd64) ARCH_LABEL=amd64; APPIMAGE_ARCH=x86_64 ;;
+    aarch64|arm64) ARCH_LABEL=aarch64; APPIMAGE_ARCH=aarch64 ;;
+    *) echo "Unsupported Linux architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+APP_BIN="${1:-$ROOT/build/linux-$ARCH_LABEL/HachiShifterNext_artefacts/Release/HachiShifter Next}"
+OUTPUT_NAME="HachiShifter-Next-${VERSION}-Linux-${ARCH_LABEL}.AppImage"
+OUTPUT="$DIST_DIR/$OUTPUT_NAME"
 for tool in patchelf ldd readelf file; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
 done
@@ -25,8 +30,17 @@ if [[ -z "$APPIMAGETOOL" || ! -x "$APPIMAGETOOL" ]]; then
     echo "Set APPIMAGETOOL to an executable appimagetool." >&2
     exit 1
 fi
-if [[ "$(file -b "$APP_BIN")" != *"ELF 64-bit LSB"* || "$(file -b "$APP_BIN")" != *"x86-64"* ]]; then
+ELF_INFO="$(file -b "$APP_BIN")"
+if [[ "$ELF_INFO" != *"ELF 64-bit LSB"* ]]; then
+    echo "Expected a 64-bit ELF executable: $APP_BIN" >&2
+    exit 1
+fi
+if [[ "$ARCH_LABEL" == amd64 && "$ELF_INFO" != *"x86-64"* ]]; then
     echo "Expected an x86-64 ELF executable: $APP_BIN" >&2
+    exit 1
+fi
+if [[ "$ARCH_LABEL" == aarch64 && "$ELF_INFO" != *"aarch64"* ]]; then
+    echo "Expected an aarch64 ELF executable: $APP_BIN" >&2
     exit 1
 fi
 
@@ -78,9 +92,15 @@ if [ -n "${APPDIR:-}" ]; then
 else
     HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 fi
-# Use the bundled loader explicitly. The NixOS build's ELF interpreter points
-# into the build-time store, which is not present on a normal Linux system.
-exec "$HERE/lib/ld-linux-x86-64.so.2" --library-path "$HERE/lib" "$HERE/HachiShifterNext" "$@"
+# Use the bundled loader explicitly. The build machine's ELF interpreter is
+# not portable across Linux distributions.
+for loader in "$HERE"/lib/ld-linux-*.so.*; do
+    if [ -x "$loader" ]; then
+        exec "$loader" --library-path "$HERE/lib" "$HERE/HachiShifterNext" "$@"
+    fi
+done
+echo "No bundled dynamic loader found" >&2
+exit 127
 APPRUN
 chmod +x "$STAGE/AppRun" "$STAGE/HachiShifterNext"
 
@@ -125,20 +145,27 @@ resolve_dependencies "$STAGE/HachiShifterNext"
 for name in libX11.so.6 libXext.so.6 libXcursor.so.1 libXinerama.so.1 \
             libXrender.so.1 libXrandr.so.2 libXfixes.so.3 libXi.so.6 \
             libXxf86vm.so.1 libXss.so.1 libGL.so.1; do
+    library=""
     for directory in ${EXTRA_DIRS//:/ }; do
         if [[ -e "$directory/$name" ]]; then
-            copy_library "$directory/$name"
-            resolve_dependencies "$STAGE/lib/$name"
+            library="$directory/$name"
             break
         fi
     done
+    if [[ -z "$library" ]] && command -v ldconfig >/dev/null 2>&1; then
+        library="$(ldconfig -p 2>/dev/null | awk -v name="$name" '$1 == name {print $NF; exit}')"
+    fi
+    if [[ -n "$library" && -e "$library" ]]; then
+        copy_library "$library"
+        resolve_dependencies "$STAGE/lib/$name"
+    fi
 done
 
 # Bundle the dynamic loader and its private NSS helpers so the ELF can be
 # started directly by the AppRun loader command above.
 LOADER="$(patchelf --print-interpreter "$APP_BIN")"
 if [[ -n "$LOADER" && -e "$LOADER" ]]; then
-    LOADER_DEST="$STAGE/lib/ld-linux-x86-64.so.2"
+    LOADER_DEST="$STAGE/lib/$(basename "$LOADER")"
     if [[ ! -e "$LOADER_DEST" ]]; then cp -L "$LOADER" "$LOADER_DEST"; fi
     chmod u+w "$LOADER_DEST"
     LOADER_DIR="$(dirname "$(readlink -f "$LOADER")")"
@@ -159,8 +186,8 @@ fi
 
 cat > "$STAGE/BUILD-INFO.txt" <<INFO
 HachiShifter Next ${VERSION}
-Platform: Linux x86_64
-ONNX Runtime: 1.22.0 (CPU, x86_64)
+Platform: Linux ${ARCH_LABEL} (${APPIMAGE_ARCH})
+ONNX Runtime: 1.22.0 (CPU, ${APPIMAGE_ARCH})
 Standalone AppImage with translation resources and DiffSinger adapter scripts.
 Model weights, Python runtimes and voicebanks are not included.
 INFO
@@ -170,7 +197,7 @@ tool_args=(--no-appstream)
 if [[ -n "${APPIMAGE_RUNTIME_FILE:-}" ]]; then
     tool_args+=(--runtime-file "$APPIMAGE_RUNTIME_FILE")
 fi
-ARCH=x86_64 VERSION="$VERSION" APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}" \
+ARCH="$APPIMAGE_ARCH" VERSION="$VERSION" APPIMAGE_EXTRACT_AND_RUN="${APPIMAGE_EXTRACT_AND_RUN:-1}" \
     "$APPIMAGETOOL" "${tool_args[@]}" "$STAGE" "$OUTPUT"
 chmod +x "$OUTPUT"
 
@@ -178,6 +205,14 @@ chmod +x "$OUTPUT"
 file -b "$OUTPUT"
 if [[ "$(file -b "$OUTPUT")" != *"ELF 64-bit LSB"* ]]; then
     echo "appimagetool did not produce an ELF AppImage: $OUTPUT" >&2
+    exit 1
+fi
+if [[ "$ARCH_LABEL" == amd64 && "$(file -b "$OUTPUT")" != *"x86-64"* ]]; then
+    echo "AppImage has the wrong architecture: $OUTPUT" >&2
+    exit 1
+fi
+if [[ "$ARCH_LABEL" == aarch64 && "$(file -b "$OUTPUT")" != *"aarch64"* ]]; then
+    echo "AppImage has the wrong architecture: $OUTPUT" >&2
     exit 1
 fi
 (cd "$DIST_DIR" && sha256sum "$OUTPUT_NAME" > "$OUTPUT_NAME.sha256")
