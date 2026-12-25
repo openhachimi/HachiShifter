@@ -9,6 +9,8 @@ VERSION="${HACHI_DISPLAY_VERSION:-dev}"
 MIN_MACOS="${HACHI_MACOS_MIN_VERSION:-13.3}"
 IDENTITY="${HACHI_CODESIGN_IDENTITY:--}"
 ARCH_KIND="${HACHI_PACKAGE_ARCH:-universal}"
+DMGBUILD_PYTHON="${HACHI_DMGBUILD_PYTHON:-python3}"
+DMG_BACKGROUND="${HACHI_DMG_BACKGROUND:-$ROOT/resources/dmg/background.png}"
 case "$ARCH_KIND" in
     universal|amd64|aarch64) ;;
     *) echo "Unsupported macOS package architecture: $ARCH_KIND" >&2; exit 1 ;;
@@ -23,6 +25,14 @@ fi
 for tool in codesign hdiutil lipo otool plutil ditto; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
 done
+if ! "$DMGBUILD_PYTHON" -c 'import dmgbuild' >/dev/null 2>&1; then
+    echo "dmgbuild is required. Install tools/requirements-dmg.txt with $DMGBUILD_PYTHON -m pip." >&2
+    exit 1
+fi
+if [[ ! -f "$DMG_BACKGROUND" ]]; then
+    echo "DMG background is missing: $DMG_BACKGROUND" >&2
+    exit 1
+fi
 if [[ ! -d "$APP" || ! -x "$APP/Contents/MacOS/HachiShifter Next" ]]; then
     echo "Application bundle is missing or incomplete: $APP" >&2
     exit 1
@@ -83,7 +93,6 @@ cleanup() {
 trap cleanup EXIT
 
 ditto "$APP" "$STAGE/HachiShifter Next.app"
-ln -s /Applications "$STAGE/Applications"
 plutil -replace LSMinimumSystemVersion -string "$MIN_MACOS" "$STAGE/HachiShifter Next.app/Contents/Info.plist"
 plutil -replace LSApplicationCategoryType -string "public.app-category.music" "$STAGE/HachiShifter Next.app/Contents/Info.plist"
 
@@ -128,7 +137,13 @@ if [[ -f "$STAGE/HachiShifter Next.app/Contents/MacOS/libonnxruntime.1.22.0.dyli
     check_dependency_architecture "$STAGE/HachiShifter Next.app/Contents/MacOS/libonnxruntime.1.22.0.dylib"
 fi
 
-hdiutil create -volname "HachiShifter Next" -srcfolder "$STAGE" -ov -format UDZO "$OUTPUT" >/dev/null
+rm -f "$OUTPUT"
+HACHI_DMG_STAGE="$STAGE" \
+HACHI_DMG_BACKGROUND="$DMG_BACKGROUND" \
+HACHI_DMG_VOLUME_ICON="$STAGE/HachiShifter Next.app/Contents/Resources/Icon.icns" \
+    "$DMGBUILD_PYTHON" -m dmgbuild \
+        -s "$ROOT/tools/dmgbuild_settings.py" \
+        "HachiShifter Next" "$OUTPUT"
 hdiutil verify "$OUTPUT" >/dev/null
 
 # Mount and verify the delivered artifact. This does not launch the app.
@@ -136,6 +151,8 @@ MOUNT="$(mktemp -d "${TMPDIR:-/tmp}/hachi-dmg-mount.XXXXXX")"
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$MOUNT" "$OUTPUT" >/dev/null
 test -x "$MOUNT/HachiShifter Next.app/Contents/MacOS/HachiShifter Next"
 test -L "$MOUNT/Applications"
+test -f "$MOUNT/.DS_Store"
+test -f "$MOUNT/.background.tiff"
 check_app_architecture "$MOUNT/HachiShifter Next.app/Contents/MacOS/HachiShifter Next"
 codesign --verify --deep --strict "$MOUNT/HachiShifter Next.app"
 hdiutil detach "$MOUNT" >/dev/null

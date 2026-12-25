@@ -14,6 +14,21 @@
 可选外部资源提供。ONNX Runtime 1.22.0 CPU 运行时和 DiffSinger 适配脚本
 包含在安装包内。macOS 的 ONNX Runtime 使用官方 `universal2` 归档。
 
+## macOS DMG 外观
+
+打开 DMG 时是 Finder 图标视图：自定义的奶油色、金色弧线背景对应应用图标的
+配色，应用图标居中偏左、`Applications` 位于右侧，并以金色箭头引导拖入安装。
+小尺寸中文安装提示、英文副标题、版本兼容范围和项目地址都直接排版在背景中。
+`licenses` 和 `BUILD-INFO.txt` 仍在镜像内，但已设为 Finder 隐藏，不占用主画面。
+
+![macOS DMG 预览](images/macos-dmg-preview.png)
+
+背景由 `tools/render_macos_dmg_art.py` 生成（Pillow + macOS 系统字体），
+输出到 `resources/dmg/background.png` 与 `background@2x.png`。Finder 图标位置、
+隐藏项、窗口尺寸和卷图标由 `tools/dmgbuild_settings.py` 描述，
+`tools/package-macos-dmg.sh` 通过 `dmgbuild` 写入 `.DS_Store` 并生成 DMG。
+预览图是 Finder 风格的合成示意；实际 DMG 的窗口/标题栏由 Finder 绘制。
+
 ## GitHub Actions
 
 `.github/workflows/cross-platform-build.yml` 在 `dev` 分支的 push 或手动
@@ -38,6 +53,7 @@ DMG 或 AppImage 以及对应 SHA-256 文件；Linux AppImage 作业还会在 Xv
 GitHub 下载 CMake 依赖。
 
 ```bash
+python3 -m pip install -r tools/requirements-dmg.txt
 ./tools/build-macos-universal.sh
 ```
 
@@ -75,6 +91,9 @@ macOS 13.3，本包的最低系统版本也设为 13.3。
   `arm64` 或 `x86_64`。
 - `HACHI_MACOS_BUILD_DIR`：构建目录，默认 `build/macos-universal`。
 - `HACHI_FETCHCONTENT_BASE_DIR`：CMake FetchContent 缓存目录。
+- `HACHI_DMG_BACKGROUND`：覆盖 DMG 背景图，默认
+  `resources/dmg/background.png`（同目录会优先使用 `@2x` 版本）。
+- `HACHI_DMGBUILD_PYTHON`：带 `dmgbuild` 的 Python，默认 `python3`。
 - `HACHI_ONNXRUNTIME_SOURCE_DIR`、`HACHI_JUCE_SOURCE_DIR`、
   `HACHI_YAML_CPP_SOURCE_DIR`：已有依赖源码目录，可避免重新下载。
 
@@ -136,6 +155,11 @@ Windows 专用的可选集成（例如 MSIME、Melodyne 和本地 AI CLI 进程�
 
 - macOS：`lipo -archs` 确认主程序与 ONNX Runtime 均为 `arm64 x86_64`；
   `codesign --verify --deep --strict`、`hdiutil verify` 和只读挂载通过。
+- macOS DMG 外观：只读挂载后确认 `.DS_Store` 写入自定义背景（`backgroundType`
+  为 2）、136 px 图标尺寸、`HachiShifter Next.app` 位于 `(200, 230)`、
+  `Applications` 位于 `(600, 230)`；`licenses` 与 `BUILD-INFO.txt` 带 Finder
+  hidden 标志，`.VolumeIcon.icns` 使用应用图标；amd64 与 aarch64 裁切后均通过
+  主程序/ONNX 依赖 `lipo` 与签名校验。
 - Linux：在 `192.168.1.8` 的 NixOS x86_64 上，通过虚拟 X 显示从打包后的
   AppImage 运行了以下 smoke，全部退出码为 0：
   `smoke-track-types`、`smoke-engine-view-capabilities`、`smoke-focused-defaults`、
