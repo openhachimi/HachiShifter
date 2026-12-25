@@ -17,10 +17,11 @@
 ## GitHub Actions
 
 `.github/workflows/cross-platform-build.yml` 在 `dev` 分支的 push 或手动
-`workflow_dispatch` 时构建四个作业：
+`workflow_dispatch` 时构建三个作业：
 
-- macOS DMG `amd64`：`macos-26-intel` runner，`CMAKE_OSX_ARCHITECTURES=x86_64`
-- macOS DMG `aarch64`：`macos-26` runner，`CMAKE_OSX_ARCHITECTURES=arm64`
+- macOS DMG `amd64` 与 `aarch64`：`macos-26-intel` runner 一次构建 Universal
+  (arm64 + x86_64)，随后由 `tools/split-macos-universal.sh` 裁为两个单架构
+  DMG。这样只需一个 Intel macOS runner，不依赖容量紧张的 macOS arm64 runner。
 - Linux AppImage `amd64`：`ubuntu-24.04` runner
 - Linux AppImage `aarch64`：`ubuntu-24.04-arm` runner
 

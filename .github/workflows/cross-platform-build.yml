@@ -10,22 +10,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   macos:
-    name: macOS DMG ${{ matrix.arch }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: macos-26-intel
-            cmake_arch: x86_64
-          - arch: aarch64
-            runner: macos-26
-            cmake_arch: arm64
+    name: macOS DMGs (amd64 + aarch64)
+    runs-on: macos-26-intel
+    timeout-minutes: 180
     env:
-      HACHI_MACOS_BUILD_DIR: build/macos-${{ matrix.arch }}
-      HACHI_MACOS_ARCHITECTURES: ${{ matrix.cmake_arch }}
+      HACHI_MACOS_BUILD_DIR: build/macos-universal
+      HACHI_MACOS_ARCHITECTURES: arm64;x86_64
       HACHI_MACOS_MIN_VERSION: '13.3'
       HACHI_DISPLAY_VERSION: dev
       HACHI_CODESIGN_IDENTITY: '-'
@@ -38,15 +28,26 @@ jobs:
           uname -m
           cmake --version
           clang --version | head -1
-      - name: Build and package DMG
+      - name: Build Universal application
         run: ./tools/build-macos-universal.sh
-      - name: Upload DMG
+      - name: Split into amd64 and aarch64 DMGs
+        run: ./tools/split-macos-universal.sh
+      - name: Upload macOS amd64 DMG
         uses: actions/upload-artifact@v4
         with:
-          name: HachiShifter-dev-macOS-${{ matrix.arch }}
+          name: HachiShifter-dev-macOS-amd64
           path: |
-            dist/HachiShifter-Next-dev-macOS-${{ matrix.arch }}.dmg
-            dist/HachiShifter-Next-dev-macOS-${{ matrix.arch }}.dmg.sha256
+            dist/HachiShifter-Next-dev-macOS-amd64.dmg
+            dist/HachiShifter-Next-dev-macOS-amd64.dmg.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload macOS aarch64 DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: HachiShifter-dev-macOS-aarch64
+          path: |
+            dist/HachiShifter-Next-dev-macOS-aarch64.dmg
+            dist/HachiShifter-Next-dev-macOS-aarch64.dmg.sha256
           if-no-files-found: error
           retention-days: 30
 
