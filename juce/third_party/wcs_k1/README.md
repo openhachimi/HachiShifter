@@ -1,0 +1,11 @@
+# Native K1 component renderer
+
+`add_subdirectory` builds the static target `hachi_wcs_k1` after the existing `ciglet` float target. All include paths, options and definitions are private. The client includes `wcs_k1.h` by relative path and passes the shared K0 request type. K1 does not link to K0 or use its renderer. The synchronous call belongs on a worker thread.
+
+* Each mono PCM part is analyzed independently by the LLSM1 layer-0 and layer-1 analyzers. `sourceHz` is measured source pitch on the group control clock in seconds (`stepSeconds`); zero or missing values are unvoiced. The adapter maps active observations back to the 256-sample source grid, preferring the strongest observation at repeated source coordinates. `sourceAt` and `gainAt` take precedence over their tabulated curves. The callbacks should be deterministic.
+* Relative phases, linear harmonic amplitudes and the edited vocal-tract response are assembled on one shared target pitch trajectory. One double-precision phase integrator renders the whole group. Peak semitone change is measured on both the 256-sample grid and the original host knots, so a short excursion between two hops is retained. `density = clamp(ceil(peak / 0.4), 1, 6)`. The harmonic hop is integer `256 / density`; the noise hop is always 256.
+* Noise spectra are combined in the power domain, with gain-weighted modulation parameters. Only then does one independent LLSM1 noise excitation run. A private deterministic white-noise sequence avoids modifying host random state. The unnormalized `harmonic` and `noise` vectors have the requested length and sample rate. The caller owns the final mix and Mg, MG, MC effects. No sample files, model caches or external runtime are required.
+
+## Provenance and licensing
+
+Adapted on 2026-12-21 from the WCSNDM 0.0803 LLSM1 DSP, continuous harmonic interpolator and layer-1 edit formulas. The libllsm sources retain the original Kanru Hua copyright and GPL-3.0-or-later notices; see `LICENSE-GPL-3.0.txt`. Local changes include isolated C symbols, direct PCM and control inputs, serial processing, native-rate support, bounds and silence handling, deterministic noise, and separate harmonic/noise output clocks. The existing ciglet dependency retains its own license. Preserve the notices and meet applicable source-distribution obligations when distributing linked binaries.

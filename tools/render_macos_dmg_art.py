@@ -367,7 +367,7 @@ def render_preview(background: Image.Image) -> Image.Image:
     window.alpha_composite(chrome)
 
     # Real app icon and macOS Applications folder icon.
-    app_icon = Image.open(ROOT / "resources/icon.png").convert("RGBA")
+    app_icon = Image.open(ROOT / "juce/resources/icon.png").convert("RGBA")
     with tempfile.TemporaryDirectory(prefix="hachi-dmg-preview-") as folder:
         apps_png = Path(folder) / "ApplicationsFolderIcon.png"
         icns_to_png(APPLICATIONS_ICON, apps_png)

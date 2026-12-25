@@ -3,7 +3,7 @@
 
 All language values belong in resources/lang/translations.tsv. This command
 reports unmapped presentation literals as JSON only; it does not modify source
-or invent translations. The old unused UiLiterals.inc remains historical data.
+or invent translations. The former embedded table is not needed.
 """
 import importlib.machinery
 from pathlib import Path

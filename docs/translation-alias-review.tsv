@@ -1,0 +1,52 @@
+alias	resolved_key	removed_from	priority	different_languages
+Apply to this note	Apply to this note	应用到此音符	explicit	identical
+Breath	Breath	param.breath	explicit	ko-KR
+Browse...	csv.ui13	jaAuto.browse	sorted	identical
+Cancel	Cancel	csv.ui26 | dialog.cancel | jaAuto.cancel | 取消	explicit	identical
+Cancelling read-only preview...	csv.ui20	jaAuto.cancelPreview	sorted	zh-CN,zh-TW,en-US
+Choose save location	Choose save location	选择保存位置	explicit	zh-TW
+Finish pending imports, exports, registration or source analysis first.	csv.busy	jaAuto.busy	sorted	identical
+Import	csv.ui25	dialog.import | 导入	sorted	ja-JP
+Import MIDI Track	dialog.midiTrackTitle	track.importMidi	sorted	ja-JP
+Import UST	dialog.ustImportTitle	file.ust	sorted	ja-JP
+Later	native.overlapLater	recovery.later | registration.later	sorted	zh-CN,zh-TW,ja-JP,ko-KR
+Linear	pitchCurve.linear	直线	sorted	identical
+Loudness envelope	Loudness envelope	响度包络	explicit	identical
+Mute	clip.muteToggle	track.mute	sorted	identical
+NOT PUBLISHED.	csv.notPublished	jaAuto.notPublished	sorted	ja-JP,ko-KR
+Overlap	native.overlap	重叠	sorted	ja-JP,ko-KR
+Preutterance	先行	先行声音	sorted	zh-CN,zh-TW
+Read-only preview	csv.ui14	jaAuto.preview	sorted	identical
+Redo	Redo	edit.redo	explicit	identical
+Split	Split	clip.split	explicit	zh-CN,zh-TW
+Track	dialog.midiTrackLabel	menu.track	sorted	identical
+Undo	Undo	edit.undo	explicit	identical
+Virtual connection	virtual.title	强制连接	sorted	identical
+停止播放	停止播放	preview.stop	explicit	en-US
+取消	取消	Cancel | csv.ui26 | dialog.cancel | jaAuto.cancel	explicit	identical
+只读预览	csv.ui14	jaAuto.preview	sorted	identical
+呼吸	Breath	param.breath	sorted	ko-KR
+响度包络	响度包络	Loudness envelope	explicit	identical
+导入	导入	csv.ui25 | dialog.import	explicit	ja-JP
+导入 MIDI 轨道	dialog.midiTrackTitle	track.importMidi	sorted	ja-JP
+导入 UST	dialog.ustImportTitle	file.ust	sorted	ja-JP
+应用到此音符	应用到此音符	Apply to this note	explicit	identical
+录音：	Audio: 	csv.recording	sorted	ko-KR,en-US
+打开工程	file.open	mpd.stage.open	sorted	en-US
+撤销	Undo	edit.undo	sorted	identical
+播放原音	播放原音	preview.play	explicit	en-US
+整个发音的类别，不是内部 C/V 区段。	Pronunciation identity, not an internal C/V role.	Pronunciation identity, not an internal C/V segment role.	sorted	zh-CN,zh-TW,ja-JP,ko-KR,en-US
+未发布。	csv.notPublished	jaAuto.notPublished	sorted	ja-JP,ko-KR
+正在取消只读预览…	csv.ui20	jaAuto.cancelPreview	sorted	zh-CN,zh-TW,en-US
+直线	直线	pitchCurve.linear	explicit	identical
+虚拟连接	virtual.title	强制连接	sorted	identical
+请先完成当前导入、导出、登记或源分析。	csv.busy	jaAuto.busy	sorted	identical
+轨道	dialog.midiTrackLabel	menu.track	sorted	identical
+辅音	辅音	sample.fixed	explicit	en-US
+选择…	csv.ui13	jaAuto.browse	sorted	identical
+选择保存位置	选择保存位置	Choose save location	explicit	zh-TW
+采样率	export.sampleRate	settings.sampleRate	sorted	en-US
+重做	Redo	edit.redo	sorted	identical
+重叠	重叠	native.overlap	explicit	ja-JP,ko-KR
+静音	clip.muteToggle	track.mute	sorted	identical
+音量	param.volume	track.volume	sorted	en-US

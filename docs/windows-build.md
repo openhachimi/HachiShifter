@@ -49,27 +49,23 @@ x64 desktop only), pointing its output at `sdk`.
 
 ## Build
 
-From the repository directory:
+For a reviewed offline migration tree with `check05.ninja`, set `$build` to that directory and use the first two commands. For independent reproduction, use the third command with a **new** absolute output path. Never drop `-Offline` during migration: the ordinary setup path can fetch missing sources.
 
 ```powershell
-.\build-windows-native.ps1
-# Configure only:
-.\build-windows-native.ps1 -ConfigureOnly
-# Parallel jobs:
-.\build-windows-native.ps1 -Jobs 4
+.\tools\build-isolated.ps1 -BuildDirectory $build -Profile Check05 -CheckOnly
+.\tools\build-isolated.ps1 -BuildDirectory $build -Profile Check05
+# Alternative: clean offline build; $fresh must not exist.
+.\build-windows-native.ps1 -Offline -ToolchainRoot $tc -YamlSource $yaml -BuildDirectory $fresh -Jobs 16
 ```
 
-The script uses `juce/cmake/windows-msys2-xwin-native.cmake`, keeps generated
-files and dependency downloads under `TOOLCHAIN_ROOT`, and enables ONNX
-Runtime / DirectML. Models are never downloaded or bundled.
+The fresh build needs `fetch/juce-src`, `fetch/onnxruntime-src` and `fetch/directml_runtime-src` under `$tc`, plus the yaml-cpp 0.8.0 source directory `$yaml`. Use a dedicated JUCE 8.0.8 source cache without junctions. The script copies JUCE into `$fresh/_deps` before toolchain and rendering patches. FetchContent downloads and updates are disabled. Both build levels use 16 jobs. The isolated result is `$fresh/HachiShifterNext_artefacts/Release/`, **not** the existing Check05 directory. Check it with `python -B tools/audit-external-inputs.py $fresh "$fresh/HachiShifterNext_artefacts/Release"`. Never point the fresh setup at an existing build or installation. A failed setup requires another fresh directory.
 
-Close the built application before re-linking, or the linker cannot replace the
-running executable.
+Use a different isolated output if an application is running. Do not end a user's session.
 
 Output:
 
 ```text
-<TOOLCHAIN_ROOT>\build\release\<app>_artefacts\Release\<app>.exe
+<build>\HachiShifterNext_artefacts\Check05\HachiShifter Next.exe
 ```
 
 Keep `onnxruntime.dll`, `onnxruntime_providers_shared.dll`, and `DirectML.dll`
@@ -94,7 +90,7 @@ launch (for example on a device whose GPU path misbehaves):
 
 ```powershell
 $env:HACHI_SOFTWARE_RENDERING = '1'
-& '<TOOLCHAIN_ROOT>\build\release\<app>_artefacts\Release\<app>.exe'
+& (Join-Path $build 'HachiShifterNext_artefacts\Check05\HachiShifter Next.exe')
 ```
 
 Remove the environment variable to return to the saved setting / default GPU

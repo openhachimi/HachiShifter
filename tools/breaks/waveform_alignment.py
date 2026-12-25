@@ -11,7 +11,7 @@ import io
 import pathlib
 import sys
 
-SRC = pathlib.Path(__file__).resolve().parents[2] / "src"
+SRC = pathlib.Path("C:/hachi-src/juce/src")
 R = "backend/UtauRenderer.cpp"
 P = "PianoRollComponent.cpp"
 

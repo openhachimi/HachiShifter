@@ -1,5 +1,43 @@
 # HachiShifter 代码功能总览与维护指南
 
+## 辅伴赋曲（FBFQ）显示名称
+
+[显示映射](../juce/src/FbfqLabels.h) 供变调选择、导入设置、轨道头、状态栏和素材提示共用。原引擎编号 1、2、3、4、5 依次为宫、商、角、徵、羽，和菜单选项 ID 独立。全称及五语字幕在 [翻译表](../resources/lang/translations.tsv)。工程保存、AI 入参和命令沿用内部标识。检查入口为 `--smoke-mld5-picker` 和 `--smoke-translation-file`。
+
+> **迁移强制门槛**：[修改清单](CHANGELIST-031.md) → [交接及回退](AGENT_HANDOFF.md)。先对照 00/01/当前三份实现，记录操作步骤、数据归属、撤销与重开、测试证据。不得从单份文件或旧测试报告断言优劣。每批在全新副本正反复现，无法回退不得标为已验证。
+
+> **276：** 拼接只用原有淡入淡出。音符对使用 `spliceFadeOut` 和 `spliceFadeIn`，禁止为自动处理再存一层交叉窗口。
+
+> **275：** [原生人声包络](vocal-envelope-275.md)。共享手绘点与派生的逐音显示分开；不要把自动交接再写入共享曲线。归一化不得在 paint 或音频回调读盘。
+
+> **274：** [编曲和播放](native-playback-274.md)。普通 GUI 编辑走 `syncAudioSnapshot`，不要在播放期间直接换图。`visibleWcs` 仅用于界面，不应裁掉旧工程编解码器和合成器。
+
+> **273：** [原生工具栏与视图](native-tools-273.md)。仅 616 切换简洁模式。工具组不要平行实现音高、拼接、标注或包络写入；快捷键与工具按钮共用钢琴窗工具状态。
+
+> **272：** [原生调音视图与试听](native-tuning-272.md)。43、603、605 不应改写 616。试听过渡只借用旧 PCM，不得写回当前缓存、显示波形或导出。连续源按实际合成单元处理，不得为了局部更新切开连续相位。
+
+> **271：** [原生声学分析缓存](native-analysis-cache-271.md)。只在工作线程读写可再生成的数据；更改分析算式或编码要递增该族键版本。禁止把目标曲线、已编辑声学帧、随机激励或混合结果当源模型复用。MLD3/5 源周期表不是同一套算法。不得用磁盘缓存替代原始媒体、已注册 OTTO 推理授权或用户编辑。
+
+> **270：** [时间锚点与起音](native-time-handles-270.md) 是两个工具、同一条实际源时间映射。速度写入走 `setNotesUtauConsonantVelocity` 的原生分支，不要在后端叠加一遍；显示值由实际起音长度反算，不能把整数回灌进精确锚点。不要把普通音节谱面 P、源辅音终点和手工锚点混为一个位置。
+
+> **269：** [原生逐音内核与 HF/HN](wcs-native-269.md)。非 WCS 轨不应用覆盖。混合虚拟组每个内核只接收所负责的源，沿用原组的音高和贡献函数，不对成员子集重新分配权重。无调音轨道不进声码器。
+
+> **268：** [K1 与 V1/V2](wcs-native-268.md)。按 `nativeWcsChoices` 维护界面、保存键和导入选择。混合模式使用整组各自完成的声学分量；禁止把各成员独立合成后交叉，也禁止混合失败回退 K2。分量类型属于独立、同源乐句、虚拟组的渲染缓存身份。
+
+> **267：** [WCSNDM 原生模式](wcs-native-267.md)。旧 llsm2 键读作 wcsndm-k2。WCS 不经过声库轨、重采样器命令行、OTO 或 wavtool。不要删除底层 libllsm2：K2/PK 和既有 NSF 无循环特征仍依赖它。虚拟组只在声学域拼接，逐源权重只用一次。K0 公开分发前需复核许可。
+
+> **266：** [简洁音符和跟随播放](splice-262.md)。简洁模式是显示层策略，保留各详细图层的配置。播放跟随由主窗口统一读取播放位置，拼接与调音不接管对方视口。衔接音中点不作为 P。
+
+> **265：** [拼接参考谱和共用工具栏](splice-262.md)。只读配对原谱提供位置、音名和音高目标；不能把拼接时间吸附和音高写回合并成自动改音的手势。已有原生工程按保存内容打开，不静默拆轨。
+
+> **264：** [拼接编辑器与素材轨道](splice-262.md)。移动按物理录音归属，拼接拉伸使用 SpliceTiming 的可伸缩区，逐音淡化独立于既有音量包络。普通、衔接音、原声素材是主音轨的内部布局，不新增混音轨。
+
+> **257：** [扳手输入、工程内应用、候选上下文试听与 AI 确认](simple-creation-257.md)。不强制标注或建库。
+
+> **252：** [日语标注声学复核](japanese-evidence-252.md)。GAME/FCPE 仅提供对齐证据，不按音符个数重切音节，新增变体不重绑已有歌词。
+
+> **251：** [原生录音收录、分段与乐句收藏、Live MCP 听音](material-collection-251.md)。收录不推断发音；试听和草稿不提交，发布新增版本；收藏按快照插入，保留目标轨设置。
+
 > **240 / 2026-11-18：保留角色音高趋势、三滑块与连续素材换源（v72）。** [实现与交付](<character-articulation-240.md>)。连续改为“逐音目标域音核/支持合格才局部启用”，撤掉统一45%前置压缩；音高改为保留素材完整趋势的常量音身校准(`--preserve-source-expression`，Mod/Drift=1)，只校准可靠元音音身基准。GUI侧：常驻独立 drift 滑块（不再靠模式按钮复用同一滑块），辅音速度组改为 required（旧版被塞进没有 Slider 分支的溢出菜单，实际 0×0 从未显示），mod 范围放宽到 0..200%。修 `setSelectedNoteIds`→`onNoteSelected`→`focusNote`→`focusClip`→`refreshProjectControls`→`refreshTrackEditingInterface` 无限递归（点选即 0xC0000409）；跟随新源时清除旧 manualTarget；5ns 音头/音尾边界归属；1ms 密集目标被旧锚点阈值误判无支撑；可靠目标范围不再依赖控制点密度；parts 音符参与 mod/drift 选择；自动素材路线下共享自然曲线辅音速度改为“冻结邻音当前曲线后重定时”。真实12轨 GUI 自动化28项与21矩阵全绿；交付两套 12 轨工程绑定 1016/1018、缺音 0、目标域过短 0。未做听感验收。
 
 > **239 / 2026-11-17：替换自动补桥与后台/增量准备已实现。** [239实现与真实测量](<material-bridge-async-239.md>)。手动替换直接连接的端点由同一Index/Catalog和桥writer补真实VC；保留邻音完整C、源clock、显式PC及既有两侧VC，单次undo。GUI同步和工程I/O后台化、最新generation发布，按完整依赖复用未改轨；自动注册提示整工程fingerprint不再阻塞打开。原21矩阵和新增补桥/异步/打开等专项通过，未改12轨MLD5 WAV旧/新完整SHA一致。仍不承诺绝对零延迟、50ms全准备或听感验收，旧Mod inspector/native-peer测试边界详见报告。
@@ -208,7 +246,7 @@ Main.cpp                         程序启动、窗口、CLI、诊断命令
       RenderService              排队、取消、后端路由
         Native renderers         WORLD / LLSM2 / NSF 等录音调音
         UtauRenderer             OTO、传统重采样器、内置 HiFisampler
-        DiffSingerRenderer       C++ 请求与 Python 后台进程桥
+        DiffSingerRenderer       请求、工程缓存；DiffSingerNative／Lexicon 为进程内 ONNX 推理与读音
           diffsinger/*.py         音素、时长、pitch、variance、声学、声码器
 
 MCP headless -> McpServer -> 独立 ProjectModel 与 AudioEngine
@@ -396,7 +434,8 @@ OTO 路径包括音源选择、别名解析、全局／单音 OTO、先行发声
 | `DiffSingerPitchHandles.h` / `DiffSingerPitchRestore.h` / `PianoRollDiffSingerOffset.h` | pitch 参考、手动偏移、恢复、控制点与拖动 |
 | `backend/DiffSingerOptions.h` | auto／CPU／DirectML、设备、预览与导出质量、步数和 depth |
 | `backend/DiffSingerProjectCache.h` | 工程相关的预测缓存管理 |
-| `engines/diffsinger/bridge.py` | 模型／音源加载、词元、时长、pitch／variance／声学／声码器请求 |
+| `backend/DiffSingerNative.cpp` | 模型／音源加载、词元、时长、pitch／variance／声学／声码器请求（进程内 ONNX） |
+| `engines/diffsinger/*.py` | 0.31 参考实现，仅供 `tools/diffsinger-native` 对比，不部署 |
 | `runtime.py` | 常驻后台、请求缓存、指纹、进程存活与退出 |
 | `compatibility.py` / `inference.py` | 音源预检、旧／新采样接口、输入兼容、推理后端与会话 |
 | `pronunciation.py` / `english_g2p.py` | 多语言前缀、词典与中英文发音处理、英文预测 |
@@ -450,6 +489,7 @@ DS 保留原始预测、实际编辑、用户偏移等不同层；重新生成�
 | --- | --- |
 | `--mcp` | `backend/McpServer.*`，独立无界面工程会话 |
 | `--mcp-live` | `backend/LiveMcpBridge.*`，连接现有编辑器窗口的 stdio 代理 |
+| `--mcp-live-background` | 同一代理强制后台请求，拒绝人工选材弹窗；`tools/HachiAI.ps1` 默认模式 |
 | `--mcp-list-sessions` | 枚举当前可连接窗口；多窗口不能猜测目标 |
 | `MainComponentMcp.cpp` | 在真实窗口上读取选区、编辑工程、排队后台任务和管理修订 |
 
@@ -459,20 +499,18 @@ MCP 参数以当前 `tools/list`、`McpServer` 的 schema 和 Live handler 为�
 
 ## 构建和配布
 
-`juce/CMakeLists.txt` 是 C++20／JUCE 8.0.8 构建入口，公开版本定义为 0.25，并管理 ONNX／DirectML、引擎资源和第三方算法依赖。`build-local.ps1` 是当前本机 MSVC 整合版构建脚本，读取已有 CMakeCache，支持 ASCII junction；`build-windows-native.ps1` 和 `juce/cmake/` 是另一条 MSYS2 clang-cl/xwin 构建路线，不要混用同一缓存。
+`juce/CMakeLists.txt` 是 C++20／JUCE 8.0.8 构建入口。本迁移树使用 dev / 0.0.0，未改产品版本。MSVC 的 `build-local.ps1` 和 clang-cl/xwin 的 `build-windows-native.ps1` 不混用缓存。后者仅接受明确指定的全新目录。
 
-本机最近成功构建使用：
+本机已配置的迁移验证树使用：
 
 ```powershell
-# 在 HachiShifter-integrated 根目录执行。先检查该缓存仍指向当前源码。
-& 'F:/VS/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe' --build `
-  'C:/Users/Asuna/.codex/visualizations/2026/09/24/01a0d2fe-79ca-70f0-88a0-1ae8129f7682/hachi-integrated/build-integrated' `
-  --config RelWithDebInfo --parallel 2
+.\tools\build-isolated.ps1 -BuildDirectory $build -Profile Check05 -CheckOnly
+.\tools\build-isolated.ps1 -BuildDirectory $build -Profile Check05
 ```
 
-这是本机现有路径，不是其他开发机的前置条件。产物位于 `build-integrated/HachiShifterNext_artefacts/RelWithDebInfo/HachiShifter Next.exe`。构建可能需要 SDK 目录权限；通过正常权限流程处理，不改系统安全设置。链接前确认目标 EXE 是否在运行，不擅自结束用户未保存的编辑器。
+先把 `$build` 指向专用离线 Ninja 缓存。产物位于 `HachiShifterNext_artefacts/Check05/`。若无对应隔离清单则停止，不能改用在用目录。以下配布与旧测试记录仅供追溯，不作为迁移命令。
 
-源码归档、无模型 CI 包和本机完整配布是不同产物。`.github/workflows/windows-build.yml` 当前在 new／next 触发无模型 Windows 构建并打包运行库、引擎资源与许可，不等于包含全部本机权重和用户音源。`tools/package-current-distribution.py` 仍带历史 0.2.2 默认路径，不能凭文件名直接运行发布当前版本。先读脚本参数、路径与排除规则。
+源码、无模型 CI 产物与正式 full/light 配布不同。GitHub 的 new／next 与 GitLab 的 next 路线保留外部翻译和 DS 桥接，不是正式轻量版。旧 0.2.2 单包工具已移出。正式规则见[双版本说明](packaging.md)；迁移验收前不运行发布、分包或安装操作。
 
 2026-10-08 已整理当前配布根目录：116 份历史 JSON 验证报告位于 `verification/reports/`，旧版 `HachiShifter Next.previous-update065.bin` 位于 `backups/previous-executables/`；主程序、DLL、`build-info.json`、`mcp-live.json`、引擎和模型位置不变。历史报告中的原路径是当时的记录，现位置查 `verification/directory-layout.json`；配布的 `docs/目录结构.txt` 提供用户导航。新的测试输出统一写入 `verification/update编号/` 或 `verification/reports/`，不要再堆积根目录。`tools/organize-distribution.py` 默认预览，`--apply` 才移动，检查目标、内容校验和碰撞并保留迁移记录。本次目录整理不更新 EXE 或功能基线。
 

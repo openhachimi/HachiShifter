@@ -9,23 +9,16 @@ sys.path.insert(0,str(ROOT/'tools'))
 from importlib.machinery import SourceFileLoader
 legacy=SourceFileLoader('catalog_audit',str(ROOT/'tools/audit-ui-translations.py')).load_module()
 LANGS=['zh-CN','zh-TW','ja-JP','ko-KR','en-US']
-def unescape(text):
-    return re.sub(r'\\(.)',lambda m:{'n':'\n','r':'\r','t':'\t','\\':'\\'}.get(m[1],m[1]),text)
+unescape=legacy.unescape
 def escape(text):return text.replace('\\','\\\\').replace('\t','\\t').replace('\r','\\r').replace('\n','\\n')
 def read(path):
-    lines=path.read_text(encoding='utf-8-sig').splitlines();head=lines[0].split('\t')
-    assert head[:6]==['key']+LANGS
-    result={}
-    for line in lines[1:]:
-        if not line or line.startswith('#'):continue
-        cells=[unescape(x) for x in line.split('\t')];row=dict(zip(head,cells))
-        assert row['key'] not in result
-        row.setdefault('note','');row.setdefault('aliases','[]');result[row['key']]=row
+    result,_,duplicates,invalid,_,_=legacy.catalog_data(path)
+    if duplicates or invalid or not result:raise ValueError(f'Invalid catalog {path}: duplicates={duplicates}, invalid lines={invalid}')
     return result
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('existing',type=Path);p.add_argument('destination',type=Path);p.add_argument('snapshot',type=Path);args=p.parse_args()
     rows=read(args.existing)
-    source=(ROOT/'src/I18n.cpp').read_text(encoding='utf-8')
+    source=(ROOT/'juce/src/I18n.cpp').read_text(encoding='utf-8')
     lit=legacy.LIT
     pattern=re.compile(r'\{\s*'+lit+r'\s*,\s*\{\s*'+lit+r'\s*,\s*'+lit+r'\s*,\s*'+lit+r'\s*,\s*'+lit+r'\s*,\s*'+lit+r'\s*\}\s*\}')
     originals=[]

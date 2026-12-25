@@ -40,17 +40,19 @@
 - Linux AppImage `amd64`：`ubuntu-24.04` runner
 - Linux AppImage `aarch64`：`ubuntu-24.04-arm` runner
 
-`.github/workflows/windows-build.yml` 保留原 `windows-2022` 的 Windows x64
-（amd64）作业，并新增 `windows-11-arm` 的 aarch64 作业。Windows arm64 使用
-MSVC ARM64 + Ninja、CPU 版 ONNX Runtime 和静态 MSVC 运行库；Windows amd64
-继续使用 Clang-CL + xwin 和 DirectML。每个作业都会上传 30 天有效的 zip、
-DMG 或 AppImage 以及对应 SHA-256 文件；Linux AppImage 作业还会在 Xvfb 下
-运行九项内置 smoke（与 Windows 一致）。
+`.github/workflows/windows-build.yml` 在 `dev` push 或手动 `workflow_dispatch`
+时构建两个作业：`windows-latest` 的 x64（amd64）和 `windows-11-arm` 的
+arm64（aarch64）。两者都使用上游的 MSVC + Ninja 流程；Windows amd64 使用
+DirectML，Windows arm64 使用 CPU 版 ONNX Runtime 和静态 MSVC 运行库。
+每个作业都会上传 30 天有效的 zip、DMG 或 AppImage 以及对应 SHA-256 文件；
+Linux AppImage 作业会在 Xvfb 下运行九项内置 smoke，Windows arm64 作业也运行
+同一组 smoke。
 
 ## macOS DMG
 
 需要装有 Xcode Command Line Tools、CMake 3.24 或更高版本，并能访问
-GitHub 下载 CMake 依赖。
+GitHub 下载 CMake 依赖。当前 CMake 源目录是 `juce/`，下面的脚本和 CI
+都已经使用 `-S juce`。
 
 ```bash
 python3 -m pip install -r tools/requirements-dmg.txt

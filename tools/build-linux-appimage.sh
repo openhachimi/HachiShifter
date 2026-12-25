@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SOURCE_DIR="$ROOT/juce"
 JOBS="${HACHI_JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
 if [[ "$(uname -s)" != "Linux" ]]; then
@@ -17,7 +18,7 @@ esac
 BUILD_DIR="${HACHI_LINUX_BUILD_DIR:-$ROOT/build/linux-$ARCH_LABEL}"
 
 configure=(
-    -S "$ROOT" -B "$BUILD_DIR" -G Ninja
+    -S "$SOURCE_DIR" -B "$BUILD_DIR" -G Ninja
     -DCMAKE_BUILD_TYPE=Release
     -DHACHI_DISPLAY_VERSION="${HACHI_DISPLAY_VERSION:-dev}"
     -DHACHI_ENABLE_ONNX_ANALYSIS=ON

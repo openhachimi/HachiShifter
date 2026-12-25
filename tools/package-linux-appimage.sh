@@ -60,7 +60,7 @@ for resource in lang engines; do
     fi
     cp -a "$APP_DIR/$resource" "$STAGE/$resource"
 done
-cp "$ROOT/resources/icon.png" "$STAGE/hachishifter.png"
+cp "$ROOT/juce/resources/icon.png" "$STAGE/hachishifter.png"
 
 cp "$ROOT/LICENSE" "$STAGE/licenses/HachiShifter-LICENSE"
 if [[ -d "$ROOT/docs/licenses" ]]; then cp -a "$ROOT/docs/licenses" "$STAGE/licenses/docs"; fi

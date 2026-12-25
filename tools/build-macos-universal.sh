@@ -3,6 +3,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SOURCE_DIR="$ROOT/juce"
 BUILD_DIR="${HACHI_MACOS_BUILD_DIR:-$ROOT/build/macos-universal}"
 JOBS="${HACHI_JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 MIN_MACOS="${HACHI_MACOS_MIN_VERSION:-13.3}"
@@ -20,7 +21,7 @@ case "$ARCHITECTURES" in
 esac
 
 configure=(
-    -S "$ROOT" -B "$BUILD_DIR" -G "Unix Makefiles"
+    -S "$SOURCE_DIR" -B "$BUILD_DIR" -G "Unix Makefiles"
     -DCMAKE_BUILD_TYPE=Release
     -DCMAKE_OSX_ARCHITECTURES="$ARCHITECTURES"
     -DCMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS"

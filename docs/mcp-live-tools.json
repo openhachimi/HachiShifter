@@ -1,0 +1,4340 @@
+[
+  {
+    "name": "editor_selection",
+    "description": "Read ONLY notes currently selected in the editor / 读取当前选区。Use FIRST for 'these notes', 'this phrase', or 'what did I select'. Returns lyrics, note names, timing and tracks; empty selection returns no notes, NEVER the whole project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "include_curves": {
+          "type": "boolean",
+          "description": "Include selected notes' pitch/reference/FLAG curves; default false"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Pagination start, default 0"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Notes per page, 1..256, default 64"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "editor_status",
+    "description": "Read the connected window, current file, revision, selection, playback and DS state",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "material_listen",
+    "description": "Export a bounded original WAV from the manager selection or one selected note's physical recording. No upload. Listen to the returned WAV before suggesting labels. Times are absolute source seconds.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "note_id": {
+          "type": "string",
+          "description": "Optional exact single selected note; omitted uses material manager"
+        },
+        "from_seconds": {
+          "type": "number",
+          "description": "Source time start; default selected note source start or 0"
+        },
+        "to_seconds": {
+          "type": "number",
+          "description": "Exclusive source end; at most 30 seconds"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id"
+      ]
+    }
+  },
+  {
+    "name": "material_annotation_preview",
+    "description": "Validate proposed regions against the latest listening interval. No file or project changes. Show the user the draft before publication.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "listen_id": {
+          "type": "string",
+          "description": "From material_listen"
+        },
+        "regions": {
+          "type": "array",
+          "description": "1..128 ranges, absolute source seconds, overlaps allowed",
+          "items": {
+            "type": "object",
+            "description": "One proposed non-destructive annotation",
+            "properties": {
+              "start": {
+                "type": "number",
+                "description": "Absolute seconds in original source"
+              },
+              "end": {
+                "type": "number",
+                "description": "Absolute seconds in original source"
+              },
+              "p": {
+                "type": "number",
+                "description": "Absolute seconds in original source"
+              },
+              "c_end": {
+                "type": "number",
+                "description": "Absolute seconds in original source"
+              },
+              "label": {
+                "type": "string",
+                "description": "Optional pronunciation, blank means unnamed"
+              },
+              "unpitched": {
+                "type": "boolean",
+                "description": "Explicit non-pitched material, not inferred from silence"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "listen_id",
+        "regions"
+      ]
+    }
+  },
+  {
+    "name": "material_annotation_commit",
+    "description": "After explicit approval, store a new annotation variant with a verified managed audio copy. Does not overwrite the source or edit project notes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "draft_id": {
+          "type": "string",
+          "description": "From material_annotation_preview"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True only after human approval"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "draft_id",
+        "confirmed"
+      ]
+    }
+  },
+  {
+    "name": "material_collection_list",
+    "description": "Search personal material collections and legacy tuning favourites. Background job; no payload or raw audio returned.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Name, tags or lyrics"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "First match"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "1..100, default 32"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "material_collection_save",
+    "description": "Create an editable favourite. Managed copies original recordings, reference keeps paths. Does not add the item to automatic selection.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "kind": {
+          "type": "string",
+          "description": "performance: current selected notes; raw: listening interval; segmented: ordered ranges in that interval",
+          "enum": [
+            "performance",
+            "raw",
+            "segmented"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "description": "Optional name"
+        },
+        "tags": {
+          "type": "string",
+          "description": "Searchable tags"
+        },
+        "managed": {
+          "type": "boolean",
+          "description": "Default true"
+        },
+        "listen_id": {
+          "type": "string",
+          "description": "Required for raw or segmented"
+        },
+        "regions": {
+          "type": "array",
+          "description": "1..128 ranges, absolute source seconds, overlaps allowed",
+          "items": {
+            "type": "object",
+            "description": "One proposed non-destructive annotation",
+            "properties": {
+              "start": {
+                "type": "number",
+                "description": "Absolute seconds in original source"
+              },
+              "end": {
+                "type": "number",
+                "description": "Absolute seconds in original source"
+              },
+              "p": {
+                "type": "number",
+                "description": "Absolute seconds in original source"
+              },
+              "c_end": {
+                "type": "number",
+                "description": "Absolute seconds in original source"
+              },
+              "label": {
+                "type": "string",
+                "description": "Optional pronunciation, blank means unnamed"
+              },
+              "unpitched": {
+                "type": "boolean",
+                "description": "Explicit non-pitched material, not inferred from silence"
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "True after approval to save the collection"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "kind",
+        "confirmed"
+      ]
+    }
+  },
+  {
+    "name": "material_collection_audition",
+    "description": "Render a favourite with its stored settings to a temporary WAV. No live project changes. Poll editor_job_status.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "collection_id": {
+          "type": "string",
+          "description": "Exact collection ID"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "collection_id"
+      ]
+    }
+  },
+  {
+    "name": "material_collection_place",
+    "description": "Place an editable favourite on a native track, preserving internal relative time. One Undo. Missing or changed media is rejected.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "collection_id": {
+          "type": "string",
+          "description": "From material_collection_list"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Editable native tuning track"
+        },
+        "at_seconds": {
+          "type": "number",
+          "description": "First note position in project seconds"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "collection_id",
+        "track_id",
+        "at_seconds"
+      ]
+    }
+  },
+  {
+    "name": "native_workflow_status",
+    "description": "Inspect track roles, pairing, material binding and analysis readiness counts. Includes empty tuning lanes; no lyrics or curves.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "native_materialize_reference",
+    "description": "Create or reuse tuning targets for explicitly listed score reference notes on a paired native tuning track. One undo; reference never edited. Does not choose a recording.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Document from editor_status"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Paired tuning track, NOT reference track"
+        },
+        "note_ids": {
+          "type": "array",
+          "description": "Exact note IDs; editor_select accepts [] to clear selection",
+          "items": {
+            "type": "string",
+            "description": "Stable note ID"
+          }
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "track_id",
+        "note_ids"
+      ]
+    }
+  },
+  {
+    "name": "native_tuning_preview",
+    "description": "Validate edits to selected native notes without mutation. Returns parameter deltas (not audio) and a one-use preview_id. Request approval before committing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document ID"
+        },
+        "edits": {
+          "type": "array",
+          "description": "1..128 edits, one per selected ordinary native note; absolute values, omitted fields unchanged",
+          "items": {
+            "type": "object",
+            "description": "Native tuning changes",
+            "properties": {
+              "note_id": {
+                "type": "string",
+                "description": "Exact ID from editor_selection"
+              },
+              "gain": {
+                "type": "number",
+                "description": "Absolute value (gain is linear; modulation/drift: 1 = 100%)",
+                "minimum": 0,
+                "maximum": 4
+              },
+              "breath": {
+                "type": "number",
+                "description": "Absolute value (gain is linear; modulation/drift: 1 = 100%)",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "tension": {
+                "type": "number",
+                "description": "Absolute value (gain is linear; modulation/drift: 1 = 100%)",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "formant_semitones": {
+                "type": "number",
+                "description": "Absolute value (gain is linear; modulation/drift: 1 = 100%)",
+                "minimum": -12,
+                "maximum": 12
+              },
+              "modulation": {
+                "type": "number",
+                "description": "Absolute value (gain is linear; modulation/drift: 1 = 100%)",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "drift": {
+                "type": "number",
+                "description": "Absolute value (gain is linear; modulation/drift: 1 = 100%)",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "body_residual_scale": {
+                "type": "number",
+                "description": "Absolute value (gain is linear; modulation/drift: 1 = 100%)",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "note_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "edits"
+      ]
+    }
+  },
+  {
+    "name": "native_expression_preview",
+    "description": "Natural language assistant: interpret the request first, then give relative changes and optional end changes interpolated by chronological note onset. No automatic keyword guessing. Preserves lyrics, recordings, timing and manual pitch. Report skipped notes and audition before asking for approval.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "request": {
+          "type": "string",
+          "description": "Original musical request, no file instructions"
+        },
+        "start": {
+          "type": "object",
+          "description": "Relative changes chosen by the assistant from the user's phrase. Omit anything the user wants preserved.",
+          "properties": {
+            "gain_db": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "breath": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "tension": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "formant_semitones": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "modulation": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "drift": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            }
+          },
+          "additionalProperties": false
+        },
+        "end": {
+          "type": "object",
+          "description": "Relative changes chosen by the assistant from the user's phrase. Omit anything the user wants preserved.",
+          "properties": {
+            "gain_db": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "breath": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "tension": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "formant_semitones": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "modulation": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            },
+            "drift": {
+              "type": "number",
+              "description": "Signed delta: gain Â±12 dB, formant Â±3 st, other controls Â±0.5. Never use absolute slider values here."
+            }
+          },
+          "additionalProperties": false
+        },
+        "targets": {
+          "type": "array",
+          "description": "Explicit subset of current selection, in any order. Omit to use all selected sung notes.",
+          "items": {
+            "type": "string",
+            "description": "Selected note ID"
+          }
+        },
+        "preserve_pitch": {
+          "type": "boolean",
+          "description": "Default true. Only disable for explicit pitch expression edits."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "request",
+        "start"
+      ]
+    }
+  },
+  {
+    "name": "native_engine_preview",
+    "description": "Preview one whole native track engine change without editing. Selection limits only audition. Focus the track; obtain approval before commit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document ID"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Focused editable native track ID"
+        },
+        "pitch_algorithm": {
+          "type": "string",
+          "description": "Built-in native pitch engine; the change affects the whole track",
+          "enum": [
+            "mld5",
+            "mld3",
+            "mld3-smooth",
+            "world"
+          ]
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "track_id",
+        "pitch_algorithm"
+      ]
+    }
+  },
+  {
+    "name": "native_tuning_commit",
+    "description": "Commit the last native parameter, curve or whole-track engine preview as one Undo. Refuses changed document, revision or selection.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Same document as preview"
+        },
+        "preview_id": {
+          "type": "string",
+          "description": "Token from preview"
+        },
+        "confirmed": {
+          "type": "boolean",
+          "description": "Required after explicit approval for engine and expression changes. Expressions also require successful audition."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "preview_id"
+      ]
+    }
+  },
+  {
+    "name": "native_tuning_audition",
+    "description": "Render before and proposed WAVs without modifying the project. One native track, up to 30 seconds. Engine previews use selected notes or the whole short track. Poll editor_job_status.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "preview_id": {
+          "type": "string",
+          "description": "Uncommitted token"
+        },
+        "context_seconds": {
+          "type": "number",
+          "description": "Extra context on each side, 0..3 seconds, default .3"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "preview_id"
+      ]
+    }
+  },
+  {
+    "name": "native_tuning_inspect",
+    "description": "Selected native notes only. Sample editable note-local pitch before shared glides and render budgeting, expose source evidence and review flags. Not measured output F0.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "samples": {
+          "type": "integer",
+          "description": "2..65 evenly spaced samples per note, default 9"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Skip selected notes"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Page size 1..64"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "native_curve_preview",
+    "description": "Preview local pitch strokes and amplitude edits through the editor gesture planner. Use native_tuning_commit with the returned token for one Undo.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "edits": {
+          "type": "array",
+          "description": "1..64 edits. One pitch stroke and/or one complete gain envelope per selected note.",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "description": "Use note-local seconds; no cross-note spill",
+            "properties": {
+              "note_id": {
+                "type": "string",
+                "description": "Selected editable native note"
+              },
+              "pitch": {
+                "type": "array",
+                "description": "2..256 [seconds, absolute MIDI] points. Local stroke with preserved edge values; marks pitch user-authored.",
+                "items": {
+                  "type": "array",
+                  "description": "[note-local seconds, value]",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number",
+                    "description": "Finite coordinate"
+                  }
+                },
+                "minItems": 2,
+                "maxItems": 256
+              },
+              "amplitude_db": {
+                "type": "array",
+                "description": "2..256 [seconds, gain dB -60..12] points. Replaces the note gain envelope.",
+                "items": {
+                  "type": "array",
+                  "description": "[note-local seconds, value]",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "number",
+                    "description": "Finite coordinate"
+                  }
+                },
+                "minItems": 2,
+                "maxItems": 256
+              }
+            },
+            "required": [
+              "note_id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "edits"
+      ]
+    }
+  },
+  {
+    "name": "native_glide_preview",
+    "description": "Plan pitch transitions for one existing enabled virtual group. Select every member including VC first. Does not rewrite timing or source bindings. Audition then commit the token.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "group_id": {
+          "type": "string",
+          "description": "From native_tuning_inspect"
+        },
+        "amplitude": {
+          "type": "number",
+          "description": "Glide strength (0,1], default 1"
+        },
+        "replace_controls": {
+          "type": "boolean",
+          "description": "Only true after explicit approval to overwrite existing group controls"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "group_id"
+      ]
+    }
+  },
+  {
+    "name": "editor_query",
+    "description": "Read selected notes by default; scope=project with note_ids reads exact IDs across tracks. Ranges use absolute project seconds; curves are opt-in",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_ids": {
+          "type": "array",
+          "description": "Exact note IDs; editor_select accepts [] to clear selection",
+          "items": {
+            "type": "string",
+            "description": "Stable note ID"
+          }
+        },
+        "scope": {
+          "type": "string",
+          "description": "selection (default) or project"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Optional track filter"
+        },
+        "from_seconds": {
+          "type": "number",
+          "description": "Range start on project timeline"
+        },
+        "to_seconds": {
+          "type": "number",
+          "description": "Range end on project timeline"
+        },
+        "include_curves": {
+          "type": "boolean",
+          "description": "Include dense pitch, references and FLAG curves, default false"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Pagination start, default 0"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Notes per page, 1..256, default 64"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "editor_select",
+    "description": "Change real GUI selection and focus; [] clears it",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_ids": {
+          "type": "array",
+          "description": "Exact note IDs; editor_select accepts [] to clear selection",
+          "items": {
+            "type": "string",
+            "description": "Stable note ID"
+          }
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Focus this track"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "native_material_picker",
+    "description": "Search without a popup for one selected native tuning note. Poll native_material_candidates. An alternate pronunciation does not edit the lyric or apply a recording.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "note_id": {
+          "type": "string",
+          "description": "Selected native note"
+        },
+        "query": {
+          "type": "string",
+          "description": "Optional alternate pronunciation, at most 128 characters"
+        },
+        "browse_all": {
+          "type": "boolean",
+          "description": "Show the manager's first 200 browse candidates instead of matching a lyric"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "note_id"
+      ]
+    }
+  },
+  {
+    "name": "native_material_candidates",
+    "description": "Read ranked candidates or final picker status. Poll until ready/committed/closed/failed. Only committed denotes an actual change.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "picker_id": {
+          "type": "string",
+          "description": "From native_material_picker"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Start index"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "1..64, default 16"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "document_id",
+        "picker_id"
+      ]
+    }
+  },
+  {
+    "name": "native_material_action",
+    "description": "Use a specific picker candidate. Confirm the recording before choose; applying is asynchronous. Query native_material_candidates then re-read the binding.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Current document"
+        },
+        "picker_id": {
+          "type": "string",
+          "description": "Current picker"
+        },
+        "action": {
+          "type": "string",
+          "description": "audition plays raw audio; context renders a temporary WAV in the melody without committing. Poll native_material_candidates for context_state and context_wav. Only choose after user approval; close cancels.",
+          "enum": [
+            "audition",
+            "context",
+            "choose",
+            "close"
+          ]
+        },
+        "candidate_id": {
+          "type": "string",
+          "description": "Required for audition, context and choose"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "picker_id",
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "editor_review_material",
+    "description": "Open the existing replacement picker for exactly one bound native note. Read editor_query first. Opening is not a commit: only a user choice changes the project. Never modifies the bank or global ranking.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "type": "string",
+          "description": "Document from editor_status"
+        },
+        "note_id": {
+          "type": "string",
+          "description": "Exact ordinary tuning note"
+        },
+        "material_audio_id": {
+          "type": "string",
+          "description": "Expected audio identity"
+        },
+        "material_region_id": {
+          "type": "string",
+          "description": "Expected region identity"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "document_id",
+        "note_id",
+        "material_audio_id",
+        "material_region_id"
+      ]
+    }
+  },
+  {
+    "name": "editor_batch",
+    "description": "Apply up to 128 project edit commands atomically with one Undo; imports, file and transport commands are excluded",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "description": "Ordered edits; pass revision and session only on the outer request",
+          "items": {
+            "type": "object",
+            "description": "One project edit",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Allowed edit tool",
+                "enum": [
+                  "add_track",
+                  "set_track",
+                  "set_clip",
+                  "move_clip",
+                  "resize_clip",
+                  "duplicate_clip",
+                  "transpose_note",
+                  "edit_notes_pitch",
+                  "duplicate_notes",
+                  "resize_note",
+                  "set_note",
+                  "set_pitch_curve",
+                  "add_note",
+                  "remove_note",
+                  "toggle_note_connection",
+                  "remove_clip",
+                  "remove_track",
+                  "set_tempo",
+                  "ds_set_pitch_offset",
+                  "ds_set_parameter",
+                  "ds_set_pronunciation",
+                  "ds_set_timing"
+                ]
+              },
+              "arguments": {
+                "type": "object",
+                "description": "Tool-specific fields without expected_revision or session_id"
+              }
+            },
+            "required": [
+              "name",
+              "arguments"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "commands",
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "editor_job_status",
+    "description": "Read a background job's state/result; completed does not imply success, check result.isError",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "description": "ID returned by an asynchronous command"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "job_id"
+      ]
+    }
+  },
+  {
+    "name": "editor_cancel_job",
+    "description": "Cancel a pending job; staged edits are discarded, external file writes may already have completed",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "description": "Job ID"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "job_id"
+      ]
+    }
+  },
+  {
+    "name": "ds_generate_pitch",
+    "description": "Regenerate DS pitch using GUI logic; selection required unless whole_track=true",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "whole_track": {
+          "type": "boolean",
+          "description": "Explicitly regenerate entire focused track, default false"
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "description": "Cancellation deadline, 1..3600 seconds, default 300",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "ds_generate_parameters",
+    "description": "Regenerate DS prediction parameters using GUI logic; preserve offsets and unselected notes",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "whole_track": {
+          "type": "boolean",
+          "description": "Explicitly regenerate entire focused track, default false"
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "description": "Cancellation deadline, 1..3600 seconds, default 300",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "ds_query_phonemes",
+    "description": "Predict phoneme timing in full phrase context, returning only selected notes by default; includes stable note IDs and timing context",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "whole_track": {
+          "type": "boolean",
+          "description": "Return entire focused track instead of selection"
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "description": "Cancellation deadline, 1..3600 seconds, default 300",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "ds_capabilities",
+    "description": "Inspect the focused DS voicebank and its parameter support asynchronously",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "timeout_seconds": {
+          "type": "number",
+          "description": "Cancellation deadline, 1..3600 seconds, default 300",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "ds_set_pitch_offset",
+    "description": "Set an independent additive semitone curve; preserves the original prediction reference",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "DS note ID"
+        },
+        "points": {
+          "type": "array",
+          "description": "[[note_local_seconds, offset_semitones], ...]; [] resets to zero"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "note_id",
+        "points"
+      ]
+    }
+  },
+  {
+    "name": "ds_set_parameter",
+    "description": "Set a DS actual parameter or offset curve; supports only parameters exposed by this voicebank",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "DS note ID"
+        },
+        "flag": {
+          "type": "string",
+          "description": "Parameter code, e.g. BREC, ENE, TENC, VOIC"
+        },
+        "layer": {
+          "type": "string",
+          "description": "actual or offset"
+        },
+        "points": {
+          "type": "array",
+          "description": "[[note_local_seconds, value], ...]; [] clears curve"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "note_id",
+        "points",
+        "flag",
+        "layer"
+      ]
+    }
+  },
+  {
+    "name": "ds_set_pronunciation",
+    "description": "Set per-note pronunciation override; empty text restores automatic conversion",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "DS note ID"
+        },
+        "text": {
+          "type": "string",
+          "description": "Reading override, as in the GUI pronunciation editor"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "note_id",
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "ds_set_timing",
+    "description": "Set phoneme onset overrides from an inspected timing context; null restores prediction",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "DS note ID"
+        },
+        "timing": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "{context,tokens,starts}; starts in note-local seconds, null entries retain prediction"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision",
+        "note_id",
+        "timing"
+      ]
+    }
+  },
+  {
+    "name": "hamood_analyse_audio",
+    "description": "Analyse one accompaniment clip with Beat This! small0 + BTC; background job, cached by source audio/model hash. Read-only project operation. No pitch or tempo edits.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_id": {
+          "type": "string",
+          "description": "Source accompaniment clip ID"
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Recompute instead of using the cache, default false"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "hamood_alignment_preview",
+    "description": "Preview a small beat-phase offset against the existing project tempo grid. Does NOT resolve whole-bar ambiguity or change audio/tempo. Inspect start/middle/end windows before applying move_clip.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_id": {
+          "type": "string",
+          "description": "Analysed accompaniment clip ID"
+        },
+        "from_seconds": {
+          "type": "number",
+          "description": "Project range start; default clip start"
+        },
+        "to_seconds": {
+          "type": "number",
+          "description": "Project range end; default clip end"
+        },
+        "grid_divisions_per_quarter": {
+          "type": "integer",
+          "description": "1..4; default 2 for an eighth-note grid"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "hamood_audio_context",
+    "description": "Read cached timestamped chords, low-register chroma candidates, beats and downbeats on the CURRENT project timeline. Scores are not calibrated probabilities. Defaults to selected-note time range; explicit range or whole_clip required otherwise.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_id": {
+          "type": "string",
+          "description": "Analysed accompaniment clip ID"
+        },
+        "from_seconds": {
+          "type": "number",
+          "description": "Project time range start"
+        },
+        "to_seconds": {
+          "type": "number",
+          "description": "Project time range end"
+        },
+        "whole_clip": {
+          "type": "boolean",
+          "description": "Read the complete clip explicitly"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Chord pagination offset, default 0"
+        },
+        "limit": {
+          "type": "integer",
+          "description": "Chords per page, 1..256, default 64"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "hamood_get_context",
+    "description": "Read project-persisted HAMOOD settings, manual key ranges, chord timeline, section labels and confirmation states. Timeline positions use quarter notes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "hamood_set_context",
+    "description": "Replace HAMOOD project metadata with one undo step; read hamood_get_context first and preserve unrelated entries. schema=1; settings object; chords, sections, key_predictions arrays. Chords require start_quarter/end_quarter, label, pitch_classes 0..11, score 0..1 and confirmed. Confirmed chords survive audio reanalysis.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "context": {
+          "type": "object",
+          "description": "Complete HAMOOD context from hamood_get_context, with your edits"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "context",
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "hamood_preview",
+    "description": "HAMOOD: preview key analysis and harmony pitches without changing the project. Defaults to current selection on focused track.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_id": {
+          "type": "string",
+          "description": "Source melodic/UTAU/DS track; defaults to focused track"
+        },
+        "whole_track": {
+          "type": "boolean",
+          "description": "Process entire source track instead of selection, default false"
+        },
+        "key_mode": {
+          "type": "string",
+          "description": "auto (single key), sections (detect modulation), manual"
+        },
+        "tonic": {
+          "type": "integer",
+          "description": "Manual tonic: C=0, C#=1 ... B=11"
+        },
+        "minor": {
+          "type": "boolean",
+          "description": "Manual natural minor instead of major"
+        },
+        "section_bars": {
+          "type": "integer",
+          "description": "Bars per modulation segment, 1..64, default 8"
+        },
+        "voices": {
+          "type": "array",
+          "description": "Signed diatonic steps: +/-2 third, +/-3 fourth, +/-4 fifth, +/-5 sixth, +/-7 octave. Default [2]",
+          "items": {
+            "type": "integer",
+            "description": "Diatonic steps"
+          }
+        },
+        "manual_sections": {
+          "type": "array",
+          "description": "Manual key ranges, inclusive ruler bars; [{start_bar:1,end_bar:8,tonic:0,minor:false},...]. Must cover all target note onsets without overlaps; manual mode only.",
+          "items": {
+            "type": "object",
+            "description": "One manual key segment",
+            "properties": {
+              "start_bar": {
+                "type": "integer",
+                "description": "First ruler bar, 1-based; 0 for pickup"
+              },
+              "end_bar": {
+                "type": "integer",
+                "description": "Last ruler bar, inclusive"
+              },
+              "confirmed": {
+                "type": "boolean",
+                "description": "Whether this manual key range has been reviewed; default true"
+              },
+              "tonic": {
+                "type": "integer",
+                "description": "C=0 ... B=11"
+              },
+              "minor": {
+                "type": "boolean",
+                "description": "Natural minor, default false"
+              }
+            },
+            "required": [
+              "start_bar",
+              "end_bar",
+              "tonic"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "preserve_pitch": {
+          "type": "boolean",
+          "description": "Preserve pitch shape and additive DS offsets, default true"
+        },
+        "gain_db": {
+          "type": "number",
+          "description": "New track gain relative to source, -36..6 dB, default -6"
+        },
+        "audio_clip_id": {
+          "type": "string",
+          "description": "Optional analysed accompaniment clip. Uses cached chords mapped to its current placement, choosing nearby chord tones with phrase voice leading; low-score/uncovered notes retain scale targets."
+        },
+        "minimum_chord_score": {
+          "type": "number",
+          "description": "Uncalibrated BTC score threshold, 0..1, default .35"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "hamood_generate",
+    "description": "HAMOOD: create independent harmony tracks with one Undo. Preview first; current selection by default, whole_track must be explicit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_id": {
+          "type": "string",
+          "description": "Source melodic/UTAU/DS track; defaults to focused track"
+        },
+        "whole_track": {
+          "type": "boolean",
+          "description": "Process entire source track instead of selection, default false"
+        },
+        "key_mode": {
+          "type": "string",
+          "description": "auto (single key), sections (detect modulation), manual"
+        },
+        "tonic": {
+          "type": "integer",
+          "description": "Manual tonic: C=0, C#=1 ... B=11"
+        },
+        "minor": {
+          "type": "boolean",
+          "description": "Manual natural minor instead of major"
+        },
+        "section_bars": {
+          "type": "integer",
+          "description": "Bars per modulation segment, 1..64, default 8"
+        },
+        "voices": {
+          "type": "array",
+          "description": "Signed diatonic steps: +/-2 third, +/-3 fourth, +/-4 fifth, +/-5 sixth, +/-7 octave. Default [2]",
+          "items": {
+            "type": "integer",
+            "description": "Diatonic steps"
+          }
+        },
+        "manual_sections": {
+          "type": "array",
+          "description": "Manual key ranges, inclusive ruler bars; [{start_bar:1,end_bar:8,tonic:0,minor:false},...]. Must cover all target note onsets without overlaps; manual mode only.",
+          "items": {
+            "type": "object",
+            "description": "One manual key segment",
+            "properties": {
+              "start_bar": {
+                "type": "integer",
+                "description": "First ruler bar, 1-based; 0 for pickup"
+              },
+              "end_bar": {
+                "type": "integer",
+                "description": "Last ruler bar, inclusive"
+              },
+              "confirmed": {
+                "type": "boolean",
+                "description": "Whether this manual key range has been reviewed; default true"
+              },
+              "tonic": {
+                "type": "integer",
+                "description": "C=0 ... B=11"
+              },
+              "minor": {
+                "type": "boolean",
+                "description": "Natural minor, default false"
+              }
+            },
+            "required": [
+              "start_bar",
+              "end_bar",
+              "tonic"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "preserve_pitch": {
+          "type": "boolean",
+          "description": "Preserve pitch shape and additive DS offsets, default true"
+        },
+        "gain_db": {
+          "type": "number",
+          "description": "New track gain relative to source, -36..6 dB, default -6"
+        },
+        "audio_clip_id": {
+          "type": "string",
+          "description": "Optional analysed accompaniment clip. Uses cached chords mapped to its current placement, choosing nearby chord tones with phrase voice leading; low-score/uncovered notes retain scale targets."
+        },
+        "minimum_chord_score": {
+          "type": "number",
+          "description": "Uncalibrated BTC score threshold, 0..1, default .35"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "project_new",
+    "description": "Create an empty HachiShifter project / 新建工程",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        },
+        "discard_unsaved": {
+          "type": "boolean",
+          "description": "Explicitly allow replacing an unsaved document"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "project_open",
+    "description": "Open HJPX, legacy HSPX, MPD, MIDI, or audio from path / 打开工程或素材",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The file to open: .hjpx, .hspx, .mpd, .mid or a recording.  A recording is analysed as it comes in."
+        },
+        "auto_merge_consonants": {
+          "type": "boolean",
+          "description": "MPD only. Same-source sibilant merge with durable restore. Default false."
+        },
+        "auto_virtual_connections": {
+          "type": "boolean",
+          "description": "MPD only. Discover cross-source virtual routes. Default false."
+        },
+        "auto_virtual_pitch": {
+          "type": "boolean",
+          "description": "MPD only. Generate local glides on newly created routes. Default false."
+        },
+        "auto_register_transitions": {
+          "type": "boolean",
+          "description": "MPD annotation policy. Default true; does not enable audio optimization."
+        },
+        "game_model_dir": {
+          "type": "string",
+          "description": "Folder holding the GAME model, instead of the configured one"
+        },
+        "fcpe_model": {
+          "type": "string",
+          "description": "FCPE model file, instead of the configured one"
+        },
+        "game_model": {
+          "type": "string",
+          "description": "Which GAME model to run (bundled default: medium)",
+          "enum": [
+            "medium",
+            "large",
+            "small"
+          ]
+        },
+        "inference": {
+          "type": "string",
+          "description": "What runs the models",
+          "enum": [
+            "automatic",
+            "cpu",
+            "directml",
+            "cuda",
+            "coreml"
+          ]
+        },
+        "device_index": {
+          "type": "integer",
+          "description": "Which device that backend uses; -1 lets it choose"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        },
+        "discard_unsaved": {
+          "type": "boolean",
+          "description": "Explicitly allow replacing an unsaved document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "project_save",
+    "description": "Save current project as HJPX / 保存工程",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Where to write the .hjpx"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "project_snapshot",
+    "description": "Explicit whole-project dump including dense curves. For current selected notes use editor_selection instead / æ´ä¸ªå·¥ç¨ï¼å½åéåºè¯·ç¨ editor_selection",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "import_audio",
+    "description": "Import audio at start_seconds. Accompaniment tracks keep raw audio without vocal analysis / 伴奏轨直接导入，不分析人声",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The recording to bring in"
+        },
+        "start_seconds": {
+          "type": "number",
+          "description": "Where on the timeline it starts.  Default 0."
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Which track to put it on; empty makes a new one"
+        },
+        "game_model_dir": {
+          "type": "string",
+          "description": "Folder holding the GAME model, instead of the configured one"
+        },
+        "fcpe_model": {
+          "type": "string",
+          "description": "FCPE model file, instead of the configured one"
+        },
+        "game_model": {
+          "type": "string",
+          "description": "Which GAME model to run (bundled default: medium)",
+          "enum": [
+            "medium",
+            "large",
+            "small"
+          ]
+        },
+        "inference": {
+          "type": "string",
+          "description": "What runs the models",
+          "enum": [
+            "automatic",
+            "cpu",
+            "directml",
+            "cuda",
+            "coreml"
+          ]
+        },
+        "device_index": {
+          "type": "integer",
+          "description": "Which device that backend uses; -1 lets it choose"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "analyse_audio",
+    "description": "Run configured GAME+FCPE analysis with native fallback and return actual backend / 执行 GAME+FCPE 分析并报告实际后端",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The recording to analyse.  Nothing is added to the project."
+        },
+        "game_model_dir": {
+          "type": "string",
+          "description": "Folder holding the GAME model, instead of the configured one"
+        },
+        "fcpe_model": {
+          "type": "string",
+          "description": "FCPE model file, instead of the configured one"
+        },
+        "game_model": {
+          "type": "string",
+          "description": "Which GAME model to run (bundled default: medium)",
+          "enum": [
+            "medium",
+            "large",
+            "small"
+          ]
+        },
+        "inference": {
+          "type": "string",
+          "description": "What runs the models",
+          "enum": [
+            "automatic",
+            "cpu",
+            "directml",
+            "cuda",
+            "coreml"
+          ]
+        },
+        "device_index": {
+          "type": "integer",
+          "description": "Which device that backend uses; -1 lets it choose"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "analysis_status",
+    "description": "Inspect GAME large/small, FCPE and inference availability / 查看 GAME、FCPE 与推理状态",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "game_model_dir": {
+          "type": "string",
+          "description": "Folder holding the GAME model, instead of the configured one"
+        },
+        "fcpe_model": {
+          "type": "string",
+          "description": "FCPE model file, instead of the configured one"
+        },
+        "game_model": {
+          "type": "string",
+          "description": "Which GAME model to run (bundled default: medium)",
+          "enum": [
+            "medium",
+            "large",
+            "small"
+          ]
+        },
+        "inference": {
+          "type": "string",
+          "description": "What runs the models",
+          "enum": [
+            "automatic",
+            "cpu",
+            "directml",
+            "cuda",
+            "coreml"
+          ]
+        },
+        "device_index": {
+          "type": "integer",
+          "description": "Which device that backend uses; -1 lets it choose"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "import_midi",
+    "description": "Import MIDI notes and tempo / 导入 MIDI",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The MIDI file to add as tracks"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "export_midi",
+    "description": "Write all tracks or one track as MIDI, retaining conductor tempo/meter and lyrics / 导出 MIDI",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Where to write the .mid"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Optional track ID; empty exports the whole project. Unknown IDs fail without changing the destination."
+        },
+        "include_muted": {
+          "type": "boolean",
+          "description": "Include muted tracks and clips (default false). Reserved rests and native unpitched regions are always excluded."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "export_ust",
+    "description": "Export one monophonic track as UST, retaining imported opaque data / 导出单轨 UST",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Output .ust path"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Track to export"
+        },
+        "encoding": {
+          "type": "string",
+          "description": "auto (preserve), UTF-8, Shift-JIS, GBK, Big5 or GB18030"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path",
+        "track_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "import_ust",
+    "description": "Import a UTAU project as a plain UTAU track / 导入 UST",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The .ust to add as a track"
+        },
+        "encoding": {
+          "type": "string",
+          "description": "auto, UTF-8, Shift-JIS, GBK, Big5 or GB18030"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "import_melodyne",
+    "description": "Import Melodyne MPD edits; recursive_media, preserve_edits and source_pitch control import / 导入 Melodyne 工程并控制素材搜索、工程编辑与原始 F0",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The .mpd to open"
+        },
+        "recursive_media": {
+          "type": "boolean",
+          "description": "Search subfolders for the recordings it names.  Default true."
+        },
+        "preserve_edits": {
+          "type": "boolean",
+          "description": "Keep the edits saved in the document.  Default true."
+        },
+        "source_pitch": {
+          "type": "string",
+          "description": "Where each note's source pitch comes from: keep what the document holds, or read it again here.  reanalyze, reanalyse and game_fcpe mean the same as game+fcpe.",
+          "enum": [
+            "keep",
+            "native",
+            "game+fcpe"
+          ]
+        },
+        "auto_merge_consonants": {
+          "type": "boolean",
+          "description": "MPD only. Same-source sibilant merge with durable restore. Default false."
+        },
+        "auto_virtual_connections": {
+          "type": "boolean",
+          "description": "MPD only. Discover cross-source virtual routes. Default false."
+        },
+        "auto_virtual_pitch": {
+          "type": "boolean",
+          "description": "MPD only. Generate local glides on newly created routes. Default false."
+        },
+        "auto_register_transitions": {
+          "type": "boolean",
+          "description": "MPD annotation policy. Default true; does not enable audio optimization."
+        },
+        "game_model_dir": {
+          "type": "string",
+          "description": "Folder holding the GAME model, instead of the configured one"
+        },
+        "fcpe_model": {
+          "type": "string",
+          "description": "FCPE model file, instead of the configured one"
+        },
+        "game_model": {
+          "type": "string",
+          "description": "Which GAME model to run (bundled default: medium)",
+          "enum": [
+            "medium",
+            "large",
+            "small"
+          ]
+        },
+        "inference": {
+          "type": "string",
+          "description": "What runs the models",
+          "enum": [
+            "automatic",
+            "cpu",
+            "directml",
+            "cuda",
+            "coreml"
+          ]
+        },
+        "device_index": {
+          "type": "integer",
+          "description": "Which device that backend uses; -1 lets it choose"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        },
+        "discard_unsaved": {
+          "type": "boolean",
+          "description": "Explicitly allow replacing an unsaved document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "restore_merged_consonant",
+    "description": "Restore archived original consonant/vowel fragments through the common Model authority",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "Merged note ID"
+        },
+        "discard_merged_edits": {
+          "type": "boolean",
+          "description": "Explicitly discard edits made after merging. Default false."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "note_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "set_tempo",
+    "description": "Set BPM and time signature / 设置速度与拍号",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "bpm": {
+          "type": "number",
+          "description": "Beats a minute, 20 to 400.  Default 120."
+        },
+        "numerator": {
+          "type": "integer",
+          "description": "Beats in a bar.  Default 4."
+        },
+        "denominator": {
+          "type": "integer",
+          "description": "What counts as a beat.  Default 4."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "add_track",
+    "description": "Create a melodic, audio or accompaniment track / 新建旋律、普通或伴奏轨道",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "What to call it"
+        },
+        "compose": {
+          "type": "boolean",
+          "description": "A melodic track that sings notes, rather than one that plays recordings.  Default true."
+        },
+        "accompaniment": {
+          "type": "boolean",
+          "description": "Backing audio with all tuning engines disabled. Overrides compose. Default false."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "set_track",
+    "description": "Set compose, mute, solo, gain, pan and render algorithms / 设置轨道及算法",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_id": {
+          "type": "string",
+          "description": "Which track to change"
+        },
+        "name": {
+          "type": "string",
+          "description": "What to call it"
+        },
+        "compose": {
+          "type": "boolean",
+          "description": "Whether it sings notes"
+        },
+        "muted": {
+          "type": "boolean",
+          "description": "Silence this track"
+        },
+        "solo": {
+          "type": "boolean",
+          "description": "Silence every other track"
+        },
+        "volume": {
+          "type": "number",
+          "description": "Level as a multiplier; 1 leaves it alone"
+        },
+        "pan": {
+          "type": "number",
+          "description": "Where it sits, -1 left to 1 right"
+        },
+        "smooth_overlaps": {
+          "type": "boolean",
+          "description": "Crossfade where notes overlap"
+        },
+        "nsf_smooth_pitch_transitions": {
+          "type": "boolean",
+          "description": "Native NSF automatic pitch-jump smoothing; false retains authored discontinuities"
+        },
+        "nsf_noise_protection": {
+          "type": "boolean",
+          "description": "Native NSF harmonic/noise separation, source-noise time mapping and clear unvoiced PCM restoration; on by default"
+        },
+        "normalize_volume": {
+          "type": "boolean",
+          "description": "Even out the level across the track"
+        },
+        "pitch_algorithm": {
+          "type": "string",
+          "description": "What sings the notes. mld5 selects FBFQ·羽. mld3 selects FBFQ·角 Crisp. mld3-smooth selects FBFQ·角 Smooth. utau is a plain UTAU track; utau4 (jie) and utaumou (mou) are the four-region modes.",
+          "enum": [
+            "mld5",
+            "mld3",
+            "mld3-smooth",
+            "wcsndm-k2",
+            "wcsndm-pk",
+            "wcsndm-k0",
+            "wcsndm-k1",
+            "wcsndm-v1",
+            "wcsndm-v2",
+            "wcsndm-hf",
+            "wcsndm-hn",
+            "world",
+            "vslib",
+            "nsf-hifigan",
+            "utau",
+            "utau4",
+            "jie",
+            "utaumou",
+            "mou"
+          ]
+        },
+        "output_engine": {
+          "type": "string",
+          "description": "UTAU output backend, independent of classic/jie/mou editing mode. pc-nsf-hifigan selects HiFisampler (PC-NSF-HiFiGAN); inherit follows Settings; DiffSinger keeps its own renderer.",
+          "enum": [
+            "inherit",
+            "resampler",
+            "pc-nsf-hifigan"
+          ]
+        },
+        "output_resampler": {
+          "type": "string",
+          "description": "Per-track resampler path; empty follows Settings."
+        },
+        "output_wavtool": {
+          "type": "string",
+          "description": "Per-track assembly tool path; empty follows Settings."
+        },
+        "stretch_algorithm": {
+          "type": "string",
+          "description": "What changes a recording's length",
+          "enum": [
+            "melodyne-hybrid",
+            "variable-mel-hop",
+            "loop",
+            "soundtouch",
+            "nsf-shift-then-splice",
+            "hifishifter-mel",
+            "wcsndm-nonloop"
+          ]
+        },
+        "render_order": {
+          "type": "string",
+          "description": "Whether notes are joined before or after they are processed",
+          "enum": [
+            "process-then-splice",
+            "stretch-splice-then-pitch"
+          ]
+        },
+        "merge_contiguous_source": {
+          "type": "boolean",
+          "description": "Render proven continuous same-source material as one session before slicing; new FBFQ·羽 selections default true, NSF keeps its existing false default. Combine process-then-splice with false for independent per-clip rendering, or true for source-continuous rendering."
+        },
+        "utau_global_flags": {
+          "type": "string",
+          "description": "Flags handed to the engine for every note of this track"
+        },
+        "voicebank_directory": {
+          "type": "string",
+          "description": "The UTAU voicebank folder this track sings from"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "track_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "set_clip",
+    "description": "Set clip gain, fades and mute state / 设置采样增益、淡入淡出和静音",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_id": {
+          "type": "string",
+          "description": "Which clip to change"
+        },
+        "gain": {
+          "type": "number",
+          "description": "Level as a multiplier; 1 leaves it alone"
+        },
+        "fade_in_seconds": {
+          "type": "number",
+          "description": "How long it fades in for"
+        },
+        "fade_out_seconds": {
+          "type": "number",
+          "description": "How long it fades out for"
+        },
+        "muted": {
+          "type": "boolean",
+          "description": "Silence this clip"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "clip_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "move_clip",
+    "description": "Move a clip on the timeline / 移动采样",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_id": {
+          "type": "string",
+          "description": "Which clip to move"
+        },
+        "start_seconds": {
+          "type": "number",
+          "description": "Where it starts afterwards"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "clip_id",
+        "start_seconds",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "resize_clip",
+    "description": "Stretch a whole clip while preserving its source media / 整体拉伸采样并保留原始素材",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_id": {
+          "type": "string",
+          "description": "Which clip to stretch"
+        },
+        "start_seconds": {
+          "type": "number",
+          "description": "Where it starts afterwards"
+        },
+        "duration_seconds": {
+          "type": "number",
+          "description": "How long it lasts afterwards.  Default 0.25."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "clip_id",
+        "start_seconds",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "duplicate_clip",
+    "description": "Deep-copy a clip and its notes to a timeline position / 深度复制采样及其音符到指定位置",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_id": {
+          "type": "string",
+          "description": "The clip to copy"
+        },
+        "start_seconds": {
+          "type": "number",
+          "description": "Where the copy starts; leave it out to place it after the original"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Which track the copy goes on; empty keeps it on its own"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "clip_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "transpose_note",
+    "description": "Move a note and its whole contour / 整体移动音高线",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "Which note to move"
+        },
+        "semitones": {
+          "type": "number",
+          "description": "How far to move it, in semitones"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "note_id",
+        "semitones",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "edit_notes_pitch",
+    "description": "Batch transpose, set, average or quantize note pitches / 批量移调、设置、平均或量化音符",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_ids": {
+          "type": "array",
+          "description": "The notes to change",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note_id": {
+          "type": "string",
+          "description": "One note, when there is only one"
+        },
+        "action": {
+          "type": "string",
+          "description": "What to do to them: move by cents, put them all on one pitch, put them on their average, or snap them to a step",
+          "enum": [
+            "transpose",
+            "set",
+            "average",
+            "quantize"
+          ]
+        },
+        "cents": {
+          "type": "number",
+          "description": "How far to move them, for transpose"
+        },
+        "midi": {
+          "type": "number",
+          "description": "The pitch they all take, for set.  Default 60."
+        },
+        "step_semitones": {
+          "type": "number",
+          "description": "The step they snap to, for quantize.  Default 1."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "duplicate_notes",
+    "description": "Deep-copy selected notes into a target clip / 深度复制所选音符到目标采样",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_ids": {
+          "type": "array",
+          "description": "The notes to copy",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note_id": {
+          "type": "string",
+          "description": "One note, when there is only one"
+        },
+        "clip_id": {
+          "type": "string",
+          "description": "The clip the copies go in"
+        },
+        "start_seconds": {
+          "type": "number",
+          "description": "Where the first copy starts"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "clip_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "resize_note",
+    "description": "Change note time bounds / 修改音符时间",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "Which note to change"
+        },
+        "start_seconds": {
+          "type": "number",
+          "description": "Where it starts, from the clip start"
+        },
+        "duration_seconds": {
+          "type": "number",
+          "description": "How long it lasts.  Default 0.25."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "note_id",
+        "start_seconds",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "set_note",
+    "description": "Set pitch, Robust Pitch Curve, tension, breath, formant, gain, Attack and consonant parameters / 设置稳健音高线及全部音符参数",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "Which note to change"
+        },
+        "label": {
+          "type": "string",
+          "description": "The lyric sung on it"
+        },
+        "gain": {
+          "type": "number",
+          "description": "Level as a multiplier; 1 is as written"
+        },
+        "tension": {
+          "type": "number",
+          "description": "Tension, -1 to 1"
+        },
+        "breath": {
+          "type": "number",
+          "description": "Breathiness, -1 to 1"
+        },
+        "formant_semitones": {
+          "type": "number",
+          "description": "Formant shift, in semitones"
+        },
+        "drift": {
+          "type": "number",
+          "description": "How much of the recording's slow pitch movement is kept, 0 to 2"
+        },
+        "modulation": {
+          "type": "number",
+          "description": "How much of its vibrato is kept, 0 to 2"
+        },
+        "robust_pitch_curve": {
+          "type": "boolean",
+          "description": "Follow the drawn pitch line rather than the recording's own"
+        },
+        "consonant_seconds": {
+          "type": "number",
+          "description": "The head of the note that is not stretched"
+        },
+        "attack_speed": {
+          "type": "number",
+          "description": "How quickly the note is reached"
+        },
+        "amplitude_envelope": {
+          "type": "array",
+          "description": "[[seconds, dB], ...] from the note's start; negative seconds reach into the preutterance",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          }
+        },
+        "tail_fade": {
+          "type": "string",
+          "description": "OTO last-region amplitude effect for non-DS UTAU; off, linear, smooth",
+          "enum": [
+            "off",
+            "linear",
+            "smooth"
+          ]
+        },
+        "tail_fade_start_percent": {
+          "type": "number",
+          "description": "Fade start within OTO tail, 0..99.9 percent"
+        },
+        "tail_fade_end_percent": {
+          "type": "number",
+          "description": "Fade end within OTO tail, 0.1..100 percent; strictly after start"
+        },
+        "tail_fade_start_gain_percent": {
+          "type": "number",
+          "description": "Amplitude multiplier before fade, 0..200 percent"
+        },
+        "tail_fade_end_gain_percent": {
+          "type": "number",
+          "description": "Amplitude multiplier after fade, 0..200 percent; not greater than start gain"
+        },
+        "tail_fade_curve_power": {
+          "type": "number",
+          "description": "Time curve exponent, 0.25..4; 1 is neutral"
+        },
+        "head_envelope": {
+          "type": "string",
+          "description": "OTO first-region envelope mode: off, linear, curve",
+          "enum": [
+            "off",
+            "linear",
+            "curve"
+          ]
+        },
+        "head_envelope_custom_curve": {
+          "type": "boolean",
+          "description": "Use Bezier control points for the head envelope"
+        },
+        "head_envelope_start_percent": {
+          "type": "number",
+          "description": "First-region envelope start_percent; gain 0..200%, ordered time/progress 0..100%, power 0.25..4"
+        },
+        "head_envelope_end_percent": {
+          "type": "number",
+          "description": "First-region envelope end_percent; gain 0..200%, ordered time/progress 0..100%, power 0.25..4"
+        },
+        "head_envelope_start_gain_percent": {
+          "type": "number",
+          "description": "First-region envelope start_gain_percent; gain 0..200%, ordered time/progress 0..100%, power 0.25..4"
+        },
+        "head_envelope_end_gain_percent": {
+          "type": "number",
+          "description": "First-region envelope end_gain_percent; gain 0..200%, ordered time/progress 0..100%, power 0.25..4"
+        },
+        "head_envelope_curve_power": {
+          "type": "number",
+          "description": "First-region envelope curve_power; gain 0..200%, ordered time/progress 0..100%, power 0.25..4"
+        },
+        "head_envelope_control1_time_percent": {
+          "type": "number",
+          "description": "First-region envelope control1_time_percent; gain 0..200%, ordered time/progress 0..100%, power 0.25..4"
+        },
+        "head_envelope_control1_progress_percent": {
+          "type": "number",
+          "description": "First-region envelope control1_progress_percent; gain 0..200%, ordered time/progress 0..100%, power 0.25..4"
+        },
+        "head_envelope_control2_time_percent": {
+          "type": "number",
+          "description": "First-region envelope control2_time_percent; gain 0..200%, ordered time/progress 0..100%, power 0.25..4"
+        },
+        "head_envelope_control2_progress_percent": {
+          "type": "number",
+          "description": "First-region envelope control2_progress_percent; gain 0..200%, ordered time/progress 0..100%, power 0.25..4"
+        },
+        "tail_fade_custom_curve": {
+          "type": "boolean",
+          "description": "Use cubic Bezier controls in smooth mode; false preserves the legacy S curve"
+        },
+        "tail_fade_control1_time_percent": {
+          "type": "number",
+          "description": "Bezier time coordinate, 0..100; control 1 must not exceed control 2"
+        },
+        "tail_fade_control1_progress_percent": {
+          "type": "number",
+          "description": "Bezier fade progress coordinate, 0..100; control 1 must not exceed control 2"
+        },
+        "tail_fade_control2_time_percent": {
+          "type": "number",
+          "description": "Bezier time coordinate, 0..100; control 1 must not exceed control 2"
+        },
+        "tail_fade_control2_progress_percent": {
+          "type": "number",
+          "description": "Bezier fade progress coordinate, 0..100; control 1 must not exceed control 2"
+        },
+        "amplitude_envelope_base": {
+          "type": "number",
+          "description": "The envelope's height as a whole, in UTAU's linear percent: 100 is the envelope as drawn, 200 twice as loud, 0 silence.  A note with no envelope has a flat 100% one, raised the same way.  0 to 200."
+        },
+        "utau_flags": {
+          "type": "string",
+          "description": "Flags for this note. HiFisampler supports g[-600,600], Hb[0,500], Hv[0,150], Ht[-100,100], HG[0,100], P[0,100], t[-1200,1200] cents, A[-100,100], G and He. WCSNDM flags depend on the selected resampler."
+        },
+        "utau_consonant_velocity": {
+          "type": "integer",
+          "description": "Consonant velocity, 0 to 200; 100 is as recorded"
+        },
+        "utau_splice": {
+          "type": "boolean",
+          "description": "Join this note to the one before it rather than re-attacking"
+        },
+        "jie_split": {
+          "type": "array",
+          "description": "Three rising fractions of the note naming where its four regions meet; anything else hands the split back to the engine"
+        },
+        "region_flags": {
+          "type": "array",
+          "description": "Flags per region, as [\"f1\",\"f2\",\"f3\",\"f4\"]; an empty entry leaves that region on the note's own flags",
+          "items": {
+            "type": "string"
+          }
+        },
+        "flag_split": {
+          "type": "boolean",
+          "description": "Whether region_flags are used at all.  Default true."
+        },
+        "flag_curve_enabled": {
+          "type": "boolean",
+          "description": "Whether this note's flag curves are drawn on"
+        },
+        "flag_curve": {
+          "type": "object",
+          "properties": {
+            "flag": {
+              "type": "string",
+              "description": "Which flag the curve belongs to: g, Mt, Mb, Mo, Md, Ms, bh and the rest of the timbre flags.  Default g."
+            },
+            "points": {
+              "type": "array",
+              "description": "[[seconds, value], ...] measured from the note's start.  Seconds may be negative, which reaches into the preutterance.  A third entry names the shape of the segment arriving there: linear, smooth, ease-in, ease-out or custom-bezier.  An empty list drops this flag's curve and leaves the others.",
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 3
+              }
+            }
+          },
+          "required": [
+            "points"
+          ],
+          "additionalProperties": true,
+          "description": "One flag's curve across the note. HiFisampler keys are HIFI:g, HIFI:Hb, HIFI:Hv, HIFI:Ht, HIFI:HG, HIFI:P, HIFI:t, HIFI:A; these preserve the native flag units."
+        },
+        "flag_curve_g": {
+          "type": "array",
+          "description": "The g curve on its own, as [[seconds, value], ...]; an empty list drops it",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 3
+          }
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "note_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "set_pitch_curve",
+    "description": "Draw an absolute target-pitch curve without replacing source F0 / 绘制目标音高线并保留原始 F0",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "Which note the curve belongs to"
+        },
+        "points": {
+          "type": "array",
+          "description": "The curve, in order; at least one point",
+          "items": {
+            "type": "object",
+            "properties": {
+              "time_seconds": {
+                "type": "number",
+                "description": "Note-local seconds from the start of this note (0 to note duration). Restart at 0 for each note."
+              },
+              "midi": {
+                "type": "number",
+                "description": "The pitch sung there, as a MIDI note with fractions"
+              }
+            },
+            "required": [
+              "time_seconds",
+              "midi"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "note_id",
+        "points",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "add_note",
+    "description": "Create a note in a clip / 在采样中创建音符",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_id": {
+          "type": "string",
+          "description": "The clip to put it in"
+        },
+        "start_seconds": {
+          "type": "number",
+          "description": "Where it starts, from the clip start"
+        },
+        "duration_seconds": {
+          "type": "number",
+          "description": "How long it lasts.  Default 0.25."
+        },
+        "midi": {
+          "type": "number",
+          "description": "Its pitch, as a MIDI note.  Default 60."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "clip_id",
+        "start_seconds",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "remove_note",
+    "description": "Delete a note / 删除音符",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "Which note to delete"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "note_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "toggle_note_connection",
+    "description": "Connect or separate adjacent notes / 连接或分离相邻音符",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_id": {
+          "type": "string",
+          "description": "The note whose join with the one before it is turned over"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "note_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "set_notes_portamento",
+    "description": "Set real pitch-only glide bridges; never join source audio or change envelopes / 设置真实滑音连接，不拼接素材",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_ids": {
+          "type": "array",
+          "description": "Consecutive voiced notes on one track",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable or remove the selected pitch bridges; default true"
+        },
+        "duration_seconds": {
+          "type": "number",
+          "description": "Requested total bridge duration; default 0.1 seconds"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "note_ids",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "remove_clip",
+    "description": "Delete a clip / 删除采样",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "clip_id": {
+          "type": "string",
+          "description": "Which clip to delete"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "clip_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "remove_track",
+    "description": "Delete a track / 删除轨道",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "track_id": {
+          "type": "string",
+          "description": "Which track to delete"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "track_id",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "undo",
+    "description": "Undo the last project edit / 撤销工程编辑",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "redo",
+    "description": "Redo the last project edit / 重做工程编辑",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "utau_render_selection",
+    "description": "Choose exact UTAU/DS render scope; [] clears it, omitted IDs use GUI selection (headless: empty) / 仅渲染所选音符",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "note_ids": {
+          "type": "array",
+          "description": "Exact note IDs; an empty array clears the render selection",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note_id": {
+          "type": "string",
+          "description": "One note, when there is only one"
+        },
+        "whole_project": {
+          "type": "boolean",
+          "description": "Explicitly select every voicebank note; cannot be combined with note IDs"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "set_utau_resampler",
+    "description": "Point UTAU rendering at a resampler executable / 指定 UTAU 重采样器",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The resampler .exe to render with; it has to exist"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "render_prepare",
+    "description": "Pre-render the current project with its selected algorithms / 按当前所选算法预渲染工程",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "wait": {
+          "type": "boolean",
+          "description": "Wait for the render to finish before answering.  Default false."
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "description": "How long to wait, 0.1 to 3600.  Default 300."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "render_status",
+    "description": "Read pre-render progress and active backends / 读取预渲染进度与实际后端",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "export_wav",
+    "description": "Render every note and export to WAV; track_id exports one track alone, from_seconds/to_seconds one stretch / 渲染全曲并导出 WAV，track_id 可单独导出一个轨道",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Where to write the .wav"
+        },
+        "channels": {
+          "type": "integer",
+          "description": "1=mono, 2=stereo, default 2"
+        },
+        "sample_rate": {
+          "type": "integer",
+          "description": "8000..192000 Hz; 0 follows device"
+        },
+        "bit_depth": {
+          "type": "integer",
+          "description": "16/24 PCM or 32 float, default 24"
+        },
+        "track_id": {
+          "type": "string",
+          "description": "Export this track alone; empty exports the mix"
+        },
+        "from_seconds": {
+          "type": "number",
+          "description": "Start of the stretch to write.  Default 0."
+        },
+        "to_seconds": {
+          "type": "number",
+          "description": "End of the stretch; 0 writes to the end of the song"
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "description": "How long to wait for the render, 0.1 to 3600.  Default 300."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "transport_play",
+    "description": "Render if needed and start playback; play_until_seconds stops where a selection ends / 必要时预渲染并开始播放",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "position_seconds": {
+          "type": "number",
+          "description": "Where to play from; leave it out to carry on from here"
+        },
+        "play_until_seconds": {
+          "type": "number",
+          "description": "Where to stop, as a selection's end does"
+        },
+        "timeout_seconds": {
+          "type": "number",
+          "description": "How long to wait for the render, 0.1 to 3600.  Default 300."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true,
+      "required": [
+        "expected_revision"
+      ]
+    }
+  },
+  {
+    "name": "transport_stop",
+    "description": "Stop transport playback / 停止播放",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "transport_seek",
+    "description": "Seek transport to position_seconds / 跳转播放位置",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "position_seconds": {
+          "type": "number",
+          "description": "Where to move the playhead"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "position_seconds",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "transport_status",
+    "description": "Read playback position and render state / 读取播放位置与渲染状态",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "sample_settings_read",
+    "description": "Read or derive audio otto.ini regions / 读取或生成音频 otto.ini 分段",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "audio_path": {
+          "type": "string",
+          "description": "The recording whose regions are read; they are derived when it has no sidecar yet"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "audio_path"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "sample_settings_save",
+    "description": "Save audio regions to otto.ini / 保存音频分段到 otto.ini",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "audio_path": {
+          "type": "string",
+          "description": "The recording the regions belong to"
+        },
+        "rows": {
+          "type": "array",
+          "description": "The regions to write; at least one",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "What the region is called"
+              },
+              "region_start_seconds": {
+                "type": "number",
+                "description": "Where the region starts in the recording"
+              },
+              "region_end_seconds": {
+                "type": "number",
+                "description": "Where it ends"
+              },
+              "alignment_seconds": {
+                "type": "number",
+                "description": "The moment inside it a note is lined up to"
+              },
+              "fixed_duration_seconds": {
+                "type": "number",
+                "description": "The head of the region that is never stretched"
+              },
+              "relative_pitch_cents": {
+                "type": "number",
+                "description": "Cents this region is moved by"
+              },
+              "melodyne_data": {
+                "type": "boolean",
+                "description": "Whether the Melodyne fields below carry edits"
+              },
+              "melodyne_pitch_center_cents": {
+                "type": "number",
+                "description": "The pitch the region is sung at, in cents"
+              },
+              "melodyne_original_pitch_center_cents": {
+                "type": "number",
+                "description": "The pitch it was recorded at, in cents"
+              },
+              "melodyne_pitch_drift": {
+                "type": "number",
+                "description": "How much of the recording's slow pitch movement is kept, 0 to 2"
+              },
+              "melodyne_pitch_modulation": {
+                "type": "number",
+                "description": "How much of its vibrato is kept, 0 to 2"
+              },
+              "melodyne_transition_seconds": {
+                "type": "number",
+                "description": "How long the slide into this region takes"
+              },
+              "melodyne_formant_cents": {
+                "type": "number",
+                "description": "Formant shift, in cents"
+              },
+              "melodyne_amplitude": {
+                "type": "number",
+                "description": "Level as a multiplier"
+              },
+              "melodyne_sibilant_balance": {
+                "type": "number",
+                "description": "Sibilance against the rest of the sound"
+              }
+            },
+            "required": [
+              "region_start_seconds",
+              "region_end_seconds"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "audio_path",
+        "rows",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "oto_import",
+    "description": "Import one audio file's regions from UTAU oto.ini / 从 UTAU oto.ini 导入单个音频分段",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "audio_path": {
+          "type": "string",
+          "description": "The recording the entries describe"
+        },
+        "oto_path": {
+          "type": "string",
+          "description": "The oto.ini to read"
+        },
+        "save_sidecar": {
+          "type": "boolean",
+          "description": "Write the regions to the recording's otto.ini as well.  Default true."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "audio_path",
+        "oto_path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "oto_export",
+    "description": "Export one audio file's regions to UTAU oto.ini / 将单个音频分段导出为 UTAU oto.ini",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "audio_path": {
+          "type": "string",
+          "description": "The recording whose regions are written"
+        },
+        "oto_path": {
+          "type": "string",
+          "description": "The oto.ini to write"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "audio_path",
+        "oto_path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "jie_oto_create",
+    "description": "Seed a voicebank's four-region oto4.ini from its oto.ini / 按 oto.ini 生成界•OTO",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "voicebank_path": {
+          "type": "string",
+          "description": "The voicebank folder holding oto.ini"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "voicebank_path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "voicebank_import",
+    "description": "Inspect a UTAU or native material folder without writing annotations / 只读检查 UTAU 或原生素材目录，不写入标注",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The voicebank folder to read"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path",
+        "expected_revision"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "read_file",
+    "description": "Read a byte range as base64 / 读取任意文件内容",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The file to read"
+        },
+        "offset": {
+          "type": "integer",
+          "description": "Where to start reading, in bytes.  Default 0."
+        },
+        "max_bytes": {
+          "type": "integer",
+          "description": "How much to read, 1 to 4194304.  Default 1048576."
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "list_directory",
+    "description": "List a directory with type and size / 列出目录内容",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The folder to list"
+        },
+        "expected_revision": {
+          "type": "integer",
+          "description": "Required for live edits: revision read from editor_status/editor_query"
+        },
+        "session_id": {
+          "type": "string",
+          "description": "Optional assertion of the connected window session ID"
+        },
+        "document_id": {
+          "type": "string",
+          "description": "Optional guard from editor_status; rejects a switched document"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": true
+    }
+  }
+]

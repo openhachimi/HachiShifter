@@ -1,0 +1,42 @@
+无中生有 · 安装并连接 HachiShifter 编辑器
+Windows x64 ｜ 编辑器 0.31、0.30、0.29、0.28（更新 302 起） ｜ IndexTTS 2.5 离线扩展
+
+一、安装到已有的编辑器
+
+1. 保存工程并关闭编辑器和“无中生有”。找到平时启动的 HachiShifter Next.exe。若用快捷方式启动，右键快捷方式，选“打开文件所在的位置”。目标是同时放有这个 EXE、engines 和 models 的文件夹。
+2. 将本 ZIP 解压到临时文件夹。从解压结果中按下面的版本选择文件，复制到刚才找到的编辑器目录。可以合并同名的 plugins 文件夹。
+   · 编辑器 0.31、0.30 和 0.29 只需复制整个 plugins 文件夹，继续使用现有主程序。
+   · 如果使用的是 0.28 轻量版更新 302：复制 HachiShifter Next.exe 和整个 plugins 文件夹，允许替换旧 EXE。这个版本需要随包的兼容主程序才能识别插件。
+   · 如果使用的是 0.28 更新 303 或以后的版本：复制整个 plugins 文件夹即可。更新 303～311 如需素材菜单手形图标，可使用更新 312 及以后的兼容主程序。
+3. 复制完成后，检查下面三个文件能从同一目录找到。可以使用中文路径，请选择自己的账号有写入权限的位置。
+
+   编辑器目录\HachiShifter Next.exe
+   编辑器目录\plugins\tts\index-tts.json
+   编辑器目录\plugins\tts\runtime\pythonw.exe
+
+   例如编辑器位于 D:\HachiShifter，则清单应位于 D:\HachiShifter\plugins\tts\index-tts.json。如果中间多了一层压缩包名称，将里面的 plugins 文件夹移到 EXE 旁。
+   本包随附 Python、合成模型和单字对齐模型。插件解压约占 14 GiB。同一磁盘同时存放 ZIP 和一份解压结果建议预留 26 GiB；如果还要保留临时解压副本，建议预留 40 GiB。空间有限时，更新 302 可直接将 ZIP 解压到编辑器目录；更新 303 及以后的版本可在解压工具中仅选中 plugins 文件夹解压到该目录。
+
+二、从工程连接，并验证声音能送回
+
+1. 启动目标目录里的编辑器，打开准备接收声音的工程。第一次试用可以新建一个工程并先保存。
+2. 打开素材管理器，点击“素材文件夹 ▾”→“无中生有”。看到工作台及底部的“发送所选 WAV 到素材管理器”，即表示工作台已连接到当前工程。便携安装会自动读取上述清单。
+   更新 318 起，关闭编辑器并连同 plugins 文件夹整体移动、改名或换盘后，仍从正在运行的 EXE 旁连接。若单独移动了外置工作台，出现选择提示时请选择新位置的清单。
+3. 点击“音色参考”右侧的“选择文件”，选一段自己的清晰人声。在文本框输入“你好。”，点击“开始合成”。首次合成需要加载模型。出现“已生成”后可试听，再点击“发送所选 WAV 到素材管理器”。
+4. 看到“已加入素材管理器”后，回编辑器展开新登记的素材文件夹，可以把 WAV 拖上轨道。在随包的更新 312 编辑器里，已保存工程的 WAV 位于工程文件旁的“无中生有”文件夹。新工程会先暂存，首次保存成功后自动归入工程目录。
+
+三、生成并发送单音节
+
+在工作台点“拼音单字候选”，输入拼音（例如 guang），点“生成候选”。默认生成 2 组单字直读和 3 组短句截取。短句生成前可修改完整句子，并确认要截取的字。完成后逐组试听；在波形上调整字起点、终点及音头音尾余量，再点“发送单音节 WAV 到素材管理器”。要在工程外留一份，可点“导出裁剪到文件夹…”。
+
+四、遇到问题时
+
+· 菜单里看不到“无中生有”：关闭后重新启动刚安装的那份 EXE，检查第一部分的目录层级。更新 302 还要确认已替换主程序。
+· 弹出选择清单的窗口：选择 编辑器目录\plugins\tts\index-tts.json。如果提示缺少脚本或运行时，请完整解压 plugins\tts，再从素材管理器打开。
+· 只能试听，没有“发送”按钮，或提示“工程已切换”：回到要接收的工程，从“素材文件夹 ▾”再次打开“无中生有”。工作台的发送目标跟随启动它的工程。
+· 合成时提示 CUDA 或显存错误：到“运行与高级”→“计算模式”选择“CPU · FP32”，重新生成。默认 GPU 模式使用 NVIDIA 显卡和随包的 CUDA 12.8 运行库，CPU 合成会较慢。
+· 如需迁移自己的历史、音色和工作台设置，先关闭工作台，再备份 plugins\tts 下的 results、voice-presets 和 studio-settings.json。已经发到工程的 WAV 随工程素材单独保存。
+
+模型与许可
+本扩展使用 IndexTTS 2.5。模型许可位于 plugins\tts\source\checkpoints\LICENSE。其余说明见 plugins\tts\source、plugins\tts\licenses 及各 Python 包内的许可文件。
+Any modifications made to the original model in this Derivative Work are not endorsed, warranted, or guaranteed by the original right-holder of the original model, and the original right-holder disclaims all liability related to this Derivative Work.
