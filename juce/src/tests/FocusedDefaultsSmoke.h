@@ -118,8 +118,12 @@ inline bool runFocusedDefaultsSmoke(const juce::File& output)
         const auto expected = id == 2 ? PitchAlgorithm::nsfHifigan : id == 3 ? PitchAlgorithm::world
             : id == 5 ? PitchAlgorithm::mld3 : id == 13 ? PitchAlgorithm::mld3Smooth : PitchAlgorithm::llsm2;
         SettingsComponent settings(strings, devices, properties, [] {});
+        // Kept codec IDs remain readable even when an older WCS option is no
+        // longer in the visible catalogue (the dialog shows "WCSNDM").
+        const auto* choice = wcsPickerChoice(id);
+        const auto expectedItem = choice != nullptr && !visibleWcs(choice->algorithm) ? 0 : id;
         check((juce::String("explicit_settings_engine_") + juce::String(id) + "_is_preserved").toRawUTF8(),
-            defaultImportedPitchAlgorithm(&properties) == expected && settings.diagnosticImportedAlgorithmItem() == id
+            defaultImportedPitchAlgorithm(&properties) == expected && settings.diagnosticImportedAlgorithmItem() == expectedItem
             && properties.getIntValue("import.algorithm") == id);
         check((juce::String("explicit_stretch_preference_with_engine_") + juce::String(id) + "_is_preserved").toRawUTF8(),
             properties.getIntValue("import.stretchAlgorithm") == stretch
