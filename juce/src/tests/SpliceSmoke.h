@@ -210,7 +210,25 @@ inline bool runSpliceSmoke(const juce::File& dir)
         for(int i=0;i<5;++i){auto& n=clip.notes.emplace_back();n.id="song-"+juce::String(i);n.startSeconds=.5+.625*i;n.durationSeconds=.5;n.midiNote=float(65-i*2);n.label=juce::StringArray{"wa","ta","shi","no","a"}[i];}
         const auto midi=dir.getChildFile("score.mid");check("write_input_midi",ProjectModel::writeMidiFile(input,midi,err));
         auto& project=main.diagnosticProject();project.resetDocument({});project.dispatchPendingMessages();open->onClick();
+        main.addTrackFromMenu(TrackType::utau);project.dispatchPendingMessages();
+        const auto empty=project.snapshot();
+        check("splice_new_utau_returns_to_mou_tuning",!main.spliceView&&main.drawNoteButton.isVisible()
+            &&empty.tracks.size()==1&&trackAllowsUtauNoteDrawing(empty.tracks.front())
+            &&empty.tracks.front().utauMode==UtauMode::mou&&empty.tracks.front().clips.empty());
+        project.resetDocument({});project.dispatchPendingMessages();open->onClick();
         main.openExternalFile(midi);project.dispatchPendingMessages();
+        const auto imported=project.snapshot();
+        check("splice_midi_returns_to_direct_mou_tuning",!main.spliceView&&main.drawNoteButton.isVisible()
+            &&imported.tracks.size()==1&&trackAllowsUtauNoteDrawing(imported.tracks.front())
+            &&imported.tracks.front().utauMode==UtauMode::mou&&main.selectedTrackId==imported.tracks.front().id
+            &&imported.tracks.front().clips.size()==1&&imported.tracks.front().clips.front().notes.size()==5);
+        // Exercise the native score/reference workflow explicitly. MIDI now
+        // starts in Mou, so native pairing is no longer an import side effect.
+        main.selectTrackEditor(main.diagnosticSelectedTrack(),MainComponent::editorTypeFirst);
+        std::vector<juce::String> tuning;
+        check("explicit_native_score_pair",project.layerImportedScore({},tuning,err)&&tuning.size()==1);
+        if(tuning.size()!=1)return false;
+        project.dispatchPendingMessages();main.diagnosticSelectTrack(tuning.front());open->onClick();
         const auto layered=project.snapshot();const auto* ref=project.scoreReferenceFor(layered,view->track);
         check("gui_midi_score_layer",ref&&layered.tracks.size()==2&&ref->scoreReferenceOnly&&!ref->compose&&ref->clips.front().notes.size()==5);
         check("empty_tuning_has_score_guides",view->editable&&view->blocks.empty()&&view->reference.guides.size()==5&&!view->alignPitch.isEnabled());

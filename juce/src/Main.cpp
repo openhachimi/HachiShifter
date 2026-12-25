@@ -14912,8 +14912,9 @@ public:
                              && notes[0].label=="-");
                     c.expect("and_keeps_the_projects_tempo",
                              near(after.bpm, 120.0) && after.tempoChanges.empty() && after.numerator == 4);
-                    c.expect("and_is_made_the_way_a_new_track_is",
-                             track != nullptr && track->compose && track->trackType == TrackType::hachi
+                    c.expect("new_midi_track_is_editable_mou_utau",
+                             track != nullptr && trackAllowsUtauNoteDrawing(*track) && track->trackType == TrackType::utau
+                             && track->utauMode == UtauMode::mou && track->pitchAlgorithm == PitchAlgorithm::utau
                              && after.tracks.size() == 2 && after.tracks.back().id == id);
                     juce::String refused;
                     const auto none = model->addMidiTrack(c.twoParts, 0, refused);
@@ -14965,6 +14966,7 @@ public:
                 c.expect("one_part_is_imported_without_asking",
                          !askedForOne && afterOne.tracks.size() == 1
                          && afterOne.tracks.front().name == utf8("うた")
+                         && afterOne.tracks.front().trackType == TrackType::utau && afterOne.tracks.front().utauMode == UtauMode::mou
                          && c.window->diagnosticSelectedTrack() == afterOne.tracks.front().id
                          && c.window->diagnosticStatusText().contains(utf8("うた")));
 
@@ -15001,6 +15003,7 @@ public:
                 c.report.add("picked=" + added.name + ":" + juce::String(notes));
                 c.expect("the_one_picked_comes_in",
                          afterTwo.tracks.size() == 2 && added.name == "Bass" && notes == 2
+                         && added.trackType == TrackType::utau && added.utauMode == UtauMode::mou
                          && c.window->diagnosticSelectedTrack() == added.id);
 
                 // Asked again, and cancelled: nothing comes in.
@@ -15015,8 +15018,26 @@ public:
                 dialog->exitModalState(0);
                 Check::whenNoDialog(check, [check, finish]
                 {
-                    check->expect("cancelling_imports_nothing",
-                                  check->window->diagnosticProject().snapshot().tracks.size() == 2);
+                    auto& editor = *check->window;
+                    auto& project = editor.diagnosticProject();
+                    check->expect("cancelling_imports_nothing", project.snapshot().tracks.size() == 2);
+                    editor.diagnosticChooseMenuItem(861); // New UTAU Track
+                    const auto created = project.snapshot();
+                    const auto isMou = [](const TrackData& track) {
+                        return trackAllowsUtauNoteDrawing(track) && track.utauMode == UtauMode::mou
+                            && track.pitchAlgorithm == PitchAlgorithm::utau && track.referenceTrackId.isEmpty();
+                    };
+                    check->expect("menu_creates_empty_mou_utau", created.tracks.size() == 3
+                        && isMou(created.tracks.back()) && created.tracks.back().clips.empty()
+                        && editor.diagnosticSelectedTrack() == created.tracks.back().id);
+                    project.setTrackUtauMode(created.tracks.back().id, UtauMode::jie);
+                    editor.filesDropped({check->twoParts.getFullPathName()}, 0, 0);
+                    const auto dropped = project.snapshot();
+                    check->expect("drop_focuses_first_new_mou_without_native_pairs", dropped.tracks.size() == 5
+                        && dropped.tracks[2].utauMode == UtauMode::jie
+                        && isMou(dropped.tracks[3]) && isMou(dropped.tracks[4])
+                        && editor.diagnosticSelectedTrack() == dropped.tracks[3].id);
+                    check->expect("undo_removes_only_dropped_parts", project.undo() && project.snapshot().tracks.size() == 3);
                     finish();
                 });
             });

@@ -14,9 +14,13 @@ HachiShifter 是一款多轨歌声编辑器。你可以对录音逐音调音、�
 | --- | --- |
 | 给录音调音 | 将音频拖入原生轨道。GAME 划分音符，FCPE 提供连续音高。用钢琴卷帘调整音高、时长、颤音和响度。详见 [录音分析](docs/game-analysis.md)。 |
 | 拼接或重排录音 | 在调音或拼接视图选择音符，复制、剪切或粘贴对应的音频。用 F6 调整软硬分界，用扳手编辑切出的片段。 |
+| 导入 MIDI 或新建 UTAU 轨道 | 整份导入、拖入文件和单轨导入都默认使用**谋•UTAU**。每条有音符的 MIDI 轨直接成为一条可编辑轨。新建 UTAU 轨道也默认使用谋•UTAU，之后可手动切换。 |
+| UTAU 与 DiffSinger 互换 | 右键左侧轨道头，选「切换为 DiffSinger 轨道」或「切换为 UTAU 轨道」。保留音符、歌词和音高曲线。首次切到 UTAU 默认使用谋•UTAU。两边分别选择音源，切回时恢复上次的音源和模式。 |
 | 使用 UTAU 音源 | 选择 UTAU、界•UTAU 或谋•UTAU，再设置音源和[输出引擎](docs/utau-output-engine.md)。可编辑 [中文 CVVC](docs/chinese-cvvc.md)、辅音速度和[逐音符线性 FLAG](docs/utau-linear-flags.md)。 |
-| 使用 DiffSinger | 在谋•UTAU 选择含 `dsconfig.yaml` 的音源目录，输入歌词，生成音高和参数曲线。详见 [DiffSinger 音源与调音](docs/diffsinger.md)。 |
+| 使用 DiffSinger | 新建或切换到 DiffSinger 轨道，选择含 `dsconfig.yaml` 的音源目录，输入歌词，生成音高和参数曲线。详见 [DiffSinger 音源与调音](docs/diffsinger.md)。 |
 | 让 AI 协助编辑 | 通过[实时 MCP](docs/mcp-live.md)连接当前编辑器窗口，读取选区、调整音符或混音。也可以用[独立 MCP](docs/mcp.md)处理工程文件。 |
+
+**绘制 UTAU 音符**　选择 UTAU、界•UTAU 或谋•UTAU 轨道，点击扳手和箭头之间带「＋」的长方体。在钢琴卷帘里按住鼠标左键向右拖动，松开即生成空音符。拖动时按 Esc 可取消。新轨道上也可直接画，原画笔的设置会保留。
 
 ## 辅伴赋曲与五音
 

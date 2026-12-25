@@ -4,1452 +4,1452 @@
     "ProjectModel": [
       {
         "name": "ProjectModel",
-        "line": 1248,
+        "line": 1270,
         "signature": "ProjectModel()"
       },
       {
         "name": "projectTimingGesture",
-        "line": 1269,
+        "line": 1291,
         "signature": "static bool projectTimingGesture(ProjectData&,const TimingGesture&,PreparedTiming&,std::uint64_t document,std::uint64_t revision, std::shared_ptr<TimingWorkspace>* workspace=nullptr)"
       },
       {
         "name": "commitPreparedTiming",
-        "line": 1271,
+        "line": 1293,
         "signature": "bool commitPreparedTiming(PreparedTiming&,const TimingGesture&)"
       },
       {
         "name": "snapshot",
-        "line": 1273,
+        "line": 1295,
         "signature": "ProjectData snapshot() const"
       },
       {
         "name": "savePoint",
-        "line": 1282,
+        "line": 1304,
         "signature": "SavePoint savePoint() const"
       },
       {
         "name": "setTrackEditorView",
-        "line": 1283,
+        "line": 1305,
         "signature": "void setTrackEditorView(const juce::String&,TrackEditorView,std::uint64_t document)"
       },
       {
         "name": "trackEditorView",
-        "line": 1284,
+        "line": 1306,
         "signature": "std::optional<TrackEditorView> trackEditorView(const juce::String&) const"
       },
       {
         "name": "persistenceSnapshot",
-        "line": 1285,
+        "line": 1307,
         "signature": "ProjectData persistenceSnapshot(SavePoint&,std::uint64_t& capturedRevision) const"
       },
       {
         "name": "readSnapshot",
-        "line": 1286,
+        "line": 1308,
         "signature": "std::shared_ptr<const ProjectData> readSnapshot() const"
       },
       {
         "name": "trackListSnapshot",
-        "line": 1287,
+        "line": 1309,
         "signature": "ProjectData trackListSnapshot() const"
       },
       {
         "name": "onlyTrackMixSince",
-        "line": 1288,
+        "line": 1310,
         "signature": "bool onlyTrackMixSince(std::uint64_t document,std::uint64_t since) const"
       },
       {
         "name": "selectionCounts",
-        "line": 1289,
+        "line": 1311,
         "signature": "std::pair<int,int> selectionCounts(const std::vector<juce::String>& ids) const"
       },
       {
         "name": "nativeSelection",
-        "line": 1297,
+        "line": 1319,
         "signature": "std::optional<NativeSelection> nativeSelection(const std::vector<juce::String>& ids, const juce::String& focus,const juce::String& activeTrack,const juce::String& activeClip) const"
       },
       {
         "name": "refreshNativeGain",
-        "line": 1300,
+        "line": 1322,
         "signature": "bool refreshNativeGain(ProjectData& view,std::uint64_t previous) const"
       },
       {
         "name": "saveSnapshot",
-        "line": 1301,
+        "line": 1323,
         "signature": "static bool saveSnapshot(const ProjectData&,const juce::File&,juce::String& error)"
       },
       {
         "name": "saveWithPendingTts",
-        "line": 1302,
+        "line": 1324,
         "signature": "static bool saveWithPendingTts(ProjectData&,const juce::File& file,const juce::File& pending, std::shared_ptr<class TtsMaterialMove>& published,juce::String& error)"
       },
       {
         "name": "adoptTtsSave",
-        "line": 1304,
+        "line": 1326,
         "signature": "bool adoptTtsSave(const class TtsMaterialMove&,SavePoint&,std::uint64_t& capturedRevision)"
       },
       {
         "name": "selectedNoteFacts",
-        "line": 1317,
+        "line": 1339,
         "signature": "SelectedNoteFacts selectedNoteFacts(const std::vector<juce::String>& ids, const juce::String& currentNoteId) const"
       },
       {
         "name": "trackFlagContext",
-        "line": 1326,
+        "line": 1348,
         "signature": "TrackFlagContext trackFlagContext(const juce::String& trackId, UtauOutputEngine fallback) const"
       },
       {
         "name": "revisionNumber",
-        "line": 1328,
+        "line": 1350,
         "signature": "std::uint64_t revisionNumber() const"
       },
       {
         "name": "documentIdentity",
-        "line": 1330,
+        "line": 1352,
         "signature": "std::uint64_t documentIdentity() const"
       },
       {
         "name": "replace",
-        "line": 1331,
+        "line": 1353,
         "signature": "void replace(ProjectData replacement)"
       },
       {
         "name": "replaceIfCurrent",
-        "line": 1332,
+        "line": 1354,
         "signature": "bool replaceIfCurrent(ProjectData replacement, std::uint64_t document, std::uint64_t revision)"
       },
       {
         "name": "resetDocument",
-        "line": 1334,
+        "line": 1356,
         "signature": "void resetDocument(ProjectData replacement = {})"
       },
       {
         "name": "clear",
-        "line": 1335,
+        "line": 1357,
         "signature": "void clear()"
       },
       {
         "name": "setAssetManagerVisible",
-        "line": 1337,
+        "line": 1359,
         "signature": "void setAssetManagerVisible(bool visible)"
       },
       {
         "name": "setMaterialBrowserState",
-        "line": 1338,
+        "line": 1360,
         "signature": "bool setMaterialBrowserState(const juce::String& state,const juce::String& session)"
       },
       {
         "name": "setHamoodState",
-        "line": 1339,
+        "line": 1361,
         "signature": "bool setHamoodState(const juce::String& state, juce::String& error)"
       },
       {
         "name": "undo",
-        "line": 1340,
+        "line": 1362,
         "signature": "bool undo()"
       },
       {
         "name": "redo",
-        "line": 1341,
+        "line": 1363,
         "signature": "bool redo()"
       },
       {
         "name": "canUndo",
-        "line": 1342,
+        "line": 1364,
         "signature": "bool canUndo() const"
       },
       {
         "name": "canRedo",
-        "line": 1343,
+        "line": 1365,
         "signature": "bool canRedo() const"
       },
       {
         "name": "addAudioFile",
-        "line": 1345,
+        "line": 1367,
         "signature": "juce::String addAudioFile(const juce::File& file, double durationSeconds, double startSeconds = 0.0, const juce::String& targetTrackId = {}, const VoicebankOtoEntry* oto = nullptr, UtauMode otoMode = UtauMode::classic, bool readSourceAnnotations = true)"
       },
       {
         "name": "addMaterialPronunciations",
-        "line": 1358,
+        "line": 1380,
         "signature": "juce::String addMaterialPronunciations( const juce::File& audio, const std::vector<SampleRegionSetting>& completeRows, const std::vector<juce::String>& selectedRegionIds, double absoluteStart, const juce::String& targetTrackId, juce::String& error, const juce::String& chosenAlias = {})"
       },
       {
         "name": "addTypedTrack",
-        "line": 1363,
+        "line": 1385,
         "signature": "juce::String addTypedTrack(TrackType type = TrackType::hachi, const juce::String& name = {})"
       },
       {
         "name": "addTrack",
-        "line": 1365,
+        "line": 1387,
         "signature": "juce::String addTrack(const juce::String& name, bool compose = true, bool referenceOnly = false, bool accompaniment = false, TrackType type = TrackType::hachi)"
       },
       {
         "name": "setTrackReferenceOnly",
-        "line": 1368,
+        "line": 1390,
         "signature": "void setTrackReferenceOnly(const juce::String& trackId, bool referenceOnly)"
       },
       {
         "name": "swapReferenceTrackRoles",
-        "line": 1369,
+        "line": 1391,
         "signature": "bool swapReferenceTrackRoles(const juce::String& editTrackId, const juce::String& referenceTrackId, juce::String& error)"
       },
       {
         "name": "nativeSeparationState",
-        "line": 1372,
+        "line": 1394,
         "signature": "static std::optional<bool> nativeSeparationState(const ProjectData&,const juce::String& leftId,const juce::String& rightId)"
       },
       {
         "name": "setNativeSeparationHard",
-        "line": 1373,
+        "line": 1395,
         "signature": "bool setNativeSeparationHard(const juce::String& leftId, const juce::String& rightId, bool hard, juce::String& error)"
       },
       {
         "name": "moveNativeSeparation",
-        "line": 1375,
+        "line": 1397,
         "signature": "bool moveNativeSeparation(const juce::String& leftId, const juce::String& rightId, double boundarySeconds, juce::String& error)"
       },
       {
         "name": "moveNativeSeparations",
-        "line": 1377,
+        "line": 1399,
         "signature": "bool moveNativeSeparations(const juce::String& leftId, const juce::String& rightId, double deltaSeconds, const std::vector<juce::String>& selectedNoteIds, juce::String& error)"
       },
       {
         "name": "captureScoreBaseline",
-        "line": 1388,
+        "line": 1410,
         "signature": "std::size_t captureScoreBaseline(const juce::String& trackId)"
       },
       {
         "name": "restoreNotesToScoreBaseline",
-        "line": 1394,
+        "line": 1416,
         "signature": "bool restoreNotesToScoreBaseline(const std::vector<juce::String>& noteIds, juce::String& error)"
       },
       {
         "name": "setTrackReference",
-        "line": 1399,
+        "line": 1421,
         "signature": "bool setTrackReference(const juce::String& tunedTrackId,const juce::String& referenceTrackId,juce::String& error)"
       },
       {
         "name": "layerImportedScore",
-        "line": 1405,
+        "line": 1427,
         "signature": "bool layerImportedScore(const std::vector<juce::String>& previousIds, std::vector<juce::String>& tuningIds, juce::String& error)"
       },
       {
         "name": "createScoreReferenceLayers",
-        "line": 1407,
+        "line": 1429,
         "signature": "juce::String createScoreReferenceLayers(const juce::String& referenceTrackId, const juce::String& tuningName, juce::String& error)"
       },
       {
         "name": "captureTuningFragment",
-        "line": 1422,
+        "line": 1444,
         "signature": "bool captureTuningFragment(const juce::String& trackId, const std::vector<juce::String>& noteIds, ProjectData& fragment, juce::StringArray& sourceFiles, juce::StringArray& sourceAudios, juce::String& error) const"
       },
       {
         "name": "applyTuningFragment",
-        "line": 1425,
+        "line": 1447,
         "signature": "juce::String applyTuningFragment(const ProjectData& fragment, const juce::String& trackId, double atSeconds, juce::String& error)"
       },
       {
         "name": "appendScoreReferenceCopy",
-        "line": 1427,
+        "line": 1449,
         "signature": "juce::String appendScoreReferenceCopy(const TrackData& sourceTrack, const juce::String& tuningTrackId, const juce::String& referenceName, juce::String& error)"
       },
       {
         "name": "scoreReferenceTargetId",
-        "line": 1429,
+        "line": 1451,
         "signature": "static juce::String scoreReferenceTargetId(const TrackData& tuning, const NoteData& referenceNote)"
       },
       {
         "name": "scoreReferenceFor",
-        "line": 1431,
+        "line": 1453,
         "signature": "const TrackData* scoreReferenceFor(const ProjectData&, const juce::String& tuningTrackId) const"
       },
       {
         "name": "projectScoreReferenceTargets",
-        "line": 1436,
+        "line": 1458,
         "signature": "static bool projectScoreReferenceTargets(ProjectData& data, juce::String& trackId, std::vector<juce::String>& noteIds, juce::String& error)"
       },
       {
         "name": "materializeScoreReferenceNote",
-        "line": 1438,
+        "line": 1460,
         "signature": "juce::String materializeScoreReferenceNote(const juce::String& referenceNoteId, juce::String& tuningTrackId, juce::String& error)"
       },
       {
         "name": "setTrackName",
-        "line": 1440,
+        "line": 1462,
         "signature": "void setTrackName(const juce::String& trackId, const juce::String& name)"
       },
       {
         "name": "setClipNotesIfEmpty",
-        "line": 1441,
+        "line": 1463,
         "signature": "bool setClipNotesIfEmpty(const juce::String& clipId, std::vector<NoteData> notes)"
       },
       {
         "name": "markNativeUnpitchedRegions",
-        "line": 1442,
+        "line": 1464,
         "signature": "std::size_t markNativeUnpitchedRegions(const juce::String& clipId)"
       },
       {
         "name": "setNativeTrimSourceAnalysis",
-        "line": 1443,
+        "line": 1465,
         "signature": "bool setNativeTrimSourceAnalysis(const juce::File& file, const std::vector<NoteData>& sourceNotes, const juce::String& expectedSourceFingerprint = {}, std::uint64_t expectedDocument = 0)"
       },
       {
         "name": "restorePendingTrimAnalysis",
-        "line": 1446,
+        "line": 1468,
         "signature": "bool restorePendingTrimAnalysis(const juce::File&,const juce::String& fingerprint,std::uint64_t document)"
       },
       {
         "name": "setClipAudioAnalysis",
-        "line": 1447,
+        "line": 1469,
         "signature": "bool setClipAudioAnalysis(const juce::String& clipId, std::vector<NoteData> notes, const ClipData& importedClip = ClipData{}, std::uint64_t expectedDocument = 0)"
       },
       {
         "name": "addMidiFile",
-        "line": 1449,
+        "line": 1471,
         "signature": "bool addMidiFile(const juce::File& file, juce::String& error)"
       },
       {
         "name": "midiTrackChoices",
-        "line": 1459,
+        "line": 1481,
         "signature": "static std::vector<MidiTrackChoice> midiTrackChoices(const juce::File& file, juce::String& error)"
       },
       {
         "name": "addMidiTrack",
-        "line": 1466,
+        "line": 1488,
         "signature": "juce::String addMidiTrack(const juce::File& file, int trackIndex, juce::String& error)"
       },
       {
         "name": "writeMidiFile",
-        "line": 1474,
+        "line": 1496,
         "signature": "static bool writeMidiFile(const ProjectData& data, const juce::File& file, juce::String& error, const juce::String& trackId = {}, bool includeMuted = false)"
       },
       {
         "name": "addUstFile",
-        "line": 1492,
+        "line": 1514,
         "signature": "bool addUstFile(const juce::File& file, juce::String& error, juce::StringArray& warnings, UstImportMode mode = UstImportMode::addTrack, juce::String* importedTrackId = nullptr, int encoding = 0, TrackType destinationType = TrackType::hachi)"
       },
       {
         "name": "exportUst",
-        "line": 1497,
+        "line": 1519,
         "signature": "bool exportUst(const juce::File& file, const juce::String& trackId, juce::String& error, juce::StringArray& warnings, int encoding = 0) const"
       },
       {
         "name": "setTempo",
-        "line": 1499,
+        "line": 1521,
         "signature": "void setTempo(double bpm, int numerator, int denominator = 4)"
       },
       {
         "name": "setTempoChange",
-        "line": 1502,
+        "line": 1524,
         "signature": "void setTempoChange(double quarterPosition, double bpm, bool synchronizeNotes = true)"
       },
       {
         "name": "contentFingerprint",
-        "line": 1506,
+        "line": 1528,
         "signature": "juce::int64 contentFingerprint() const"
       },
       {
         "name": "canonicalStateFingerprint",
-        "line": 1509,
+        "line": 1531,
         "signature": "static juce::String canonicalStateFingerprint(const ProjectData&)"
       },
       {
         "name": "registrationMusicSourceFingerprint",
-        "line": 1511,
+        "line": 1533,
         "signature": "static juce::String registrationMusicSourceFingerprint(const ProjectData&)"
       },
       {
         "name": "adoptRegisteredMaterialBindings",
-        "line": 1512,
+        "line": 1534,
         "signature": "bool adoptRegisteredMaterialBindings(std::uint64_t expectedRevision, const juce::String& expectedFingerprint, const std::vector<ProjectMaterialRegistrationOwnerBinding>& owners, const std::vector<ProjectMaterialRegistrationNoteBinding>& notes, juce::String& error)"
       },
       {
         "name": "setGridDivision",
-        "line": 1517,
+        "line": 1539,
         "signature": "void setGridDivision(const juce::String& division)"
       },
       {
         "name": "setNoteEditDivision",
-        "line": 1518,
+        "line": 1540,
         "signature": "void setNoteEditDivision(int division)"
       },
       {
         "name": "setBaseScale",
-        "line": 1519,
+        "line": 1541,
         "signature": "void setBaseScale(const juce::String& scale)"
       },
       {
         "name": "setTrackCompose",
-        "line": 1520,
+        "line": 1542,
         "signature": "void setTrackCompose(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackMuted",
-        "line": 1521,
+        "line": 1543,
         "signature": "void setTrackMuted(const juce::String& trackId, bool muted)"
       },
       {
         "name": "applyTrackMix",
-        "line": 1522,
+        "line": 1544,
         "signature": "bool applyTrackMix(const juce::String& trackId,std::uint64_t expectedRevision, std::optional<bool> muted,std::optional<bool> solo,std::optional<float> volume,std::optional<float> pan)"
       },
       {
         "name": "setTrackSolo",
-        "line": 1524,
+        "line": 1546,
         "signature": "void setTrackSolo(const juce::String& trackId, bool solo)"
       },
       {
         "name": "setTrackVolume",
-        "line": 1525,
+        "line": 1547,
         "signature": "void setTrackVolume(const juce::String& trackId, float volume)"
       },
       {
         "name": "setClipGainEnvelope",
-        "line": 1526,
+        "line": 1548,
         "signature": "void setClipGainEnvelope(const juce::String& clipId, std::vector<GainEnvelopePoint> points)"
       },
       {
         "name": "setTrackPan",
-        "line": 1527,
+        "line": 1549,
         "signature": "void setTrackPan(const juce::String& trackId, float pan)"
       },
       {
         "name": "setTrackSmoothOverlaps",
-        "line": 1528,
+        "line": 1550,
         "signature": "void setTrackSmoothOverlaps(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackNormalizeVolume",
-        "line": 1529,
+        "line": 1551,
         "signature": "void setTrackNormalizeVolume(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackNsfSmoothPitchTransitions",
-        "line": 1530,
+        "line": 1552,
         "signature": "void setTrackNsfSmoothPitchTransitions(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackNsfNoiseProtection",
-        "line": 1531,
+        "line": 1553,
         "signature": "void setTrackNsfNoiseProtection(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackNsfHnsepEnabled",
-        "line": 1532,
+        "line": 1554,
         "signature": "void setTrackNsfHnsepEnabled(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackVoicebankDirectory",
-        "line": 1533,
+        "line": 1555,
         "signature": "void setTrackVoicebankDirectory(const juce::String& trackId, const juce::File& directory)"
       },
       {
         "name": "setTrackUtauConsonantVelocity",
-        "line": 1535,
+        "line": 1557,
         "signature": "void setTrackUtauConsonantVelocity(const juce::String& trackId, int velocity)"
       },
       {
         "name": "setTrackUtauGlobalFlags",
-        "line": 1536,
+        "line": 1558,
         "signature": "void setTrackUtauGlobalFlags(const juce::String& trackId, const juce::String& flags)"
       },
       {
         "name": "setTrackPianoPreview",
-        "line": 1537,
+        "line": 1559,
         "signature": "void setTrackPianoPreview(const juce::String& trackId,bool enabled)"
       },
       {
         "name": "setUtauMode",
-        "line": 1538,
+        "line": 1560,
         "signature": "void setUtauMode(UtauMode mode)"
       },
       {
         "name": "setTrackUtauMode",
-        "line": 1539,
+        "line": 1561,
         "signature": "void setTrackUtauMode(const juce::String& trackId, UtauMode mode)"
       },
       {
         "name": "setTrackEditingType",
-        "line": 1540,
-        "signature": "void setTrackEditingType(const juce::String& trackId,TrackType type, std::optional<PitchAlgorithm> algorithm={},std::optional<UtauMode> mode={})"
+        "line": 1562,
+        "signature": "void setTrackEditingType(const juce::String& trackId,TrackType type, std::optional<PitchAlgorithm> algorithm={},std::optional<UtauMode> mode={},bool preserveScore=false)"
       },
       {
         "name": "setTrackChineseCvvc",
-        "line": 1542,
+        "line": 1564,
         "signature": "void setTrackChineseCvvc(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "setTrackCvvcCurveCrossfade",
-        "line": 1543,
+        "line": 1565,
         "signature": "void setTrackCvvcCurveCrossfade(const juce::String& trackId, bool curved)"
       },
       {
         "name": "setTrackOutputEngine",
-        "line": 1544,
+        "line": 1566,
         "signature": "void setTrackOutputEngine(const juce::String& trackId, UtauOutputEngine engine, const juce::File& resampler = {}, const juce::File& wavtool = {})"
       },
       {
         "name": "setNotesVibrato",
-        "line": 1546,
+        "line": 1568,
         "signature": "void setNotesVibrato(const std::vector<juce::String>& noteIds, const NoteData& parameters, bool enabled, std::optional<bool> realLine = std::nullopt)"
       },
       {
         "name": "setNotesVibratoRealLine",
-        "line": 1549,
+        "line": 1571,
         "signature": "void setNotesVibratoRealLine(const std::vector<juce::String>& noteIds, bool enabled)"
       },
       {
         "name": "bakeNoteVibratoIntoPitch",
-        "line": 1553,
+        "line": 1575,
         "signature": "bool bakeNoteVibratoIntoPitch(const juce::String& noteId)"
       },
       {
         "name": "setNotesUtauSplice",
-        "line": 1554,
+        "line": 1576,
         "signature": "void setNotesUtauSplice(const std::vector<juce::String>& noteIds, bool enabled)"
       },
       {
         "name": "setPointCurves",
-        "line": 1588,
+        "line": 1610,
         "signature": "bool setPointCurves(std::vector<PointCurveEdit> edits, std::uint64_t expectedRevision, juce::String* error = nullptr)"
       },
       {
         "name": "previewPointCurves",
-        "line": 1590,
+        "line": 1612,
         "signature": "bool previewPointCurves(const std::vector<PointCurveEdit>& edits, std::uint64_t expectedRevision, PointCurvePlanPreview&, juce::String& error,bool paintOnly=false, PointCurvePlanPreview* spare=nullptr) const"
       },
       {
         "name": "resetCvvcBoundaries",
-        "line": 1594,
+        "line": 1616,
         "signature": "bool resetCvvcBoundaries(const std::vector<juce::String>& noteIds, std::uint64_t expectedRevision)"
       },
       {
         "name": "setCvvcBoundary",
-        "line": 1595,
+        "line": 1617,
         "signature": "bool setCvvcBoundary(const juce::String& noteId, int rightPart, double position, std::uint64_t expectedRevision)"
       },
       {
         "name": "setCvvcEnvelopes",
-        "line": 1596,
+        "line": 1618,
         "signature": "bool setCvvcEnvelopes(std::vector<CvvcEnvelopeEdit>, std::uint64_t expectedRevision)"
       },
       {
         "name": "setCvvcEnvelope",
-        "line": 1597,
+        "line": 1619,
         "signature": "bool setCvvcEnvelope(const juce::String& noteId, int part, const juce::String& flag, backend::CvvcEnvelopeCurve points, std::uint64_t expectedRevision)"
       },
       {
         "name": "setNotesUtauFlagCurveEnabled",
-        "line": 1599,
+        "line": 1621,
         "signature": "void setNotesUtauFlagCurveEnabled(const std::vector<juce::String>& noteIds, bool enabled)"
       },
       {
         "name": "resetNotesUtauFlagCurves",
-        "line": 1606,
+        "line": 1628,
         "signature": "bool resetNotesUtauFlagCurves(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "resetNotesUtauFlagCurve",
-        "line": 1608,
+        "line": 1630,
         "signature": "bool resetNotesUtauFlagCurve(const std::vector<juce::String>& noteIds, const juce::String& flag)"
       },
       {
         "name": "setNoteUtauFlagCurves",
-        "line": 1612,
+        "line": 1634,
         "signature": "bool setNoteUtauFlagCurves(const juce::String& flag, const std::map<juce::String, std::vector<FlagCurvePoint>>& edits, std::optional<std::uint64_t> expectedRevision = std::nullopt, bool enabledOnly = true)"
       },
       {
         "name": "setNoteUtauFlagCurve",
-        "line": 1615,
+        "line": 1637,
         "signature": "bool setNoteUtauFlagCurve(const juce::String& noteId, const juce::String& flag, std::vector<FlagCurvePoint> points)"
       },
       {
         "name": "setNotesRegionFlags",
-        "line": 1617,
+        "line": 1639,
         "signature": "void setNotesRegionFlags(const std::vector<juce::String>& noteIds, bool split, const juce::String& first, const juce::String& second, const juce::String& third, const juce::String& fourth)"
       },
       {
         "name": "setNotesUtauJieSplitCleared",
-        "line": 1621,
+        "line": 1643,
         "signature": "void setNotesUtauJieSplitCleared(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "setNotesUtauJieSplit",
-        "line": 1622,
+        "line": 1644,
         "signature": "void setNotesUtauJieSplit(const std::vector<juce::String>& noteIds, double first, double second, double third)"
       },
       {
         "name": "clearNotesUtauJieSplit",
-        "line": 1624,
+        "line": 1646,
         "signature": "void clearNotesUtauJieSplit(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "setTrackPitchAlgorithm",
-        "line": 1625,
+        "line": 1647,
         "signature": "void setTrackPitchAlgorithm(const juce::String& trackId, PitchAlgorithm algorithm)"
       },
       {
         "name": "setTrackStretchAlgorithm",
-        "line": 1626,
+        "line": 1648,
         "signature": "void setTrackStretchAlgorithm(const juce::String& trackId, StretchAlgorithm algorithm)"
       },
       {
         "name": "setPitchAlgorithm",
-        "line": 1627,
+        "line": 1649,
         "signature": "void setPitchAlgorithm(PitchAlgorithm algorithm)"
       },
       {
         "name": "setStretchAlgorithm",
-        "line": 1628,
+        "line": 1650,
         "signature": "void setStretchAlgorithm(StretchAlgorithm algorithm)"
       },
       {
         "name": "setTrackRenderOrder",
-        "line": 1629,
+        "line": 1651,
         "signature": "void setTrackRenderOrder(const juce::String& trackId, RenderOrder order, std::optional<bool> mergeContiguous = {})"
       },
       {
         "name": "setTrackMld5UseNativeGrid",
-        "line": 1631,
+        "line": 1653,
         "signature": "void setTrackMld5UseNativeGrid(const juce::String& trackId, bool useNativeGrid)"
       },
       {
         "name": "setRenderOrder",
-        "line": 1632,
+        "line": 1654,
         "signature": "void setRenderOrder(RenderOrder order)"
       },
       {
         "name": "moveClip",
-        "line": 1633,
+        "line": 1655,
         "signature": "void moveClip(const juce::String& clipId, double startSeconds)"
       },
       {
         "name": "canSplitClip",
-        "line": 1634,
+        "line": 1656,
         "signature": "bool canSplitClip(const juce::String& clipId, double absoluteSeconds) const"
       },
       {
         "name": "splitClip",
-        "line": 1637,
+        "line": 1659,
         "signature": "juce::String splitClip(const juce::String& clipId, double absoluteSeconds)"
       },
       {
         "name": "duplicateClip",
-        "line": 1638,
+        "line": 1660,
         "signature": "juce::String duplicateClip(const juce::String& clipId, double startSeconds = -1.0, const juce::String& targetTrackId = {}, std::map<juce::String,juce::String>* copiedIds=nullptr)"
       },
       {
         "name": "duplicateClips",
-        "line": 1642,
+        "line": 1664,
         "signature": "std::vector<juce::String> duplicateClips(const std::vector<juce::String>&,double,const juce::String&, std::map<juce::String,juce::String>&)"
       },
       {
         "name": "resizeClip",
-        "line": 1644,
+        "line": 1666,
         "signature": "void resizeClip(const juce::String& clipId, double startSeconds, double durationSeconds)"
       },
       {
         "name": "trimClip",
-        "line": 1646,
+        "line": 1668,
         "signature": "bool trimClip(const juce::String& clipId, double startSeconds, double durationSeconds)"
       },
       {
         "name": "setClipEditableLength",
-        "line": 1648,
+        "line": 1670,
         "signature": "bool setClipEditableLength(const juce::String&,double,std::optional<ClipOutputDraft> output={}, std::optional<std::uint64_t> expectedRevision={})"
       },
       {
         "name": "setClipGain",
-        "line": 1650,
+        "line": 1672,
         "signature": "void setClipGain(const juce::String& clipId, float gain)"
       },
       {
         "name": "setClipFades",
-        "line": 1651,
+        "line": 1673,
         "signature": "void setClipFades(const juce::String& clipId, double fadeInSeconds, double fadeOutSeconds)"
       },
       {
         "name": "setClipMuted",
-        "line": 1653,
+        "line": 1675,
         "signature": "void setClipMuted(const juce::String& clipId, bool muted)"
       },
       {
         "name": "setClipNoteHints",
-        "line": 1654,
+        "line": 1676,
         "signature": "void setClipNoteHints(const juce::String& clipId, bool enabled)"
       },
       {
         "name": "setClipNormalDisplay",
-        "line": 1655,
+        "line": 1677,
         "signature": "void setClipNormalDisplay(const juce::String& clipId, bool enabled)"
       },
       {
         "name": "removeClip",
-        "line": 1656,
+        "line": 1678,
         "signature": "void removeClip(const juce::String& clipId)"
       },
       {
         "name": "removeClips",
-        "line": 1657,
+        "line": 1679,
         "signature": "void removeClips(const std::vector<juce::String>& clipIds)"
       },
       {
         "name": "canMergeClips",
-        "line": 1658,
+        "line": 1680,
         "signature": "bool canMergeClips(const std::vector<juce::String>& clipIds) const"
       },
       {
         "name": "mergeClips",
-        "line": 1659,
+        "line": 1681,
         "signature": "juce::String mergeClips(const std::vector<juce::String>& clipIds)"
       },
       {
         "name": "moveClips",
-        "line": 1660,
+        "line": 1682,
         "signature": "void moveClips(const std::vector<juce::String>& clipIds, double deltaSeconds, int trackDelta = 0)"
       },
       {
         "name": "removeTrack",
-        "line": 1661,
+        "line": 1683,
         "signature": "bool removeTrack(const juce::String& trackId,std::optional<std::uint64_t> expectedRevision={})"
       },
       {
         "name": "moveTrackBefore",
-        "line": 1662,
+        "line": 1684,
         "signature": "bool moveTrackBefore(const juce::String& id,const juce::String& before,std::optional<std::uint64_t> expectedRevision={})"
       },
       {
         "name": "duplicateTrack",
-        "line": 1663,
+        "line": 1685,
         "signature": "juce::String duplicateTrack(const juce::String& trackId, std::map<juce::String,juce::String>* copiedIds=nullptr,juce::String* error=nullptr)"
       },
       {
         "name": "transposeNote",
-        "line": 1665,
+        "line": 1687,
         "signature": "void transposeNote(const juce::String& noteId, float semitones)"
       },
       {
         "name": "transposeNotes",
-        "line": 1666,
+        "line": 1688,
         "signature": "void transposeNotes(const std::vector<juce::String>& noteIds, float semitones)"
       },
       {
         "name": "quantizeNativeNotesToSemitones",
-        "line": 1667,
+        "line": 1689,
         "signature": "void quantizeNativeNotesToSemitones(const std::vector<juce::String>& noteIds, bool keepFineOffset = false)"
       },
       {
         "name": "setPitchGrid",
-        "line": 1670,
+        "line": 1692,
         "signature": "bool setPitchGrid(PitchGrid grid)"
       },
       {
         "name": "currentPitchGrid",
-        "line": 1671,
+        "line": 1693,
         "signature": "PitchGrid currentPitchGrid() const"
       },
       {
         "name": "currentReferencePitchHz",
-        "line": 1672,
+        "line": 1694,
         "signature": "double currentReferencePitchHz() const"
       },
       {
         "name": "setReferencePitchHz",
-        "line": 1673,
+        "line": 1695,
         "signature": "bool setReferencePitchHz(double hz)"
       },
       {
         "name": "updateNotePitchCentres",
-        "line": 1674,
+        "line": 1696,
         "signature": "void updateNotePitchCentres(const std::vector<juce::String>& noteIds, const std::function<std::optional<float>(const TrackData&, const NoteData&)>& target)"
       },
       {
         "name": "moveUtauNotes",
-        "line": 1679,
+        "line": 1701,
         "signature": "bool moveUtauNotes(const std::vector<juce::String>& noteIds, double deltaSeconds, float semitones, juce::String* error = nullptr)"
       },
       {
         "name": "moveNativeNotes",
-        "line": 1683,
+        "line": 1705,
         "signature": "bool moveNativeNotes(const std::vector<juce::String>& noteIds, double deltaSeconds, float semitones, juce::String* error = nullptr)"
       },
       {
         "name": "setNativeNoteTransition",
-        "line": 1687,
+        "line": 1709,
         "signature": "bool setNativeNoteTransition(const juce::String& noteId,std::optional<double> middleSourceSeconds,juce::String& error)"
       },
       {
         "name": "trimNativeNoteEdge",
-        "line": 1688,
+        "line": 1710,
         "signature": "bool trimNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge)"
       },
       {
         "name": "resizeNativeNoteEdge",
-        "line": 1689,
+        "line": 1711,
         "signature": "bool resizeNativeNoteEdge(const juce::String& noteId, double deltaSeconds, bool leftEdge)"
       },
       {
         "name": "stretchNativeNoteBoundary",
-        "line": 1690,
+        "line": 1712,
         "signature": "bool stretchNativeNoteBoundary(const juce::String& leftId,const juce::String& rightId, double deltaSeconds,std::uint64_t expectedRevision)"
       },
       {
         "name": "scaleNativeNotes",
-        "line": 1692,
+        "line": 1714,
         "signature": "bool scaleNativeNotes(const std::vector<juce::String>& ids,const juce::String& handle, double deltaSeconds,std::uint64_t expectedRevision)"
       },
       {
         "name": "alignNotePreutteranceToGrid",
-        "line": 1696,
+        "line": 1718,
         "signature": "bool alignNotePreutteranceToGrid(const juce::String& noteId, double quarterStep, juce::String& error)"
       },
       {
         "name": "setNotesMidi",
-        "line": 1697,
+        "line": 1719,
         "signature": "void setNotesMidi(const std::vector<juce::String>& noteIds, float midiNote)"
       },
       {
         "name": "averageNotesMidi",
-        "line": 1698,
+        "line": 1720,
         "signature": "void averageNotesMidi(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "quantizeNotesMidi",
-        "line": 1699,
+        "line": 1721,
         "signature": "void quantizeNotesMidi(const std::vector<juce::String>& noteIds, float stepSemitones = 1.0f)"
       },
       {
         "name": "notesOverlapping",
-        "line": 1703,
+        "line": 1725,
         "signature": "std::vector<juce::String> notesOverlapping( const juce::String& clipId, double fromSeconds, double toSeconds) const"
       },
       {
         "name": "insertNotes",
-        "line": 1705,
+        "line": 1727,
         "signature": "std::vector<juce::String> insertNotes( const juce::String& clipId, const std::vector<NoteData>& noteTemplates, double absoluteStartSeconds)"
       },
       {
         "name": "cutNativeAudioNotes",
-        "line": 1708,
+        "line": 1730,
         "signature": "bool cutNativeAudioNotes(const std::vector<juce::String>& ids,std::uint64_t document,std::uint64_t expectedRevision)"
       },
       {
         "name": "insertNativeAudioClips",
-        "line": 1709,
+        "line": 1731,
         "signature": "std::vector<juce::String> insertNativeAudioClips( const juce::String& trackId, const std::vector<ClipData>& templates, const std::vector<NativeConnection>& connections, double atSeconds, std::vector<NativeVirtualGroup> groups={},std::vector<NativeLogicalTransition> transitions={})"
       },
       {
         "name": "duplicateNotes",
-        "line": 1713,
+        "line": 1735,
         "signature": "std::vector<juce::String> duplicateNotes( const std::vector<juce::String>& noteIds, const juce::String& targetClipId, double absoluteStartSeconds)"
       },
       {
         "name": "resizeNote",
-        "line": 1716,
+        "line": 1738,
         "signature": "void resizeNote(const juce::String& noteId, double newStart, double newDuration)"
       },
       {
         "name": "splitNote",
-        "line": 1717,
+        "line": 1739,
         "signature": "juce::String splitNote(const juce::String& noteId, double localSeconds)"
       },
       {
         "name": "splitNativeNotesAt",
-        "line": 1719,
+        "line": 1741,
         "signature": "std::vector<juce::String> splitNativeNotesAt( const std::vector<juce::String>& noteIds, double absoluteSeconds)"
       },
       {
         "name": "separateNotesAsTrills",
-        "line": 1721,
+        "line": 1743,
         "signature": "std::vector<juce::String> separateNotesAsTrills( const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "mergeNotes",
-        "line": 1723,
+        "line": 1745,
         "signature": "juce::String mergeNotes(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "canJoinNativeNotes",
-        "line": 1724,
+        "line": 1746,
         "signature": "bool canJoinNativeNotes(const juce::String&,const juce::String&) const"
       },
       {
         "name": "joinNativeNotes",
-        "line": 1725,
+        "line": 1747,
         "signature": "juce::String joinNativeNotes(const juce::String&,const juce::String&)"
       },
       {
         "name": "removeNativeSeparations",
-        "line": 1727,
+        "line": 1749,
         "signature": "std::vector<juce::String> removeNativeSeparations( const juce::String& leftId, const juce::String& rightId, const std::vector<juce::String>& selectedNoteIds)"
       },
       {
         "name": "setNotesConnection",
-        "line": 1732,
+        "line": 1754,
         "signature": "void setNotesConnection(const std::vector<juce::String>& noteIds, bool enabled)"
       },
       {
         "name": "setNotesPortamento",
-        "line": 1735,
+        "line": 1757,
         "signature": "bool setNotesPortamento(const std::vector<juce::String>& noteIds, bool enabled, juce::String& error, double durationSeconds = 0.1)"
       },
       {
         "name": "forceNativeConnection",
-        "line": 1740,
+        "line": 1762,
         "signature": "bool forceNativeConnection(const std::vector<juce::String>& noteIds, bool enabled, juce::String& error, double durationSeconds = 0.1)"
       },
       {
         "name": "setConnectionPitchCurve",
-        "line": 1746,
+        "line": 1768,
         "signature": "bool setConnectionPitchCurve(const juce::String& connectionId, std::vector<PitchCurveEditPoint> absolutePoints, juce::String& error)"
       },
       {
         "name": "setConnectionPitchPoint",
-        "line": 1748,
+        "line": 1770,
         "signature": "bool setConnectionPitchPoint(const juce::String& connectionId, int pointIndex, PitchCurveEditPoint absolutePoint, juce::String& error)"
       },
       {
         "name": "createNativeVirtualConnection",
-        "line": 1752,
+        "line": 1774,
         "signature": "juce::String createNativeVirtualConnection(const std::vector<juce::String>& orderedNoteIds, bool automaticPitch,juce::String& error,double durationSeconds=.1,bool automaticallyCreated=false, const NativeSplitTransitionEvidence* splitTransition=nullptr,bool sharedPitch=false)"
       },
       {
         "name": "setNativeVirtualConnectionForNotes",
-        "line": 1757,
+        "line": 1779,
         "signature": "bool setNativeVirtualConnectionForNotes(const std::vector<juce::String>& noteIds,bool enabled, bool automaticPitch,juce::String& error,double durationSeconds=.1,bool automaticallyCreated=false, const NativeSplitTransitionEvidence* splitTransition=nullptr,bool sharedPitch=false)"
       },
       {
         "name": "setNativeVirtualConnectionEnabled",
-        "line": 1760,
+        "line": 1782,
         "signature": "bool setNativeVirtualConnectionEnabled(const juce::String& groupId,bool enabled,juce::String& error)"
       },
       {
         "name": "setNativeVirtualMovementCoupled",
-        "line": 1761,
+        "line": 1783,
         "signature": "bool setNativeVirtualMovementCoupled(const juce::String& groupId,bool coupled,juce::String& error)"
       },
       {
         "name": "removeNativeVirtualConnection",
-        "line": 1762,
+        "line": 1784,
         "signature": "bool removeNativeVirtualConnection(const juce::String& groupId,juce::String& error)"
       },
       {
         "name": "setNativeVirtualPitchCurve",
-        "line": 1763,
+        "line": 1785,
         "signature": "bool setNativeVirtualPitchCurve(const juce::String& groupId, const std::vector<PitchCurveEditPoint>& absolutePoints,juce::String& error)"
       },
       {
         "name": "generateNativeVirtualPitch",
-        "line": 1768,
+        "line": 1790,
         "signature": "bool generateNativeVirtualPitch(const juce::String& groupId,juce::String& error, bool replaceExplicitControls=false,juce::String* diagnostic=nullptr, double automaticGlideAmplitude=1.0)"
       },
       {
         "name": "resetNativeVirtualPitchCurve",
-        "line": 1771,
+        "line": 1793,
         "signature": "bool resetNativeVirtualPitchCurve(const juce::String& groupId,juce::String& error)"
       },
       {
         "name": "setNativeVirtualHandoverWindow",
-        "line": 1772,
+        "line": 1794,
         "signature": "bool setNativeVirtualHandoverWindow(const juce::String& groupId,const juce::String& leftNoteId, const juce::String& rightNoteId,double absoluteFrom,double absoluteTo,juce::String& error)"
       },
       {
         "name": "resetNativeVirtualHandoverWindow",
-        "line": 1774,
+        "line": 1796,
         "signature": "bool resetNativeVirtualHandoverWindow(const juce::String& groupId,const juce::String& leftNoteId, const juce::String& rightNoteId,juce::String& error)"
       },
       {
         "name": "mergeMelodyneConsonant",
-        "line": 1776,
+        "line": 1798,
         "signature": "juce::String mergeMelodyneConsonant(const NativeConsonantMergeEvidence&,juce::String& error)"
       },
       {
         "name": "restoreMelodyneConsonant",
-        "line": 1777,
+        "line": 1799,
         "signature": "bool restoreMelodyneConsonant(const juce::String& mergedNoteId,bool discardMergedEdits,juce::String& error)"
       },
       {
         "name": "disconnectNativeAudio",
-        "line": 1778,
+        "line": 1800,
         "signature": "bool disconnectNativeAudio(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "linkNativeAudio",
-        "line": 1779,
+        "line": 1801,
         "signature": "bool linkNativeAudio(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "setNativeAudioOverlap",
-        "line": 1780,
+        "line": 1802,
         "signature": "bool setNativeAudioOverlap(const juce::String& trackId, bool enabled)"
       },
       {
         "name": "insertPrefixNote",
-        "line": 1785,
+        "line": 1807,
         "signature": "juce::String insertPrefixNote(const juce::String& noteId, double targetOverlapSeconds)"
       },
       {
         "name": "setNoteModulation",
-        "line": 1787,
+        "line": 1809,
         "signature": "void setNoteModulation(const juce::String& noteId, float modulation)"
       },
       {
         "name": "canSetNotesModulation",
-        "line": 1788,
+        "line": 1810,
         "signature": "bool canSetNotesModulation(const std::vector<juce::String>& noteIds, juce::String& error) const"
       },
       {
         "name": "setNotesModulation",
-        "line": 1789,
+        "line": 1811,
         "signature": "bool setNotesModulation(const std::vector<juce::String>& noteIds, float modulation, std::uint64_t expectedRevision, juce::String& error)"
       },
       {
         "name": "setNoteDrift",
-        "line": 1791,
+        "line": 1813,
         "signature": "void setNoteDrift(const juce::String& noteId, float drift)"
       },
       {
         "name": "canSetNotesDrift",
-        "line": 1794,
+        "line": 1816,
         "signature": "bool canSetNotesDrift(const std::vector<juce::String>& noteIds, juce::String& error) const"
       },
       {
         "name": "setNotesDrift",
-        "line": 1795,
+        "line": 1817,
         "signature": "bool setNotesDrift(const std::vector<juce::String>& noteIds, float drift, std::uint64_t expectedRevision, juce::String& error, bool requireEditableSource = true)"
       },
       {
         "name": "setNoteBodyResidualScale",
-        "line": 1798,
+        "line": 1820,
         "signature": "bool setNoteBodyResidualScale(const juce::String& id, float value, juce::String& error)"
       },
       {
         "name": "applyNativeTuning",
-        "line": 1804,
+        "line": 1826,
         "signature": "bool applyNativeTuning(const std::vector<NativeTuningPatch>&,std::uint64_t document, std::uint64_t expectedRevision,bool preview,juce::String& error)"
       },
       {
         "name": "setNoteTension",
-        "line": 1806,
+        "line": 1828,
         "signature": "void setNoteTension(const juce::String& noteId, float tension)"
       },
       {
         "name": "setNoteBreath",
-        "line": 1807,
+        "line": 1829,
         "signature": "void setNoteBreath(const juce::String& noteId, float breath)"
       },
       {
         "name": "setNoteFormant",
-        "line": 1808,
+        "line": 1830,
         "signature": "void setNoteFormant(const juce::String& noteId, float semitones)"
       },
       {
         "name": "editWcsLane",
-        "line": 1809,
+        "line": 1831,
         "signature": "bool editWcsLane(const juce::String& trackId,const std::vector<juce::String>& ids,const backend::WcsLane& lane,std::uint64_t expectedRevision)"
       },
       {
         "name": "editWcsSelection",
-        "line": 1810,
+        "line": 1832,
         "signature": "bool editWcsSelection(const juce::String& trackId,const std::vector<juce::String>& ids, const std::optional<backend::WcsLane>& lane,bool continuous,int kernelChoice,std::uint64_t expectedRevision)"
       },
       {
         "name": "editNoteFormants",
-        "line": 1812,
+        "line": 1834,
         "signature": "bool editNoteFormants(const std::vector<juce::String>& ids, float semitones, bool relative, std::optional<std::uint64_t> expectedRevision = {})"
       },
       {
         "name": "setNoteGain",
-        "line": 1814,
+        "line": 1836,
         "signature": "void setNoteGain(const juce::String& noteId, float gain)"
       },
       {
         "name": "setNoteGains",
-        "line": 1815,
+        "line": 1837,
         "signature": "bool setNoteGains(const std::map<juce::String,float>&,std::optional<std::uint64_t> expectedRevision={})"
       },
       {
         "name": "toggleNativeNoteAmplitudeMute",
-        "line": 1816,
+        "line": 1838,
         "signature": "bool toggleNativeNoteAmplitudeMute(const juce::String& noteId)"
       },
       {
         "name": "setNotesTailFade",
-        "line": 1817,
+        "line": 1839,
         "signature": "bool setNotesTailFade(const std::vector<juce::String>& noteIds, int mode)"
       },
       {
         "name": "setNotesNativeEnvelope",
-        "line": 1818,
+        "line": 1840,
         "signature": "bool setNotesNativeEnvelope(const std::vector<juce::String>& noteIds, const backend::NativeEnvelopeSettings& settings)"
       },
       {
         "name": "setNotesTailFade",
-        "line": 1819,
+        "line": 1841,
         "signature": "bool setNotesTailFade(const std::vector<juce::String>& noteIds, int mode, const backend::TailFadeSettings& settings)"
       },
       {
         "name": "setNotesAmplitudeEnvelopeBase",
-        "line": 1821,
+        "line": 1843,
         "signature": "void setNotesAmplitudeEnvelopeBase(const std::vector<juce::String>& noteIds, float basePercent)"
       },
       {
         "name": "editTimeHandle",
-        "line": 1824,
+        "line": 1846,
         "signature": "bool editTimeHandle(const juce::String& id,double from,double to,bool release,std::uint64_t expected,juce::String& error,bool restore=false)"
       },
       {
         "name": "editTimeHandles",
-        "line": 1825,
+        "line": 1847,
         "signature": "bool editTimeHandles(std::vector<std::pair<juce::String,double>> pins,double delta,bool restore,std::uint64_t expected,juce::String& error)"
       },
       {
         "name": "setNoteAttack",
-        "line": 1826,
+        "line": 1848,
         "signature": "void setNoteAttack(const juce::String& noteId, double consonantSeconds, float attackSpeed)"
       },
       {
         "name": "setNoteAttackSpeed",
-        "line": 1827,
+        "line": 1849,
         "signature": "void setNoteAttackSpeed(const juce::String& noteId, float attackSpeed)"
       },
       {
         "name": "setNoteLabel",
-        "line": 1828,
+        "line": 1850,
         "signature": "void setNoteLabel(const juce::String& noteId, const juce::String& label)"
       },
       {
         "name": "convertTrackLyricsToPinyin",
-        "line": 1832,
+        "line": 1854,
         "signature": "int convertTrackLyricsToPinyin(const juce::String& trackId)"
       },
       {
         "name": "setNoteLabels",
-        "line": 1836,
+        "line": 1858,
         "signature": "void setNoteLabels(const std::vector<std::pair<juce::String, juce::String>>& labels)"
       },
       {
         "name": "setNoteUtauFlags",
-        "line": 1840,
+        "line": 1862,
         "signature": "void setNoteUtauFlags(const juce::String& noteId, const juce::String& flags)"
       },
       {
         "name": "setNotesUtauFlags",
-        "line": 1841,
+        "line": 1863,
         "signature": "void setNotesUtauFlags(const std::vector<juce::String>& noteIds, const juce::String& flags)"
       },
       {
         "name": "setNotesUtauConsonantVelocity",
-        "line": 1844,
+        "line": 1866,
         "signature": "bool setNotesUtauConsonantVelocity(const std::vector<juce::String>& noteIds, int velocity, juce::String* error = nullptr)"
       },
       {
         "name": "setNoteUtauOto",
-        "line": 1871,
+        "line": 1893,
         "signature": "void setNoteUtauOto(const juce::String& noteId, const backend::UtauOtoOverride& oto)"
       },
       {
         "name": "setNoteUtauOtoChecked",
-        "line": 1874,
+        "line": 1896,
         "signature": "bool setNoteUtauOtoChecked(const juce::String& noteId, std::uint64_t expectedRevision, const backend::UtauOtoOverride& value, std::uint64_t& resultingRevision, juce::String& error)"
       },
       {
         "name": "clearNotesUtauOto",
-        "line": 1879,
+        "line": 1901,
         "signature": "void clearNotesUtauOto(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "setNotesUtauStp",
-        "line": 1881,
+        "line": 1903,
         "signature": "void setNotesUtauStp(const std::vector<juce::String>& noteIds, double seconds)"
       },
       {
         "name": "setNoteUtauTimingOverrides",
-        "line": 1882,
+        "line": 1904,
         "signature": "void setNoteUtauTimingOverrides(const juce::String& noteId, bool enabled, double preutteranceSeconds, double overlapSeconds)"
       },
       {
         "name": "setNoteRobustPitchCurve",
-        "line": 1885,
+        "line": 1907,
         "signature": "void setNoteRobustPitchCurve(const juce::String& noteId, bool enabled)"
       },
       {
         "name": "rememberDiffSingerParameters",
-        "line": 1886,
+        "line": 1908,
         "signature": "bool rememberDiffSingerParameters(const std::map<juce::String, std::vector<FlagCurve>>& curves)"
       },
       {
         "name": "applyDiffSingerParameters",
-        "line": 1887,
+        "line": 1909,
         "signature": "bool applyDiffSingerParameters(std::uint64_t expectedRevision, const std::map<juce::String, std::vector<FlagCurve>>& curves)"
       },
       {
         "name": "setDiffSingerParameterCurve",
-        "line": 1889,
+        "line": 1911,
         "signature": "bool setDiffSingerParameterCurve(const juce::String& id, const juce::String& key, std::vector<FlagCurvePoint> points)"
       },
       {
         "name": "setDiffSingerPitchOffset",
-        "line": 1891,
+        "line": 1913,
         "signature": "bool setDiffSingerPitchOffset(const juce::String& noteId, std::vector<PitchCurveEditPoint> points)"
       },
       {
         "name": "setNotePitchCurve",
-        "line": 1893,
+        "line": 1915,
         "signature": "bool setNotePitchCurve(const juce::String& noteId, std::vector<PitchCurveEditPoint> points, bool storeControlPoints = false, bool authorPitchSupport = false, bool userAuthored = false)"
       },
       {
         "name": "applyDiffSingerTiming",
-        "line": 1897,
+        "line": 1919,
         "signature": "bool applyDiffSingerTiming(std::uint64_t expectedRevision, const std::vector<std::pair<juce::String, juce::String>>& timings)"
       },
       {
         "name": "applyDiffSingerPronunciation",
-        "line": 1899,
+        "line": 1921,
         "signature": "bool applyDiffSingerPronunciation(std::uint64_t expectedRevision, const juce::String& trackId, const std::vector<std::pair<juce::String, juce::String>>& readings, const juce::String& dictionary)"
       },
       {
         "name": "restoreDiffSingerPitchPoint",
-        "line": 1901,
+        "line": 1923,
         "signature": "bool restoreDiffSingerPitchPoint(std::uint64_t expectedRevision, const juce::String& noteId, const std::vector<PitchCurveEditPoint>& displayedPoints, int index)"
       },
       {
         "name": "applyDiffSingerPitch",
-        "line": 1903,
+        "line": 1925,
         "signature": "bool applyDiffSingerPitch(std::uint64_t expectedRevision, const std::vector<std::pair<juce::String, std::vector<PitchCurveEditPoint>>>& curves, bool preserveOutsideNoteHandles = false)"
       },
       {
         "name": "setDiffSingerOptions",
-        "line": 1906,
+        "line": 1928,
         "signature": "void setDiffSingerOptions(const juce::String& trackId, const juce::String& language, const juce::String& speaker)"
       },
       {
         "name": "setNoteAmplitudeEnvelope",
-        "line": 1908,
+        "line": 1930,
         "signature": "bool setNoteAmplitudeEnvelope(const juce::String& noteId, std::vector<AmplitudeEnvelopePoint> points)"
       },
       {
         "name": "crossfadeNotes",
-        "line": 1920,
+        "line": 1942,
         "signature": "int crossfadeNotes(std::vector<CrossfadeSpan> spans, std::uint64_t expectedRevision, bool curved = false)"
       },
       {
         "name": "rememberCvvcPhonemes",
-        "line": 1921,
+        "line": 1943,
         "signature": "bool rememberCvvcPhonemes(const std::vector<std::pair<juce::String,juce::String>>& caches, std::uint64_t expectedRevision)"
       },
       {
         "name": "setNotesAmplitudeEnvelopes",
-        "line": 1923,
+        "line": 1945,
         "signature": "bool setNotesAmplitudeEnvelopes( std::vector<std::pair<juce::String, std::vector<AmplitudeEnvelopePoint>>> envelopes, std::optional<std::uint64_t> expectedRevision={},std::optional<std::uint64_t> expectedDocument={})"
       },
       {
         "name": "plannedNoteFor",
-        "line": 1950,
+        "line": 1972,
         "signature": "static PlannedNote plannedNoteFor(double startSeconds, double requestedSeconds, double clipSeconds, const std::vector<NoteSpan>& occupied)"
       },
       {
         "name": "addClip",
-        "line": 1958,
+        "line": 1980,
         "signature": "juce::String addClip(const juce::String& trackId, double startSeconds, double durationSeconds)"
       },
       {
         "name": "canAddEmptyTuningClip",
-        "line": 1960,
+        "line": 1982,
         "signature": "bool canAddEmptyTuningClip(const juce::String& trackId, double startSeconds) const"
       },
       {
         "name": "setSpliceLanes",
-        "line": 1961,
+        "line": 1983,
         "signature": "bool setSpliceLanes(const juce::String& trackId, const std::vector<SpliceKind>& lanes, juce::String& error)"
       },
       {
         "name": "insertSpliceClips",
-        "line": 1962,
+        "line": 1984,
         "signature": "bool insertSpliceClips(const juce::String& trackId, std::vector<ClipData> clips, juce::String& error)"
       },
       {
         "name": "editSpliceNote",
-        "line": 1963,
+        "line": 1985,
         "signature": "bool editSpliceNote(const juce::String& trackId,const juce::String& noteId,double start,double duration, double gain,double fadeIn,double fadeOut,std::uint64_t expectedRevision,juce::String& error)"
       },
       {
         "name": "editSpliceClip",
-        "line": 1965,
+        "line": 1987,
         "signature": "bool editSpliceClip(const juce::String& trackId, const juce::String& clipId, int lane, double start, double duration, double gain, double fadeIn, double fadeOut, std::uint64_t expectedRevision, juce::String& error)"
       },
       {
         "name": "removeSpliceClip",
-        "line": 1968,
+        "line": 1990,
         "signature": "bool removeSpliceClip(const juce::String& trackId, const juce::String& clipId, juce::String& error)"
       },
       {
         "name": "splitSpliceClip",
-        "line": 1969,
+        "line": 1991,
         "signature": "bool splitSpliceClip(const juce::String& trackId, const juce::String& clipId, double absoluteSeconds, juce::String& error)"
       },
       {
         "name": "addEmptyTuningClip",
-        "line": 1972,
+        "line": 1994,
         "signature": "juce::String addEmptyTuningClip(const juce::String& trackId, double startSeconds, double durationSeconds = 10.0)"
       },
       {
         "name": "regionsToImport",
-        "line": 1989,
+        "line": 2011,
         "signature": "static std::vector<std::size_t> regionsToImport( const std::vector<RegionSpan>& regions)"
       },
       {
         "name": "flattenNotePitch",
-        "line": 2005,
+        "line": 2027,
         "signature": "void flattenNotePitch(const std::vector<juce::String>& noteIds, bool snapNativeToSemitone = false)"
       },
       {
         "name": "restoreNativeSourcePitch",
-        "line": 2006,
+        "line": 2028,
         "signature": "bool restoreNativeSourcePitch(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "firstFreeStartFrom",
-        "line": 2007,
+        "line": 2029,
         "signature": "static double firstFreeStartFrom(double startSeconds, const std::vector<NoteSpan>& occupied)"
       },
       {
         "name": "addNote",
-        "line": 2010,
+        "line": 2032,
         "signature": "juce::String addNote(const juce::String& preferredClipId, double absoluteStart, double duration, float midiNote)"
       },
       {
         "name": "addNoteFrom",
-        "line": 2018,
-        "signature": "juce::String addNoteFrom(const juce::String& preferredClipId, double absoluteFromSeconds, double maximumDuration, float midiNote)"
+        "line": 2042,
+        "signature": "juce::String addNoteFrom(const juce::String& preferredClipId, double absoluteFromSeconds, double maximumDuration, float midiNote, const juce::String& utauTrackId = {})"
       },
       {
         "name": "removeNote",
-        "line": 2021,
+        "line": 2046,
         "signature": "void removeNote(const juce::String& noteId)"
       },
       {
         "name": "removeNotes",
-        "line": 2022,
+        "line": 2047,
         "signature": "void removeNotes(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "removeNotesRippling",
-        "line": 2026,
+        "line": 2051,
         "signature": "void removeNotesRippling(const std::vector<juce::String>& noteIds)"
       },
       {
         "name": "insertGapBeforeNote",
-        "line": 2030,
+        "line": 2055,
         "signature": "void insertGapBeforeNote(const juce::String& noteId, double seconds)"
       },
       {
         "name": "closeGapBeforeNote",
-        "line": 2033,
+        "line": 2058,
         "signature": "void closeGapBeforeNote(const juce::String& noteId, double seconds)"
       },
       {
         "name": "toggleNoteConnection",
-        "line": 2034,
+        "line": 2059,
         "signature": "void toggleNoteConnection(const juce::String& noteId)"
       },
       {
         "name": "applySourceSettingsWithReport",
-        "line": 2055,
+        "line": 2080,
         "signature": "MaterialUpdateReport applySourceSettingsWithReport( const juce::File& source, const std::vector<SampleRegionSetting>& rows, bool apply = true, const juce::String& audioVariantScope = {})"
       },
       {
         "name": "applySourceSettings",
-        "line": 2058,
+        "line": 2083,
         "signature": "void applySourceSettings(const juce::File& source, const std::vector<SampleRegionSetting>& rows)"
       },
       {
         "name": "applyWrenchRegions",
-        "line": 2067,
+        "line": 2092,
         "signature": "bool applyWrenchRegions(const juce::String& clipId,std::uint64_t document,std::uint64_t expectedRevision, const juce::File& recording,const juce::String& sha,const std::vector<SampleRegionSetting>& rows, bool preview,juce::String& error,bool projectOnly=false,const WrenchPlacement* placement=nullptr)"
       },
       {
         "name": "applyWrenchRegions",
-        "line": 2071,
+        "line": 2096,
         "signature": "bool applyWrenchRegions(const std::vector<juce::String>& clipIds,std::uint64_t document,std::uint64_t expectedRevision, const juce::File& recording,const juce::String& sha,const std::vector<SampleRegionSetting>& rows, bool preview,juce::String& error,bool projectOnly=false,const WrenchPlacement* placement=nullptr)"
       },
       {
         "name": "editWrenchPieces",
-        "line": 2077,
+        "line": 2102,
         "signature": "bool editWrenchPieces(const std::vector<juce::String>& clipIds,std::uint64_t document,std::uint64_t expectedRevision, const juce::File& recording,const juce::String& sha,const std::vector<SampleRegionSetting>& rows, const WrenchPlacement& placement,juce::String& error)"
       },
       {
         "name": "setNoteMaterialLocalOverride",
-        "line": 2080,
+        "line": 2105,
         "signature": "void setNoteMaterialLocalOverride(const juce::String& noteId, bool enabled)"
       },
       {
         "name": "getNoteMaterialLocalBinding",
-        "line": 2092,
+        "line": 2117,
         "signature": "bool getNoteMaterialLocalBinding(const juce::String& noteId, NoteMaterialLocalBinding&, SampleRegionSetting& row, juce::String& error) const"
       },
       {
         "name": "applyNoteMaterialLocalRow",
-        "line": 2094,
+        "line": 2119,
         "signature": "bool applyNoteMaterialLocalRow(const NoteMaterialLocalBinding&, const SampleRegionSetting&, std::uint64_t& resultingRevision, juce::String& error)"
       },
       {
         "name": "restoreNoteMaterialLocalRow",
-        "line": 2096,
+        "line": 2121,
         "signature": "bool restoreNoteMaterialLocalRow(const NoteMaterialLocalBinding&, SampleRegionSetting& restored, std::uint64_t& resultingRevision, juce::String& error)"
       },
       {
         "name": "makeClassicNoteMaterialOto",
-        "line": 2099,
+        "line": 2124,
         "signature": "static bool makeClassicNoteMaterialOto(const SampleRegionSetting&, backend::UtauOtoOverride&, juce::String& error)"
       },
       {
         "name": "applyAutomaticMaterialSources",
-        "line": 2170,
+        "line": 2195,
         "signature": "MaterialSourceReplacementReport applyAutomaticMaterialSources( const std::vector<MaterialSourceChoice>& choices, const std::vector<MaterialBridgeChoice>& bridges, std::uint64_t expectedRevision, juce::String& error, bool apply = true, const std::vector<juce::String>& missingNoteIds = {}, bool replaceSelectedConnections = false, const juce::String& referenceTargetTrackId = {}, bool coverEveryScoredNote = false, bool preserveExistingSources = false)"
       },
       {
         "name": "replaceNotesMaterialSources",
-        "line": 2184,
+        "line": 2209,
         "signature": "MaterialSourceReplacementReport replaceNotesMaterialSources( const std::vector<MaterialSourceChoice>& choices, std::uint64_t expectedRevision, juce::String& error, bool apply = true)"
       },
       {
         "name": "replaceNoteMaterialSource",
-        "line": 2194,
+        "line": 2219,
         "signature": "MaterialSourceReplacementReport replaceNoteMaterialSource( const juce::String& noteId, const juce::File& audio, const std::vector<SampleRegionSetting>& completeRows, const juce::String& audioId, const juce::String& regionId, const juce::String& chosenAlias, juce::String& error, bool apply = true, bool preserveLabel = false, bool followNewSourcePitch = false)"
       },
       {
         "name": "pendingMaterialSourceAnalyses",
-        "line": 2200,
+        "line": 2225,
         "signature": "std::vector<MaterialSourceBindingTicket> pendingMaterialSourceAnalyses() const"
       },
       {
         "name": "completeMaterialSourceAnalysis",
-        "line": 2205,
+        "line": 2230,
         "signature": "bool completeMaterialSourceAnalysis(const MaterialSourceBindingTicket& ticket, const std::vector<NoteData>& fullFileSourceNotes, juce::String& error, std::uint64_t expectedDocument = 0)"
       },
       {
         "name": "save",
-        "line": 2209,
+        "line": 2234,
         "signature": "bool save(const juce::File& file, juce::String& error) const"
       },
       {
         "name": "load",
-        "line": 2210,
+        "line": 2235,
         "signature": "bool load(const juce::File& file, juce::String& error)"
       },
       {
         "name": "serializeState",
-        "line": 2213,
+        "line": 2238,
         "signature": "juce::MemoryBlock serializeState(const juce::File& origin = {}, bool includeDerived = true) const"
       },
       {
         "name": "loadSerializedState",
-        "line": 2214,
+        "line": 2239,
         "signature": "bool loadSerializedState(const juce::MemoryBlock&, const juce::File& origin, juce::String& error)"
       },
       {
         "name": "saveRecoverySnapshot",
-        "line": 2215,
+        "line": 2240,
         "signature": "static bool saveRecoverySnapshot(ProjectData data, const juce::File& recoveryFile, const juce::File& originalFile, juce::String& error)"
       }
     ],
@@ -8110,18 +8110,18 @@
     "--export-translations": 1030,
     "--finalize-native-auto-material-variant": 541,
     "--import-dataset-annotations": 642,
-    "--import-mpd": 21866,
-    "--inspect-analysis": 21347,
-    "--inspect-audio": 21831,
-    "--inspect-fcpe": 21369,
+    "--import-mpd": 21887,
+    "--inspect-analysis": 21368,
+    "--inspect-audio": 21852,
+    "--inspect-fcpe": 21390,
     "--inspect-melodyne-tracks": 9722,
-    "--inspect-midi": 21808,
-    "--inspect-mpd": 21962,
-    "--inspect-mpd-joins": 21955,
-    "--inspect-mpd-split-transitions": 21901,
-    "--inspect-piano-project": 21068,
-    "--inspect-project": 21270,
-    "--inspect-settings": 21307,
+    "--inspect-midi": 21829,
+    "--inspect-mpd": 21983,
+    "--inspect-mpd-joins": 21976,
+    "--inspect-mpd-split-transitions": 21922,
+    "--inspect-piano-project": 21089,
+    "--inspect-project": 21291,
+    "--inspect-settings": 21328,
     "--list-material-roots": 387,
     "--mcp": 2358,
     "--mcp-list-sessions": 2338,
@@ -8154,15 +8154,15 @@
     "--render-mld5-orders": 726,
     "--render-mld5-original-authoring": 724,
     "--render-native-seam": 127,
-    "--render-project": 21073,
-    "--render-project-mld3": 21075,
-    "--render-project-mld3-no-transition": 21078,
-    "--render-project-mld3-smooth": 21074,
-    "--render-project-mld3-splice": 21076,
-    "--render-project-mld5": 21075,
-    "--render-project-mld5-no-transition": 21077,
-    "--render-project-mld5-splice": 21076,
-    "--render-project-world": 21073,
+    "--render-project": 21094,
+    "--render-project-mld3": 21096,
+    "--render-project-mld3-no-transition": 21099,
+    "--render-project-mld3-smooth": 21095,
+    "--render-project-mld3-splice": 21097,
+    "--render-project-mld5": 21096,
+    "--render-project-mld5-no-transition": 21098,
+    "--render-project-mld5-splice": 21097,
+    "--render-project-world": 21094,
     "--render-saved-nsf-three": 797,
     "--render-teio-full-virtual": 814,
     "--repair-mou-oto": 3519,
@@ -8170,7 +8170,7 @@
     "--replay-native-material-selection": 1231,
     "--smoke-accompaniment": 1530,
     "--smoke-accompaniment-tempo": 1514,
-    "--smoke-active-resampler": 15819,
+    "--smoke-active-resampler": 15840,
     "--smoke-adjacent-pronunciation": 1318,
     "--smoke-advanced-envelope": 1900,
     "--smoke-advanced-envelope-panel": 1900,
@@ -8179,16 +8179,16 @@
     "--smoke-amplitude-waveform": 10552,
     "--smoke-analysis-cache": 2091,
     "--smoke-analysis-delivery": 552,
-    "--smoke-anchor-frequency": 15922,
-    "--smoke-asset-audio": 18760,
+    "--smoke-anchor-frequency": 15943,
+    "--smoke-asset-audio": 18781,
     "--smoke-asset-context": 1420,
-    "--smoke-asset-manager": 18789,
-    "--smoke-asset-register-dir": 18703,
-    "--smoke-asset-search": 18780,
+    "--smoke-asset-manager": 18810,
+    "--smoke-asset-register-dir": 18724,
+    "--smoke-asset-search": 18801,
     "--smoke-audition-position": 5029,
     "--smoke-auto-crossfade": 1875,
     "--smoke-batch-lyrics": 9929,
-    "--smoke-bundled-resampler": 15864,
+    "--smoke-bundled-resampler": 15885,
     "--smoke-cache-project": 2086,
     "--smoke-candidate-note-row": 1260,
     "--smoke-chinese-cvvc": 1708,
@@ -8206,9 +8206,9 @@
     "--smoke-community-import-gui": 1194,
     "--smoke-compressed-source": 2107,
     "--smoke-connection-pitch-ui": 1256,
-    "--smoke-consonant-edge": 19414,
+    "--smoke-consonant-edge": 19435,
     "--smoke-consonant-hold": 2925,
-    "--smoke-consonant-reset": 19570,
+    "--smoke-consonant-reset": 19591,
     "--smoke-continuous-flag": 1595,
     "--smoke-cross-region-editing": 1836,
     "--smoke-cvvc-layout-cache": 1870,
@@ -8245,7 +8245,7 @@
     "--smoke-ds-scope": 544,
     "--smoke-ds-timing-fixture": 1684,
     "--smoke-duplicate-track": 595,
-    "--smoke-edit-follow": 20209,
+    "--smoke-edit-follow": 20230,
     "--smoke-editing-mix-audio": 370,
     "--smoke-editing-mix-menu": 740,
     "--smoke-empty-lyric-piano": 1633,
@@ -8254,9 +8254,9 @@
     "--smoke-envelope-base": 10231,
     "--smoke-envelope-lanes": 10021,
     "--smoke-envelope-point-selection": 1890,
-    "--smoke-envelope-presets": 21004,
-    "--smoke-envelope-shapes": 20687,
-    "--smoke-export": 21395,
+    "--smoke-envelope-presets": 21025,
+    "--smoke-envelope-shapes": 20708,
+    "--smoke-export": 21416,
     "--smoke-export-preparation-queue": 1556,
     "--smoke-export-targets": 4923,
     "--smoke-file-only-translation-ui": 9827,
@@ -8264,17 +8264,17 @@
     "--smoke-flag-lane": 3980,
     "--smoke-flag-overlap": 6374,
     "--smoke-flag-point-value": 6284,
-    "--smoke-flags-field": 19970,
+    "--smoke-flags-field": 19991,
     "--smoke-flatten-pitch-line": 6602,
     "--smoke-focused-defaults": 752,
-    "--smoke-follow-rule": 19839,
+    "--smoke-follow-rule": 19860,
     "--smoke-forced-portamento": 1297,
     "--smoke-forced-portamento-audio": 1286,
     "--smoke-forward-bend": 14524,
     "--smoke-full-source-fcpe": 2110,
-    "--smoke-game-defaults": 21341,
-    "--smoke-gap-menu": 18914,
-    "--smoke-glide-seam": 18187,
+    "--smoke-game-defaults": 21362,
+    "--smoke-gap-menu": 18935,
+    "--smoke-glide-seam": 18208,
     "--smoke-graph-pitch-edit-batch": 1276,
     "--smoke-gui198-layout": 9832,
     "--smoke-hamood": 1500,
@@ -8289,7 +8289,7 @@
     "--smoke-hn-cache": 1780,
     "--smoke-host-pitch-projection": 1266,
     "--smoke-independent-zoom": 2297,
-    "--smoke-insert-gap": 19033,
+    "--smoke-insert-gap": 19054,
     "--smoke-integrated": 9856,
     "--smoke-integrated-ui": 9847,
     "--smoke-isolated-export": 1537,
@@ -8364,12 +8364,12 @@
     "--smoke-melodyne-provider": 9733,
     "--smoke-melodyne-timing": 1129,
     "--smoke-melodyne-workflow": 1281,
-    "--smoke-midi-export": 15025,
+    "--smoke-midi-export": 15046,
     "--smoke-midi-export-scope": 1354,
     "--smoke-midi-track-import": 14696,
     "--smoke-missing-alias-piano": 5974,
     "--smoke-mld3-melodic": 750,
-    "--smoke-mld5": 21425,
+    "--smoke-mld5": 21446,
     "--smoke-mld5-continuous-audio": 736,
     "--smoke-mld5-continuous-plan": 738,
     "--smoke-mld5-false-uv-audio": 730,
@@ -8428,7 +8428,7 @@
     "--smoke-native-dataset-standalone-consonant": 1272,
     "--smoke-native-edge-profile-gui": 689,
     "--smoke-native-envelope": 1865,
-    "--smoke-native-envelope-base": 18251,
+    "--smoke-native-envelope-base": 18272,
     "--smoke-native-final-pitch-editing": 1256,
     "--smoke-native-force-connection": 1124,
     "--smoke-native-force-connection-ui": 1118,
@@ -8547,31 +8547,31 @@
     "--smoke-new-track-draw": 8760,
     "--smoke-normal-display": 1954,
     "--smoke-note-across-tracks": 6762,
-    "--smoke-note-drag-threshold": 20309,
+    "--smoke-note-drag-threshold": 20330,
     "--smoke-note-hints": 1962,
     "--smoke-note-material-local-override": 1246,
     "--smoke-note-menu-split": 7654,
-    "--smoke-note-oto": 16108,
-    "--smoke-note-stp": 17364,
+    "--smoke-note-oto": 16129,
+    "--smoke-note-stp": 17385,
     "--smoke-note-waveform": 12266,
     "--smoke-nsf-native-expression": 1382,
     "--smoke-nsf-picker": 1827,
     "--smoke-nsf-pitch-transitions": 1804,
     "--smoke-nsf-project-note": 2352,
     "--smoke-nsf-regions": 1796,
-    "--smoke-nsf-utau-f0": 18415,
-    "--smoke-nsf-utau-mix": 18460,
-    "--smoke-nsf-utau-phrase": 18335,
-    "--smoke-nsf-utau-plan": 18525,
-    "--smoke-nsf-utau-synth": 18367,
-    "--smoke-oto-audio": 18747,
+    "--smoke-nsf-utau-f0": 18436,
+    "--smoke-nsf-utau-mix": 18481,
+    "--smoke-nsf-utau-phrase": 18356,
+    "--smoke-nsf-utau-plan": 18546,
+    "--smoke-nsf-utau-synth": 18388,
+    "--smoke-oto-audio": 18768,
     "--smoke-oto-continuity": 1860,
     "--smoke-oto-editor": 2572,
-    "--smoke-oto-hjm-discipline": 18633,
+    "--smoke-oto-hjm-discipline": 18654,
     "--smoke-oto-overlap": 1849,
     "--smoke-oto-playback": 2372,
     "--smoke-oto-provenance": 489,
-    "--smoke-oto-spectrum": 21334,
+    "--smoke-oto-spectrum": 21355,
     "--smoke-otto-material": 1466,
     "--smoke-otto-material-batch": 1273,
     "--smoke-output-engine": 1716,
@@ -8580,22 +8580,22 @@
     "--smoke-overlap-selector": 1281,
     "--smoke-pane-split": 568,
     "--smoke-paste-at-pointer": 7511,
-    "--smoke-paste-notes": 19238,
-    "--smoke-piano-roll": 21020,
+    "--smoke-paste-notes": 19259,
+    "--smoke-piano-roll": 21041,
     "--smoke-piano-transport": 1638,
     "--smoke-pitch-curve-natural-local": 1257,
     "--smoke-pitch-line": 9318,
     "--smoke-pitch-overlay-sharing": 1258,
     "--smoke-pitch-point-selection": 1880,
-    "--smoke-play-until": 19911,
+    "--smoke-play-until": 19932,
     "--smoke-playback-priority": 1905,
     "--smoke-playback-recovery": 1649,
-    "--smoke-playhead-band": 20515,
+    "--smoke-playhead-band": 20536,
     "--smoke-point-first-pitch": 2145,
     "--smoke-point-group": 1885,
-    "--smoke-prefix-jie": 16538,
+    "--smoke-prefix-jie": 16559,
     "--smoke-prefix-map": 3478,
-    "--smoke-prefix-note": 16692,
+    "--smoke-prefix-note": 16713,
     "--smoke-prefix-pair": 1261,
     "--smoke-prefix-waveform": 1938,
     "--smoke-project-material-memory": 1424,
@@ -8603,28 +8603,28 @@
     "--smoke-project-material-registration-model": 1236,
     "--smoke-project-safety": 1946,
     "--smoke-project-sharing": 1907,
-    "--smoke-project-voicebank-assets": 18774,
+    "--smoke-project-voicebank-assets": 18795,
     "--smoke-pronunciation-timing": 1313,
     "--smoke-reference-layered-real-project": 746,
     "--smoke-reference-track": 7067,
     "--smoke-reference-tuning-layers": 366,
     "--smoke-region-guides": 5641,
-    "--smoke-region-split": 19677,
+    "--smoke-region-split": 19698,
     "--smoke-registered-project-audio": 1200,
     "--smoke-registration-facts": 1206,
     "--smoke-registration-japanese-choice": 714,
-    "--smoke-render-capability": 18582,
+    "--smoke-render-capability": 18603,
     "--smoke-render-key": 389,
-    "--smoke-render-order": 18003,
+    "--smoke-render-order": 18024,
     "--smoke-rest-lyric": 5811,
     "--smoke-rest-playback": 5715,
-    "--smoke-ripple-delete": 19149,
-    "--smoke-roll-cull": 20568,
-    "--smoke-roll-drag": 20384,
-    "--smoke-roll-timing": 20641,
+    "--smoke-ripple-delete": 19170,
+    "--smoke-roll-cull": 20589,
+    "--smoke-roll-drag": 20405,
+    "--smoke-roll-timing": 20662,
     "--smoke-save-point": 1917,
     "--smoke-score-baseline": 368,
-    "--smoke-scroll-sync": 20128,
+    "--smoke-scroll-sync": 20149,
     "--smoke-scroll-zoom": 2306,
     "--smoke-selection-transport-fixture": 1629,
     "--smoke-shared-pitch-line": 11409,
@@ -8636,7 +8636,7 @@
     "--smoke-splice-editor": 2206,
     "--smoke-splice-envelope": 2695,
     "--smoke-splice-pitch": 1211,
-    "--smoke-stretch-items": 17951,
+    "--smoke-stretch-items": 17972,
     "--smoke-syllable-cuts": 8133,
     "--smoke-teio-transition-registration": 1039,
     "--smoke-tempo-change": 2323,
@@ -8645,7 +8645,7 @@
     "--smoke-timeline-notes": 2247,
     "--smoke-timeline-pit": 2332,
     "--smoke-timeline-selection": 2271,
-    "--smoke-track-area-menu": 17850,
+    "--smoke-track-area-menu": 17871,
     "--smoke-track-editing-interfaces-ui": 630,
     "--smoke-track-editor-view": 580,
     "--smoke-track-gain-envelope": 1986,
@@ -8653,7 +8653,7 @@
     "--smoke-track-pitch-scope": 1292,
     "--smoke-track-reorder": 575,
     "--smoke-track-source-pitch": 2148,
-    "--smoke-track-toggle-tips": 17603,
+    "--smoke-track-toggle-tips": 17624,
     "--smoke-track-types": 618,
     "--smoke-track-views": 585,
     "--smoke-transition-pair-import-options": 754,
@@ -8666,29 +8666,29 @@
     "--smoke-unified-draw-action": 1360,
     "--smoke-unified-material-editor": 1408,
     "--smoke-unsaved-project": 1918,
-    "--smoke-ust": 15614,
-    "--smoke-ust-encoding": 15462,
+    "--smoke-ust": 15635,
+    "--smoke-ust-encoding": 15483,
     "--smoke-ust-fidelity": 1906,
-    "--smoke-ust-import": 15318,
+    "--smoke-ust-import": 15339,
     "--smoke-ust-pitch": 13212,
     "--smoke-ust-vibrato": 13784,
     "--smoke-ustx-importer": 654,
     "--smoke-ustx-pitch-corners": 1274,
-    "--smoke-utau": 21722,
+    "--smoke-utau": 21743,
     "--smoke-utau-mode": 3739,
-    "--smoke-utau-overlap": 17049,
+    "--smoke-utau-overlap": 17070,
     "--smoke-utau-overlap-pitch": 1923,
     "--smoke-utau-resampler-settings": 602,
-    "--smoke-utau-selection": 21525,
+    "--smoke-utau-selection": 21546,
     "--smoke-utau-selection-playback": 1643,
     "--smoke-utau-selection-scope": 522,
-    "--smoke-utau-voicebank": 21639,
+    "--smoke-utau-voicebank": 21660,
     "--smoke-utau-waveform": 12572,
     "--smoke-variant-asset-ui": 504,
-    "--smoke-vertical-drag": 20035,
+    "--smoke-vertical-drag": 20056,
     "--smoke-vibrato-bake": 5242,
     "--smoke-vibrato-end": 11010,
-    "--smoke-vibrato-presets": 19769,
+    "--smoke-vibrato-presets": 19790,
     "--smoke-view-menu": 9609,
     "--smoke-voicebank-family": 509,
     "--smoke-voicebank-import": 1810,
@@ -8702,7 +8702,7 @@
     "--smoke-waveform-toggle": 10121,
     "--smoke-wcs-case": 1919,
     "--smoke-wcs-dialect": 1942,
-    "--smoke-wcs-k2-length": 18135,
+    "--smoke-wcs-k2-length": 18156,
     "--smoke-wcs-native": 2201,
     "--smoke-wcs-nonloop": 1773,
     "--smoke-wheel": 10080,
@@ -8869,25 +8869,25 @@
     },
     "--import-mpd": {
       "file": "Main.cpp",
-      "line": 21866,
+      "line": 21887,
       "min_args": 2,
       "exact": false
     },
     "--inspect-analysis": {
       "file": "Main.cpp",
-      "line": 21347,
+      "line": 21368,
       "min_args": 0,
       "exact": false
     },
     "--inspect-audio": {
       "file": "Main.cpp",
-      "line": 21831,
+      "line": 21852,
       "min_args": 1,
       "exact": false
     },
     "--inspect-fcpe": {
       "file": "Main.cpp",
-      "line": 21369,
+      "line": 21390,
       "min_args": 2,
       "exact": false
     },
@@ -8899,43 +8899,43 @@
     },
     "--inspect-midi": {
       "file": "Main.cpp",
-      "line": 21808,
+      "line": 21829,
       "min_args": 1,
       "exact": false
     },
     "--inspect-mpd": {
       "file": "Main.cpp",
-      "line": 21962,
+      "line": 21983,
       "min_args": 1,
       "exact": false
     },
     "--inspect-mpd-joins": {
       "file": "Main.cpp",
-      "line": 21955,
+      "line": 21976,
       "min_args": 2,
       "exact": false
     },
     "--inspect-mpd-split-transitions": {
       "file": "Main.cpp",
-      "line": 21901,
+      "line": 21922,
       "min_args": 2,
       "exact": false
     },
     "--inspect-piano-project": {
       "file": "Main.cpp",
-      "line": 21068,
+      "line": 21089,
       "min_args": 2,
       "exact": false
     },
     "--inspect-project": {
       "file": "Main.cpp",
-      "line": 21270,
+      "line": 21291,
       "min_args": 1,
       "exact": false
     },
     "--inspect-settings": {
       "file": "Main.cpp",
-      "line": 21307,
+      "line": 21328,
       "min_args": 0,
       "exact": false
     },
@@ -9133,55 +9133,55 @@
     },
     "--render-project": {
       "file": "Main.cpp",
-      "line": 21073,
+      "line": 21094,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld3": {
       "file": "Main.cpp",
-      "line": 21075,
+      "line": 21096,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld3-no-transition": {
       "file": "Main.cpp",
-      "line": 21078,
+      "line": 21099,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld3-smooth": {
       "file": "Main.cpp",
-      "line": 21074,
+      "line": 21095,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld3-splice": {
       "file": "Main.cpp",
-      "line": 21076,
+      "line": 21097,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld5": {
       "file": "Main.cpp",
-      "line": 21075,
+      "line": 21096,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld5-no-transition": {
       "file": "Main.cpp",
-      "line": 21077,
+      "line": 21098,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld5-splice": {
       "file": "Main.cpp",
-      "line": 21076,
+      "line": 21097,
       "min_args": 2,
       "exact": false
     },
     "--render-project-world": {
       "file": "Main.cpp",
-      "line": 21073,
+      "line": 21094,
       "min_args": 2,
       "exact": false
     },
@@ -9229,7 +9229,7 @@
     },
     "--smoke-active-resampler": {
       "file": "Main.cpp",
-      "line": 15819,
+      "line": 15840,
       "min_args": 0,
       "exact": false
     },
@@ -9283,13 +9283,13 @@
     },
     "--smoke-anchor-frequency": {
       "file": "Main.cpp",
-      "line": 15922,
+      "line": 15943,
       "min_args": 0,
       "exact": false
     },
     "--smoke-asset-audio": {
       "file": "Main.cpp",
-      "line": 18760,
+      "line": 18781,
       "min_args": 2,
       "exact": false
     },
@@ -9301,19 +9301,19 @@
     },
     "--smoke-asset-manager": {
       "file": "Main.cpp",
-      "line": 18789,
+      "line": 18810,
       "min_args": 0,
       "exact": false
     },
     "--smoke-asset-register-dir": {
       "file": "Main.cpp",
-      "line": 18703,
+      "line": 18724,
       "min_args": 1,
       "exact": false
     },
     "--smoke-asset-search": {
       "file": "Main.cpp",
-      "line": 18780,
+      "line": 18801,
       "min_args": 1,
       "exact": false
     },
@@ -9337,7 +9337,7 @@
     },
     "--smoke-bundled-resampler": {
       "file": "Main.cpp",
-      "line": 15864,
+      "line": 15885,
       "min_args": 0,
       "exact": false
     },
@@ -9445,7 +9445,7 @@
     },
     "--smoke-consonant-edge": {
       "file": "Main.cpp",
-      "line": 19414,
+      "line": 19435,
       "min_args": 1,
       "exact": false
     },
@@ -9457,7 +9457,7 @@
     },
     "--smoke-consonant-reset": {
       "file": "Main.cpp",
-      "line": 19570,
+      "line": 19591,
       "min_args": 1,
       "exact": false
     },
@@ -9679,7 +9679,7 @@
     },
     "--smoke-edit-follow": {
       "file": "Main.cpp",
-      "line": 20209,
+      "line": 20230,
       "min_args": 1,
       "exact": false
     },
@@ -9733,19 +9733,19 @@
     },
     "--smoke-envelope-presets": {
       "file": "Main.cpp",
-      "line": 21004,
+      "line": 21025,
       "min_args": 1,
       "exact": false
     },
     "--smoke-envelope-shapes": {
       "file": "Main.cpp",
-      "line": 20687,
+      "line": 20708,
       "min_args": 0,
       "exact": false
     },
     "--smoke-export": {
       "file": "Main.cpp",
-      "line": 21395,
+      "line": 21416,
       "min_args": 2,
       "exact": false
     },
@@ -9793,7 +9793,7 @@
     },
     "--smoke-flags-field": {
       "file": "Main.cpp",
-      "line": 19970,
+      "line": 19991,
       "min_args": 2,
       "exact": false
     },
@@ -9811,7 +9811,7 @@
     },
     "--smoke-follow-rule": {
       "file": "Main.cpp",
-      "line": 19839,
+      "line": 19860,
       "min_args": 0,
       "exact": false
     },
@@ -9841,19 +9841,19 @@
     },
     "--smoke-game-defaults": {
       "file": "Main.cpp",
-      "line": 21341,
+      "line": 21362,
       "min_args": 1,
       "exact": false
     },
     "--smoke-gap-menu": {
       "file": "Main.cpp",
-      "line": 18914,
+      "line": 18935,
       "min_args": 1,
       "exact": false
     },
     "--smoke-glide-seam": {
       "file": "Main.cpp",
-      "line": 18187,
+      "line": 18208,
       "min_args": 0,
       "exact": false
     },
@@ -9943,7 +9943,7 @@
     },
     "--smoke-insert-gap": {
       "file": "Main.cpp",
-      "line": 19033,
+      "line": 19054,
       "min_args": 1,
       "exact": false
     },
@@ -10393,7 +10393,7 @@
     },
     "--smoke-midi-export": {
       "file": "Main.cpp",
-      "line": 15025,
+      "line": 15046,
       "min_args": 0,
       "exact": false
     },
@@ -10423,7 +10423,7 @@
     },
     "--smoke-mld5": {
       "file": "Main.cpp",
-      "line": 21425,
+      "line": 21446,
       "min_args": 3,
       "exact": false
     },
@@ -10777,7 +10777,7 @@
     },
     "--smoke-native-envelope-base": {
       "file": "Main.cpp",
-      "line": 18251,
+      "line": 18272,
       "min_args": 0,
       "exact": false
     },
@@ -11491,7 +11491,7 @@
     },
     "--smoke-note-drag-threshold": {
       "file": "Main.cpp",
-      "line": 20309,
+      "line": 20330,
       "min_args": 1,
       "exact": false
     },
@@ -11515,13 +11515,13 @@
     },
     "--smoke-note-oto": {
       "file": "Main.cpp",
-      "line": 16108,
+      "line": 16129,
       "min_args": 0,
       "exact": false
     },
     "--smoke-note-stp": {
       "file": "Main.cpp",
-      "line": 17364,
+      "line": 17385,
       "min_args": 0,
       "exact": false
     },
@@ -11563,37 +11563,37 @@
     },
     "--smoke-nsf-utau-f0": {
       "file": "Main.cpp",
-      "line": 18415,
+      "line": 18436,
       "min_args": 0,
       "exact": false
     },
     "--smoke-nsf-utau-mix": {
       "file": "Main.cpp",
-      "line": 18460,
+      "line": 18481,
       "min_args": 0,
       "exact": false
     },
     "--smoke-nsf-utau-phrase": {
       "file": "Main.cpp",
-      "line": 18335,
+      "line": 18356,
       "min_args": 0,
       "exact": false
     },
     "--smoke-nsf-utau-plan": {
       "file": "Main.cpp",
-      "line": 18525,
+      "line": 18546,
       "min_args": 0,
       "exact": false
     },
     "--smoke-nsf-utau-synth": {
       "file": "Main.cpp",
-      "line": 18367,
+      "line": 18388,
       "min_args": 0,
       "exact": false
     },
     "--smoke-oto-audio": {
       "file": "Main.cpp",
-      "line": 18747,
+      "line": 18768,
       "min_args": 1,
       "exact": false
     },
@@ -11611,7 +11611,7 @@
     },
     "--smoke-oto-hjm-discipline": {
       "file": "Main.cpp",
-      "line": 18633,
+      "line": 18654,
       "min_args": 1,
       "exact": false
     },
@@ -11635,7 +11635,7 @@
     },
     "--smoke-oto-spectrum": {
       "file": "Main.cpp",
-      "line": 21334,
+      "line": 21355,
       "min_args": 1,
       "exact": false
     },
@@ -11689,13 +11689,13 @@
     },
     "--smoke-paste-notes": {
       "file": "Main.cpp",
-      "line": 19238,
+      "line": 19259,
       "min_args": 1,
       "exact": false
     },
     "--smoke-piano-roll": {
       "file": "Main.cpp",
-      "line": 21020,
+      "line": 21041,
       "min_args": 1,
       "exact": false
     },
@@ -11731,7 +11731,7 @@
     },
     "--smoke-play-until": {
       "file": "Main.cpp",
-      "line": 19911,
+      "line": 19932,
       "min_args": 1,
       "exact": false
     },
@@ -11749,7 +11749,7 @@
     },
     "--smoke-playhead-band": {
       "file": "Main.cpp",
-      "line": 20515,
+      "line": 20536,
       "min_args": 1,
       "exact": false
     },
@@ -11767,7 +11767,7 @@
     },
     "--smoke-prefix-jie": {
       "file": "Main.cpp",
-      "line": 16538,
+      "line": 16559,
       "min_args": 0,
       "exact": false
     },
@@ -11779,7 +11779,7 @@
     },
     "--smoke-prefix-note": {
       "file": "Main.cpp",
-      "line": 16692,
+      "line": 16713,
       "min_args": 0,
       "exact": false
     },
@@ -11827,7 +11827,7 @@
     },
     "--smoke-project-voicebank-assets": {
       "file": "Main.cpp",
-      "line": 18774,
+      "line": 18795,
       "min_args": 1,
       "exact": false
     },
@@ -11863,7 +11863,7 @@
     },
     "--smoke-region-split": {
       "file": "Main.cpp",
-      "line": 19677,
+      "line": 19698,
       "min_args": 2,
       "exact": false
     },
@@ -11887,7 +11887,7 @@
     },
     "--smoke-render-capability": {
       "file": "Main.cpp",
-      "line": 18582,
+      "line": 18603,
       "min_args": 0,
       "exact": false
     },
@@ -11899,7 +11899,7 @@
     },
     "--smoke-render-order": {
       "file": "Main.cpp",
-      "line": 18003,
+      "line": 18024,
       "min_args": 0,
       "exact": false
     },
@@ -11917,25 +11917,25 @@
     },
     "--smoke-ripple-delete": {
       "file": "Main.cpp",
-      "line": 19149,
+      "line": 19170,
       "min_args": 1,
       "exact": false
     },
     "--smoke-roll-cull": {
       "file": "Main.cpp",
-      "line": 20568,
+      "line": 20589,
       "min_args": 1,
       "exact": false
     },
     "--smoke-roll-drag": {
       "file": "Main.cpp",
-      "line": 20384,
+      "line": 20405,
       "min_args": 1,
       "exact": false
     },
     "--smoke-roll-timing": {
       "file": "Main.cpp",
-      "line": 20641,
+      "line": 20662,
       "min_args": 1,
       "exact": false
     },
@@ -11953,7 +11953,7 @@
     },
     "--smoke-scroll-sync": {
       "file": "Main.cpp",
-      "line": 20128,
+      "line": 20149,
       "min_args": 1,
       "exact": false
     },
@@ -12025,7 +12025,7 @@
     },
     "--smoke-stretch-items": {
       "file": "Main.cpp",
-      "line": 17951,
+      "line": 17972,
       "min_args": 0,
       "exact": false
     },
@@ -12079,7 +12079,7 @@
     },
     "--smoke-track-area-menu": {
       "file": "Main.cpp",
-      "line": 17850,
+      "line": 17871,
       "min_args": 0,
       "exact": false
     },
@@ -12127,7 +12127,7 @@
     },
     "--smoke-track-toggle-tips": {
       "file": "Main.cpp",
-      "line": 17603,
+      "line": 17624,
       "min_args": 0,
       "exact": false
     },
@@ -12205,13 +12205,13 @@
     },
     "--smoke-ust": {
       "file": "Main.cpp",
-      "line": 15614,
+      "line": 15635,
       "min_args": 1,
       "exact": false
     },
     "--smoke-ust-encoding": {
       "file": "Main.cpp",
-      "line": 15462,
+      "line": 15483,
       "min_args": 1,
       "exact": false
     },
@@ -12223,7 +12223,7 @@
     },
     "--smoke-ust-import": {
       "file": "Main.cpp",
-      "line": 15318,
+      "line": 15339,
       "min_args": 0,
       "exact": false
     },
@@ -12253,7 +12253,7 @@
     },
     "--smoke-utau": {
       "file": "Main.cpp",
-      "line": 21722,
+      "line": 21743,
       "min_args": 0,
       "exact": false
     },
@@ -12265,7 +12265,7 @@
     },
     "--smoke-utau-overlap": {
       "file": "Main.cpp",
-      "line": 17049,
+      "line": 17070,
       "min_args": 0,
       "exact": false
     },
@@ -12283,7 +12283,7 @@
     },
     "--smoke-utau-selection": {
       "file": "Main.cpp",
-      "line": 21525,
+      "line": 21546,
       "min_args": 1,
       "exact": false
     },
@@ -12301,7 +12301,7 @@
     },
     "--smoke-utau-voicebank": {
       "file": "Main.cpp",
-      "line": 21639,
+      "line": 21660,
       "min_args": 1,
       "exact": false
     },
@@ -12319,7 +12319,7 @@
     },
     "--smoke-vertical-drag": {
       "file": "Main.cpp",
-      "line": 20035,
+      "line": 20056,
       "min_args": 1,
       "exact": false
     },
@@ -12337,7 +12337,7 @@
     },
     "--smoke-vibrato-presets": {
       "file": "Main.cpp",
-      "line": 19769,
+      "line": 19790,
       "min_args": 0,
       "exact": false
     },
@@ -12421,7 +12421,7 @@
     },
     "--smoke-wcs-k2-length": {
       "file": "Main.cpp",
-      "line": 18135,
+      "line": 18156,
       "min_args": 0,
       "exact": false
     },
@@ -12525,9 +12525,9 @@
     },
     {
       "file": "juce/src/AudioEngine.cpp",
-      "lines": 9735,
-      "bytes": 580815,
-      "sha256": "4e4283edcafe62b8aec685d0e9165b59b30771ebf3d3c378a6893e9c685bebf7"
+      "lines": 9747,
+      "bytes": 581595,
+      "sha256": "381dbf988e84dbe8b29adbc445589104df31b0c6846d63a68515397bb9b2e1ed"
     },
     {
       "file": "juce/src/AudioEngine.h",
@@ -12801,9 +12801,9 @@
     },
     {
       "file": "juce/src/Main.cpp",
-      "lines": 22177,
-      "bytes": 1308296,
-      "sha256": "37fb2d97ef301e83c7bf4453ddfa1e2662e0e104bf7b163944d08c110a6a53f7"
+      "lines": 22198,
+      "bytes": 1310163,
+      "sha256": "f9aafa23ae3a11b1da384953b54bc6042d7bf9b1c9cce3468a34b652e749e423"
     },
     {
       "file": "juce/src/MainAutoMaterialSelection.cpp",
@@ -12819,15 +12819,15 @@
     },
     {
       "file": "juce/src/MainComponent.cpp",
-      "lines": 11247,
-      "bytes": 638704,
-      "sha256": "3dc2cef1b4a0550f0d212d5ddba18b0322d5dc436ad7942489dbeb8439674ca1"
+      "lines": 11284,
+      "bytes": 640735,
+      "sha256": "ec7ec86e3bbb9d3603ed4b937de9a498bd7a33801b357f9e4305e9bece0b40d2"
     },
     {
       "file": "juce/src/MainComponent.h",
-      "lines": 1492,
-      "bytes": 89736,
-      "sha256": "c024ba148eb7ff1d372a8dc6df354881c7459e71c62bbbb5010876061c888c72"
+      "lines": 1493,
+      "bytes": 89816,
+      "sha256": "108b0da07124f75b90915e1e8f7e1d938226176f4b3432ae37564ed7434a69bd"
     },
     {
       "file": "juce/src/MainComponentAi.cpp",
@@ -13605,15 +13605,15 @@
     },
     {
       "file": "juce/src/PianoRollComponent.cpp",
-      "lines": 15334,
-      "bytes": 848280,
-      "sha256": "f0ac586b0a5630b5a4af2edd1c68f4957b4d4eeedad584b94342beaf99e62356"
+      "lines": 15344,
+      "bytes": 848994,
+      "sha256": "050b6b5bbf6f5e0fce7c4cc153d6bda1616fcb435f1e740f56e8a5cd6c6cf2cf"
     },
     {
       "file": "juce/src/PianoRollComponent.h",
       "lines": 2205,
-      "bytes": 128586,
-      "sha256": "713b8dd9a9573bd3d67629a6f536f47ea746434c68dbd29a8f0e85dd7234b6c4"
+      "bytes": 128596,
+      "sha256": "56ade7e97e26e4a486873caba43f012952b4ab1c229b6bd6ae408a0e6d563c12"
     },
     {
       "file": "juce/src/PianoRollCvvcEnvelope.h",
@@ -13725,15 +13725,15 @@
     },
     {
       "file": "juce/src/ProjectModel.cpp",
-      "lines": 16610,
-      "bytes": 985348,
-      "sha256": "39dc044462447acf0843e4a67562675abd763c9f0780a5757c8eb6df4a9e3fa6"
+      "lines": 16682,
+      "bytes": 989787,
+      "sha256": "da98fb0513f4aba990abbb0a75ede4e9515fe1610cc21306859866936a691e44"
     },
     {
       "file": "juce/src/ProjectModel.h",
-      "lines": 2370,
-      "bytes": 144597,
-      "sha256": "0cd9e280c9f0315430f86ee6bc90d7d9cd07ea5cdf132fa22ad844e2ba5a2714"
+      "lines": 2395,
+      "bytes": 146101,
+      "sha256": "e439ec391918f98623aeed66d726b01adc616e1f6abbf33a36853c5a6519e93a"
     },
     {
       "file": "juce/src/ProjectRecovery.h",
@@ -13845,9 +13845,9 @@
     },
     {
       "file": "juce/src/Theme.cpp",
-      "lines": 615,
-      "bytes": 33627,
-      "sha256": "879db4f33437a424896280b8a12fe32f50341ab1dd8c2a029ce5404c214dd832"
+      "lines": 617,
+      "bytes": 33819,
+      "sha256": "70b95c13864fc76bb0fb3533f01478589cbcab39ba7978c3fd8505fd6085dbb7"
     },
     {
       "file": "juce/src/Theme.h",

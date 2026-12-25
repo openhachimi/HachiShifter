@@ -34,8 +34,14 @@ inline bool runTrackTypeSmoke(const juce::File& output)
         &&data.tracks[1].id==u&&data.tracks[1].trackType==TrackType::utau&&data.tracks[2].id==d&&data.tracks[2].trackType==TrackType::diffSinger);
     check("Hachi_creation_has_native_not_UTAU_renderer",data.tracks[0].pitchAlgorithm!=PitchAlgorithm::utau&&trackShowsAllNativeRegions(data.tracks[0]));
     check("native_default_is_MLD5_and_splice_before_pitch",data.tracks[0].pitchAlgorithm==PitchAlgorithm::mld5&&!data.tracks[0].mergeContiguousSource&&data.tracks[0].renderOrder==RenderOrder::stretchSpliceThenPitch&&defaultPitchAlgorithm(output.getChildFile("missing-model"))==PitchAlgorithm::mld5);
-    check("UTAU_creation_is_classic_bank_interface",data.tracks[1].pitchAlgorithm==PitchAlgorithm::utau&&data.tracks[1].utauMode==UtauMode::classic&&trackUsesVoicebankSynthesis(data.tracks[1])&&!trackIsDiffSinger(data.tracks[1]));
+    check("UTAU_creation_is_mou_bank_interface",data.tracks[1].pitchAlgorithm==PitchAlgorithm::utau&&data.tracks[1].utauMode==UtauMode::mou&&trackUsesVoicebankSynthesis(data.tracks[1])&&!trackIsDiffSinger(data.tracks[1]));
     check("unconfigured_DS_remains_explicit_DS_interface",data.tracks[2].voicebankDirectory==juce::File{}&&trackIsDiffSinger(data.tracks[2])&&trackUsesVoicebankSynthesis(data.tracks[2]));
+    model.setTrackUtauMode(u,UtauMode::jie);
+    const auto nextUtau=model.addTypedTrack(TrackType::utau);
+    data=model.snapshot();
+    check("new_UTAU_ignores_previous_mode_and_preserves_existing_track",data.tracks[1].utauMode==UtauMode::jie
+        &&data.tracks.back().id==nextUtau&&data.tracks.back().utauMode==UtauMode::mou);
+    check("new_UTAU_is_one_undo",model.undo()&&model.snapshot().tracks.size()==3);
     const auto beforeDefault=model.snapshot().tracks.size();const auto defaultTrack=model.addTrack("default");data=model.snapshot();
     check("ordinary_new_track_defaults_Hachi_not_previous_DS",data.tracks.size()==beforeDefault+1&&data.tracks.back().id==defaultTrack&&effectiveTrackType(data.tracks.back())==TrackType::hachi&&data.tracks.back().pitchAlgorithm!=PitchAlgorithm::utau);
     check("new_track_is_single_undo_redo",model.undo()&&model.snapshot().tracks.size()==beforeDefault&&model.redo()&&model.snapshot().tracks.back().id==defaultTrack);
@@ -87,7 +93,9 @@ inline bool runTrackTypeSmoke(const juce::File& output)
     for(const auto type:{TrackType::hachi,TrackType::utau,TrackType::diffSinger})
     {
         ProjectModel song;juce::String id;warnings.clear();const auto imported=song.addUstFile(ust,error,warnings,ProjectModel::UstImportMode::addTrack,&id,0,type);
-        const auto score=song.snapshot();check((juce::String("UST_target_")+trackTypeName(type)).toRawUTF8(),imported&&score.tracks.size()==1&&score.tracks[0].trackType==type
+        const auto score=song.snapshot();
+        if(type==TrackType::utau)check("UST_explicit_UTAU_keeps_classic",imported&&score.tracks.size()==1&&score.tracks[0].utauMode==UtauMode::classic);
+        check((juce::String("UST_target_")+trackTypeName(type)).toRawUTF8(),imported&&score.tracks.size()==1&&score.tracks[0].trackType==type
             &&score.tracks[0].clips[0].notes.size()==1&&near(score.tracks[0].clips[0].notes[0].durationSeconds,.5)&&score.tracks[0].clips[0].notes[0].label=="a"
             &&near(score.tracks[0].clips[0].notes[0].gain,.8)&&score.tracks[0].clips[0].notes[0].utauFlags=="HF2"&&score.tracks[0].clips[0].notes[0].pitchControlPoints.size()==2);
         const auto scoreFile=output.getChildFile("ust-"+trackTypeName(type)+".hjpx");ProjectModel cold;

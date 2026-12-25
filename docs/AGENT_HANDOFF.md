@@ -1,5 +1,17 @@
 # 合作者交接：比较、修改和回退
 
+## UTAU 与 DiffSinger 轨道互换
+
+两个编辑器共用原来的片段和音符，按轨道保存另一侧音源和原 UTAU 模式。首次转 UTAU 默认用谋。验证菜单与工程往返用 `--smoke-track-editing-interfaces-ui`，验证手绘偏移用 `--smoke-diffsinger-pitch-offset`。两个命令分别指定独立输出目录。详见[迁移台账](MIGRATION-031.md#score-switch)。
+
+## MIDI 默认谋•UTAU
+
+整份 MIDI 和单轨导入会直接创建可编辑轨。新建 UTAU 轨沿用同一默认模式。检查界面用 `--smoke-midi-track-import`，模型用 `--smoke-native-midi-material` 和 `--smoke-track-types`（后两项各带独立输出目录）。保留旧工程读取和 UST／USTX 目标模式规则。详见[改动记录](MIGRATION-031.md#midi-mou)。
+
+## UTAU 绘制音符
+
+三个 UTAU 模式在调音视图中共用独立的「绘制音符」按钮。核对空轨、已有片段、切轨和撤销时，运行 `--smoke-track-views` 并传入新的输出目录，检查其中的 `utau-draw-toolbar.png`。再用 `--smoke-unified-draw-action` 检查原画笔。详见[改动记录](MIGRATION-031.md#utau-draw-note)。
+
 ## 五音版的维护入口
 
 `dev` 已通过 `fc04513` 合入 `0.32-rc1` 的 `65eb666`。开发者可以直接从仓库构建当前源码，步骤见 [README](../README.md#windows-构建)。下文保留早期迁移与交接记录，其中的工作目录、待推送范围和当时的发布计划仅供追溯。

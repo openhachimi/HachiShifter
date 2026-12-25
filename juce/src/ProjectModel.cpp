@@ -180,11 +180,17 @@ TrackType effectiveTrackType(const TrackData& track)
 }
 namespace
 {
-void configureNewTrackType(TrackData& track,TrackType type)
+// Defaults for newly authored tracks. Project loading keeps its own legacy mode rules.
+void configureNewTrackType(TrackData& track, TrackType type, UtauMode utauMode = UtauMode::mou)
 {
     track.trackType=type;
     if(type==TrackType::hachi){track.pitchAlgorithm=defaultPitchAlgorithm();track.nativeNsfAudio=true;track.renderOrder=defaultRenderOrder();}
-    else{track.pitchAlgorithm=PitchAlgorithm::utau;track.nativeNsfAudio=false;track.utauMode=type==TrackType::diffSinger?UtauMode::mou:UtauMode::classic;}
+    else
+    {
+        track.pitchAlgorithm = PitchAlgorithm::utau;
+        track.nativeNsfAudio = false;
+        track.utauMode = type == TrackType::diffSinger ? UtauMode::mou : utauMode;
+    }
 }
 }
 PitchAlgorithm defaultPitchAlgorithm(const juce::File& modelDirectory)
@@ -4273,7 +4279,7 @@ bool ProjectModel::addMidiFile(const juce::File& file, juce::String& error)
         juce::MidiMessageSequence matched(*sequence);
         matched.updateMatchedPairs();
         const auto labels = midiNoteLabels(matched);
-        TrackData track;configureNewTrackType(track,TrackType::hachi);
+        TrackData track; configureNewTrackType(track, TrackType::utau);
         track.id = makeId("track");
         track.name = file.getFileNameWithoutExtension()
             + (midi.getNumTracks() > 1 ? " " + juce::String(trackIndex + 1) : juce::String());
@@ -4562,7 +4568,7 @@ juce::String ProjectModel::addMidiTrack(const juce::File& file, int trackIndex,
         return {};
     }
 
-    TrackData track;configureNewTrackType(track,TrackType::hachi);
+    TrackData track; configureNewTrackType(track, TrackType::utau);
     track.id = makeId("track");
     track.name = part->name.isNotEmpty() ? part->name
         : file.getFileNameWithoutExtension()
@@ -4579,7 +4585,6 @@ juce::String ProjectModel::addMidiTrack(const juce::File& file, int trackIndex,
     {
         const juce::ScopedLock guard(lock);
         pushUndoLocked();
-        // A new native MIDI track keeps NSF + splice-before-synthesis defaults.
         // Adopt the song tempo only when no existing score can disagree.
         if (project.tracks.empty() && !song->inSeconds)
         {
@@ -4777,7 +4782,8 @@ bool ProjectModel::addUstFile(const juce::File& file, juce::String& error,
     for(std::size_t partIndex=0;partIndex<parts.size();++partIndex)
     {
     const auto& part=parts[partIndex];
-    TrackData track;configureNewTrackType(track,destinationType);
+    // UST/USTX carry their own OTO timing. Keep the existing classic UTAU import choice.
+    TrackData track; configureNewTrackType(track, destinationType, UtauMode::classic);
     track.id = makeId("track");
     track.name = part.name.isNotEmpty() ? part.name
                                            : file.getFileNameWithoutExtension();
@@ -5675,23 +5681,42 @@ void ProjectModel::setTrackOutputEngine(const juce::String& trackId, UtauOutputE
 }
 
 void ProjectModel::setTrackEditingType(const juce::String& id,TrackType type,
-    std::optional<PitchAlgorithm> algorithm,std::optional<UtauMode> mode)
+    std::optional<PitchAlgorithm> algorithm,std::optional<UtauMode> mode,bool preserveScore)
 {
     if(type!=TrackType::hachi&&type!=TrackType::utau&&type!=TrackType::diffSinger)return;
     const bool native=type==TrackType::hachi;
     if(algorithm&&((*algorithm==PitchAlgorithm::utau)==native))return;
     const juce::ScopedLock guard(lock);
     for(auto& track:project.tracks)if(track.id==id&&track.compose&&!track.accompaniment&&!track.referenceOnly&&!track.scoreReferenceOnly){
-        const bool switching=effectiveTrackType(track)!=type;
+        const auto current=effectiveTrackType(track);
+        const bool switching=current!=type;
+        if(preserveScore){
+            if(current==TrackType::diffSinger&&type==TrackType::utau)
+                mode=mode.value_or(track.previousUtauMode);
+            else if(current!=TrackType::utau||type!=TrackType::diffSinger)return;
+        }
         const auto pitch=algorithm.value_or(switching?(native?defaultPitchAlgorithm():PitchAlgorithm::utau):track.pitchAlgorithm);
         const auto targetMode=type==TrackType::diffSinger?UtauMode::mou:native?track.utauMode:mode.value_or(switching?UtauMode::classic:track.utauMode);
         if(!switching&&track.pitchAlgorithm==pitch&&track.utauMode==targetMode)return;
         pushUndoLocked();
         if(switching){
+            if(preserveScore){
+                // The two editors share the same clips. Never rebuild notes, bake
+                // pitch offsets into their anchors or reset per-note FLAG switches.
+                if(current==TrackType::utau)track.previousUtauMode=track.utauMode;
+                std::swap(track.voicebankDirectory,track.alternateVoicebankDirectory);
+                if(track.scorePitchSource==ScorePitchSource::automatic
+                    &&std::any_of(track.clips.begin(),track.clips.end(),[](const auto& c){return !c.notes.empty();}))
+                    track.scorePitchSource=current==TrackType::utau?ScorePitchSource::utau:ScorePitchSource::diffSinger;
+            }else{
+                track.alternateVoicebankDirectory=juce::File{};
+                track.previousUtauMode=UtauMode::mou;
+                track.scorePitchSource=ScorePitchSource::automatic;
+                if(native||(track.voicebankDirectory!=juce::File{}&&track.voicebankDirectory.getChildFile("dsconfig.yaml").existsAsFile()!=(type==TrackType::diffSinger)))
+                    track.voicebankDirectory=juce::File{};
+                if(type==TrackType::diffSinger)for(auto& c:track.clips)for(auto& n:c.notes)n.utauFlagCurveEnabled=true;
+            }
             configureNewTrackType(track,type);
-            if(native||(track.voicebankDirectory!=juce::File{}&&track.voicebankDirectory.getChildFile("dsconfig.yaml").existsAsFile()!=(type==TrackType::diffSinger)))
-                track.voicebankDirectory=juce::File{};
-            if(type==TrackType::diffSinger)for(auto& c:track.clips)for(auto& n:c.notes)n.utauFlagCurveEnabled=true;
         }
         track.pitchAlgorithm=pitch;track.utauMode=targetMode;initialiseMld5RenderPolicy(track);
         sendChangeMessage();return;
@@ -12032,22 +12057,43 @@ double ProjectModel::firstFreeStartFrom(double startSeconds,
 
 juce::String ProjectModel::addNoteFrom(const juce::String& preferredClipId,
                                        double absoluteFromSeconds,
-                                       double maximumDuration, float midiNote)
+                                       double maximumDuration, float midiNote,
+                                       const juce::String& utauTrackId)
 {
     juce::String created;
     {
         const juce::ScopedLock guard(lock);
         ClipData* destination = nullptr;
+        TrackData* emptyTrack = nullptr;
+        std::optional<ClipData> firstClip;
         for (auto& track : project.tracks)
-            if (track.compose)
-                for (auto& clip : track.clips)
+        {
+            if (!track.compose) continue;
+            if (utauTrackId.isNotEmpty())
+            {
+                if (track.id != utauTrackId) continue;
+                if (!trackAllowsUtauNoteDrawing(track)) return {};
+                if (preferredClipId.isEmpty() && track.clips.empty())
                 {
-                    if (clip.id == preferredClipId) destination = &clip;
-                    if (destination == nullptr
-                        && absoluteFromSeconds >= clip.startSeconds
-                        && absoluteFromSeconds <= clip.startSeconds + clip.durationSeconds)
-                        destination = &clip;
+                    // addNoteLocked takes the undo snapshot before we attach this clip.
+                    emptyTrack = &track;
+                    destination = &firstClip.emplace();
+                    destination->id = makeId("clip");
+                    destination->sourceDurationSeconds = destination->durationSeconds =
+                        std::max(0.05, project.secondsForQuarterPosition(
+                            4.0 * project.numerator / std::max(1, project.denominator)));
+                    break;
                 }
+            }
+            for (auto& clip : track.clips)
+            {
+                if (clip.id == preferredClipId) destination = &clip;
+                if (utauTrackId.isEmpty() && destination == nullptr
+                    && absoluteFromSeconds >= clip.startSeconds
+                    && absoluteFromSeconds <= clip.startSeconds + clip.durationSeconds)
+                    destination = &clip;
+            }
+        }
         if (destination != nullptr)
         {
             std::vector<NoteSpan> occupied;
@@ -12061,7 +12107,10 @@ juce::String ProjectModel::addNoteFrom(const juce::String& preferredClipId,
                                                               maximumDuration),
                                                 occupied);
             if (planned.create)
+            {
                 created = addNoteLocked(*destination, planned, midiNote);
+                if (emptyTrack) emptyTrack->clips.push_back(std::move(*firstClip));
+            }
         }
     }
     if (created.isNotEmpty()) sendChangeMessage();
@@ -15087,6 +15136,18 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
         trackTree.setProperty("ustSourceBom",track.ustSourceBom,nullptr);
         trackTree.setProperty("ustBaseline",track.ustBaseline,nullptr);
         trackTree.setProperty("utauMode", utauModeKey(track.utauMode), nullptr);
+        if(trackIsDiffSinger(track)&&track.previousUtauMode!=UtauMode::mou)
+            trackTree.setProperty("previousUtauMode",utauModeKey(track.previousUtauMode),nullptr);
+        if(track.scorePitchSource!=ScorePitchSource::automatic)
+            trackTree.setProperty("scorePitchSource",track.scorePitchSource==ScorePitchSource::utau?"utau":"diffsinger",nullptr);
+        if(track.alternateVoicebankDirectory!=juce::File{}){
+            trackTree.setProperty("alternateVoicebankDirectory",track.alternateVoicebankDirectory.getFullPathName(),nullptr);
+            if(projectFile!=juce::File{}){
+                const auto relative=track.alternateVoicebankDirectory.getRelativePathFrom(projectFile.getParentDirectory());
+                if(relative.isNotEmpty()&&!juce::File::isAbsolutePath(relative))
+                    trackTree.setProperty("alternateVoicebankDirectoryRelative",relative,nullptr);
+            }
+        }
         trackTree.setProperty("utauPhonemizer", track.chineseCvvc ? "zh-cvvc" : "manual", nullptr);
         trackTree.setProperty("cvvcCrossfade",track.cvvcCurveCrossfade?"curve":"linear",nullptr);
         trackTree.setProperty("outputEngine", utauOutputEngineKey(track.outputEngine), nullptr);
@@ -15783,6 +15844,17 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
         track.chineseCvvc = trackTree.getProperty("utauPhonemizer", "manual").toString() == "zh-cvvc";
         track.cvvcCurveCrossfade = trackTree.getProperty("cvvcCrossfade", "linear").toString()=="curve";
         // A project written before 谋 carries only the flag.
+        track.previousUtauMode=parseUtauMode(trackTree.getProperty("previousUtauMode","mou").toString());
+        const auto pitchSource=trackTree.getProperty("scorePitchSource").toString();
+        if(pitchSource=="utau")track.scorePitchSource=ScorePitchSource::utau;
+        if(pitchSource=="diffsinger")track.scorePitchSource=ScorePitchSource::diffSinger;
+        const auto alternate=trackTree.getProperty("alternateVoicebankDirectory").toString();
+        if(juce::File::isAbsolutePath(alternate))track.alternateVoicebankDirectory=juce::File(alternate);
+        if(!track.alternateVoicebankDirectory.isDirectory()){
+            const auto relative=trackTree.getProperty("alternateVoicebankDirectoryRelative").toString();
+            if(relative.isNotEmpty()&&projectDirectory.getChildFile(relative).isDirectory())
+                track.alternateVoicebankDirectory=projectDirectory.getChildFile(relative);
+        }
         track.utauMode = trackTree.hasProperty("utauMode")
             ? parseUtauMode(trackTree.getProperty("utauMode", "").toString())
             : (static_cast<bool>(trackTree.getProperty("utauFourRegion", false))

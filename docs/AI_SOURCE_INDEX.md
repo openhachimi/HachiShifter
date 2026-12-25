@@ -1,5 +1,11 @@
 ## 0.31 → dev 276 集成导航（优先）
 
+**UTAU 与 DiffSinger 互换**　轨道菜单由 `MainComponent::addEditorTypeMenu` 构建，`selectTrackEditor` 按目标轨 ID 调用 `ProjectModel::setTrackEditingType`。音高偏移在 `PianoRollComponent::pitchLineBreaks` 与 `AudioEngine.cpp` 的 `prepareVoicebankPitch` 处理。见[回归入口](MIGRATION-031.md#score-switch)。
+
+**MIDI 与新建 UTAU 轨道**　默认模式在 `ProjectModel.cpp` 的 `configureNewTrackType`。整份、单轨分别走 `addMidiFile` 和 `addMidiTrack`，界面在 `MainComponent::addMidiTrackFrom` 定位到第一条新轨。见[回归入口](MIGRATION-031.md#midi-mou)。
+
+**绘制 UTAU 音符**　从 `MainComponent.cpp` 的 `drawNoteButton` 进入 `PianoRollComponent::beginDrawingNote`，松键后由 `ProjectModel::addNoteFrom` 提交。图标在 `Theme.cpp`，界面检查在 `tests/ProjectSafetySmoke.h`。
+
 **五音版**　[合入与验证记录](MIGRATION-031.md#fbfq-1225)。嵌套分割看 `ProjectModel.cpp`，音频复制看 `NativeAudioClipboard.h`，扳手同步看 `MainRegistrationView.inc`，拼接音高看 `SpliceEditor.h` 和 `SpliceModel.inc`，实时混音看 `MainComponentMcp.cpp` 和 `AudioEngine.cpp`。DiffSinger 入口为 `backend/DiffSingerRenderer.cpp`，转入 `backend/DiffSingerNative.cpp` 与 `backend/DiffSingerLexicon.cpp`。
 
 **变调菜单显示名称**　[辅伴赋曲](../juce/src/FbfqLabels.h) 的 FBFQ·羽 对应 `mld5`，FBFQ·角 清脆对应 `mld3`，FBFQ·角 平滑对应 `mld3-smooth`。下文保留历史名称。

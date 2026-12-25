@@ -444,7 +444,7 @@ public:
     static constexpr int accompanimentTrackMenuItem = 610;
     static constexpr int emptyTuningClipMenuItem = 611;
     static constexpr int duplicateTrackMenuItem=897;
-    static constexpr int editorTypeFirst=940,editorTypeLast=944;
+    static constexpr int editorTypeFirst=940,editorTypeLast=944, switchToUtau=945, switchToDiffSinger=946;
     bool canChangeEditor(const TrackData&) const;
     void addEditorTypeMenu(juce::PopupMenu&,const TrackData&);
     void selectTrackEditor(const juce::String&,int);
@@ -1152,6 +1152,7 @@ private:
     juce::TextButton stopButton;
     juce::TextButton noteEditButton;
     juce::TextButton wrenchButton;
+    juce::TextButton drawNoteButton;
     ToolButton drawButton;
     juce::TextButton lineButton;
     ToolButton pointButton;
