@@ -82,9 +82,9 @@ private:
     S tr(const char* key) const { return strings.text("aiChat.share."+S(key)); }
     static juce::File settingsFile()
     {
-        auto root = juce::SystemStats::getEnvironmentVariable("APPDATA",{});
-        if (!juce::File::isAbsolutePath(root)) return {};
-        return juce::File(root).getChildFile("HachiShifter/AI/linked-chat.json");
+        const auto root = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory);
+        if (root.getFullPathName().isEmpty()) return {};
+        return root.getChildFile("HachiShifter/AI/linked-chat.json");
     }
     bool save(const S& nextId)
     {

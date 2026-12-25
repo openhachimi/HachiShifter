@@ -1700,7 +1700,12 @@ juce::String SampleSettings::mouClassesForCount(const juce::String& classes, int
     if (from.length() < 2) from = "CVVV";
     juce::String next;
     for (int index = 0; index < count; ++index)
-        next += index < from.length() ? from[index] : 'V';
+    {
+        // Avoid forming an unsigned ternary result on platforms where wchar_t
+        // is unsigned: juce::String::operator+= has no unsigned-int overload.
+        if (index < from.length()) next += from[index];
+        else next += 'V';
+    }
     return next;
 }
 

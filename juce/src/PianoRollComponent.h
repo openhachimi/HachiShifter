@@ -1795,7 +1795,9 @@ private:
         std::unordered_set<juce::String> pendingNotes;
         double selectionAnchor=std::numeric_limits<double>::infinity(),selectionHandle=0.;
         std::shared_ptr<TimePreviewFrame> frame;
-        std::atomic<std::shared_ptr<ProjectModel::PreparedTiming>> commitReady;
+        // Apple's libc++ does not implement std::atomic<std::shared_ptr<T>>.
+        // Use the portable shared_ptr atomic access functions instead.
+        std::shared_ptr<ProjectModel::PreparedTiming> commitReady;
         std::shared_ptr<const ProjectData> baseline;
         std::shared_ptr<ProjectModel::TimingWorkspace> workspace;
         bool busy=false;

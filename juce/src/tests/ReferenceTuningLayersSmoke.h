@@ -1,7 +1,7 @@
 #pragma once
 #include "../ProjectModel.h"
 #include "../PianoRollComponent.h"
-#include "MelodyneWorkflow.h"
+#include "../MelodyneWorkflow.h"
 #include <iostream>
 namespace hachi
 {

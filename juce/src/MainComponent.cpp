@@ -7872,6 +7872,7 @@ void MainComponent::ensureAssetManager()
                 int reused=0,analysed=0;
                 if(signature.isNotEmpty())for(const auto& item:unique)
                 {
+                    const auto& src=item.second;
                     if(cancel->load())return;
                     juce::String why;bool hit=false;
                     if(inbox::warm(root,item.second,config,signature,[cancel]{return cancel->load();},hit,why))

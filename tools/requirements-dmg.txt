@@ -1,0 +1,4 @@
+# Used by package-macos-dmg.sh to write the Finder layout .DS_Store.
+dmgbuild==1.6.5
+# Used by render_macos_dmg_art.py to refresh the artwork and preview.
+Pillow==11.3.0

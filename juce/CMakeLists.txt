@@ -5,11 +5,22 @@ cmake_minimum_required(VERSION 3.24)
 project(HachiShifterNext VERSION 0.0.0 LANGUAGES C CXX)
 set(HACHI_DISPLAY_VERSION "dev" CACHE STRING "Public rolling development version label")
 
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" HACHI_SYSTEM_PROCESSOR_LOWER)
+if(HACHI_SYSTEM_PROCESSOR_LOWER MATCHES "^(aarch64|arm64)$"
+   OR (WIN32 AND "$ENV{VSCMD_ARG_TGT_ARCH}" STREQUAL "arm64"))
+    set(HACHI_TARGET_ARM64 TRUE)
+else()
+    set(HACHI_TARGET_ARM64 FALSE)
+endif()
+
 option(HACHI_ENABLE_ASAN "Enable AddressSanitizer for native crash diagnosis" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
 
 include(FetchContent)
 # USTX is YAML; use the bounded native parser rather than a partial YAML reader.
@@ -27,6 +38,16 @@ FetchContent_Declare(yaml_cpp
 function(hachi_make_yaml_available)
     set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
     FetchContent_MakeAvailable(yaml_cpp)
+    # GCC 16 no longer pulls <cstdint> in transitively through libstdc++.
+    # yaml-cpp 0.8.0 relies on that inclusion for uint16_t in emitterutils.
+    set(HACHI_YAML_EMITTER "${yaml_cpp_SOURCE_DIR}/src/emitterutils.cpp")
+    file(READ "${HACHI_YAML_EMITTER}" HACHI_YAML_EMITTER_SOURCE)
+    if(NOT HACHI_YAML_EMITTER_SOURCE MATCHES "#include <cstdint>")
+        string(REPLACE "#include <sstream>"
+            "#include <sstream>\n#include <cstdint>" HACHI_YAML_EMITTER_SOURCE
+            "${HACHI_YAML_EMITTER_SOURCE}")
+        file(WRITE "${HACHI_YAML_EMITTER}" "${HACHI_YAML_EMITTER_SOURCE}")
+    endif()
 endfunction()
 hachi_make_yaml_available()
 FetchContent_Declare(
@@ -158,24 +179,55 @@ endif()
 
 # GAME, FCPE and NSF-HiFiGAN use the official ONNX Runtime C++ API.  The runtime is part of
 # the application package, while the considerably larger model files remain in
-# the optional models/ directory.  Linux packages use CPU inference; Windows
-# packages include the official DirectML provider and retain CPU fallback.
+# the optional models/ directory.  Linux and macOS packages use CPU inference;
+# Windows packages include the official DirectML provider and retain CPU fallback.
 option(HACHI_ENABLE_ONNX_ANALYSIS "Enable GAME/FCPE/NSF-HiFiGAN ONNX inference" ON)
-if(HACHI_ENABLE_ONNX_ANALYSIS AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+if(HACHI_ENABLE_ONNX_ANALYSIS AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     set(HACHI_ORT_VERSION "1.22.0")
-    if(WIN32)
+    set(HACHI_ORT_USE_DML FALSE)
+    if(WIN32 AND HACHI_TARGET_ARM64)
+        set(HACHI_ORT_ARCHIVE
+            "https://github.com/microsoft/onnxruntime/releases/download/v${HACHI_ORT_VERSION}/onnxruntime-win-arm64-${HACHI_ORT_VERSION}.zip")
+        set(HACHI_ORT_HASH "SHA256=7008f7ff82f8e7de563a22f2b590e08e706a1289eba606b93de2b56edfb1e04b")
+        set(HACHI_ORT_INCLUDE_REL "include")
+        set(HACHI_ORT_LIBRARY_REL "lib/onnxruntime.lib")
+        set(HACHI_ORT_RUNTIME_REL "lib/onnxruntime.dll")
+        set(HACHI_ORT_PROVIDERS_REL "lib/onnxruntime_providers_shared.dll")
+        set(HACHI_ORT_PACKAGE_NAME "onnxruntime.dll")
+    elseif(WIN32)
         set(HACHI_ORT_ARCHIVE
             "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/${HACHI_ORT_VERSION}")
         set(HACHI_ORT_HASH "SHA256=29f9872d786236b79aa83f94482f3a17c14297e4833768d6d0ed4883ee732e60")
         set(HACHI_ORT_INCLUDE_REL "build/native/include")
         set(HACHI_ORT_LIBRARY_REL "runtimes/win-x64/native/onnxruntime.lib")
         set(HACHI_ORT_RUNTIME_REL "runtimes/win-x64/native/onnxruntime.dll")
+        set(HACHI_ORT_PROVIDERS_REL "runtimes/win-x64/native/onnxruntime_providers_shared.dll")
         set(HACHI_ORT_PACKAGE_NAME "onnxruntime.dll")
+        set(HACHI_ORT_USE_DML TRUE)
         FetchContent_Declare(directml_runtime
             URL "https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4"
             URL_HASH "SHA256=4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9"
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
         FetchContent_MakeAvailable(directml_runtime)
+    elseif(APPLE)
+        # The universal2 archive supplies both slices required by the macOS
+        # universal package. Keep the CPU EP; CoreML is not required by the
+        # inference code and would add a second provider configuration.
+        set(HACHI_ORT_ARCHIVE
+            "https://github.com/microsoft/onnxruntime/releases/download/v${HACHI_ORT_VERSION}/onnxruntime-osx-universal2-${HACHI_ORT_VERSION}.tgz")
+        set(HACHI_ORT_HASH "SHA256=cfa6f6584d87555ed9f6e7e8a000d3947554d589efe3723b8bfa358cd263d03c")
+        set(HACHI_ORT_INCLUDE_REL "include")
+        set(HACHI_ORT_LIBRARY_REL "lib/libonnxruntime.${HACHI_ORT_VERSION}.dylib")
+        set(HACHI_ORT_RUNTIME_REL "lib/libonnxruntime.${HACHI_ORT_VERSION}.dylib")
+        set(HACHI_ORT_PACKAGE_NAME "libonnxruntime.${HACHI_ORT_VERSION}.dylib")
+    elseif(HACHI_TARGET_ARM64)
+        set(HACHI_ORT_ARCHIVE
+            "https://github.com/microsoft/onnxruntime/releases/download/v${HACHI_ORT_VERSION}/onnxruntime-linux-aarch64-${HACHI_ORT_VERSION}.tgz")
+        set(HACHI_ORT_HASH "SHA256=bb76395092d150b52c7092dc6b8f2fe4d80f0f3bf0416d2f269193e347e24702")
+        set(HACHI_ORT_INCLUDE_REL "include")
+        set(HACHI_ORT_LIBRARY_REL "lib/libonnxruntime.so")
+        set(HACHI_ORT_RUNTIME_REL "lib/libonnxruntime.so.${HACHI_ORT_VERSION}")
+        set(HACHI_ORT_PACKAGE_NAME "libonnxruntime.so.1")
     else()
         set(HACHI_ORT_ARCHIVE
             "https://github.com/microsoft/onnxruntime/releases/download/v${HACHI_ORT_VERSION}/onnxruntime-linux-x64-${HACHI_ORT_VERSION}.tgz")
@@ -504,7 +556,7 @@ endif()
 if(TARGET hachi_onnxruntime)
     target_link_libraries(HachiShifterNext PRIVATE hachi_onnxruntime)
     target_compile_definitions(HachiShifterNext PRIVATE HACHI_HAS_ONNX_ANALYSIS=1)
-    if(WIN32)
+    if(HACHI_ORT_USE_DML)
         target_include_directories(HachiShifterNext PRIVATE "${directml_runtime_SOURCE_DIR}/include")
         target_compile_definitions(HachiShifterNext PRIVATE HACHI_HAS_ORT_DML=1)
     else()
@@ -517,8 +569,11 @@ if(TARGET hachi_onnxruntime)
     if(WIN32)
         add_custom_command(TARGET HachiShifterNext POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${onnxruntime_SOURCE_DIR}/runtimes/win-x64/native/onnxruntime_providers_shared.dll"
-                "$<TARGET_FILE_DIR:HachiShifterNext>/onnxruntime_providers_shared.dll"
+                "${onnxruntime_SOURCE_DIR}/${HACHI_ORT_PROVIDERS_REL}"
+                "$<TARGET_FILE_DIR:HachiShifterNext>/onnxruntime_providers_shared.dll")
+    endif()
+    if(HACHI_ORT_USE_DML)
+        add_custom_command(TARGET HachiShifterNext POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${directml_runtime_SOURCE_DIR}/bin/x64-win/DirectML.dll"
                 "$<TARGET_FILE_DIR:HachiShifterNext>/DirectML.dll")
@@ -526,6 +581,14 @@ if(TARGET hachi_onnxruntime)
     if(UNIX AND NOT APPLE)
         set_target_properties(HachiShifterNext PROPERTIES
             BUILD_RPATH "$ORIGIN")
+    endif()
+    if(APPLE)
+        # ONNX Runtime's install name is @rpath/libonnxruntime.1.22.0.dylib.
+        # The packaging step copies that file next to the executable.
+        set_target_properties(HachiShifterNext PROPERTIES
+            BUILD_RPATH "@executable_path"
+            BUILD_WITH_INSTALL_RPATH TRUE
+            INSTALL_RPATH "@executable_path")
     endif()
 else()
     target_compile_definitions(HachiShifterNext PRIVATE HACHI_HAS_ONNX_ANALYSIS=0 HACHI_HAS_ORT_DML=0)

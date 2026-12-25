@@ -10228,7 +10228,7 @@ void PianoRollComponent::startTimePreview()
             std::unordered_set<juce::String> selected(edit.ids.begin(),edit.ids.end());
             for(const auto& lane:data.tracks)for(const auto& clip:lane.clips)
                 if(prepared->affects(clip.id))result->replaced.insert(clip.id);
-            session->commitReady.store(std::move(prepared),std::memory_order_release);
+            std::atomic_store_explicit(&session->commitReady,std::move(prepared),std::memory_order_release);
             for(const auto& lane:data.tracks)for(const auto& clip:lane.clips)
                 if(result->replaced.contains(clip.id)||std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return selected.contains(n.id);}))
                 {
@@ -14914,7 +14914,7 @@ void PianoRollComponent::mouseUp(const juce::MouseEvent& event)
 
 void PianoRollComponent::finishDrag()
 {
-    const auto prepared=timingSession?timingSession->commitReady.load(std::memory_order_acquire):nullptr;
+    const auto prepared=timingSession?std::atomic_load_explicit(&timingSession->commitReady,std::memory_order_acquire):nullptr;
     const auto completed=timingSession&&!timingSession->busy?timingSession->frame:nullptr;
     const auto document=timingSession?timingSession->document:0;
     const auto expected=timingSession?timingSession->revision:0;

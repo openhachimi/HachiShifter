@@ -4,7 +4,7 @@
 
 HachiShifter 是一款多轨歌声编辑器。你可以对录音逐音调音、用 UTAU 或 DiffSinger 音源合成歌声，再把各轨混音或分轨导出为 WAV。项目在 [HiFiShifter](https://github.com/ARounder-183/HiFiShifter) 的基础上继续开发，使用 C++20 和 JUCE。
 
-[下载已发布版本](https://github.com/openhachimi/HachiShifter/releases) · [五音名称](#辅伴赋曲与五音) · [Windows 构建](#windows-构建) · [开发文档](#开发文档)
+[下载已发布版本](https://github.com/openhachimi/HachiShifter/releases) · [五音名称](#辅伴赋曲与五音) · [Windows 构建](#windows-构建) · [macOS 构建](#macos-构建) · [Linux 构建](#linux-构建) · [开发文档](#开发文档)
 
 > `dev` 是开发分支。这里提供源码，已发布的安装包可能尚未包含下文的改动。音源库、大型模型和外置重采样器需要另外准备。
 
@@ -68,6 +68,49 @@ $app = Join-Path $PWD 'build-windows/HachiShifterNext_artefacts/Release'
 | DiffSinger | 构建时复制 `engines/diffsinger/pronunciation-data/`。另需兼容的 ONNX 音源和对应声码器。 |
 | 可选功能 | HAMOOD 的部分分析工具需要额外的 Python 依赖。「无中生有」为独立插件，见[插件说明](docs/tts-generator-plugin.md)。 |
 
+## macOS 构建
+
+需要 macOS 13.3 或更高版本、Xcode Command Line Tools、CMake 3.24 或更高版本，以及首次配置时联网下载 JUCE、yaml-cpp 和 ONNX Runtime 的权限。DMG 的背景、图标布局和校验依赖 Python 的 `dmgbuild`。
+
+```bash
+git clone --branch dev https://github.com/openhachimi/HachiShifter.git
+cd HachiShifter
+python3 -m pip install -r tools/requirements-dmg.txt
+./tools/build-macos-universal.sh
+```
+
+默认构建 `arm64;x86_64` Universal 应用并生成 `dist/HachiShifter-Next-dev-macOS-universal.dmg`。也可以只构建单架构：
+
+```bash
+HACHI_MACOS_ARCHITECTURES=arm64 HACHI_MACOS_BUILD_DIR=build/macos-aarch64 ./tools/build-macos-universal.sh
+HACHI_MACOS_ARCHITECTURES=x86_64 HACHI_MACOS_BUILD_DIR=build/macos-amd64 ./tools/build-macos-universal.sh
+```
+
+脚本使用 `-S juce`，自动处理 ONNX Runtime、应用签名与 DMG 验证。完整依赖、签名、最低系统和裁剪 Universal 流程见[macOS 与 Linux 跨平台构建](docs/cross-platform-build.md)。
+
+## Linux 构建
+
+以下以 Ubuntu 24.04 为例；其他发行版需安装同等的 ALSA、FreeType、Fontconfig、OpenGL、X11 与 libxkbcommon 开发包。还需要 CMake、Ninja、GCC/Clang、Python 3、`patchelf`、`file`、`curl` 和 `xvfb`（用于冒烟测试）。
+
+```bash
+sudo apt-get update
+sudo apt-get install -y cmake ninja-build g++ pkg-config patchelf file xvfb xauth curl \
+  libasound2-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev \
+  libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxrender-dev \
+  libxrandr-dev libxfixes-dev libxi-dev libxxf86vm-dev libxss-dev \
+  libxkbcommon-dev libxcomposite-dev
+mkdir -p .cache/tools
+arch="$(uname -m)"
+curl -L --retry 5 "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${arch}.AppImage" -o .cache/tools/appimagetool.AppImage
+curl -L --retry 5 "https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-${arch}" -o .cache/tools/appimage-runtime
+chmod +x .cache/tools/appimagetool.AppImage
+APPIMAGETOOL="$PWD/.cache/tools/appimagetool.AppImage" \
+APPIMAGE_RUNTIME_FILE="$PWD/.cache/tools/appimage-runtime" \
+  ./tools/build-linux-appimage.sh
+```
+
+脚本按 `uname -m` 自动选择 amd64 或 aarch64，构建并生成 `dist/HachiShifter-Next-dev-Linux-<arch>.AppImage`。没有 FUSE 的环境可以用 `APPIMAGE_EXTRACT_AND_RUN=1` 运行。依赖包、构建脚本和 aarch64 注意事项见[macOS 与 Linux 跨平台构建](docs/cross-platform-build.md)。
+
 ## 验证
 
 本次 Windows x64 构建通过 88 项编辑器回归和 84 项 DiffSinger 对照检查。两套真实音源完成了合成和 WAV 导出。测试环境、输入范围和未覆盖项记录在[验证记录](docs/MIGRATION-031.md#fbfq-1225)。
@@ -85,7 +128,7 @@ python -B tools/run-editor-smoke.py --exe "$app/HachiShifter Next.exe" --runtime
 
 - [代码总览](docs/AI_CODE_GUIDE.md) · [逐文件索引](docs/AI_SOURCE_INDEX.md) · [接口与架构](docs/AI_INTERFACE_ARCHITECTURE.md) · [公开接口清单](docs/AI_API_REFERENCE.md)
 - [当前改动与历史记录](docs/CHANGELIST-031.md) · [源码状态](docs/SOURCE_STATUS.md) · [维护交接](docs/AGENT_HANDOFF.md) · [协作说明](AGENTS.md)
-- [运行资源与打包](docs/packaging.md) · [实时 MCP 工具参数](docs/mcp-live-tools.json)
+- [运行资源与打包](docs/packaging.md) · [跨平台构建](docs/cross-platform-build.md) · [实时 MCP 工具参数](docs/mcp-live-tools.json)
 
 ## 来源与许可
 

@@ -85,9 +85,8 @@ private:
 
     static juce::File journal(const juce::String& id, bool create)
     {
-        const auto root = juce::SystemStats::getEnvironmentVariable("APPDATA", {});
-        if (!juce::File::isAbsolutePath(root)) return {};
-        juce::File folder(root);
+        juce::File folder(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory));
+        if (folder.getFullPathName().isEmpty()) return {};
         for (const auto* component : { "HachiShifter", "AI", "shared" })
         {
             folder = folder.getChildFile(component);
@@ -98,7 +97,11 @@ private:
         if (file.existsAsFile())
         {
             std::error_code error;
+#if JUCE_WINDOWS
             const auto path = std::filesystem::path(file.getFullPathName().toWideCharPointer());
+#else
+            const auto path = std::filesystem::path(file.getFullPathName().toStdString());
+#endif
             if (std::filesystem::hard_link_count(path, error) != 1 || error) return {};
         }
         return file;

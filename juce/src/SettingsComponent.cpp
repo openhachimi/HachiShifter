@@ -723,9 +723,14 @@ void SettingsComponent::chooseUtauVoicebank()
 
 void SettingsComponent::chooseUtauWavtool()
 {
+#if JUCE_WINDOWS
+    constexpr auto wildcard = "*.exe;*.bat;*.cmd";
+#else
+    constexpr auto wildcard = "*";
+#endif
     pathChooser = std::make_unique<juce::FileChooser>(
         strings.text("settings.chooseUtauWavtool"),
-        initialPathFor(utauWavtoolPath, false), "*.exe;*.bat;*.cmd");
+        initialPathFor(utauWavtoolPath, false), wildcard);
     juce::Component::SafePointer<SettingsComponent> safe(this);
     pathChooser->launchAsync(juce::FileBrowserComponent::openMode
                                  | juce::FileBrowserComponent::canSelectFiles,
@@ -755,9 +760,14 @@ void SettingsComponent::resamplerPicked(const juce::File& file)
 
 void SettingsComponent::chooseUtauResampler()
 {
+#if JUCE_WINDOWS
+    constexpr auto wildcard = "*.exe;*.bat;*.cmd";
+#else
+    constexpr auto wildcard = "*";
+#endif
     pathChooser = std::make_unique<juce::FileChooser>(
         strings.text("settings.chooseUtauResampler"),
-        initialPathFor(utauResamplerPath, false), "*.exe;*.bat;*.cmd");
+        initialPathFor(utauResamplerPath, false), wildcard);
     juce::Component::SafePointer<SettingsComponent> safe(this);
     pathChooser->launchAsync(juce::FileBrowserComponent::openMode
                                  | juce::FileBrowserComponent::canSelectFiles,

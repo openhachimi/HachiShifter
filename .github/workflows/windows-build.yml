@@ -3,6 +3,7 @@ name: Windows build
 on:
   push:
     branches:
+      - dev
       - new
       - next
   workflow_dispatch:
@@ -166,3 +167,125 @@ jobs:
           $exe = "HachiShifterNext-windows-x64/HachiShifterNext.exe"
           & $exe --smoke-melodyne-provider
           Write-Host "provider probe exit code: $LASTEXITCODE"
+
+  build-windows-arm64:
+    name: Windows arm64 (model-free)
+    runs-on: windows-11-arm
+
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '4'
+      FETCH_CACHE: ${{ github.workspace }}\.cache\hachishifter-fetch-arm64
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Cache FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FETCH_CACHE }}
+          key: hachi-fetch-windows-arm64-${{ hashFiles('juce/CMakeLists.txt') }}
+          restore-keys: |
+            hachi-fetch-windows-arm64-
+
+      - name: Configure
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+
+      - name: Configure CMake
+        run: |
+          cmake -S juce -B build-windows-arm64 `
+            -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DFETCHCONTENT_BASE_DIR="$env:FETCH_CACHE"
+
+      - name: Build
+        run: cmake --build build-windows-arm64 --target HachiShifterNext --parallel 4
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $binary = Get-Item -LiteralPath 'build-windows-arm64/HachiShifterNext_artefacts/Release/HachiShifter Next.exe'
+
+          $stage = "HachiShifterNext-windows-arm64"
+          if (Test-Path -LiteralPath $stage) { throw 'Expected a fresh CI stage' }
+          New-Item -ItemType Directory -Path "$stage/models" -Force | Out-Null
+          Copy-Item $binary.FullName "$stage/HachiShifterNext.exe"
+
+          # ONNX Runtime is copied beside the executable by the CMake POST_BUILD
+          # step. Windows arm64 uses the CPU provider only (no DirectML.dll).
+          $runtimeDir = $binary.DirectoryName
+          $languages = Join-Path $runtimeDir "lang"
+          if (-not (Test-Path (Join-Path $languages "translations.tsv") -PathType Leaf)) {
+            throw "Missing external UI translations: $languages"
+          }
+          Copy-Item $languages "$stage/lang" -Recurse
+          foreach ($dll in @("onnxruntime.dll", "onnxruntime_providers_shared.dll")) {
+            $source = Join-Path $runtimeDir $dll
+            if (-not (Test-Path $source)) { throw "Missing runtime library: $dll" }
+            Copy-Item $source "$stage/$dll"
+          }
+
+          Copy-Item LICENSE "$stage/LICENSE"
+
+          $engines = Join-Path $runtimeDir "engines"
+          if (-not (Test-Path $engines -PathType Container)) {
+            throw "Missing engine resources: $engines"
+          }
+          New-Item -ItemType Directory -Path "$stage/engines" | Out-Null
+          Copy-Item "$engines/diffsinger" "$stage/engines/diffsinger" -Recurse
+          $policy = Get-Content -Raw -Encoding utf8 packaging/profiles.json | ConvertFrom-Json
+          foreach ($rel in $policy.required_in_both | Where-Object { $_ -like 'engines/diffsinger/*' }) {
+            if (-not (Get-Item -LiteralPath (Join-Path $stage $rel)).Length) { throw "Missing bridge input: $rel" }
+          }
+          New-Item -ItemType Directory -Force -Path "$stage/licenses/hifisampler" | Out-Null
+          Copy-Item third_party/hifisampler/LICENSE, third_party/hifisampler/NOTICE.txt "$stage/licenses/hifisampler/"
+          New-Item -ItemType Directory -Force -Path "$stage/licenses/openutau" | Out-Null
+          Copy-Item third_party/openutau/LICENSE.txt, third_party/openutau/NOTICE.md "$stage/licenses/openutau/"
+
+          # Models stay out of the package.
+          if ((Get-ChildItem "$stage/models" -Recurse -File).Count -ne 0 -or
+              (Get-ChildItem $stage -Recurse -File | Where-Object { $_.Extension -in '.onnx','.pt','.pth','.ckpt','.safetensors' })) {
+            throw "The package must not ship model files"
+          }
+
+          Compress-Archive -Path "$stage/*" -DestinationPath "$stage-no-model.zip" -Force
+          (Get-FileHash "$stage-no-model.zip" -Algorithm SHA256).Hash |
+            Out-File "$stage-no-model.zip.sha256" -Encoding ascii
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: HachiShifterNext-windows-arm64-no-model
+          path: |
+            HachiShifterNext-windows-arm64-no-model.zip
+            HachiShifterNext-windows-arm64-no-model.zip.sha256
+          retention-days: 30
+
+      - name: Verify packaged arm64 executable and run smoke tests
+        shell: pwsh
+        run: |
+          $env:HACHI_TEST_SETTINGS_DIR = "$env:RUNNER_TEMP\hachi-arm64-settings"
+          $exe = (Resolve-Path 'HachiShifterNext-windows-arm64/HachiShifterNext.exe').Path
+          if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne 'dev') {
+            throw 'Expected rolling dev executable metadata'
+          }
+          if (-not (Test-Path -LiteralPath 'HachiShifterNext-windows-arm64/lang/translations.tsv')) {
+            throw 'Packaged external translations are missing'
+          }
+          foreach ($case in @('smoke-track-types','smoke-engine-view-capabilities','smoke-focused-defaults','smoke-transition-pair-import-options','smoke-translation-file','smoke-translation-no-file','smoke-mld5-false-uv-audio','smoke-mld5-continuous-audio','smoke-mld5-render-order-ui')) {
+            $out = Join-Path $env:RUNNER_TEMP $case
+            New-Item -ItemType Directory -Force $out | Out-Null
+            $process = Start-Process -FilePath $exe -ArgumentList @("--$case", $out) -PassThru -RedirectStandardOutput "$out\stdout.txt" -RedirectStandardError "$out\stderr.txt"
+            $handle = $process.Handle
+            if (-not $process.WaitForExit(180000)) { $process.Kill(); throw "$case timed out" }
+            if ($null -eq $process.ExitCode -or $process.ExitCode -ne 0) {
+              Get-Content "$out\stderr.txt" -Encoding utf8
+              throw "${case} failed: $($process.ExitCode)"
+            }
+            Get-Content "$out\stdout.txt"
+          }
