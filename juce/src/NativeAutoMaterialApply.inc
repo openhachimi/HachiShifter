@@ -8,7 +8,7 @@ bool nativeAutomaticMaterialBridgeSupported(const TrackData& track, juce::String
             && track.pitchAlgorithm != PitchAlgorithm::mld5 && !isWcsPitch(track.pitchAlgorithm))
         || track.stretchAlgorithm == StretchAlgorithm::wcsNonLoop
         || track.stretchAlgorithm == StretchAlgorithm::hifiShifterMel)
-    { error = "Automatic material bridges require native MLD5, WCSNDM, NSF or WORLD and a supported stretch mode"; return false; }
+    { error = juce::String::fromUTF8("Automatic material bridges require native FBFQ·羽, WCSNDM, NSF or WORLD and a supported stretch mode"); return false; }
     return true;
 }
 

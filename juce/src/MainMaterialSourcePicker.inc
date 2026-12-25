@@ -81,7 +81,7 @@ juce::String MainComponent::materialPickerStatusText(const std::shared_ptr<Mater
         if(view.mode=="exact")return s->query+": "+strings.text("material.noWheelCandidates");
         return strings.text("material.noAliasMatch").replace("{query}",s->query);
     }
-    if(q.rendererEligible==0)return strings.text("material.rendererRejected").replace("{query}",s->query).replace("{algorithm}",s->rendererName);
+    if(q.rendererEligible==0)return strings.text("material.rendererRejected").replace("{query}",s->query).replace("{algorithm}",fbfq::rendererLabel(s->rendererName, strings));
     return strings.text("material.filteredReason").replace("{quality}",juce::String(juce::int64(q.rejectedByQuality)))
         .replace("{stretch}",juce::String(juce::int64(q.rejectedByStretch))).replace("{capability}",juce::String(juce::int64(q.rejectedByCapability)))
         .replace("{prefix}",q.prefixBudgetEvaluated?juce::String(juce::int64(q.rejectedByPrefixBudget)):strings.text("material.notEvaluated"));
@@ -94,7 +94,7 @@ juce::String MainComponent::materialPickerModeText(const std::shared_ptr<Materia
     if(view.mode=="prefix"&&view.textMatches>0)return strings.text("material.modePrefix").replace("{query}",s->query).replace("{prefix}",view.matched);
     if(view.mode=="substring")return strings.text("material.modeSubstring").replace("{query}",s->query);
     if(view.mode=="prefix")return strings.text("material.noSuggestions").replace("{query}",s->query);
-    return strings.text(s->diagnosticPitchDurationOnly.load()?"material.modePitchDuration":"material.modeExact").replace("{algorithm}",s->rendererName);
+    return strings.text(s->diagnosticPitchDurationOnly.load()?"material.modePitchDuration":"material.modeExact").replace("{algorithm}",fbfq::rendererLabel(s->rendererName, strings));
 }
 void MainComponent::diagnosticMaterialPickerExpireLookupForTest()
 {
@@ -247,8 +247,10 @@ void MainComponent::presentMaterialPronunciationInput(const std::shared_ptr<Mate
             // no @analysis of its own. Reuse only a fully validated payload for
             // the SAME complete WAV SHA from the captured inventory documents.
             // Paths, filenames and annotation offsets are never pitch proof.
-            if(valid&&!facts)for(const auto& [path,document]:prepared->catalogue.validatedDocuments)
+            if(valid&&!facts)for(const auto& entry:prepared->catalogue.validatedDocuments)
             {
+                const auto& path=entry.first;
+                const auto& document=entry.second;
                 if(!session->active)return;
                 const auto owner=std::find_if(document->audio.begin(),document->audio.end(),[](const auto& a){return a.analysisCache.isNotEmpty();});
                 if(owner==document->audio.end())continue;

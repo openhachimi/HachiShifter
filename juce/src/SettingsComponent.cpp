@@ -1,4 +1,5 @@
 #include "SettingsComponent.h"
+#include "FbfqLabels.h"
 #include "WindowLayout.h"
 #include "AudioEngine.h"
 #include "VoicebankFolderChooser.h"
@@ -107,7 +108,7 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     theme.addItem("Light", 2);
     theme.setComponentID("settings-theme");
     noteStyle.setComponentID("settings-note-style");
-    noteStyle.addItem("mld", 1);
+    noteStyle.addItem(strings.text("algo.pitch.fbfq"), 1);
     noteStyle.addItem("rep", 2);
     interfacePage.addRow(languageLabel, language);
     interfacePage.addRow(themeLabel, theme);
@@ -243,9 +244,7 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     melodyneCompose.addItem("Audio only", 4);
     melodynePitchSource.addItem("Project data", 1);
     melodynePitchSource.addItem("GAME + FCPE / Native fallback", 2);
-    importedAlgorithm.addItem("F8FQ-A", 1);
-    importedAlgorithm.addItem(strings.text("algo.pitch.mld3Crisp"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3));
-    importedAlgorithm.addItem(strings.text("algo.pitch.mld3Smooth"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth));
+    fbfq::updateChoices(importedAlgorithm, strings);
     importedAlgorithm.addItem("nsf-hifigan", 2);
     importedAlgorithm.addItem("WORLD", 3);
     for(auto& c:nativeWcsChoices)if(visibleWcs(c.algorithm))importedAlgorithm.addItem(c.label,c.id);
@@ -657,8 +656,8 @@ void SettingsComponent::setTexts()
     melodynePitchSource.changeItemText(1, strings.text("settings.pitchProject"));
     melodynePitchSource.changeItemText(2, strings.text("settings.pitchReanalyse"));
     importedAlgorithmLabel.setText(strings.text("settings.importAlgorithm"), juce::dontSendNotification);
-    importedAlgorithm.changeItemText(pitchAlgorithmPickerItem(PitchAlgorithm::mld3), strings.text("algo.pitch.mld3Crisp"));
-    importedAlgorithm.changeItemText(pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth), strings.text("algo.pitch.mld3Smooth"));
+    fbfq::updateChoices(importedAlgorithm, strings);
+    noteStyle.changeItemText(1, strings.text("algo.pitch.fbfq"));
     importedStretchAlgorithmLabel.setText(strings.text("settings.importStretchAlgorithm"),
                                            juce::dontSendNotification);
     refreshImportedStretchItems(importedStretchAlgorithm.getSelectedId());

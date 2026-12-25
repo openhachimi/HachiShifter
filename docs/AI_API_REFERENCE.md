@@ -2410,14 +2410,14 @@ Headless 命令来自 `McpServer::diagnosticTools`；Live 复用它并叠加窗�
 
 ## 范围与静态体量
 
-扫描自有 `juce/src` 非测试 `.h/.cpp/.inc`：376 个文件，191,919 行（包括注释和空行）。不含 juce/third_party、tests 和名称带 Smoke 的包含单元。
+扫描自有 `juce/src` 非测试 `.h/.cpp/.inc`：377 个文件，192,025 行（包括注释和空行）。不含 juce/third_party、tests 和名称带 Smoke 的包含单元。
 
 | 文件 | 行数 |
 | --- | --- |
 | [juce/src/Main.cpp](../juce/src/Main.cpp) | 22,177 |
 | [juce/src/ProjectModel.cpp](../juce/src/ProjectModel.cpp) | 16,610 |
 | [juce/src/PianoRollComponent.cpp](../juce/src/PianoRollComponent.cpp) | 15,334 |
-| [juce/src/MainComponent.cpp](../juce/src/MainComponent.cpp) | 11,250 |
+| [juce/src/MainComponent.cpp](../juce/src/MainComponent.cpp) | 11,247 |
 | [juce/src/AudioEngine.cpp](../juce/src/AudioEngine.cpp) | 9,735 |
 | [juce/src/NativeMaterialWaveformEditor.cpp](../juce/src/NativeMaterialWaveformEditor.cpp) | 3,148 |
 | [juce/src/backend/UtauRenderer.cpp](../juce/src/backend/UtauRenderer.cpp) | 3,049 |

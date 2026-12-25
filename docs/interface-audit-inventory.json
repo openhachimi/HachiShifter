@@ -12662,6 +12662,12 @@
       "sha256": "4ebfb26a1fa08c56e7f2094be3e3ad1560a2b3305d09ff04b599cd47572cda1a"
     },
     {
+      "file": "juce/src/FbfqLabels.h",
+      "lines": 105,
+      "bytes": 4061,
+      "sha256": "0d65ea1a66897c9eaa5cacf6235e48c09f6af00fb61aaa6a54531b302f3b600b"
+    },
+    {
       "file": "juce/src/FlagCurveDrawing.h",
       "lines": 65,
       "bytes": 2925,
@@ -12813,9 +12819,9 @@
     },
     {
       "file": "juce/src/MainComponent.cpp",
-      "lines": 11250,
-      "bytes": 639094,
-      "sha256": "fee5a28094738965ba00870d8b7db6af5623cbfc6c537048f9ff30633967f66b"
+      "lines": 11247,
+      "bytes": 638704,
+      "sha256": "3dc2cef1b4a0550f0d212d5ddba18b0322d5dc436ad7942489dbeb8439674ca1"
     },
     {
       "file": "juce/src/MainComponent.h",
@@ -12844,8 +12850,8 @@
     {
       "file": "juce/src/MainComponentMcp.cpp",
       "lines": 1936,
-      "bytes": 166515,
-      "sha256": "de172c5febeccc24ce2cb05ecd7c9dab6bc591140d86f0d9dcce021bc2501678"
+      "bytes": 166555,
+      "sha256": "3aa40fdb1a7be72d4b8857bbab4c49673bdf9c6a439e3c2085a0c27dd0634f35"
     },
     {
       "file": "juce/src/MainJapaneseAutoAnnotation.cpp",
@@ -12861,9 +12867,9 @@
     },
     {
       "file": "juce/src/MainMaterialSourcePicker.inc",
-      "lines": 1142,
-      "bytes": 92911,
-      "sha256": "86e15331ad8734198f5e2846d130ee3f37e7a78baec667e853472f28a361cdbe"
+      "lines": 1144,
+      "bytes": 93058,
+      "sha256": "ccab88b01f3c66300584200101525cd8ad8099158852b056f99db3ea21d14ae6"
     },
     {
       "file": "juce/src/MainMelodyneWorkflow.cpp",
@@ -13078,8 +13084,8 @@
     {
       "file": "juce/src/NativeAutoMaterialApply.inc",
       "lines": 1074,
-      "bytes": 82237,
-      "sha256": "d0a4ddd83d504e704f8705ae0f985f2e55caff3a34ce4cc11e8c09685ee7a328"
+      "bytes": 82266,
+      "sha256": "4cde3de2a06acfcb68d5b7f75fb21e0d5d2c6ab029212a54f6ad994cf76fbb92"
     },
     {
       "file": "juce/src/NativeAutoMaterialDiagnostics.cpp",
@@ -13119,9 +13125,9 @@
     },
     {
       "file": "juce/src/NativeAutoMaterialPlan.h",
-      "lines": 1002,
-      "bytes": 69900,
-      "sha256": "dc6796078b37a47364837d85a404c38889182a797542393386ceac30513f8f47"
+      "lines": 1004,
+      "bytes": 70080,
+      "sha256": "356582c7341f2b872b03e8537e74b08fdf5aac33373c66207323a60fdc6e84c8"
     },
     {
       "file": "juce/src/NativeAutoMaterialProjectBuilder.cpp",
@@ -13785,9 +13791,9 @@
     },
     {
       "file": "juce/src/SettingsComponent.cpp",
-      "lines": 844,
-      "bytes": 48101,
-      "sha256": "22bb546e7f664860e8c75e93e499d1adbe6b385fc33bdc29f2b1ba21c111c127"
+      "lines": 843,
+      "bytes": 47782,
+      "sha256": "dd13d370c5bf8c5f9cbda96dffccc40446f4baf2ff1d74129dd10f34e82855e9"
     },
     {
       "file": "juce/src/SettingsComponent.h",
@@ -13875,9 +13881,9 @@
     },
     {
       "file": "juce/src/TrackListComponent.cpp",
-      "lines": 693,
-      "bytes": 35301,
-      "sha256": "f22da7961a0aa262a3d0336bacb058ddd4ff134a0718ac7c8ef839c92dad81aa"
+      "lines": 694,
+      "bytes": 35256,
+      "sha256": "0a4978b075e690964fcba04e1fbd1cd9646c5924bc947e07a18cfb1c5c9b0022"
     },
     {
       "file": "juce/src/TrackListComponent.h",
@@ -14272,8 +14278,8 @@
     {
       "file": "juce/src/backend/McpServer.cpp",
       "lines": 2281,
-      "bytes": 136794,
-      "sha256": "f5e544a58de94f20c16c363608bda5432e1d9c064960df153db150392ee6daa7"
+      "bytes": 136833,
+      "sha256": "08cd49de5f2c01a05335c88b073cebb90afb412f1901c30b5d5f1cee59c7d96f"
     },
     {
       "file": "juce/src/backend/McpServer.h",

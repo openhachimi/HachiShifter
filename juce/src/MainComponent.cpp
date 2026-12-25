@@ -4,6 +4,7 @@
 #include "PanValueDialog.h"
 #include "VoicebankFolderChooser.h"
 #include "MainComponent.h"
+#include "FbfqLabels.h"
 #include "TtsMaterialMove.h"
 #include "TtsMaterialExport.h"
 #include "SpliceEditor.h"
@@ -892,9 +893,7 @@ MainComponent::MainComponent()
         lastTimelineX=x;lastPianoX=pianoViewport.getViewPositionX();
     };
 
-    pitchAlgorithm.addItem("F8FQ-A", 1);
-    pitchAlgorithm.addItem(strings.text("algo.pitch.mld3Crisp"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3));
-    pitchAlgorithm.addItem(strings.text("algo.pitch.mld3Smooth"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth));
+    fbfq::updateChoices(pitchAlgorithm, strings);
     pitchAlgorithm.addItem("nsf-hifigan", 2);
     pitchAlgorithm.addItem("WORLD", 3);
     for(auto& c:nativeWcsChoices)if(visibleWcs(c.algorithm))pitchAlgorithm.addItem(c.label,c.id);
@@ -2131,9 +2130,7 @@ void MainComponent::refreshTrackPitchItems(const TrackData* track)
     const auto previous=pitchAlgorithm.getSelectedId();pitchAlgorithm.clear(juce::dontSendNotification);
     if(type==TrackType::hachi)
     {
-        pitchAlgorithm.addItem("F8FQ-A", 1);
-        pitchAlgorithm.addItem(strings.text("algo.pitch.mld3Crisp"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3));
-        pitchAlgorithm.addItem(strings.text("algo.pitch.mld3Smooth"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth));
+        fbfq::updateChoices(pitchAlgorithm, strings);
         pitchAlgorithm.addItem("nsf-hifigan", 2);
         pitchAlgorithm.addItem("WORLD", 3);
         for(auto& c:nativeWcsChoices)if(visibleWcs(c.algorithm))pitchAlgorithm.addItem(c.label,c.id);
@@ -6837,8 +6834,8 @@ void MainComponent::timerCallback()
             }
             else
             {
-                const auto backend = audio.activeRenderBackends();
-                const auto renderWarning = audio.activeRenderWarnings();
+                const auto backend = fbfq::statusText(audio.activeRenderBackends(), strings);
+                const auto renderWarning = fbfq::warningText(audio.activeRenderWarnings());
                 // Edits the chosen backend cannot honour: editing never hides a
                 // feature, so this is the one place the difference is stated.
                 const auto capabilityEngine = audio.currentUtauOutputEngine();
@@ -7836,11 +7833,11 @@ void MainComponent::ensureAssetManager()
                 if(unique.empty()||cancel->load())return;
                 juce::String issue;const auto signature=MaterialSourceAnalysisCache::signature(config,issue);
                 int reused=0,analysed=0;
-                if(signature.isNotEmpty())for(const auto& [sha,src]:unique)
+                if(signature.isNotEmpty())for(const auto& item:unique)
                 {
                     if(cancel->load())return;
                     juce::String why;bool hit=false;
-                    if(inbox::warm(root,src,config,signature,[cancel]{return cancel->load();},hit,why))
+                    if(inbox::warm(root,item.second,config,signature,[cancel]{return cancel->load();},hit,why))
                     {if(hit)++reused;else ++analysed;}
                     else if(why.isNotEmpty())issue=why;
                 }

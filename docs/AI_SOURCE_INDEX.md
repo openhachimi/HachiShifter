@@ -1,5 +1,9 @@
 ## 0.31 → dev 276 集成导航（优先）
 
+**五音版**　[合入与验证记录](MIGRATION-031.md#fbfq-1225)。嵌套分割看 `ProjectModel.cpp`，音频复制看 `NativeAudioClipboard.h`，扳手同步看 `MainRegistrationView.inc`，拼接音高看 `SpliceEditor.h` 和 `SpliceModel.inc`，实时混音看 `MainComponentMcp.cpp` 和 `AudioEngine.cpp`。DiffSinger 入口为 `backend/DiffSingerRenderer.cpp`，转入 `backend/DiffSingerNative.cpp` 与 `backend/DiffSingerLexicon.cpp`。
+
+**变调菜单显示名称**　[辅伴赋曲](../juce/src/FbfqLabels.h) 的 FBFQ·羽 对应 `mld5`，FBFQ·角 清脆对应 `mld3`，FBFQ·角 平滑对应 `mld3-smooth`。下文保留历史名称。
+
 121：扳手实时对应工程音符。入口 `MainRegistrationView.inc`（`showPlacementInRegistration`、`commitRegistrationEdit`、`refreshRegistrationFromProject`），诊断 `--smoke-wrench-sync <输出> [工程]`。124：拼接素材音高见 `NativeTrimSource.h` 的 `adoptSplicePitch`，诊断 `--smoke-splice-pitch`。122：跨片段分段见 `registrationPieces` 与 `ProjectModel::editWrenchPieces`。
 
 120：DiffSinger 改为 `DiffSingerNative.cpp`／`DiffSingerLexicon.cpp` 进程内 ONNX，不再启动 Python；参考对比见 `tools/diffsinger-native`。

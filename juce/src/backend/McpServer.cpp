@@ -585,7 +585,7 @@ juce::var McpServer::diagnosticTools()
                 { .name = "normalize_volume", .type = "boolean",
                   .description = "Even out the level across the track" },
                 { .name = "pitch_algorithm", .type = "string",
-                  .description = "What sings the notes. mld3 selects MLD3 Crisp; mld3-smooth selects MLD3 Smooth. "
+                  .description = "What sings the notes. mld5 selects FBFQ·羽. mld3 selects FBFQ·角 Crisp. mld3-smooth selects FBFQ·角 Smooth. "
                                  "utau is a plain UTAU track; utau4 (jie) and utaumou (mou) are the four-region modes.",
                   .choices = { "mld5", "mld3", "mld3-smooth", "wcsndm-k2", "wcsndm-pk", "wcsndm-k0", "wcsndm-k1", "wcsndm-v1", "wcsndm-v2", "wcsndm-hf", "wcsndm-hn", "world", "vslib", "nsf-hifigan",
                                "utau", "utau4", "jie", "utaumou", "mou" } },
@@ -602,7 +602,7 @@ juce::var McpServer::diagnosticTools()
                   .description = "Whether notes are joined before or after they are processed",
                   .choices = { "process-then-splice", "stretch-splice-then-pitch" } },
                 { .name = "merge_contiguous_source", .type = "boolean",
-                  .description = "Render proven continuous same-source material as one session before slicing; new MLD5 selections default true, NSF keeps its existing false default. Combine process-then-splice with false for independent per-clip rendering, or true for source-continuous rendering." },
+                  .description = "Render proven continuous same-source material as one session before slicing; new FBFQ·羽 selections default true, NSF keeps its existing false default. Combine process-then-splice with false for independent per-clip rendering, or true for source-continuous rendering." },
                 { .name = "utau_global_flags", .type = "string",
                   .description = "Flags handed to the engine for every note of this track" },
                 { .name = "voicebank_directory", .type = "string",

@@ -467,7 +467,7 @@ target_include_directories(HachiShifterNext PRIVATE
 if(MSVC)
     # The combined diagnostic entry point contains both upstream and local
     # smoke fixtures. Reserve sufficient main-thread stack for its MSVC frame.
-    target_link_options(HachiShifterNext PRIVATE /STACK:8388608)
+    target_link_options(HachiShifterNext PRIVATE /STACK:16777216)
     # Avoid relying on the newer constexpr mutex ABI during startup when an
     # older compatible VC runtime (including Wine's implementation) is loaded.
     target_compile_definitions(HachiShifterNext PRIVATE _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)

@@ -2727,7 +2727,7 @@
         },
         "pitch_algorithm": {
           "type": "string",
-          "description": "What sings the notes. mld3 selects MLD3 Crisp; mld3-smooth selects MLD3 Smooth. utau is a plain UTAU track; utau4 (jie) and utaumou (mou) are the four-region modes.",
+          "description": "What sings the notes. mld5 selects FBFQ·羽. mld3 selects FBFQ·角 Crisp. mld3-smooth selects FBFQ·角 Smooth. utau is a plain UTAU track; utau4 (jie) and utaumou (mou) are the four-region modes.",
           "enum": [
             "mld5",
             "mld3",
@@ -2790,7 +2790,7 @@
         },
         "merge_contiguous_source": {
           "type": "boolean",
-          "description": "Render proven continuous same-source material as one session before slicing; new MLD5 selections default true, NSF keeps its existing false default. Combine process-then-splice with false for independent per-clip rendering, or true for source-continuous rendering."
+          "description": "Render proven continuous same-source material as one session before slicing; new FBFQ·羽 selections default true, NSF keeps its existing false default. Combine process-then-splice with false for independent per-clip rendering, or true for source-continuous rendering."
         },
         "utau_global_flags": {
           "type": "string",

@@ -685,7 +685,9 @@ inline Plan plan(const std::vector<ScoreNote>& notes, const std::vector<Candidat
     struct State
     {
         bool reached = false;
-        std::size_t holes = 0, parent = none, retained = none, gapNote = none, bridge = none;
+        std::size_t holes = 0, parent = std::numeric_limits<std::size_t>::max(),
+                    retained = std::numeric_limits<std::size_t>::max(), gapNote = std::numeric_limits<std::size_t>::max(),
+                    bridge = std::numeric_limits<std::size_t>::max();
         double cost = 0, increment = 0, bridgeCost = 0;RecommendationCost rank;
         std::size_t nonContext = 0, cvOnly = 0; // capability deficits, after coverage/eligibility
         std::size_t uncoveredJunctions=0;

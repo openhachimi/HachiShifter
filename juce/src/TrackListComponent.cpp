@@ -1,4 +1,5 @@
 #include "TrackListComponent.h"
+#include "FbfqLabels.h"
 #include "Theme.h"
 #include <algorithm>
 #include <array>
@@ -11,18 +12,18 @@ namespace
 juce::String algorithmLabel(const TrackData& track, const juce::String& outputName)
 {
     if(trackIsDiffSinger(track))return "DiffSinger";
+    const auto* fbfqKey = fbfq::variantKey(track.pitchAlgorithm);
     const auto pitch = track.pitchAlgorithm == PitchAlgorithm::nsfHifigan
         ? juce::String("nsf-hifigan") + (utauModeUsesRegions(track.utauMode)
             ? " · " + utauModeLabel(track.utauMode) : juce::String())
         : track.pitchAlgorithm == PitchAlgorithm::world ? juce::String("WORLD")
         : track.pitchAlgorithm == PitchAlgorithm::vocalShifter ? juce::String("vslib")
-        : track.pitchAlgorithm == PitchAlgorithm::mld3 ? I18n::uiText("algo.pitch.mld3Crisp")
-        : track.pitchAlgorithm == PitchAlgorithm::mld3Smooth ? I18n::uiText("algo.pitch.mld3Smooth")
+        : fbfqKey ? fbfq::shortLabel(fbfqKey)
         : legacyWcs(track.pitchAlgorithm)?juce::String("WCSNDM")
         : isWcsPitch(track.pitchAlgorithm) ? juce::String(wcsChoice(track.pitchAlgorithm)->label)
         : track.pitchAlgorithm == PitchAlgorithm::utau
             ? utauModeLabel(track.utauMode)
-        : juce::String("F8FQ-A");
+        : fbfq::shortLabel("algo.pitch.mld5");
     const auto stretch = track.stretchAlgorithm == StretchAlgorithm::variableMelHop
         ? juce::String("variable-mel-hop")
         : track.stretchAlgorithm == StretchAlgorithm::loop ? juce::String("loop")

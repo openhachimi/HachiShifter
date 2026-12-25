@@ -1,64 +1,87 @@
+<p align="center"><img src="juce/resources/icon-small.png" width="72" alt=""></p>
+
 # HachiShifter Next
 
-HachiShifter 是用于录音调音、UTAU 音源合成与 DiffSinger 歌声合成的桌面编辑器。本仓库基于 [HiFiShifter](https://github.com/ARounder-183/HiFiShifter) 的项目历史继续开发，当前整合版采用 C++20 / JUCE 界面，并通过原生后端和 Python 桥接处理分析与合成。
+HachiShifter 是一款多轨歌声编辑器。你可以对录音逐音调音、用 UTAU 或 DiffSinger 音源合成歌声，再把各轨混音或分轨导出为 WAV。项目在 [HiFiShifter](https://github.com/ARounder-183/HiFiShifter) 的基础上继续开发，使用 C++20 和 JUCE。
 
-此工作树从固定 0.31 基线切换至本地 dev 276 后逐层整合。原生以 dev 实现和 MLD5 为主，UTAU / DiffSinger 对照 0.31；保留共享分析库，不提供独立 LLSM2 或 PSOLA。构建标识仍为 **dev / 0.0.0**，外置 WCSNDM 仍为 **0.0803**。这是待验收源码，不是新版发布。实际进度见[修改清单](docs/CHANGELIST-031.md)，复现与逆向验证见[交接手册](docs/AGENT_HANDOFF.md)。
+[下载已发布版本](https://github.com/openhachimi/HachiShifter/releases) · [五音名称](#辅伴赋曲与五音) · [Windows 构建](#windows-构建) · [开发文档](#开发文档)
 
-## 从哪里开始
+> `dev` 是开发分支。这里提供源码，已发布的安装包可能尚未包含下文的改动。音源库、大型模型和外置重采样器需要另外准备。
 
-- 查实际功能对应的主接口、数据流和架构优化顺序：[功能接口与架构审计](docs/AI_INTERFACE_ARCHITECTURE.md)、[公开接口声明清单](docs/AI_API_REFERENCE.md)（2026-10-13 静态核对，未改运行时代码）。
-- 阅读各模块职责、数据流和维护边界：[代码功能总览与维护指南](docs/AI_CODE_GUIDE.md)。
-- 查找具体实现文件与诊断命令：[逐文件索引与命令入口](docs/AI_SOURCE_INDEX.md)。
-- 查看每次修复与验证记录：[更新记录](docs/updates.md)。
-- 查看本次源码同步范围和验证摘要：[源码状态](docs/SOURCE_STATUS.md)、[源码包说明](源码包说明.md)。
-- AI 修改源码前先阅读 [AGENTS.md](AGENTS.md)。导航中保留的本机路径用于追溯开发环境，其他开发者按下方通用步骤构建。
+## 选择工作方式
 
-## 主要功能与代码位置
+| 我想做什么 | 从哪里开始 |
+| --- | --- |
+| 给录音调音 | 将音频拖入原生轨道。GAME 划分音符，FCPE 提供连续音高。用钢琴卷帘调整音高、时长、颤音和响度。详见 [录音分析](docs/game-analysis.md)。 |
+| 拼接或重排录音 | 在调音或拼接视图选择音符，复制、剪切或粘贴对应的音频。用 F6 调整软硬分界，用扳手编辑切出的片段。 |
+| 使用 UTAU 音源 | 选择 UTAU、界•UTAU 或谋•UTAU，再设置音源和[输出引擎](docs/utau-output-engine.md)。可编辑 [中文 CVVC](docs/chinese-cvvc.md)、辅音速度和[逐音符线性 FLAG](docs/utau-linear-flags.md)。 |
+| 使用 DiffSinger | 在谋•UTAU 选择含 `dsconfig.yaml` 的音源目录，输入歌词，生成音高和参数曲线。详见 [DiffSinger 音源与调音](docs/diffsinger.md)。 |
+| 让 AI 协助编辑 | 通过[实时 MCP](docs/mcp-live.md)连接当前编辑器窗口，读取选区、调整音符或混音。也可以用[独立 MCP](docs/mcp.md)处理工程文件。 |
 
-| 部分 | 当前功能 | 主要实现 |
+## 辅伴赋曲与五音
+
+**辅伴赋曲（FBFQ）** 是原生模式中原 MLD 系列的显示名称。原编号 1 至 5 依次对应 **宫、商、角、徵、羽**。当前变调菜单提供以下三项。
+
+| 变调菜单 | 轨道短名称 | 工程和 AI 接口标识 |
 | --- | --- | --- |
-| 编辑界面 | 多轨时间轴、钢琴卷帘、框选、音高工具、缩放滚动、源与渲染波形、多语言和主题 | `juce/src/MainComponent*`、`TimelineComponent*`、`PianoRollComponent*`、`Theme*`、`I18n*` |
-| 工程与素材 | 撤销重做、保存与恢复、组合区域、复制粘贴、源文件与目标时间的映射 | `ProjectModel*`、`ProjectFileIO.h`、`ProjectRecovery.h`、`ClipParts.h` |
-| 非 U 录音编辑 | 移动、拉伸、自由裁剪、向原文件扩展恢复隐藏内容、分割、粘连与断开、重叠控制 | `NativeNoteTiming.h`、`NativeAudio*`、`NativeTrimSource.h`、`NativeNoteJoin.h` |
-| 原始音高分析 | GAME 音符划分、FCPE 连续 F0、native-hq 回退、源音高与目标音高分离 | `backend/AnalysisService*`、`GameAnalyzer*`、`FcpeAnalyzer*`、`NativeAnalyzer*` |
-| 原生音高与响度 | 手绘、直线、贝塞尔标点、批量拉直及半音吸附、原音高还原、共享曲线、响度包络与颤音 | `ProjectModel.cpp`、`PianoRollComponent.cpp`、`NativeSharedEnvelope.h`、`backend/NativeEnvelope.h` |
-| 原生 NSF 合成 | 多种时间拉伸、HiFiShifter Mel 线性拉伸、WCSNDM 非循环参数拉伸、可选音高突变平滑、谐波/噪声分离、清音保护 | `backend/NsfHifiganRenderer*`、`backend/WcsNonLoopFeatures*`、`SourceVoicing.h`、`NativeSourceTimeMap.h` |
-| 标准 UTAU 与分区 | 普通/界/谋模式、音源和 OTO、辅音速度、先行发声与重叠、传统重采样器/HiFisampler 输出 | `backend/UtauRenderer*`、`VoicebankSettingsComponent*`、`OtoWaveformEditorComponent*` |
-| 中文 CVVC | 标准 UTAU 的 `presamp.ini` 发音规则、VC/CV 编排、前后缀和句尾处理、别名回退 | `backend/ChineseCvvcPhonemizer.h`、[使用说明](docs/chinese-cvvc.md) |
-| 包络与 FLAG | 响度、OTO 音头/音尾、高级混合分段、逐段直线/贝塞尔、FLAG 曲线与预设 | `AdvancedEnvelopePanel.h`、`backend/AdvancedEnvelope.h`、`MixedEnvelopeIO.h`、`HifisamplerFlags.h` |
-| DiffSinger | 音源预检、读音、音素时长、pitch/variance/声学合成、参数曲线、局部重生成与后台复用 | `MainComponentDiffSinger.cpp`、`backend/DiffSinger*`、`juce/engines/diffsinger/` |
-| 播放与渲染 | 播放附近任务优先、过期任务取消、NSF 局部块复用、轨道/区域增益、混音与 WAV 导出 | `AudioEngine*`、`backend/RenderService*`、`PlaybackRenderQueue.h`、`NsfRenderChunkCache.h` |
-| HAMOOD | 调性与和声方案、生成声部、伴奏拍点/和弦分析及工程缓存 | `Hamood*`、`MainComponentHamood.cpp`、`tools/hamood_audio/` |
-| 自动化与诊断 | 无界面 MCP、连接当前窗口的 MCP、工程和选区操作、专项回归入口 | `backend/McpServer*`、`LiveMcpBridge*`、`MainComponentMcp.cpp`、`Main.cpp`、`juce/src/tests/` |
+| 辅伴赋曲·羽 | FBFQ·羽 | `mld5` |
+| 辅伴赋曲·角 清脆 | FBFQ·角 清脆 | `mld3` |
+| 辅伴赋曲·角 平滑 | FBFQ·角 平滑 | `mld3-smooth` |
 
-## 相较上次上传的更新 108
+旧工程可直接打开。脚本和 MCP 客户端继续使用表中的原标识。此次改名保留原有算法、缓存标识和音符数据。显示规则集中在 [FbfqLabels.h](juce/src/FbfqLabels.h) 和[翻译表](resources/lang/translations.tsv)。
 
-- 非 U 裁剪可向内缩短或向外读取源素材；相邻分割点双击可恢复统一拉伸，长音符及包络时钟同步修正。
-- 粘连素材共享连续音高和响度包络；默认编辑双击支持多选批量拉直与标准半音吸附，每个音符的主体保持独立。标点模式双击添加点，端点可按普通控制点左右拖动。
-- 增加标准 UTAU 中文 CVVC 发音器、混合分段贝塞尔包络和非 U 响度包络、颤音入口；修复空轨切换 UTAU/NSF 时的阻塞。
-- 增加 HiFiShifter Mel 线性拉伸、音高突变平滑开关和谐波/噪声分离开关；明确清音恢复源波形，减少辅音被错误变调。
-- NSF 局部编辑复用未变化的推理块，取消已过期任务；限制分析线程争抢，未编辑录音继续保留原始 PCM。
-- 未覆盖的源音频可生成灰色斜纹“无音高”片段，支持编辑或删除对应播放范围。这个标记不是背景杂音的语义识别结果。
-- “气声虚线”独立显示判断到的带音高气声。没有实测 F0 的未编辑区域不画线；人为编辑进入这些区域时画圆点线“……”，与短划虚线区分，并保留清音状态。
+## 近期编辑改进
+
+- **分割与拼接** 支持在嵌套录音中软分割、硬分割。移动硬分割后的音符时，相邻音符保持原时长，手绘滑音也会保留。
+- **跨视图编辑** 扳手、调音和拼接视图同步选区、边界与撤销。导入或切分拼接录音后自动分析音高，旧工程中的 C4 占位会按条件修复。
+- **播放与混音** 静音、独奏、音量和声像一次同步，单独调整混音时无需重新合成。实时 MCP 使用同一条更新路径。
+- **原生 DiffSinger** 在编辑器进程内运行 ONNX 推理，Windows 支持 CPU 和 DirectML。运行 DiffSinger 无需单独启动 Python。源码中的 [Python 桥](juce/engines/diffsinger/bridge.py)用于[新旧实现对照](tools/diffsinger-native/compare.py)。
 
 ## Windows 构建
 
-迁移核验使用已配置的离线 Ninja 构建树和单独输出清单。`Check05` 是本机隔离配置名，不是 CMake 默认配置。以下命令只适用于已经有相应清单的构建树；不可将普通 `build.ninja` 改名冒充隔离配置。
+安装 Git、CMake 3.24 或更高版本、Ninja、Visual Studio 2022 的 C++ 桌面开发工具和 Windows SDK。在已加载 x64 MSVC 环境的开发者 PowerShell 中运行以下命令。
 
 ```powershell
-.\tools\build-isolated.ps1 -BuildDirectory $build -Profile Check05 -CheckOnly
-.\tools\build-isolated.ps1 -BuildDirectory $build -Profile Check05
+git clone --branch dev https://github.com/openhachimi/HachiShifter.git
+Set-Location HachiShifter
+cmake -S juce -B build-windows -G Ninja -DCMAKE_BUILD_TYPE=Release -DHACHI_ENABLE_ONNX_ANALYSIS=ON
+cmake --build build-windows --target HachiShifterNext --parallel 16
+$app = Join-Path $PWD 'build-windows/HachiShifterNext_artefacts/Release'
+& (Join-Path $app 'HachiShifter Next.exe')
 ```
 
-输出位于 `$build/HachiShifterNext_artefacts/Check05/`。首次配置与增量核验不同，参阅 [Windows 构建](docs/windows-build.md)和[离线依赖](docs/external-inputs.md)。普通 Windows 构建需要 CMake 3.24+、Git 和相应 SDK；MSVC 与 clang-cl/xwin 不共用缓存。首次配置可能下载依赖并修改 JUCE 源码副本，未获授权不得调用。
+首次配置会获取 JUCE、yaml-cpp、ONNX Runtime 和 DirectML。配置过程会调整 JUCE 的部分源码，请使用独立的依赖副本。内存有限时可调低 `--parallel` 后的数值。已有离线依赖可参阅[依赖核对](docs/external-inputs.md)，使用 clang-cl 与 xwin 时参阅[另一套 Windows 工具链](docs/windows-build.md)。
 
-源码不包含编辑器 EXE、编译缓存、用户音频/工程、音源库或大型分析与合成模型。神经功能需自行安装对应模型；DiffSinger 和 HAMOOD 另需相应 Python 运行环境。保留源码内的发音字典和配套 G2P 数据。参阅 [NSF 模型](docs/nsf-hifigan-model.md)、[输出引擎](docs/utau-output-engine.md)、[DiffSinger](docs/diffsinger.md) 和 [HAMOOD 伴奏分析](docs/hamood-audio.md)。
+### 运行资源
 
-## 验证与当前边界
+下表中的路径均相对于可执行文件所在目录。移动程序时请保留相邻的 DLL、`lang` 和 `engines` 目录。
 
-各层构建与回归见[迁移台账](docs/MIGRATION-031.md)，源码核验见[源码状态](docs/SOURCE_STATUS.md)。历史配布的测试数量不能用于本树验收。
+| 功能 | 文件或操作 |
+| --- | --- |
+| GAME 分音与 FCPE 音高 | 默认查找 `models/game/medium/` 和 `models/fcpe/fcpe.onnx`。也可在「设置 → 算法」指定路径。 |
+| NSF-HiFiGAN | 按[声码器安装说明](docs/nsf-hifigan-model.md)准备 `models/nsf_hifigan/`。 |
+| UTAU | 在编辑器中选择音源。可使用内置 HiFisampler，或配置 WCSNDM 等外置重采样器。 |
+| DiffSinger | 构建时复制 `engines/diffsinger/pronunciation-data/`。另需兼容的 ONNX 音源和对应声码器。 |
+| 可选功能 | HAMOOD 的部分分析工具需要额外的 Python 依赖。「无中生有」为独立插件，见[插件说明](docs/tts-generator-plugin.md)。 |
 
-中文 CVVC 当前针对同一区域内的一音符一音节，不是完整 OpenUtau 插件运行环境。气声/清音判断属于声学证据，不等同于完整音素或语音识别。NSF 局部复用主要减少声码器推理，源特征准备仍按整段进行。其他后端及模型兼容边界见维护指南和对应使用文档。
+## 验证
+
+本次 Windows x64 构建通过 88 项编辑器回归和 84 项 DiffSinger 对照检查。两套真实音源完成了合成和 WAV 导出。测试环境、输入范围和未覆盖项记录在[验证记录](docs/MIGRATION-031.md#fbfq-1225)。
+
+如已安装 Python 3.11，可在仓库根目录执行以下命令。第一条核对接口索引，第二条检查五音选择、撤销和保存重开。每次执行请使用新的结果目录。
+
+```powershell
+python -B tools/generate-interface-reference.py --verify-index
+python -B tools/run-editor-smoke.py --exe "$app/HachiShifter Next.exe" --runtime "$app" --output qa/fbfq-01 --only mld5-picker,translation-file --verify-index --strict
+```
+
+完整回归使用 `--profile all` 替换 `--only mld5-picker,translation-file`。运行前请按[测试脚本](tools/run-editor-smoke.py)准备所需模型和外部引擎。严格模式下，缺少依赖而跳过的检查也会使测试失败。
+
+## 开发文档
+
+- [代码总览](docs/AI_CODE_GUIDE.md) · [逐文件索引](docs/AI_SOURCE_INDEX.md) · [接口与架构](docs/AI_INTERFACE_ARCHITECTURE.md) · [公开接口清单](docs/AI_API_REFERENCE.md)
+- [当前改动与历史记录](docs/CHANGELIST-031.md) · [源码状态](docs/SOURCE_STATUS.md) · [维护交接](docs/AGENT_HANDOFF.md) · [协作说明](AGENTS.md)
+- [运行资源与打包](docs/packaging.md) · [实时 MCP 工具参数](docs/mcp-live-tools.json)
 
 ## 来源与许可
 

@@ -1,5 +1,9 @@
 # HachiShifter 代码功能总览与维护指南
 
+## 辅伴赋曲（FBFQ）显示名称
+
+[显示映射](../juce/src/FbfqLabels.h) 供变调选择、导入设置、轨道头、状态栏和素材提示共用。原引擎编号 1、2、3、4、5 依次为宫、商、角、徵、羽，和菜单选项 ID 独立。全称及五语字幕在 [翻译表](../resources/lang/translations.tsv)。工程保存、AI 入参和命令沿用内部标识。检查入口为 `--smoke-mld5-picker` 和 `--smoke-translation-file`。
+
 > **迁移强制门槛**：[修改清单](CHANGELIST-031.md) → [交接及回退](AGENT_HANDOFF.md)。先对照 00/01/当前三份实现，记录操作步骤、数据归属、撤销与重开、测试证据。不得从单份文件或旧测试报告断言优劣。每批在全新副本正反复现，无法回退不得标为已验证。
 
 > **276：** 拼接只用原有淡入淡出。音符对使用 `spliceFadeOut` 和 `spliceFadeIn`，禁止为自动处理再存一层交叉窗口。
