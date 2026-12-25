@@ -548,6 +548,7 @@
 {"--smoke-source-breathiness", 1, false},
 {"--smoke-source-edit-view", 1, false},
 {"--smoke-source-preview-ui", 1, false},
+{"--smoke-splice-editing", 1, false},
 {"--smoke-splice-editor", 1, false},
 {"--smoke-splice-envelope", 1, false},
 {"--smoke-splice-pitch", 1, false},

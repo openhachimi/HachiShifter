@@ -1988,6 +1988,12 @@ public:
                         double start, double duration, double gain, double fadeIn, double fadeOut,
                         std::uint64_t expectedRevision, juce::String& error);
     bool removeSpliceClip(const juce::String& trackId, const juce::String& clipId, juce::String& error);
+    // Move the selected notes together, and/or put the clips they belong to on
+    // another splice lane. Works for linked and multi-note clips; one undo.
+    bool moveSpliceNotes(const juce::String& trackId, const std::vector<juce::String>& noteIds, double deltaSeconds,
+                         std::optional<int> lane, std::uint64_t expectedRevision, juce::String& error);
+    // Whether one of two neighbouring pieces is a consonant fragment of the other.
+    bool nativeFragmentJoinable(const juce::String& a, const juce::String& b) const;
     bool splitSpliceClip(const juce::String& trackId, const juce::String& clipId, double absoluteSeconds,
                          juce::String& error);
     // Explicitly enables note editing on a non-accompaniment track, in one undo step.

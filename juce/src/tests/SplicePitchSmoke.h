@@ -53,6 +53,38 @@ inline bool MainComponent::diagnosticSplicePitch(const juce::File& output,const 
         ProjectModel stale,fresh;stale.resetDocument(old);const auto file=output.getChildFile("old.hjpx");
         check("old_project_repaired",stale.save(file,error)&&fresh.load(file,error)&&[&]{const auto again=fresh.snapshot();for(const auto& c:again.tracks[0].clips)if(c.id=="tuned")return c.notes[0].midiNote==70.f&&std::abs(c.notes[0].sourceMidiCenter-(view.tracks[0].clips.back().notes[0].sourceMidiCenter))<.01f&&c.notes[0].contour.size()>100;return false;}());
     }
+    // Stretched while the analysis was still running, then resized afterwards.
+    for(const double stretch:{.025,-.05,.3})
+    {
+        ProjectModel m;ProjectData data;TrackData lane;lane.id="lane";lane.pitchAlgorithm=PitchAlgorithm::mld5;data.tracks={lane};m.resetDocument(data);
+        const auto sha=juce::SHA256(tone).toHexString();
+        const bool ready=m.insertSpliceClips("lane",{block(tone,"early",0,1)},error)&&m.editSpliceNote("lane","early-note",0.,1.+stretch,1.,0.,0.,m.revisionNumber(),error)&&m.setNativeTrimSourceAnalysis(tone,facts,sha,m.documentIdentity());
+        const auto measured=m.snapshot().tracks[0].clips[0].notes[0];
+        const bool back=m.resizeNativeNoteEdge("early-note",-stretch,false);const auto n=m.snapshot().tracks[0].clips[0].notes[0];
+        std::cout<<"stretch "<<stretch<<" ready="<<ready<<" centre="<<measured.sourceMidiCenter<<" back="<<back<<" length="<<n.durationSeconds<<" "<<error<<std::endl;
+        check("resize_after_late_analysis",ready&&back&&std::abs(n.durationSeconds-1.)<1.e-6);
+        check("stretch_after_late_analysis",m.editSpliceNote("lane","early-note",0.,1.2,1.,0.,0.,m.revisionNumber(),error)&&std::abs(m.snapshot().tracks[0].clips[0].notes[0].durationSeconds-1.2)<1.e-6);
+    }
+    // A measured sample beside one which is not measured (yet): still editable.
+    for(const double gap:{-.001,0.,.2})for(const bool leftMeasured:{false,true})
+    {
+        const auto twin=output.getChildFile("twin.wav");if(!twin.existsAsFile())tone.copyFileTo(twin);
+        ProjectModel m;ProjectData data;TrackData lane;lane.id="lane";lane.pitchAlgorithm=PitchAlgorithm::mld5;
+        auto one=block(tone,"one",.5,1.),two=block(twin,"two",1.5+gap,1.);for(auto* c:{&one,&two}){c->spliceImported=true;c->audioDurationSeconds=1.;}
+        lane.clips={one,two};data.tracks={lane};m.resetDocument(data);
+        const auto file=leftMeasured?tone:twin;const juce::String id=leftMeasured?"one-note":"two-note";
+        bool fine=m.editSpliceNote("lane",id,leftMeasured?.5:1.5+gap,leftMeasured?.9:1.1,1.,0.,0.,m.revisionNumber(),error);
+        fine&=m.setNativeTrimSourceAnalysis(file,facts,juce::SHA256(file).toHexString(),m.documentIdentity());
+        const bool shorter=m.resizeNativeNoteEdge(id,-.05,false),longer=m.resizeNativeNoteEdge(id,.02,false);
+        std::cout<<"mixed gap="<<gap<<" left="<<leftMeasured<<" ready="<<fine<<" shorter="<<shorter<<" longer="<<longer<<" "<<error<<std::endl;
+        check("resize_beside_unmeasured",fine&&shorter&&longer);
+        if(leftMeasured&&gap>=0.) // growing stops at the neighbour
+        {
+            (void)m.resizeNativeNoteEdge(id,1.,false);const auto now=m.snapshot();double end=0.,next=0.;
+            for(const auto& c:now.tracks[0].clips)(c.notes[0].id==id?end:next)=c.startSeconds+(c.notes[0].id==id?c.notes[0].durationSeconds:0.);
+            std::cout<<"obstacle end="<<end<<" next="<<next<<std::endl;check("neighbour_still_limits",end<=next+1.e-6&&end>next-.02);
+        }
+    }
     // The offer to register recordings is not a running task.
     {
         ProjectData data;TrackData lane;lane.id="lane";lane.pitchAlgorithm=PitchAlgorithm::mld5;auto c=block(tone,"offer",1,1);c.notes[0].sourcePitchMeasured=true;c.notes[0].sourceMidiCenter=c.notes[0].midiNote=64;

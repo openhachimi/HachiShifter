@@ -39,7 +39,11 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         std::vector<SourceTimePoint> map;
         float normalization=1.f;
     };
-    enum Action {none,move,left,right,fadeIn,fadeOut,pan,boundary};
+    enum Action {none,move,left,right,fadeIn,fadeOut,pan,boundary,marquee};
+    bool groupDrag=false,marqueeAdds=false;       // dragging all selected notes / extending the selection
+    juce::Point<float> marqueeFrom,marqueeTo;
+    static bool tabHeld(){return juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::tabKey);}
+    bool editsBlock()const{return action!=none&&action!=pan&&action!=boundary&&action!=marquee;}
     enum Mode {pointer,separate,separationType};
     Mode mode=pointer;
     std::set<juce::String> selection;
@@ -182,7 +186,25 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         else ok=model.editSpliceNote(track,b.note,b.start,b.length,b.gain,b.in,b.out,revision,error);
         if(!ok){report(error.startsWith("splice.")?strings.text(error):error.isNotEmpty()?error:tr("blocked"));choose(b.note,true);}else{report({});model.dispatchPendingMessages();}
     }
-    void adjust(double d){if(auto* b=current()){auto next=*b;next.start=std::max(0.,next.start+d);apply(next);}}
+    void adjust(double d){if(ids().size()>1){moveNotes(ids(),d,{});return;}if(auto* b=current()){auto next=*b;next.start=std::max(0.,next.start+d);apply(next);}}
+    void moveNotes(const std::vector<juce::String>& notes,double delta,std::optional<int> lane)
+    {
+        if(!ready()||notes.empty())return;
+        const auto keep=selection;const auto focus=selected;juce::String error;
+        if(!model.moveSpliceNotes(track,notes,delta,lane,revision,error))
+        {report(error.startsWith("splice.")?strings.text(error):error.isNotEmpty()?error:tr("blocked"));return;}
+        report({});model.dispatchPendingMessages();selection=keep;choose(focus,true);
+    }
+    // How a block looks while the drag is on: the group, or every note of the
+    // clip whose lane changes, follows the pointer.
+    Block draggedPreview(const Block& b)const
+    {
+        auto next=b;
+        if(action!=move)return next;
+        if(groupDrag?selection.contains(b.note):b.clip==before.clip&&ghost.lane!=before.lane)
+        {if(groupDrag)next.start+=ghost.start-before.start;if(ghost.lane!=before.lane)next.lane=ghost.lane;}
+        return next;
+    }
     void adjustEdge(bool first,double d)
     {
         if(auto* b=current();b&&!b->raw){auto next=*b;if(first)next.start+=d;next.length+=first?-d:d;if(next.start>=0.&&next.length>=.01)apply(next);}
@@ -197,7 +219,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         seamLeft.clear();seamRight.clear();
         for(const auto& a:blocks)if(!a.raw&&a.lane==laneAt(int(at.y))&&std::abs(px(a.start+a.length)-at.x)<=7.f)
             for(const auto& b:blocks)if(a.note!=b.note&&b.lane==a.lane&&std::abs(a.start+a.length-b.start)<1.e-7
-                &&(a.clip==b.clip||(mode==separationType&&ProjectModel::nativeSeparationState(*model.readSnapshot(),a.note,b.note).has_value())))
+                &&(a.clip==b.clip||(mode==separate&&model.nativeFragmentJoinable(a.note,b.note))||(mode==separationType&&ProjectModel::nativeSeparationState(*model.readSnapshot(),a.note,b.note).has_value())))
             {seamLeft=a.note;seamRight=b.note;seamPreview=seamTime=b.start;return true;}
         return false;
     }
@@ -227,7 +249,9 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         const auto targets=ids();const auto b=*current();juce::String error;bool ok=false;
         if(command==1){separateAt(at);return;}
         if(command==2){auto made=model.separateNotesAsTrills(targets);ok=!made.empty();if(ok){selected=made.front();selection={made.begin(),made.end()};}}
-        if(command==3&&targets.size()==2){auto joined=model.removeNativeSeparations(targets[0],targets[1],{});ok=!joined.empty();if(ok){selected=joined.front();selection={selected};}}
+        if(command==3&&targets.size()==2){auto joined=model.removeNativeSeparations(targets[0],targets[1],{});
+            if(joined.empty()&&model.nativeFragmentJoinable(targets[0],targets[1]))if(const auto kept=model.joinNativeNotes(targets[0],targets[1]);kept.isNotEmpty())joined={kept};
+            ok=!joined.empty();if(ok){selected=joined.front();selection={selected};}}
         if(command==4&&targets.size()==2){const auto state=ProjectModel::nativeSeparationState(*model.readSnapshot(),targets[0],targets[1]);
             ok=model.setNativeSeparationHard(targets[0],targets[1],!state.value_or(true),error);}
         if(command==5||command==6)ok=model.setNativeVirtualConnectionForNotes(targets,true,command==6,error);
@@ -251,6 +275,11 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         menu.addItem(20,strings.text("edit.pasteAudioNotes"),canPasteAudioNotes&&canPasteAudioNotes());
         menu.addItem(22,tr("delete")+" (Del)",editable&&!list.empty());
         menu.addSeparator();
+        if(editable&&!b->note.startsWith("view-only:"))
+        {
+            juce::PopupMenu to;for(int i=0;i<int(lanes.size());++i)to.addItem(30+i,juce::String(i+1)+"  "+kind(lanes[i]),true,b->lane==i);
+            menu.addSubMenu(tr("toLane"),to);
+        }
         menu.addItem(18,tr("zoomSample"));
         if(b->hasP()){menu.addItem(17,tr("seekP"));menu.addItem(16,tr("alignP"));}
         menu.addSeparator();
@@ -272,6 +301,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
             if(v==19){if(self->onCopyAudioNotes)self->onCopyAudioNotes();return;}
             if(v==21){if(self->onCutAudioNotes)self->onCutAudioNotes();return;}
             if(v==22){self->deleteSelection();return;}
+            if(v>=30&&v<33){self->moveNotes(list,0.,v-30);return;}
             if(v==20){if(self->onPasteAudioNotes)self->onPasteAudioNotes(at);return;}
             self->execute(v,at);});
     }
@@ -439,6 +469,9 @@ public:
     bool canSeparate()const{return editable;}
     void followGrid(bool useGrid){snap.setSelectedId(useGrid?SpliceReference::grid:SpliceReference::editUnit,juce::dontSendNotification);repaint();}
     void clearSelection(){choose({});}
+    std::optional<juce::Rectangle<float>> diagnosticBlock(const juce::String& note)const{for(const auto& b:blocks)if(b.note==note)return bounds(b);return {};}
+    juce::Rectangle<int> diagnosticLane(int i)const{return row(i);}
+    double diagnosticPixelsPerSecond()const{return pps;}
     double dropPosition(int x)const{return snapped(seconds(x),juce::ModifierKeys::getCurrentModifiers().isAltDown());}
     void selectAllSamples()
     {
@@ -721,7 +754,7 @@ public:
         }
         g.setColour(Palette::contrastingText(Palette::panel));g.setFont(ui::Metrics::body);
         for(auto* level:{&gain,&clipLevel})g.drawFittedText(strings.text(level==&gain?"param.volume":"clip.gain"),level->getX()-73,level->getY(),70,level->getHeight(),juce::Justification::centred,1);
-        auto detail=message;if(detail.isEmpty()){const Block* b=action!=none&&action!=pan&&action!=boundary?&ghost:current();detail=b?b->label+"     "+juce::String(b->start,3)+" s  —  "+juce::String(b->start+b->length,3)+" s     "+juce::String(b->length*1000,1)+" ms     "+tr("fade")+"  "+juce::String(b->in*1000,0)+" / "+juce::String(b->out*1000,0)+" ms":tr("hint");}
+        auto detail=message;if(detail.isEmpty()){const Block* b=editsBlock()?&ghost:current();detail=b?b->label+"     "+juce::String(b->start,3)+" s  —  "+juce::String(b->start+b->length,3)+" s     "+juce::String(b->length*1000,1)+" ms     "+tr("fade")+"  "+juce::String(b->in*1000,0)+" / "+juce::String(b->out*1000,0)+" ms":tr("hint");}
         if(selection.size()>1&&message.isEmpty())detail=juce::String(int(selection.size()))+"  ·  "+tr("connectHint");
         else if(message.isEmpty()&&current()&&current()->pitchable&&!reference.guides.empty())
         {
@@ -736,14 +769,17 @@ public:
         g.reduceClipRegion(head,40,body.getWidth(),body.getBottom()-40);double step=.01;while(step*pps<70)step*=10;if(step*pps>=350)step/=5;else if(step*pps>=140)step/=2;
         drawTimeGrid(g);
         for(auto i=int(std::floor(offset/step));px(i*step)<getWidth();++i){float x=px(i*step);g.setColour(Palette::border);g.drawVerticalLine(int(x),63,70);g.setColour(Palette::contrastingText(Palette::panel,true));g.drawText(juce::String(i*step,2)+" s",int(x)+4,40,85,28,juce::Justification::centredLeft);}
+        const bool relocating=action==move&&(groupDrag||ghost.lane!=before.lane);
         for(const auto& b:blocks)if(b.note!=selected)
         {
+            if(relocating){drawBlock(g,draggedPreview(b));continue;}
             if((action==move||action==left||action==right)&&before.continuous&&b.clip==before.clip&&b.file==before.file
                 &&!(b.start<before.start?before.hardLeft:before.hardRight))
                 drawBlock(g,linkedPreview(b));
             else drawBlock(g,b);
         }
-        if(auto* b=current())drawBlock(g,action!=none&&action!=pan&&action!=boundary?ghost:*b);
+        if(auto* b=current())drawBlock(g,editsBlock()?ghost:*b);
+        if(action==marquee){const juce::Rectangle<float> area(marqueeFrom,marqueeTo);g.setColour(Palette::selection.withAlpha(.18f));g.fillRect(area);g.setColour(Palette::selection);g.drawRect(area,1.f);}
         drawReference(g);
         if(action==boundary){g.setColour(Palette::selection);g.drawVerticalLine(int(px(seamPreview)),70,float(body.getBottom()));}
         if(dropLane>=0&&dropLane<int(lanes.size())){g.setColour(ink(dropLane).withAlpha(.18f));g.fillRect(row(dropLane));g.setColour(ink(dropLane));g.drawVerticalLine(int(px(dropTime)),float(row(dropLane).getY()),float(row(dropLane).getBottom()));}
@@ -772,9 +808,10 @@ public:
         }
         if(const auto* it=hit)
         {
-            const bool multi=e.mods.isCtrlDown()||e.mods.isCommandDown()||e.mods.isShiftDown();
+            const bool multi=e.mods.isCtrlDown()||e.mods.isCommandDown()||e.mods.isShiftDown()||tabHeld();
+            groupDrag=!multi&&!e.mods.isPopupMenu()&&mode==pointer&&selection.size()>1&&selection.contains(it->note);
             if(multi&&selection.contains(it->note)&&!e.mods.isPopupMenu()){selection.erase(it->note);choose(selection.empty()?juce::String{}:*selection.begin(),true);return;}
-            choose(it->note,multi||(e.mods.isPopupMenu()&&selection.contains(it->note)));before=ghost=*it;const auto r=bounds(*it);
+            choose(it->note,multi||groupDrag||(e.mods.isPopupMenu()&&selection.contains(it->note)));before=ghost=*it;const auto r=bounds(*it);
             if(!editable||it->note.startsWith("view-only:")){report(tr("readOnly"));return;}
             if(e.mods.isPopupMenu()){contextMenu(seconds(e.x));return;}
             if(mode!=pointer||multi)return;
@@ -786,6 +823,7 @@ public:
             else if(!raw&&e.position.x-r.getX()<std::min(8.f,r.getWidth()/3))action=left;
             else if(!raw&&r.getRight()-e.position.x<std::min(8.f,r.getWidth()/3))action=right;
             else action=move;
+            if(action!=move)groupDrag=false;
             return;
         }
         if(e.mods.isPopupMenu()){
@@ -798,7 +836,10 @@ public:
                         &&self->ready()&&self->onPasteAudioNotes)self->onPasteAudioNotes(at);
                 });return;
         }
-        choose({});audio.setPosition(seconds(e.x));repaint();
+        marqueeAdds=e.mods.isCtrlDown()||e.mods.isCommandDown()||e.mods.isShiftDown()||tabHeld();
+        if(!marqueeAdds)choose({});
+        action=marquee;marqueeFrom=marqueeTo=e.position;
+        audio.setPosition(seconds(e.x));repaint();
     }
     void mouseDoubleClick(const juce::MouseEvent& e)override
     {
@@ -817,9 +858,21 @@ public:
         const auto d=e.getDistanceFromDragStartX()/pps;
         if(action==boundary){seamPreview=seamTime+dragDelta(seamTime,d,e.mods.isAltDown(),true);repaint();return;}
         if(action==pan){offset=downOffset-d;updateScroll();return;}
+        if(action==marquee){marqueeTo=e.position;repaint();return;}
         ghost=before;const auto anchor=action==right?before.start+before.length:before.anchor();
         const auto dx=dragDelta(anchor,d,e.mods.isAltDown(),action==left||action==right,action==right);
-        if(action==move){ghost.start=std::max(before.prefix,before.start+dx);if(before.independent&&laneAt(e.y)>=0)ghost.lane=laneAt(e.y);}
+        if(action==move)
+        {
+            ghost.start=std::max(before.prefix,before.start+dx);if(laneAt(e.y)>=0)ghost.lane=laneAt(e.y);
+            if(groupDrag)
+            {
+                double first=before.start-before.prefix;for(const auto& b:blocks)if(selection.contains(b.note))first=std::min(first,b.start-b.prefix);
+                ghost.start=before.start+std::max(dx,-first);repaint();return;
+            }
+            // Changing lanes takes the whole clip along and keeps its timing;
+            // only an independent sample can do both in one gesture.
+            if(ghost.lane!=before.lane&&!before.independent){ghost.start=before.start;repaint();return;}
+        }
         if(action==left){ghost.start=std::clamp(before.start+dx,0.,before.start+before.length-std::min(.01,before.length));ghost.length=before.start+before.length-ghost.start;}
         if(action==right)ghost.length=std::max(.01,before.length+dx);
         if(action==fadeIn)ghost.in=std::clamp(before.in+d,0.,before.support());
@@ -847,12 +900,34 @@ public:
         }
         repaint();
     }
-    void mouseUp(const juce::MouseEvent& e)override{const auto op=action;action=none;if(op!=none&&op!=pan&&e.getDistanceFromDragStart()>=3){if(op==boundary){if(ready()){juce::String err;model.moveNativeSeparations(seamLeft,seamRight,seamPreview-seamTime,ids(),err);report(err);model.dispatchPendingMessages();}}else apply(ghost);}repaint();}
+    void mouseUp(const juce::MouseEvent& e)override
+    {
+        const auto op=action;const bool grouped=std::exchange(groupDrag,false),dragged=e.getDistanceFromDragStart()>=3;
+        if(op==marquee)
+        {
+            action=none;
+            if(dragged)
+            {
+                const juce::Rectangle<float> area(marqueeFrom,marqueeTo);
+                if(!marqueeAdds)selection.clear();juce::String focus=marqueeAdds?selected:juce::String{};
+                for(const auto& b:blocks)if(editable&&!b.note.startsWith("view-only:")&&bounds(b).intersects(area)){selection.insert(b.note);if(focus.isEmpty())focus=b.note;}
+                choose(focus,true);
+            }
+            repaint();return;
+        }
+        if(op==move&&grouped&&!dragged){action=none;choose(before.note);return;}
+        if(op==move&&dragged&&(grouped||ghost.lane!=before.lane))
+        {
+            action=none;const auto lane=ghost.lane!=before.lane?std::optional<int>(ghost.lane):std::nullopt;
+            moveNotes(grouped?ids():std::vector<juce::String>{before.note},ghost.start-before.start,lane);repaint();return;
+        }
+        action=none;if(op!=none&&op!=pan&&e.getDistanceFromDragStart()>=3){if(op==boundary){if(ready()){juce::String err;model.moveNativeSeparations(seamLeft,seamRight,seamPreview-seamTime,ids(),err);report(err);model.dispatchPendingMessages();}}else apply(ghost);}repaint();}
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& w)override{if(e.mods.isCtrlDown())zoom(std::exp(w.deltaY*1.5),e.x);else{offset-=(w.deltaX+w.deltaY)*450/pps;updateScroll();}}
     bool keyPressed(const juce::KeyPress& k)override
     {
         if(k==juce::KeyPress::F6Key){if(editable)setMode(mode==separate?separationType:separate);return true;}
         if(k==juce::KeyPress::F1Key){setMode(pointer);return true;}
+        if(k.isKeyCode(juce::KeyPress::tabKey))return true; // held: clicks extend the selection
         if(k.isKeyCode('S')&&!k.getModifiers().isAnyModifierKeyDown()){if(editable&&current()&&!current()->raw)separateAt(audio.position());return true;}
         if(k==juce::KeyPress::escapeKey){setMode(pointer);stopLoop();repaint();return true;}
         if(k.isKeyCode(juce::KeyPress::deleteKey)||k.isKeyCode(juce::KeyPress::backspaceKey)){deleteSelection();return true;}

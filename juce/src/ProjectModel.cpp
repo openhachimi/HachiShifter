@@ -11,6 +11,7 @@
 #include "NativeAudioTrim.h"
 #include "NativeTimeHandles.h"
 #include "NativeNoteJoin.h"
+#include "NativeFragmentJoin.h"
 #include "NativeAudioOverlap.h"
 #include "NativeAudioLink.h"
 #include "SpliceTiming.h"
@@ -7155,12 +7156,24 @@ bool ProjectModel::resizeNativeNoteEdge(const juce::String& id, double delta, bo
                     pushUndoLocked();installTimingClip(clip,std::move(next));sendChangeMessage();return true;
                 }
                 auto& memo=context.forOwner(track,clip);
-                if(auto plan=planNativeNoteMove(clip,{id},delta,0,
-                    left?NativeNoteTimeEdit::leftEdge:NativeNoteTimeEdit::rightEdge,nativeSelectionHasConnectedSeams(track,project.nativeVirtualGroups,{id}),&authoringLines,&memo))
+                const auto edge=left?NativeNoteTimeEdit::leftEdge:NativeNoteTimeEdit::rightEdge;
+                const bool seams=nativeSelectionHasConnectedSeams(track,project.nativeVirtualGroups,{id});
+                bool ownLines=false;
+                const auto planFor=[&](double amount)->std::optional<NativeNoteMovePlan>
                 {
-                    const auto safe=constrainedNativeNoteDelta(track,{id},plan->delta,
-                        left?NativeNoteTimeEdit::leftEdge:NativeNoteTimeEdit::rightEdge,&project.nativeVirtualGroups,&memo,&authoringLines,&clip,plan->delta==delta?&*plan:nullptr);
-                    if(safe!=delta)plan=planNativeNoteMove(clip,{id},safe,0,left?NativeNoteTimeEdit::leftEdge:NativeNoteTimeEdit::rightEdge,nativeSelectionHasConnectedSeams(track,project.nativeVirtualGroups,{id}),&authoringLines,&memo);
+                    if(!ownLines)if(auto plan=planNativeNoteMove(clip,{id},amount,0,edge,seams,&authoringLines,&memo))return plan;
+                    // One unmeasured or edited sample turns the pitch line across
+                    // the track into a shared curve, which cannot be warped for a
+                    // single clip. A clip with no tie to another one still has a
+                    // complete line of its own.
+                    if(!clip.spliceImported||!clip.parts.empty()||seams||clip.nativePitchGroupId.isNotEmpty()
+                        ||clip.glideConnectedToNext||clip.glideConnectedFromPrevious)return {};
+                    ownLines=true;return planNativeNoteMove(clip,{id},amount,0,edge,false,nullptr,nullptr);
+                };
+                if(auto plan=planFor(delta))
+                {
+                    const auto safe=constrainedNativeNoteDelta(track,{id},plan->delta,edge,&project.nativeVirtualGroups,&memo,&authoringLines,&clip,ownLines||plan->delta==delta?&*plan:nullptr);
+                    if(safe!=delta)plan=planFor(safe);
                     if(!plan||std::abs(plan->delta)<1.e-9)return false;
                     pushUndoLocked();installTimingClip(clip,std::move(plan->clip));if(nativeAudioOverlapCount(track)>0)track.allowNativeAudioOverlap=true;changed=true;
                     break;
@@ -8599,9 +8612,15 @@ juce::String ProjectModel::splitNote(const juce::String& noteId, double localSec
 bool ProjectModel::canJoinNativeNotes(const juce::String& a,const juce::String& b) const
 {
     const juce::ScopedLock guard(lock);
+    if(nativeFragmentJoin(project,a,b))return true;
     for(const auto& track:project.tracks)for(const auto& clip:track.clips)
         if(planNativeNoteJoin(track,clip,a,b))return true;
     return false;
+}
+
+bool ProjectModel::nativeFragmentJoinable(const juce::String& a,const juce::String& b) const
+{
+    const juce::ScopedLock guard(lock);return nativeFragmentJoin(project,a,b).has_value();
 }
 
 juce::String ProjectModel::joinNativeNotes(const juce::String& a,const juce::String& b)
@@ -8609,6 +8628,12 @@ juce::String ProjectModel::joinNativeNotes(const juce::String& a,const juce::Str
     juce::String kept,removed;
     {
         const juce::ScopedLock guard(lock);
+        if(const auto fragment=nativeFragmentJoin(project,a,b))
+        {
+            auto draft=project;juce::String issue;
+            if(!applyNativeFragmentJoin(draft,*fragment,issue))return {};
+            pushUndoLocked();project=std::move(draft);sendChangeMessage();return fragment->keep;
+        }
         for(auto& track:project.tracks)for(auto& clip:track.clips)
             if(kept.isEmpty())if(auto joined=planNativeNoteJoin(track,clip,a,b))
             {
@@ -8661,7 +8686,7 @@ std::vector<juce::String> ProjectModel::removeNativeSeparations(
                     }
                 if (!next) continue; // A selected note without a boundary does not participate.
                 if (!trackShowsAllNativeRegions(track) || track.referenceOnly
-                    || protectedNote(left) || protectedNote(*next)) return {};
+                    || (!nativeFragmentJoin(project,left.id,next->id)&&(protectedNote(left) || protectedNote(*next)))) return {};
                 if (left.id == leftId)
                 {
                     if (foundAnchor || next->id != rightId) return {};
@@ -8676,12 +8701,17 @@ std::vector<juce::String> ProjectModel::removeNativeSeparations(
         ProjectModel draft;
         draft.project = project;
         draft.suppressNestedUndo = true;
+        std::map<juce::String,juce::String> replaced; // a consonant fragment gives way to its syllable
         for (const auto& seam : seams)
         {
-            const auto survivor = draft.joinNativeNotes(seam.left, seam.right);
-            if (survivor != seam.left) return {};
-            std::erase(kept, seam.right);
-            kept.push_back(survivor);
+            auto right = seam.right;
+            if (const auto found = replaced.find(right); found != replaced.end()) right = found->second;
+            const bool fragment = nativeFragmentJoin(draft.project, seam.left, right).has_value();
+            const auto survivor = draft.joinNativeNotes(seam.left, right);
+            if (survivor.isEmpty() || (!fragment && survivor != seam.left)) return {};
+            std::erase(kept, survivor == seam.left ? right : seam.left);
+            if (survivor != seam.left) replaced[seam.left] = survivor;
+            if (std::find(kept.begin(), kept.end(), survivor) == kept.end()) kept.push_back(survivor);
         }
         pushUndoLocked();
         project = std::move(draft.project);
@@ -14168,7 +14198,9 @@ bool ProjectModel::applyWrenchRegions(const juce::String& clipId,std::uint64_t d
         {
             if(n.materialLocalOverride||n.nativeScoreMaterialAligned||(n.materialAudioId.isNotEmpty()&&n.materialAudioId!=rows.front().materialAudioId))
                 return reject("This placement contains another registration or a local override");
-            if(n.nativeUnpitched||n.pronunciationKind!=PronunciationKind::normal)notes.push_back(n);
+            // An unpitched piece shown as a row is handled with the rows.
+            const bool shown=placement&&std::any_of(placement->notes.begin(),placement->notes.end(),[&](const auto& known){return known.second==n.id;});
+            if((n.nativeUnpitched||n.pronunciationKind!=PronunciationKind::normal)&&!shown)notes.push_back(n);
         }
         for(const auto* row:ordered)
         {
@@ -14257,6 +14289,7 @@ bool ProjectModel::applyWrenchRegions(const juce::String& clipId,std::uint64_t d
                 n.materialAudioId.clear();n.materialRegionId.clear();n.materialConnectedNextRegionId.clear();
                 n.materialBoundAlias.clear();n.materialSourceStartSeconds=n.materialSourceEndSeconds=-1.;
                 n.nativeProvenance="project-wrench";
+                if(owner&&owner->nativeUnpitched){n.label=owner->label;n.nativeRole=owner->nativeRole;n.nativeProvenance=owner->nativeProvenance;n.utauPreutteranceOverrideEnabled=owner->utauPreutteranceOverrideEnabled;}
             }
             notes.push_back(std::move(n));
         }

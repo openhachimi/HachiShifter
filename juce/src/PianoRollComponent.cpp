@@ -3864,7 +3864,9 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
     tuningFragmentMenuIds.clear();
     if (!utauTrack && !dsTrack && !sourceEditMode)
     {
-        menu.addItem(captureTuningFragmentMenuItem, strings.text("fragment.capture"), bool(onCaptureTuningFragment));
+        if(const auto syllable=nativeFragmentNeighbour(noteId);syllable.isNotEmpty())
+        menu.addItem(joinNativeFragmentItem,strings.text("note.joinFragment"));
+    menu.addItem(captureTuningFragmentMenuItem, strings.text("fragment.capture"), bool(onCaptureTuningFragment));
         const auto listed = listTuningFragments ? listTuningFragments() : std::vector<std::pair<juce::String,juce::String>>{};
         if (!listed.empty())
         {
@@ -4162,6 +4164,14 @@ void PianoRollComponent::applyNoteMenuChoice(
     const std::vector<juce::String>& mergeIds, double contextSeconds)
 {
     if (result == 0) { closeNativeOverlapSelector(); return; }
+    if(result==joinNativeFragmentItem)
+    {
+        const auto syllable=nativeFragmentNeighbour(noteId);if(syllable.isEmpty())return;
+        const auto kept=model.joinNativeNotes(noteId,syllable);
+        if(kept.isNotEmpty()){refreshFromModel();setSelectedNoteIds({kept});repaint();}
+        else if(onEditRejected)onEditRejected(strings.text("registration.edgeBlocked"));
+        return;
+    }
     if(result==copyAudioNotesItem){if(onCopyAudioNotes)onCopyAudioNotes();return;}
     if(result==cutAudioNotesItem){if(onCutAudioNotes)onCutAudioNotes();return;}
     if(result==pasteAudioNotesItem){if(onPasteAudioNotes&&std::isfinite(contextSeconds))onPasteAudioNotes(contextSeconds);return;}
@@ -9101,7 +9111,7 @@ void PianoRollComponent::selectClickedNote(juce::String clicked, juce::ModifierK
 {
     selectedNote = clicked;
     const auto id = selectedNote.toStdString();
-    if (mods.isCommandDown())
+    if (mods.isCommandDown() || juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::tabKey))
     {
         if (selectedNotes.contains(id)) selectedNotes.erase(id);
         else selectedNotes.insert(id);
@@ -13727,7 +13737,8 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
     // Pitch tools never create notes as a hidden empty-cell side effect.
     // Note creation has one explicit action in the existing draw-tool menu.
     if (!sourceEditMode && (tool == Tool::draw || tool == Tool::line)) return;
-    marqueeAddsToSelection = event.mods.isShiftDown() || event.mods.isCommandDown();
+    marqueeAddsToSelection = event.mods.isShiftDown() || event.mods.isCommandDown()
+        || juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::tabKey);
     if (!marqueeAddsToSelection)
     {
         selectedNote.clear();
@@ -13759,10 +13770,22 @@ std::optional<std::pair<juce::String,juce::String>> PianoRollComponent::nativeJo
         if(dx>distance||point.y<std::min(left.bounds.getY(),right.bounds.getY())-7
             ||point.y>std::max(left.bounds.getBottom(),right.bounds.getBottom())+7)continue;
         if(model.canJoinNativeNotes(left.id,right.id)
-            &&(!requireSafeSeparation||(noteSeparationEditable(left.id)&&noteSeparationEditable(right.id))))
+            &&(!requireSafeSeparation||(noteSeparationEditable(left.id)&&noteSeparationEditable(right.id))||model.nativeFragmentJoinable(left.id,right.id)))
         {distance=dx;result=std::pair{left.id,right.id};}
     }
     return result;
+}
+
+juce::String PianoRollComponent::nativeFragmentNeighbour(const juce::String& noteId) const
+{
+    // The piece this one can be folded with. A consonant opens the syllable
+    // after it, so that one comes first.
+    const auto* track=trackOf(noteId);if(!track||sourceEditMode)return {};
+    juce::String best;double distance=1.e9;double here=0.;
+    for(const auto& c:track->clips)for(const auto& n:c.notes)if(n.id==noteId)here=c.startSeconds+n.startSeconds;
+    for(const auto& c:track->clips)for(const auto& n:c.notes)if(n.id!=noteId&&model.nativeFragmentJoinable(noteId,n.id))
+        if(const auto offset=c.startSeconds+n.startSeconds-here,d=offset>0?offset:1.e6-offset;d<distance){distance=d;best=n.id;}
+    return best;
 }
 
 bool PianoRollComponent::noteSeparationEditable(const juce::String& id) const
@@ -13858,7 +13881,9 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& event)
         rebuildNoteHits();
         if(const auto seam=nativeJoinAt(event.position,true))
         {
-            const auto joined = model.removeNativeSeparations(seam->first, seam->second, selectedNoteIds());
+            auto joined = model.removeNativeSeparations(seam->first, seam->second, selectedNoteIds());
+            if (joined.empty() && model.nativeFragmentJoinable(seam->first, seam->second))
+                if (const auto kept = model.joinNativeNotes(seam->first, seam->second); kept.isNotEmpty()) joined = {kept};
             if (!joined.empty()) { refreshFromModel(); setSelectedNoteIds(joined); repaint(); }
             return;
         }
@@ -15320,6 +15345,8 @@ bool PianoRollComponent::keyPressed(const juce::KeyPress& key)
         advanceInlineAliasEdit(!key.getModifiers().isShiftDown());
         return true;
     }
+    // Held Tab adds clicked notes to the selection, so it must stay here.
+    if (key.isKeyCode(juce::KeyPress::tabKey)) return true;
     if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'A')
     {
         selectAllNotes();

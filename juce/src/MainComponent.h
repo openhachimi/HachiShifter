@@ -543,6 +543,7 @@ public:
     juce::var diagnosticMaterialPickerQueryEvidence() const;
     void diagnosticMaterialPickerExpireLookupForTest();
     bool diagnosticMaterialVariantHandoffUi(const juce::File& output);
+    bool diagnosticSpliceEditing(const juce::File& output,const juce::File& song);
     bool diagnosticSplicePitch(const juce::File& output,const juce::File& song,const juce::StringArray& recordings);
     bool diagnosticWrenchSync(const juce::File& output,const juce::File& song={});
     bool diagnosticProjectRegistrationUi(const juce::File& output);
@@ -948,7 +949,7 @@ private:
     std::shared_ptr<std::atomic_bool> registrationAuditionCancel;
     void finishRegistrationExit();
     // The wrench as a live view of one placement's notes (MainRegistrationView.inc).
-    bool showPlacementInRegistration(const std::vector<ClipData>& clips,juce::String& error);
+    bool showPlacementInRegistration(const std::vector<ClipData>& clips,juce::String& error,bool withUnpitched=true);
     void updateRegistrationParents(const std::vector<ClipData>& clips);
     // All clips holding pieces cut from the same take as `clipId`.
     std::vector<ClipData> registrationPieces(const ProjectData& data,const juce::String& clipId) const;

@@ -272,7 +272,7 @@ void PianoRollComponent::paintRegistrationView(juce::Graphics& g, juce::Rectangl
             g.drawVerticalLine(int(preX), box.getY() - 3.f, box.getBottom() + 3.f);
         }
         // Alias label above the blob, like a lyric.
-        const auto label = (row.name.isNotEmpty() ? row.name : juce::String("-"))
+        const auto label = (row.nativeUnpitched ? strings.text("note.unpitched") : row.name.isNotEmpty() ? row.name : juce::String("-"))
             + (blob.measured ? juce::String() : juce::String::fromUTF8(" · ") + strings.text("registration.unmeasured"));
         g.setFont(juce::jlimit(9.f, 12.f, rowHeight - 6.f));
         const juce::Rectangle<float> tag(box.getX(), box.getY() - 16.f, std::max(28.f, g.getCurrentFont().getStringWidthFloat(label) + 8.f), 14.f);

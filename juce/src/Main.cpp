@@ -59,6 +59,7 @@
 #include "tests/MainMaterialVariantHandoffSmoke.h"
 #include "tests/WrenchSyncSmoke.h"
 #include "tests/SplicePitchSmoke.h"
+#include "tests/SpliceEditingSmoke.h"
 #include "tests/MainProjectRegistrationUiSmoke.h"
 #include "tests/RegistrationJapaneseChoiceUiSmoke.h"
 #include "tests/OtoProvenanceSmoke.h"
@@ -1207,6 +1208,11 @@ public:
         {
             setApplicationReturnValue(runProjectMaterialRegistrationFactsSmoke(juce::File(arguments[1].unquoted())) ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); }); return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-splice-editing"){
+            auto component=std::make_unique<MainComponent>();
+            setApplicationReturnValue(component->diagnosticSpliceEditing(juce::File(arguments[1].unquoted()),arguments.size()>2?juce::File(arguments[2].unquoted()):juce::File{})?0:4);
+            component.reset();juce::MessageManager::callAsync([this]{quit();});return;
         }
         if(arguments.size()>=2&&arguments[0]=="--smoke-splice-pitch"){
             auto component=std::make_unique<MainComponent>();juce::StringArray files;for(int i=3;i<arguments.size();++i)files.add(arguments[i].unquoted());

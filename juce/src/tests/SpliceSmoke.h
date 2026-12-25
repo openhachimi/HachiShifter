@@ -1,4 +1,6 @@
 #pragma once
+#include "../NativeTrimSource.h"
+#include "../backend/AnalysisService.h"
 #include "../SpliceEditor.h"
 #include "../ImportedScoreReference.h"
 namespace hachi
@@ -345,6 +347,27 @@ inline bool runSpliceSmoke(const juce::File& dir)
     editor.mouseDown(shift);editor.mouseUp(shift);check("adjacent_multiselect",editor.ids().size()==2);
     if(view&&editor.ids().size()==2){
         auto& p=main.project;const auto ids=editor.ids();p.resetDocument(m.snapshot());p.dispatchPendingMessages();main.diagnosticSelectTrack("lead");
+        {
+            // The same two samples when the measurement lands between a stretch
+            // in the splice view and a resize in the tuning view.
+            backend::AnalysisConfig config;config.preserveFullSourcePitch=true;
+            for(const auto& late:{ids.front(),ids.back()})
+            {
+                ProjectModel q;q.resetDocument(m.snapshot());juce::String why;ClipData owner;NoteData n;
+                const auto find=[&]{const auto now=q.snapshot();for(const auto& c:now.tracks[0].clips)for(const auto& x:c.notes)if(x.id==late){owner=c;n=x;}};
+                find();const auto length=n.durationSeconds;
+                const bool longer=q.editSpliceClip("lead",owner.id,owner.spliceLane,owner.startSeconds,length+.025,owner.gain,owner.fadeInSeconds,owner.fadeOutSeconds,q.revisionNumber(),why);
+                for(const auto& file:{wav,other}){const auto r=backend::AnalysisService::analyse(file,config,why);(void)q.setNativeTrimSourceAnalysis(file,r.sourcePitchNotes.empty()?r.notes:r.sourcePitchNotes,juce::SHA256(file).toHexString(),q.documentIdentity());}
+                find();const bool known=n.sourcePitchMeasured;const bool back=q.resizeNativeNoteEdge(late,-.025,false);const auto tried=n.durationSeconds;find();
+                std::cout<<"late "<<(late==ids.front()?"first":"second")<<" longer="<<longer<<" measured="<<known<<" from="<<tried<<" back="<<back<<" length="<<n.durationSeconds-length<<" "<<why<<std::endl;
+                check("resize_after_late_measurement",longer&&known&&back&&std::abs(n.durationSeconds-length)<1.e-6);
+            }
+        }
+        // Dropped recordings are measured in the background and the result also
+        // enters the undo states. Compare exact content after it has arrived.
+        const auto measured=[&]{const auto now=p.snapshot();for(const auto& t:now.tracks)for(const auto& c:t.clips)if(splicePitchMissing(c)&&c.sourceFile.existsAsFile())return false;return true;};
+        for(int i=0;i<2000&&!measured();++i){juce::Thread::sleep(10);p.dispatchPendingMessages();}
+        p.dispatchPendingMessages();check("dropped_recordings_measured",measured());
         main.pianoRoll.setSelectedNoteIds({ids.back(),ids.front()});main.setSpliceView(true);
         check("multi_focus_tuning_to_splice",view->selectedNotes().size()==2&&view->selectedId()==ids.back());
         view->choose(ids.front(),true);const auto revision=p.revisionNumber();const auto before=p.contentFingerprint();

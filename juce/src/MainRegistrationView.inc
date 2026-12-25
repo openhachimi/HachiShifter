@@ -226,6 +226,15 @@ bool MainComponent::saveRegistration(juce::String& error)
     if(communityDatasetImportBlocksProjectEdits()||projectRegistrationBusy()||exportBlocksProjectEdits())
     {error=strings.text("jaAuto.busy");return false;}
     if (!session->dirty()&&!session->provisional()&&!session->placementPending) return true;
+    if(registrationLive)
+    {
+        // Unpitched pieces are shown so they can be joined; they are not
+        // pronunciations and never enter the library.
+        std::vector<ClipData> clips;const auto data=project.snapshot();bool unpitched=false;
+        for(const auto& t:data.tracks)for(const auto& c:t.clips)if(std::find(registrationClipIds.begin(),registrationClipIds.end(),c.id)!=registrationClipIds.end())
+        {clips.push_back(c);for(const auto& n:c.notes)unpitched|=n.nativeUnpitched;}
+        if(unpitched&&!registrationBinding.notes.empty()&&!session->dirty()&&!showPlacementInRegistration(clips,error,false))return false;
+    }
     const auto revision=project.revisionNumber();
     const auto sync=[&](const auto& active,bool preview){
         if(registrationPlacement.isEmpty())return true;
@@ -455,7 +464,7 @@ std::vector<ClipData> MainComponent::registrationPieces(const ProjectData& data,
     return {};
 }
 
-bool MainComponent::showPlacementInRegistration(const std::vector<ClipData>& clips,juce::String& error)
+bool MainComponent::showPlacementInRegistration(const std::vector<ClipData>& clips,juce::String& error,bool withUnpitched)
 {
     const auto session=pianoRoll.registrationSession();if(!session)return false;
     struct Placed { const NoteData* note; const ClipData* clip; std::vector<SourceTimePoint> clock; double from; };
@@ -463,7 +472,7 @@ bool MainComponent::showPlacementInRegistration(const std::vector<ClipData>& cli
     for(const auto& clip:clips)
     {
         const auto clock=nativeClipClock(clip);registrationClipIds.push_back(clip.id);
-        for(const auto& n:clip.notes)if(!n.nativeUnpitched&&n.pronunciationKind==PronunciationKind::normal)
+        for(const auto& n:clip.notes)if((withUnpitched||!n.nativeUnpitched)&&n.pronunciationKind==PronunciationKind::normal)
             notes.push_back({&n,&clip,clock,clip.sourceOffsetSeconds+nativeSourceTimeAt(clock,n.startSeconds)});
     }
     std::stable_sort(notes.begin(),notes.end(),[](const auto& a,const auto& b){return a.from<b.from;});
@@ -477,10 +486,10 @@ bool MainComponent::showPlacementInRegistration(const std::vector<ClipData>& cli
         const auto same=std::find_if(library.begin(),library.end(),[&](const auto& row){return std::abs(row.regionStartSeconds-a)<1.e-4&&std::abs(row.regionEndSeconds-b)<1.e-4;});
         const auto name=n->label.trim();const bool named=name.isNotEmpty()&&name!="-";
         SampleRegionSetting row;
-        if(same!=library.end()){row=*same;library.erase(same);if(named)row.name=name;row.connectedNextRegionId.clear();}
+        if(same!=library.end()&&!n->nativeUnpitched){row=*same;library.erase(same);if(named)row.name=name;row.connectedNextRegionId.clear();}
         else
         {
-            row.materialRegionId=n->id;row.simplifiedConsonant=true;row.provenance="estimated";row.name=named?name:juce::String("-");
+            row.materialRegionId=n->id;row.simplifiedConsonant=true;row.provenance="estimated";row.name=named?name:juce::String("-");row.nativeUnpitched=n->nativeUnpitched;
         }
         row.regionStartSeconds=a;row.regionEndSeconds=b;
         if(row.materialRegionId==n->id||n->utauPreutteranceOverrideEnabled)
@@ -651,7 +660,10 @@ void MainComponent::commitRegistrationEdit()
         auto order=removed;std::stable_sort(order.begin(),order.end(),[](auto a,auto b){return a->regionStartSeconds<b->regionStartSeconds;});
         for(const auto* row:order)chain.push_back(noteOf(row->materialRegionId));
         auto inner=chain;inner.pop_back(); // the last seam is the one before the final piece
-        selection=project.removeNativeSeparations(chain[0],chain[1],inner);done=!selection.empty();
+        selection=project.removeNativeSeparations(chain[0],chain[1],inner);
+        if(selection.empty()&&chain.size()==2&&project.nativeFragmentJoinable(chain[0],chain[1]))
+            if(const auto kept=project.joinNativeNotes(chain[0],chain[1]);kept.isNotEmpty())selection={kept};
+        done=!selection.empty();
     }
     else if(!done&&bound&&added.empty()&&moved.empty()&&names.empty()&&!points&&!removed.empty())
     {

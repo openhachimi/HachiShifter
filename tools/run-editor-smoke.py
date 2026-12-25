@@ -28,6 +28,7 @@ EXTENDED = {
     "native-edge-profile-gui": ("out",),
     "wrench-sync": ("out",),
     "splice-pitch": ("out",),
+    "splice-editing": ("out",),
     "joined-vibrato": ("out",),
     "native-virtual-connection-ui": ("out",),
     "native-force-connection-ui": ("out",),
