@@ -1,4 +1,5 @@
 key	zh-CN	zh-TW	ja-JP	ko-KR	en-US	note	aliases
+algo.pitch.speech	念白	念白	セリフ	대사	Speech	Time only	[]
 materialLanguage.menu	选择原始语言	選擇原始語言	元の言語を選択	원본 언어 선택	Select original language	0.31	[]
 materialLanguage.japanese	日语	日語	日本語	일본어	Japanese	0.31	[]
 materialLanguage.running	正在按音符识别日语发音…	正在按音符辨識日語發音…	音符ごとに日本語の発音を認識しています…	음표별 일본어 발음을 인식하는 중…	Recognizing Japanese pronunciation for each note…	0.31	[]

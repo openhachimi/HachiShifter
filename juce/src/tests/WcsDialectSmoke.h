@@ -76,7 +76,9 @@ inline bool runWcsDialectSmoke(const juce::File& folder)
             else check("unknown_or_truncated_token_not_partially_applied",n.nativeWcsFlags==flags&&n.wcsTone.lanes.empty());
         }
     }
-    check("removed_engines_not_selectable",!parsePitchAlgorithm("llsm2")&&!parsePitchAlgorithm("psola")&&defaultPitchAlgorithm()==PitchAlgorithm::mld5);
+    check("standalone_llsm2_stays_disabled",!parsePitchAlgorithm("llsm2")&&defaultPitchAlgorithm()==PitchAlgorithm::mld5);
+    check("psola_speech_distinct_from_wcs",parsePitchAlgorithm("psola")==PitchAlgorithm::psola
+        &&parsePitchAlgorithm("speech")==PitchAlgorithm::speech && !wcsPickerChoice(psolaItem) && !wcsPickerChoice(speechItem));
     auto legacyTree=projectio::validatedTree(fixture(3));
     legacyTree.getChild(0).setProperty("pitchAlgorithm","llsm2",nullptr);
     juce::MemoryOutputStream bytes;legacyTree.writeToStream(bytes);ProjectModel model;

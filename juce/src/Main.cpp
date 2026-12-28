@@ -280,6 +280,7 @@
 #include "tests/MouToJieSmoke.h"
 #include "tests/NsfPickerSmoke.h"
 #include "tests/Mld5PickerSmoke.h"
+#include "tests/PsolaSmoke.h"
 #include "tests/VoicebankSelectionSmoke.h"
 #include "tests/VoicebankImportSmoke.h"
 #include "tests/NativeVibratoSmoke.h"
@@ -1827,6 +1828,11 @@ public:
             setApplicationReturnValue(ok ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); });
             return;
+        }
+        if (arguments.size() >= 2 && arguments[0] == "--smoke-psola-speech")
+        {
+            setApplicationReturnValue(hachi::psolaTest::smoke(juce::File(arguments[1].unquoted())) ? 0 : 4);
+            juce::MessageManager::callAsync([this]{quit();}); return;
         }
         if(arguments.size()>=2&&arguments[0]=="--smoke-mld5-picker")
         {MainComponent component;setApplicationReturnValue(component.diagnosticMld5Picker(juce::File(arguments[1].unquoted()))?0:4);juce::MessageManager::callAsync([this]{quit();});return;}

@@ -14,11 +14,11 @@ def inventory():
     sources = set(re.findall(r'^\s*((?:src|third_party)/[\w./+-]+\.(?:h|hpp|inc|c|cpp|mm))\s*\)?\s*$', cmake, re.M))
     required = {'src/backend/'+name+'.cpp' for name in ('Mld5Renderer','Mld3Renderer','Mld3SourceFrontend',
                 'WcsNativeRenderer','WcsNonLoopFeatures','NsfHifiganRenderer','DiffSingerRenderer')}
+    required.update({'src/backend/PsolaRenderer.cpp', 'src/backend/PsolaRenderer.h'})
     if not required <= sources:
         raise ValueError(f'Missing build sources: {required-sources}')
-    for stem in ('PsolaRenderer','Llsm2Renderer'):
-        if stem.lower() in cmake.lower() or any((JUCE/'src/backend').glob(stem+'.*')):
-            raise ValueError('Standalone renderer returned: '+stem)
+    if 'llsm2renderer' in cmake.lower() or any((JUCE/'src/backend').glob('Llsm2Renderer.*')):
+        raise ValueError('Standalone renderer returned: Llsm2Renderer')
     if (ROOT/'reverse').exists():
         raise ValueError('Excluded research tree returned')
     for dep in ('world','ciglet','libllsm2','wcs_k0','wcs_k1','mld5-re'):

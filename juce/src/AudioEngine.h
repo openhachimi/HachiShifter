@@ -126,9 +126,8 @@ public:
     // Re-armed on every start, so it cannot outlive the run it was set for.
     void setPlayUntil(double seconds);
     void setUtauRenderNoteSelection(const std::vector<juce::String>& noteIds);
-    // The track being worked on.  A material track is heard only while it is
-    // this one; stored here and read when the mix is built, so it takes
-    // effect at the next syncProject like every other change.
+    // At the next graph publication ordinary playback monitors either the
+    // focused material track alone or the non-material tracks together.
     void setAuditionTrack(const juce::String& trackId);
     // Local Editing Mix is a separate explicit transport. Preparing the track
     // or moving the fader cannot change ordinary playback/export. On track ID
@@ -521,6 +520,7 @@ private:
         struct SpliceFade {double from,to,in,out;};
         std::vector<SpliceFade> spliceFades;
         bool rawSpliceEnvelope=false;
+        bool preserveSourceDynamics=false; // Never re-level attacks or replace a silent render with dry audio.
         void prepareSpliceFades();
         std::vector<NativeVirtualBinding> virtualBindings;
         // Bounded diagnostic sidecar; absent during normal playback/export.
@@ -552,6 +552,12 @@ private:
         bool accompaniment = false;
         bool nativeScoreMaterial = false;
         bool suppressDryFallback = false; // raw PCM would bypass a native note mute
+        // A monitor filter, independent of saved mute/solo and offline output.
+        bool hiddenByMaterialAudition = false;
+        bool audibleInBlock(bool offline, bool localMix) const noexcept
+        {
+            return (offline || localMix || !hiddenByMaterialAudition) && (!mix || mix->block.audible);
+        }
         float trackGain = 1.0f;
         float trackPan = 0.0f;
         std::shared_ptr<std::atomic<float>> meter;

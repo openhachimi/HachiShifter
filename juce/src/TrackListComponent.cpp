@@ -17,6 +17,8 @@ juce::String algorithmLabel(const TrackData& track, const juce::String& outputNa
         ? juce::String("nsf-hifigan") + (utauModeUsesRegions(track.utauMode)
             ? " · " + utauModeLabel(track.utauMode) : juce::String())
         : track.pitchAlgorithm == PitchAlgorithm::world ? juce::String("WORLD")
+        : track.pitchAlgorithm == PitchAlgorithm::psola ? juce::String("PSOLA")
+        : trackIsSpeech(track) ? juce::String::fromUTF8("念白")
         : track.pitchAlgorithm == PitchAlgorithm::vocalShifter ? juce::String("vslib")
         : fbfqKey ? fbfq::shortLabel(fbfqKey)
         : legacyWcs(track.pitchAlgorithm)?juce::String("WCSNDM")

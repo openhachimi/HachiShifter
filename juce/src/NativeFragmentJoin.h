@@ -27,42 +27,96 @@ inline double nativeVoicedShare(const NoteData& n)
     return total>0.?voiced/total:1.;
 }
 
-inline std::optional<NativeFragmentJoin> nativeFragmentJoin(const ProjectData& data,const juce::String& a,const juce::String& b)
+// The menu asks for the nearest eligible neighbour; the edit revalidates
+// that exact pair under the same model lock. Look up the source just once,
+// even on a track with many disjoint clips from the same recording.
+inline std::optional<NativeFragmentJoin> findNativeFragmentJoin(
+    const ProjectData& data, const juce::String& id, const juce::String* otherId)
 {
-    if(a==b||a.isEmpty()||b.isEmpty())return {};
-    for(const auto& track:data.tracks)if(trackShowsAllNativeRegions(track)&&!track.referenceOnly&&!track.scoreReferenceOnly)
+    if (id.isEmpty() || (otherId && (otherId->isEmpty() || *otherId == id))) return {};
+    for (const auto& track : data.tracks)
     {
-        const ClipData* clips[2]{};const NoteData* notes[2]{};
-        for(const auto& c:track.clips)for(const auto& n:c.notes)
-        {if(n.id==a){clips[0]=&c;notes[0]=&n;}if(n.id==b){clips[1]=&c;notes[1]=&n;}}
-        if(!notes[0]||!notes[1])continue;
-        double from[2],to[2];
-        for(int i=0;i<2;++i)
+        if (!trackShowsAllNativeRegions(track)) continue;
+        const ClipData* owner = nullptr;
+        const NoteData* note = nullptr;
+        for (const auto& clip : track.clips)
         {
-            const auto& c=*clips[i];const auto& n=*notes[i];
-            if(!c.parts.empty()||c.nativeAudioLinked||c.materialSourceAnalysisPending||n.nativeScoreMaterialAligned||n.materialRegionId.isNotEmpty()
-                ||n.pronunciationKind!=PronunciationKind::normal||n.melodyneVowelNoteId.isNotEmpty())return {};
-            const auto clock=nativeClipClock(c);if(clock.size()<2)return {};
-            from[i]=c.sourceOffsetSeconds+nativeSourceTimeAt(clock,n.startSeconds);
-            to[i]=c.sourceOffsetSeconds+nativeSourceTimeAt(clock,n.startSeconds+n.durationSeconds);
+            const auto found = std::find_if(clip.notes.begin(), clip.notes.end(),
+                [&](const auto& n) { return n.id == id; });
+            if (found != clip.notes.end()) { owner = &clip; note = &*found; break; }
         }
-        if(clips[0]->sourceFile!=clips[1]->sourceFile)return {};
-        const int first=from[0]<=from[1]?0:1,second=1-first;
-        if(std::abs(to[first]-from[second])>1.e-4)return {}; // must continue the same recording
-        if(clips[0]==clips[1]&&std::abs(notes[first]->startSeconds+notes[first]->durationSeconds-notes[second]->startSeconds)>1.e-6)return {};
-        const auto& left=*notes[first];const auto& right=*notes[second];
-        int gone=-1;
-        if(left.nativeUnpitched!=right.nativeUnpitched)gone=left.nativeUnpitched?first:second;
-        else if(!left.nativeUnpitched&&left.sourcePitchMeasured&&left.contour.size()>2&&left.durationSeconds<=.25
-            &&nativeVoicedShare(left)<.35&&nativeVoicedShare(right)>nativeVoicedShare(left)+.2)gone=first;
-        if(gone<0)return {};
-        const auto& piece=*notes[gone];
-        if(clips[0]!=clips[1]&&clips[gone]->notes.size()!=1)return {}; // other notes own that clip's sound
-        for(const auto& group:data.nativeVirtualGroups)if(std::find(group.orderedNoteIds.begin(),group.orderedNoteIds.end(),piece.id)!=group.orderedNoteIds.end())return {};
-        for(const auto& edge:data.nativeConnections)for(const auto* n:notes)if(edge.leftNoteId==n->id||edge.rightNoteId==n->id)return {};
-        return NativeFragmentJoin{notes[1-gone]->id,piece.id,gone==first};
+        if (!owner) continue;
+        const auto editable = [&](const ClipData& c) {
+            return c.parts.empty() && !c.nativeAudioLinked && !c.materialSourceAnalysisPending
+                && !isRawSpliceClip(track, c);
+        };
+        const auto normal = [](const NoteData& n) {
+            return !n.nativeScoreMaterialAligned && n.materialRegionId.isEmpty()
+                && n.pronunciationKind == PronunciationKind::normal && n.melodyneVowelNoteId.isEmpty();
+        };
+        if (!editable(*owner) || !normal(*note) || owner->sourceFile == juce::File{}) return {};
+        const auto clock = nativeClipClock(*owner);
+        if (clock.size() < 2) return {};
+        const double from = owner->sourceOffsetSeconds + nativeSourceTimeAt(clock,note->startSeconds);
+        const double to = owner->sourceOffsetSeconds + nativeSourceTimeAt(clock,note->startSeconds + note->durationSeconds);
+        const double at = owner->startSeconds + note->startSeconds;
+        std::optional<NativeFragmentJoin> closest;
+        std::pair<bool,double> best{true, std::numeric_limits<double>::infinity()};
+        std::optional<double> ownVoicing;
+        for (const auto& c : track.clips)
+        {
+            if (c.sourceFile != owner->sourceFile || !editable(c)) continue;
+            if (otherId && std::none_of(c.notes.begin(),c.notes.end(),[&](const auto& n){return n.id == *otherId;})) continue;
+            const auto otherClock = &c == owner ? decltype(nativeClipClock(c)){} : nativeClipClock(c);
+            const auto& source = &c == owner ? clock : otherClock;
+            if (source.size() < 2) continue;
+            for (const auto& n : c.notes)
+            {
+                if (&n == note || (otherId && n.id != *otherId) || !normal(n)) continue;
+                const double offset = c.startSeconds + n.startSeconds - at;
+                const std::pair<bool,double> rank{offset <= 0.,std::abs(offset)};
+                if (rank >= best) continue; // prefer the following syllable
+                const double start = c.sourceOffsetSeconds + nativeSourceTimeAt(source,n.startSeconds);
+                const bool first = from <= start;
+                if (first ? std::abs(to-start) > 1.e-4
+                          : std::abs(c.sourceOffsetSeconds + nativeSourceTimeAt(source,n.startSeconds+n.durationSeconds)-from) > 1.e-4) continue;
+                const auto& left = first ? *note : n;
+                const auto& right = first ? n : *note;
+                if (&c == owner && std::abs(left.startSeconds+left.durationSeconds-right.startSeconds)>1.e-6) continue;
+                bool before = left.nativeUnpitched;
+                if (left.nativeUnpitched == right.nativeUnpitched)
+                {
+                    if (before || !left.sourcePitchMeasured || left.contour.size() <= 2 || left.durationSeconds > .25) continue;
+                    if (!ownVoicing) ownVoicing = nativeVoicedShare(*note);
+                    const double otherVoicing = nativeVoicedShare(n);
+                    const double share = first ? *ownVoicing : otherVoicing;
+                    if (share >= .35 || (first ? otherVoicing : *ownVoicing) <= share + .2) continue;
+                    before = true;
+                }
+                const auto& piece = before ? left : right;
+                if (&c != owner && (&piece == note ? owner->notes.size() : c.notes.size()) != 1) continue;
+                const auto endpoint = [&](const auto& key) { return key == id || key == n.id; };
+                if (std::any_of(data.nativeVirtualGroups.begin(),data.nativeVirtualGroups.end(),[&](const auto& group){
+                    return std::find(group.orderedNoteIds.begin(),group.orderedNoteIds.end(),piece.id)!=group.orderedNoteIds.end();})) continue;
+                if (std::any_of(data.nativeConnections.begin(),data.nativeConnections.end(),[&](const auto& edge){
+                    return endpoint(edge.leftNoteId)||endpoint(edge.rightNoteId);})) continue;
+                if (std::any_of(data.logicalTransitions.begin(),data.logicalTransitions.end(),[&](const auto& link){
+                    return endpoint(link.evidence.frontNoteId)||endpoint(link.evidence.backNoteId);})) continue;
+                if (std::any_of(data.consonantMerges.begin(),data.consonantMerges.end(),[&](const auto& merge){
+                    return endpoint(merge.mergedNoteId)||endpoint(merge.onsetNoteId);})) continue;
+                closest = NativeFragmentJoin{before ? right.id : left.id, piece.id, before};
+                if (otherId) return closest;
+                best = rank;
+            }
+        }
+        return closest;
     }
     return {};
+}
+
+inline std::optional<NativeFragmentJoin> nativeFragmentJoin(const ProjectData& data,const juce::String& a,const juce::String& b)
+{
+    return findNativeFragmentJoin(data,a,&b);
 }
 
 inline bool applyNativeFragmentJoin(ProjectData& data,const NativeFragmentJoin& join,juce::String& error)

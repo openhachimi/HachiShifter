@@ -166,7 +166,12 @@ juce::String ProjectModel::duplicateGraphLocked(const juce::String& trackId,
     if(!staged)pushUndoLocked();
     const auto result=selection?copies.front().clips.front().id:newId;
     if(staged)staged->tracks.push_back(std::move(copies.front()));
-    else if(selection)destination->clips.push_back(std::move(copies.front().clips.front()));
+    else if (selection)
+    {
+        auto& clip = copies.front().clips.front();
+        if (destination != &*source && hasRecordedNotes(clip)) enableMaterialTuningOnInsert(*destination);
+        destination->clips.push_back(std::move(clip));
+    }
     else{
         if(auto it=project.trackEditorViews.find(trackId);it!=project.trackEditorViews.end())project.trackEditorViews.emplace(newId,it->second);
         project.tracks.insert(std::next(source),std::make_move_iterator(copies.begin()),std::make_move_iterator(copies.end()));

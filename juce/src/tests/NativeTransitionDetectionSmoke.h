@@ -38,6 +38,90 @@ inline bool runNativeTransitionDetectionSmoke(const juce::File& output,const juc
         if(middle){middle->setText("315",false);if(middle->onReturnKey)middle->onReturnKey();editor->diagnosticDragMaterialBoundary(0,.31);check("middle_numeric_and_existing_native_boundary_drag_agree",std::abs(middle->getText().getDoubleValue()-310)<1.e-6);}
         editor->diagnosticSave();OttoMaterialIO::Document saved;check("editor_source_save_cold_middle_no_C_or_P",OttoMaterialIO::loadDocument(root.getChildFile("otto.ini"),saved,error)&&saved.audio[0].rows[0].nativeTransition&&std::abs(saved.audio[0].rows[0].nativeTransition->boundarySourceSeconds-.31)<1.e-8&&saved.audio[0].rows[0].fixedDurationSeconds==0&&saved.audio[0].rows[0].alignmentSeconds==.25);
         juce::Image image(juce::Image::ARGB,1180,850,true,juce::SoftwareImageType{});juce::Graphics g(image);editor->paintEntireComponent(g,true);juce::PNGImageFormat png;if(auto out=root.getChildFile("transition-precise-editor.png").createOutputStream())png.writeImageToStream(image,*out);
+
+        const auto manifest = root.getChildFile("otto.ini");
+        const auto& originalRow = normalDocument.audio.front().rows.front();
+        const auto region = originalRow.materialRegionId;
+        const auto reopen = [&]
+        {
+            editor.reset();
+            editor = NativeMaterialWaveformEditor::forMaterial(source, manifest, strings, [](const auto&){},
+                false, &error, normalDocument.audio.front().id);
+            if (!editor || !editor->selectMaterialPronunciation(region, true)) return false;
+            editor->diagnosticSetAnalysisLayers(false, false);
+            return true;
+        };
+        const auto ordinaryControls = [&]
+        {
+            auto* choice = dynamic_cast<juce::ComboBox*>(find(find, *editor, "material.pronunciationKind"));
+            auto* boundary = find(find, *editor, "material.transitionBoundary");
+            return choice && choice->getSelectedId() == 1 && boundary && !boundary->isVisible()
+                && editor->diagnosticParameterShown(1) && editor->diagnosticParameterShown(3)
+                && editor->diagnosticParameterShown(4) && !editor->diagnosticMaterialVowelItems().isEmpty();
+        };
+        const auto ordinaryRow = [&](const SampleRegionSetting& row)
+        {
+            return row.pronunciationKind == PronunciationKind::normal && !row.nativeTransition
+                && row.materialRegionId == region && row.name == originalRow.name
+                && row.role != NativeSegmentRole::transition && row.role != NativeSegmentRole::breath
+                && !row.segments.empty() && std::all_of(row.segments.begin(), row.segments.end(),
+                    [](const auto& s){ return s.role == NativeSegmentRole::vowel && s.stretchable; });
+        };
+        if (!reopen()) return false;
+        editor->diagnosticPronunciationKind(1);
+        check("kind_saved_transition_to_normal_immediate", ordinaryControls());
+        editor->diagnosticSave();
+        if (!reopen()) return false;
+        const auto clean = editor->diagnosticMaterialRows();
+        check("kind_normal_cold_reload_keeps_edges", ordinaryControls() && !clean.empty() && ordinaryRow(clean.front())
+            && !saved.audio.empty() && !saved.audio.front().rows.empty()
+            && clean.front().nativePronunciationEdges == saved.audio.front().rows.front().nativePronunciationEdges);
+        editor->diagnosticPronunciationKind(2);
+        editor->diagnosticPronunciationKind(3);
+        editor->diagnosticPronunciationKind(1);
+        check("kind_transition_via_breath_to_normal", ordinaryControls() && editor->diagnosticMaterialBack()
+            && ordinaryRow(editor->diagnosticMaterialRows().front()));
+        if (!editor->selectMaterialPronunciation(region, true)) return false;
+        editor->diagnosticPronunciationKind(2);
+        const bool back = editor->diagnosticMaterialBack();
+        auto* overview = dynamic_cast<juce::ComboBox*>(find(find, *editor, "material.overviewPronunciationKind"));
+        check("kind_overview_transition_selected", back && overview && overview->getSelectedId() == 2);
+        if (overview) overview->setSelectedId(1, juce::sendNotificationSync);
+        editor->diagnosticSave();
+        if (!reopen()) return false;
+        check("kind_overview_normal_cold_reload", ordinaryControls() && ordinaryRow(editor->diagnosticMaterialRows().front()));
+
+        // An older editor could save a breath still carrying both transition halves.
+        OttoMaterialIO::Document old;
+        if (!OttoMaterialIO::loadDocument(manifest, old, error) || saved.audio.empty() || saved.audio.front().rows.empty()) return false;
+        auto& stuck = old.audio.front().rows.front();
+        stuck = saved.audio.front().rows.front();
+        stuck.pronunciationKind = PronunciationKind::breath;
+        stuck.overlapSeconds = .018;
+        editor.reset();
+        check("kind_stale_breath_fixture", OttoMaterialIO::saveDocument(manifest, old, error));
+        if (!reopen()) return false;
+        editor->diagnosticPronunciationKind(1);
+        check("kind_stale_breath_to_normal_immediate", ordinaryControls());
+        editor->diagnosticSave();
+        if (!reopen()) return false;
+        const auto recovered = editor->diagnosticMaterialRows();
+        check("kind_stale_breath_normal_cold_reload", ordinaryControls() && !recovered.empty()
+            && ordinaryRow(recovered.front()) && std::abs(recovered.front().overlapSeconds - .018) < 1.e-9);
+        check("kind_user_split", editor->diagnosticSplitMaterialVowel("left", "right")
+            && editor->diagnosticEditMaterialVowel("left", "1.75"));
+        editor->diagnosticPronunciationKind(3);
+        editor->diagnosticSave();
+        if (!reopen()) return false;
+        check("kind_plain_breath_saved", editor->diagnosticMaterialRows().front().pronunciationKind == PronunciationKind::breath);
+        editor->diagnosticPronunciationKind(1);
+        editor->diagnosticSave();
+        if (!reopen()) return false;
+        const auto manual = editor->diagnosticMaterialRows();
+        check("kind_breath_normal_keeps_manual_names_weights", ordinaryControls() && !manual.empty()
+            && ordinaryRow(manual.front()) && manual.front().vowelSplitsExplicit && manual.front().segments.size() == 2
+            && manual.front().segments[0].alias == "left" && manual.front().segments[0].stretchWeight == 1.75
+            && manual.front().segments[1].alias == "right");
     }
     juce::PropertiesFile::Options opts;opts.applicationName="transition-option";juce::PropertiesFile props(root.getChildFile("prefs.xml"),opts);juce::AudioDeviceManager devices;SettingsComponent settings(strings,devices,props,[]{});settings.selectPage(4);auto* toggle=dynamic_cast<juce::ToggleButton*>(find(find,settings,"settings-auto-register-transitions"));check("real_import_option_defaults_enabled",toggle&&toggle->getToggleState());
     if(inspectProject.existsAsFile()){ProjectModel model;if(model.load(inspectProject,error)){const auto actual=detectMelodyneTransitions(model.snapshot());log+="inspected_project="+inspectProject.getFileName()+" candidates="+juce::String(actual.size())+"\n";for(const auto& c:actual)log+=c.noteId+" middle="+juce::String(c.shape.boundarySourceSeconds,6)+" confidence="+juce::String(c.confidence,3)+"\n";}else check("requested_project_read_only_load",false);}

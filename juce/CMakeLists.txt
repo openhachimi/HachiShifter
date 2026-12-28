@@ -395,6 +395,8 @@ target_sources(HachiShifterNext PRIVATE
     src/backend/MelodyneProvider.h
     src/backend/McpServer.cpp
     src/backend/McpServer.h
+    src/backend/PsolaRenderer.cpp
+    src/backend/PsolaRenderer.h
     src/backend/RenderService.cpp
     src/backend/RenderService.h
     src/backend/UtauRenderer.cpp

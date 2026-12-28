@@ -106,6 +106,71 @@ inline bool MainComponent::diagnosticNoteHints(const juce::File& folder)
     ProjectModel old;check("old_projects_default_hints_off",old.load(oldFile,error)&&!old.snapshot().tracks[0].clips[0].showNoteHints);
     const auto save=[&](const char* name,const juce::Image& image){auto out=folder.getChildFile(name).createOutputStream();check("hint_preview_written",out&&juce::PNGImageFormat().writeImageToStream(image,*out));};
     save("hints-on.png",shown);save("hints-off.png",baseline);save("hints-zoomed.png",zoomed);
+    // Exercise Main's track switching. A standalone roll starts in detailed view,
+    // while the native editor normally enables clean notes.
+    ProjectData mixed;
+    const auto addLane = [&](const char* id, TrackType type, float pitch,
+                             UtauMode mode = UtauMode::classic, bool material = false)
+    {
+        TrackData t;
+        t.id = t.name = id;
+        t.trackType = type;
+        t.pitchAlgorithm = type == TrackType::hachi ? PitchAlgorithm::mld5 : PitchAlgorithm::utau;
+        t.utauMode = mode;
+        t.referenceOnly = material;
+        t.clips = { makeClip(t.id + "-clip", pitch, .5) };
+        mixed.tracks.push_back(t);
+    };
+    addLane("classic", TrackType::utau, 60);
+    addLane("jie", TrackType::utau, 62, UtauMode::jie);
+    addLane("mou", TrackType::utau, 64, UtauMode::mou);
+    addLane("diffsinger", TrackType::diffSinger, 66);
+    addLane("native", TrackType::hachi, 68);
+    addLane("material", TrackType::hachi, 70, UtauMode::classic, true);
+    mixed.tracks[2].muted = true; // A silent guide still needs to be visible.
+    pianoRoll.setReadsVoicebankInBackground(false);
+    project.resetDocument(mixed);
+    project.dispatchPendingMessages();
+    const auto setHints = [&](bool show)
+    {
+        for (const auto& lane : mixed.tracks)
+            project.setClipNoteHints(lane.clips.front().id, show);
+        project.dispatchPendingMessages();
+        stopTimer();
+    };
+    const auto verifyLane = [&](const TrackData& target, bool clean)
+    {
+        focusClip(target.clips.front().id);
+        pianoRoll.setPixelsPerSecond(120);
+        pianoRoll.setRowHeight(22);
+        const juce::Rectangle<int> frame(58, static_cast<int>(pianoRoll.diagnosticYForMidi(72)) - 11, 580, 340);
+        const auto before = pianoRoll.createComponentSnapshot(frame);
+        setHints(true);
+        const auto after = pianoRoll.createComponentSnapshot(frame);
+        const auto name = target.id + (clean ? "_clean" : "_detail");
+        bool visible = pianoRoll.hasFocusedTrack(target.id) && pianoRoll.usesCleanNotes() == clean;
+        for (const auto& lane : mixed.tracks)
+        {
+            const juce::Point<int> point(static_cast<int>(pianoRoll.diagnosticEdgeX(1.73)) - frame.getX(),
+                static_cast<int>(pianoRoll.diagnosticYForMidi(lane.clips.front().notes.front().midiNote)) - frame.getY());
+            visible &= before.getBounds().contains(point) && (changed(before, after, point) == (lane.id != target.id));
+        }
+        check(("cross_track_hints_" + name).toRawUTF8(), visible);
+        check(("only_current_note_is_editable_" + name).toRawUTF8(), pianoRoll.diagnosticHitCount() == 1);
+        if (target.id == "native" && clean)
+        {
+            save("native-clean-off.png", before);
+            save("native-clean-on.png", after);
+        }
+        setHints(false);
+    };
+    viewOptions.cleanNotes = true;
+    applyViewOptions();
+    for (const auto& lane : mixed.tracks)
+        verifyLane(lane, lane.trackType == TrackType::hachi);
+    viewOptions.cleanNotes = false;
+    applyViewOptions();
+    verifyLane(mixed.tracks[4], false);
     return ok;
 }
 }

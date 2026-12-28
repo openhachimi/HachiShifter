@@ -97,6 +97,24 @@ inline bool MainComponent::diagnosticMld5Picker(const juce::File& output)
     for (const auto& track : smoothCold.snapshot().tracks)
         if (track.id == selected) smoothFound = track.pitchAlgorithm == PitchAlgorithm::mld3Smooth;
     check("MLD3_Smooth_selection_save_cold_reopen", smoothLoaded && smoothFound);
+    pitchAlgorithm.setSelectedId(psolaItem,juce::sendNotificationSync);
+    project.dispatchPendingMessages();refreshProjectControls();
+    check("psola_picker",selectionMatches(PitchAlgorithm::psola,psolaItem)&&caption(psolaItem)=="PSOLA");
+    pianoRoll.setTool(PianoRollComponent::Tool::points);
+    pitchAlgorithm.setSelectedId(speechItem,juce::sendNotificationSync);
+    project.dispatchPendingMessages();refreshProjectControls();
+    check("speech_picker",selectionMatches(PitchAlgorithm::speech,speechItem)
+        && caption(speechItem)==strings.text("algo.pitch.speech") && !toolBanks[1].isEnabled());
+    pianoRoll.setTool(PianoRollComponent::Tool::pitchCentre);
+    check("speech_no_pitch_tool",pianoRoll.currentTool()==PianoRollComponent::Tool::note);
+    pianoRoll.setTool(PianoRollComponent::Tool::timing);
+    check("speech_timing_tool",pianoRoll.currentTool()==PianoRollComponent::Tool::timing);
+    diagnosticSelectTrack(other);diagnosticSelectTrack(selected);refreshProjectControls();
+    check("speech_after_track_change",selectionMatches(PitchAlgorithm::speech,speechItem));
+    pitchAlgorithm.setSelectedId(psolaItem,juce::sendNotificationSync);
+    project.dispatchPendingMessages();refreshProjectControls();
+    pianoRoll.setTool(PianoRollComponent::Tool::pitchCentre);
+    check("leave_speech_restores_pitch",pianoRoll.currentTool()==PianoRollComponent::Tool::pitchCentre && toolBanks[1].isEnabled());
     output.getChildFile("verification.txt").replaceWithText(log);return ok;
 }
 }

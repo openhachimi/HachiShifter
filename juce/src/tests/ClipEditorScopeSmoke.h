@@ -162,6 +162,101 @@ inline bool MainComponent::diagnosticClipEditorScope(const juce::File& folder)
         if(mode==0){roll.setSourceEditMode(false);roll.selectAllNotes();roll.setSourceEditMode(true);
             check("native_source_edit_prunes_other_region_selection",roll.selectedNoteIds().size()==2);}
     }
+    // A recording without notes is valid. Only a recording that loses its
+    // last note in this operation should stop playing and leave the project.
+    {
+        TrackData vocal; vocal.id="vocal"; vocal.compose=true; vocal.trackType=TrackType::hachi;
+        ClipData take; take.id="take"; take.sourceFile=folder.getChildFile("take.wav");
+        take.durationSeconds=take.sourceDurationSeconds=1.;
+        auto pending=take; pending.id="pending"; pending.startSeconds=2.;
+        pending.materialSourceAnalysisPending=true;
+        for(int i=0;i<2;++i)
+        {
+            NoteData n; n.id=i?"last":"first"; n.startSeconds=.5*i; n.durationSeconds=.5;
+            take.notes.push_back(n);
+        }
+        vocal.clips={take,pending};
+        TrackData backing; backing.id="backing"; backing.accompaniment=true; backing.compose=false;
+        ClipData music; music.id="music"; music.sourceFile=folder.getChildFile("music.wav");
+        music.durationSeconds=music.sourceDurationSeconds=146.203; backing.clips={music};
+        TrackData raw; raw.id="raw"; raw.compose=false;
+        auto other=music;other.id="other";raw.clips={other};
+        ProjectData fixture;fixture.tracks={vocal,backing,raw};
+        const auto intact=[&](const ProjectData& state){
+            return state.tracks.size()==3 && !state.tracks[0].clips.empty()
+                && state.tracks[0].clips.back().id=="pending" && state.tracks[0].clips.back().materialSourceAnalysisPending
+                && state.tracks[1].clips.size()==1 && state.tracks[1].clips.front().id=="music"
+                && state.tracks[1].clips.front().durationSeconds==music.durationSeconds
+                && state.tracks[2].clips.size()==1 && state.tracks[2].clips.front().id=="other";
+        };
+        for(bool ripple:{false,true})
+        {
+            ProjectModel edit;edit.resetDocument(fixture);
+            const auto erase=[&](const juce::String& id){
+                if(ripple)edit.removeNotesRippling({id});else edit.removeNote(id);
+            };
+            const auto rev=edit.revisionNumber();
+            erase("not-present");
+            check("missing_note_is_noop",edit.revisionNumber()==rev && intact(edit.snapshot()));
+            erase("first");
+            const auto partial=edit.snapshot();
+            check(ripple?"ripple_keeps_unrelated_audio":"delete_keeps_unrelated_audio",
+                intact(partial) && partial.tracks.front().clips.size()==2
+                && partial.tracks.front().clips.front().notes.size()==1
+                && partial.tracks.front().clips.front().notes.front().startSeconds==(ripple?0.:.5));
+            erase("last");
+            const auto empty=edit.snapshot();
+            check("only_newly_empty_recording_removed",intact(empty)&&empty.tracks.front().clips.size()==1);
+            check("delete_undo_redo_scoped",edit.undo() && intact(edit.snapshot())
+                && edit.snapshot().tracks.front().clips.size()==2 && edit.redo() && intact(edit.snapshot())
+                && edit.snapshot().tracks.front().clips.size()==1);
+        }
+        fixture.tracks.front().clips.front().notes.front().nativeUnpitched=true;
+        ProjectModel noise;noise.resetDocument(fixture);noise.removeNote("first");
+        check("unpitched_cut_keeps_unrelated_audio",intact(noise.snapshot()));
+    }
+    // Optional saved-project fixture. Never play, save or edit the input file.
+    const auto sample=folder.getChildFile("delete-scope.hjpx");
+    if(sample.existsAsFile())
+    {
+        const auto verify=[&]{
+            ProjectModel edit;
+            if(!edit.load(sample,error))return false;
+            const auto before=edit.snapshot();
+            const auto voice=std::find_if(before.tracks.begin(),before.tracks.end(),[&](const auto& t){
+                return t.id==before.lastActiveTrackId && trackShowsAllNativeRegions(t);});
+            const auto back=std::find_if(before.tracks.begin(),before.tracks.end(),[](const auto& t){return t.accompaniment;});
+            if(voice==before.tracks.end()||voice->clips.empty()||voice->clips.front().notes.size()<2
+                ||back==before.tracks.end()||back->clips.empty())return false;
+            const auto vi=size_t(voice-before.tracks.begin()), bi=size_t(back-before.tracks.begin());
+            const auto& region=voice->clips.front();
+            const auto count=region.notes.size();
+            const auto preserved=[&](const ProjectData& state,size_t expected){
+                if(state.tracks.size()!=before.tracks.size()||state.tracks[vi].clips.empty()
+                    ||state.tracks[vi].clips.front().notes.size()!=expected
+                    ||state.tracks[bi].clips.size()!=back->clips.size())return false;
+                const auto& c=state.tracks[bi].clips.front();
+                const auto& src=back->clips.front();
+                return c.id==src.id && c.sourceFile==src.sourceFile && c.startSeconds==src.startSeconds
+                    && c.durationSeconds==src.durationSeconds && c.muted==src.muted && c.gain==src.gain;
+            };
+            PianoRollComponent editor(edit,strings);editor.setSize(1300,740);
+            editor.setFocusedTrack(voice->id);editor.setFocusedClip(region.id);
+            editor.setTool(PianoRollComponent::Tool::note);editor.diagnosticRefresh();
+            editor.setSelectedNoteIds({region.notes.front().id});
+            if(!editor.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)))return false;
+            const auto after=edit.snapshot();
+            if(!preserved(after,count-1))return false;
+            std::cout<<"note_count="<<count<<" remaining="<<after.tracks[vi].clips.front().notes.size()
+                     <<" backing_seconds="<<after.tracks[bi].clips.front().durationSeconds<<std::endl;
+            ProjectModel reopened;
+            return reopened.loadSerializedState(edit.serializeState(sample),sample,error)
+                && preserved(reopened.snapshot(),count-1)
+                && edit.undo() && preserved(edit.snapshot(),count)
+                && edit.redo() && preserved(edit.snapshot(),count-1);
+        };
+        check("saved_project_keyboard_delete_retains_backing",verify());
+    }
     return ok;
 }
 }

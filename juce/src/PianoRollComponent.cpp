@@ -962,7 +962,7 @@ int PianoRollComponent::applyEnvelopePresetToSelection(const EnvelopePreset& pre
     std::vector<std::pair<juce::String, std::vector<AmplitudeEnvelopePoint>>> edits;
     for (const auto& track : live->tracks)
     {
-        if (track.accompaniment||track.scoreReferenceOnly||track.referenceOnly) continue;
+        if (track.accompaniment||track.scoreReferenceOnly||(track.referenceOnly&&!trackShowsAllNativeRegions(track))) continue;
         if(nativeTrack.isNotEmpty()&&(track.id!=nativeTrack||!trackShowsAllNativeRegions(track)))continue;
         for (const auto& clip : track.clips)
             for (const auto& note : clip.notes)
@@ -1111,11 +1111,13 @@ bool PianoRollComponent::separationToolsAvailable() const
 {
     if (sourceEditMode || focusedTrack.isEmpty() || inlineAliasNoteId.isNotEmpty()) return false;
     const auto* track = currentPitchTrack();
-    return track && trackShowsAllNativeRegions(*track) && !track->referenceOnly;
+    return track && trackShowsAllNativeRegions(*track);
 }
 
 void PianoRollComponent::setTool(Tool nextTool)
 {
+    if (const auto* track = currentPitchTrack(); track && trackIsSpeech(*track) && !allowsSpeechTool(nextTool))
+        nextTool = Tool::note;
     if (tool != nextTool)
     {
         cancelToolGesture();
@@ -3828,8 +3830,11 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
         for (const auto& clip : track.clips) for (const auto& item : clip.notes)
             if (item.id == noteId) dsTrack = true;
     const auto offered = noteMenuItemsFor(utauTrack);
-    const auto wanted = [&offered, dsTrack](int id)
+    const auto* menuTrack = trackOf(noteId);
+    const bool speech = menuTrack && trackIsSpeech(*menuTrack);
+    const auto wanted = [&offered, dsTrack, speech](int id)
     {
+        if (speech && ((id >= 5 && id <= 8) || id == 11 || id == 18 || id == 28)) return false;
         if (dsTrack && (id == 3 || id == 9 || id == 12 || id == 19 || id == 20 || id == 21 || id == 22 || id == 24)) return false;
         return std::find(offered.begin(), offered.end(), id) != offered.end();
     };
@@ -3844,7 +3849,7 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
     }
     menu.addItem(33,strings.text("Replace material..."),!sourceEditMode && nativeNoteTimingEnabled(noteId)
         && (onRequestMaterialSourceInput!=nullptr||onRequestMaterialSourceSequence!=nullptr));
-    if (const auto* track = trackOf(noteId); track && !track->referenceOnly && nativeNoteTimingEnabled(noteId))
+    if (const auto* track = trackOf(noteId); track && trackShowsAllNativeRegions(*track) && nativeNoteTimingEnabled(noteId))
     {
         if(const auto* n=findNote(noteId);n&&!transitionInView(*n))
             menu.addItem(alignNativePreutteranceMenuItem, strings.text("native.alignPreutteranceToGrid"));
@@ -3864,7 +3869,7 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
     tuningFragmentMenuIds.clear();
     if (!utauTrack && !dsTrack && !sourceEditMode)
     {
-        if(const auto syllable=nativeFragmentNeighbour(noteId);syllable.isNotEmpty())
+        if(const auto syllable=model.nativeFragmentNeighbour(noteId);syllable.isNotEmpty())
         menu.addItem(joinNativeFragmentItem,strings.text("note.joinFragment"));
     menu.addItem(captureTuningFragmentMenuItem, strings.text("fragment.capture"), bool(onCaptureTuningFragment));
         const auto listed = listTuningFragments ? listTuningFragments() : std::vector<std::pair<juce::String,juce::String>>{};
@@ -3917,8 +3922,8 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
             actions.addItem(virtualSelectGroupItem,strings.text("virtual.selectGroup"));
             actions.addItem(virtualExpandItem,strings.text("virtual.sources"),true,expandedVirtualGroup==group.id);
             actions.addItem(virtualToggleGroupItem,strings.text("virtual.enabled"),true,group.enabled);
-            actions.addItem(virtualGeneratePitchItem,strings.text("virtual.generatePitch"),group.enabled);
-            actions.addItem(virtualResetPitchItem,strings.text("virtual.resetPitch"),!group.pitchCurve.empty()||!group.hopPitchCurves.empty());
+            if (!speech) actions.addItem(virtualGeneratePitchItem,strings.text("virtual.generatePitch"),group.enabled);
+            if (!speech) actions.addItem(virtualResetPitchItem,strings.text("virtual.resetPitch"),!group.pitchCurve.empty()||!group.hopPitchCurves.empty());
             actions.addSeparator();actions.addItem(virtualDissolveItem,strings.text("virtual.dissolve"));
             menu.addSubMenu(strings.text("virtual.title"),actions);break;
         }
@@ -4115,7 +4120,7 @@ bool PianoRollComponent::openPaintedNoteMenu(const juce::MouseEvent& event,bool 
         const bool painted=it->bounds.contains(event.position);
         if(!painted&&!(includeWrittenTail&&it->nominalBounds.contains(event.position)))continue;
         const auto* owner=trackOf(it->id);
-        if(!owner||owner->referenceOnly||owner->scoreReferenceOnly)continue;
+        if(!owner||(owner->referenceOnly&&!trackShowsAllNativeRegions(*owner))||owner->scoreReferenceOnly)continue;
         if(!includeWrittenTail&&!trackShowsAllNativeRegions(*owner)
             &&(!trackUsesVoicebankSynthesis(*owner)||event.position.x>=it->nominalBounds.getRight()))continue;
         const auto id=it->id;automaticMaterialMenuScope=selectedNoteIds();
@@ -4166,7 +4171,7 @@ void PianoRollComponent::applyNoteMenuChoice(
     if (result == 0) { closeNativeOverlapSelector(); return; }
     if(result==joinNativeFragmentItem)
     {
-        const auto syllable=nativeFragmentNeighbour(noteId);if(syllable.isEmpty())return;
+        const auto syllable=model.nativeFragmentNeighbour(noteId);if(syllable.isEmpty())return;
         const auto kept=model.joinNativeNotes(noteId,syllable);
         if(kept.isNotEmpty()){refreshFromModel();setSelectedNoteIds({kept});repaint();}
         else if(onEditRejected)onEditRejected(strings.text("registration.edgeBlocked"));
@@ -4216,7 +4221,7 @@ void PianoRollComponent::applyNoteMenuChoice(
     if (result == alignNativePreutteranceMenuItem)
     {
         const auto* track = trackOf(noteId);
-        if (!track || track->referenceOnly || !nativeNoteTimingEnabled(noteId)) return;
+        if (!track || !trackShowsAllNativeRegions(*track) || !nativeNoteTimingEnabled(noteId)) return;
         const auto* n=findNote(noteId);
         if(!n||transitionInView(*n))return;
         juce::String error;
@@ -9184,7 +9189,7 @@ void PianoRollComponent::rebuildNoteHits()
                         hitBounds.setWidth(std::max(2.0f,
                             timeToX(span->second.second) - soundingX));
                     }
-                if(note.durationSeconds<=1.e-9&&!sourceEditMode&&!track.accompaniment&&!track.referenceOnly
+                if(note.durationSeconds<=1.e-9&&!sourceEditMode&&!track.accompaniment&&(!track.referenceOnly||trackShowsAllNativeRegions(track))
                     &&effectiveTrackType(track)==TrackType::utau)prefixHitIndices.push_back(noteHits.size());
                 noteHits.push_back({ note.id,
                     hitBounds, nominalBounds,
@@ -10512,7 +10517,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     if (showScoreReferenceGhosts) drawScoreReferenceGhosts(g);
     drawAudioReferenceBlobs(g);
     drawIntendedNoteFrames(g); // independent paint-only layer; guarded inside
-    if(!cleanNotes)drawNoteHints(g);
+    drawNoteHints(g); // Explicit clip guides are independent of the active note style.
     if (showWaveforms) drawClipWaveforms(g);
     if (showWaveforms || showNativeWaveforms || showNativeRenderedWaveforms) drawNativeNoteWaveforms(g);
     if (showUtauWaveforms) drawUtauNoteWaveforms(g);
@@ -12687,7 +12692,7 @@ PianoRollComponent::nativeSeamAt(juce::Point<float> point,float tolerance) const
     // reciprocal pair with verified provenance may span physical owners.
     const auto data=model.readSnapshot();
     std::map<juce::String,const ClipData*> owners;
-    for(const auto& t:data->tracks)if(trackShowsAllNativeRegions(t)&&!t.referenceOnly)
+    for(const auto& t:data->tracks)if(trackShowsAllNativeRegions(t))
         for(const auto& c:t.clips)if(c.parts.empty()||tool==Tool::noteSeparationType)
             for(const auto& n:c.notes)if(const auto* owner=exactMaterialOwner(c,&n))owners.emplace(n.id,owner);
     std::pair<const NoteHit*,const NoteHit*> best{};
@@ -13776,22 +13781,10 @@ std::optional<std::pair<juce::String,juce::String>> PianoRollComponent::nativeJo
     return result;
 }
 
-juce::String PianoRollComponent::nativeFragmentNeighbour(const juce::String& noteId) const
-{
-    // The piece this one can be folded with. A consonant opens the syllable
-    // after it, so that one comes first.
-    const auto* track=trackOf(noteId);if(!track||sourceEditMode)return {};
-    juce::String best;double distance=1.e9;double here=0.;
-    for(const auto& c:track->clips)for(const auto& n:c.notes)if(n.id==noteId)here=c.startSeconds+n.startSeconds;
-    for(const auto& c:track->clips)for(const auto& n:c.notes)if(n.id!=noteId&&model.nativeFragmentJoinable(noteId,n.id))
-        if(const auto offset=c.startSeconds+n.startSeconds-here,d=offset>0?offset:1.e6-offset;d<distance){distance=d;best=n.id;}
-    return best;
-}
-
 bool PianoRollComponent::noteSeparationEditable(const juce::String& id) const
 {
     const auto* track=trackOf(id);const auto* note=findNote(id);
-    return track!=nullptr&&note!=nullptr&&trackShowsAllNativeRegions(*track)&&!track->referenceOnly
+    return track!=nullptr&&note!=nullptr&&trackShowsAllNativeRegions(*track)
         &&nativeNoteTimingEnabled(id)&&note->pronunciationKind==PronunciationKind::normal
         &&!note->nativeUnpitched&&!note->nativeScoreMaterialAligned
         &&note->materialRegionId.isEmpty()&&note->materialAudioId.isEmpty()
@@ -13882,7 +13875,7 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& event)
         if(const auto seam=nativeJoinAt(event.position,true))
         {
             auto joined = model.removeNativeSeparations(seam->first, seam->second, selectedNoteIds());
-            if (joined.empty() && model.nativeFragmentJoinable(seam->first, seam->second))
+            if (joined.empty() && selectedNotes.size() <= 2 && model.nativeFragmentJoinable(seam->first, seam->second))
                 if (const auto kept = model.joinNativeNotes(seam->first, seam->second); kept.isNotEmpty()) joined = {kept};
             if (!joined.empty()) { refreshFromModel(); setSelectedNoteIds(joined); repaint(); }
             return;
@@ -14690,7 +14683,8 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& event)
     }
     if (dragMode == DragMode::pitch || dragMode == DragMode::moveUtauNote || dragMode == DragMode::moveNativeNote)
     {
-        if(tool==Tool::timing)previewMidi=dragStartMidi;
+        const auto* dragTrack = currentPitchTrack();
+        if (tool==Tool::timing || (dragTrack && trackIsSpeech(*dragTrack))) previewMidi=dragStartMidi;
         else if (!sourceEditMode && dragMode == DragMode::pitch && tool == Tool::pitchCentre)
         {
             const auto dy = event.position.y - dragStartY;

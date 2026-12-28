@@ -17,7 +17,7 @@ static TrackData* target(ProjectData& data, const juce::String& id, juce::String
 {
     error.clear();
     for (auto& track : data.tracks)
-        if (track.id == id && trackShowsAllNativeRegions(track) && !track.referenceOnly)
+        if (track.id == id && trackShowsAllNativeRegions(track))
             return &track;
     error = "Select an editable native tuning track.";
     return nullptr;
@@ -116,6 +116,11 @@ struct Occupancy
                 for (const auto& n : part.notes)
                     add(clip.startSeconds + part.startSeconds + n.startSeconds, n.durationSeconds, 1, keep);
         }
+        return check(error);
+    }
+
+    bool check(juce::String& error)
+    {
         std::sort(events.begin(), events.end(), [](auto a, auto b) { return a.time < b.time; });
         int oldCount = 0, newCount = 0;
         for (std::size_t i = 0; i < events.size();)
@@ -459,11 +464,6 @@ bool ProjectModel::moveSpliceNotes(const juce::String& trackId,const std::vector
         {
             delta=std::max(delta,-earliest);
             if(std::abs(delta)<1.e-9&&!laneChanges)return splice::reject(error,"splice.blocked");
-            auto rest=*track;std::erase_if(rest.clips,[&](const auto& c){return touched.contains(c.id);});
-            splice::Occupancy occupancy;
-            for(const auto& c:track->clips)if(touched.contains(c.id))for(const auto& n:c.notes)
-            {occupancy.add(c.startSeconds+n.startSeconds,n.durationSeconds,1,0);occupancy.add(c.startSeconds+delta+n.startSeconds,n.durationSeconds,0,1);}
-            if(!occupancy.allowed(rest,nullptr,error))return false;
             for(auto& t:draft.project.tracks)if(t.id==trackId)for(auto& c:t.clips)if(touched.contains(c.id))c.startSeconds=std::max(0.,c.startSeconds+delta);
         }
         else if(!draft.moveNativeNotes(ids,delta,0.f,&error))
@@ -471,6 +471,23 @@ bool ProjectModel::moveSpliceNotes(const juce::String& trackId,const std::vector
     }
     for(auto& t:draft.project.tracks)if(t.id==trackId)
     {
+        if(shifts)
+        {
+            // Check the actual outcome for both whole-clip and coupled moves.
+            splice::Occupancy occupancy;
+            const auto addTrack=[&](const TrackData& state,int oldCount,int newCount){
+                for(const auto& c:state.clips)
+                {
+                    for(const auto& n:c.notes)
+                        occupancy.add(c.startSeconds+n.startSeconds,n.durationSeconds,oldCount,newCount);
+                    for(const auto& part:c.parts)for(const auto& n:part.notes)
+                        occupancy.add(c.startSeconds+part.startSeconds+n.startSeconds,n.durationSeconds,oldCount,newCount);
+                }
+            };
+            addTrack(*track,1,0);
+            addTrack(t,0,1);
+            if(!occupancy.check(error))return false;
+        }
         if(laneChanges)for(auto& c:t.clips)if(std::any_of(c.notes.begin(),c.notes.end(),picked))
         {
             const bool raw=toRaw(*lane);

@@ -4,7 +4,7 @@ namespace hachi
 {
 void PianoRollComponent::paintTimeHandles(juce::Graphics& g) const
 {
-    const auto* track=shortcutTrack();if(!track||!trackShowsAllNativeRegions(*track)||track->referenceOnly)return;
+    const auto* track=shortcutTrack();if(!track||!trackShowsAllNativeRegions(*track))return;
     const auto visible=g.getClipBounds().toFloat();
     std::map<juce::String,const NoteHit*> hits;
     for(auto& h:noteHits)if(h.bounds.expanded(8,36).intersects(visible))hits.emplace(h.id,&h);
@@ -64,7 +64,7 @@ void PianoRollComponent::timeMouseDown(const juce::MouseEvent& e,bool twice)
     if(!twice)justAddedTimePin.reset();
     const auto* viewport=findParentComponentOfClass<juce::Viewport>();
     if(e.position.x<(viewport?viewport->getViewPositionX():0)+58.f||(!e.mods.isLeftButtonDown()&&!e.mods.isPopupMenu()))return;
-    const auto* track=shortcutTrack();if(!track||!trackShowsAllNativeRegions(*track)||track->referenceOnly)return;
+    const auto* track=shortcutTrack();if(!track||!trackShowsAllNativeRegions(*track))return;
     if(model.revisionNumber()!=layoutRevision){refreshFromModel();return;}
     if(timeSelectionRevision!=layoutRevision){timeSelection.clear();justAddedTimePin.reset();}timeSelectionRevision=layoutRevision;
     if(isShowing())grabKeyboardFocus();

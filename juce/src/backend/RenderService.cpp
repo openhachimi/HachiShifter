@@ -1,4 +1,5 @@
 #include "RenderService.h"
+#include "PsolaRenderer.h"
 #include "Mld5SampledJoin.h"
 #include "../Mld5OriginalAnalysis.h"
 #include "pitch_cache.hpp"
@@ -27,7 +28,8 @@ bool canPreserveNativeSource(const Mld5FileRenderRequest& request,
                              double sampleRate, int sourceSamples, int targetSamples)
 {
     if (!(sampleRate > 0.0) || !request.preserveUneditedSource
-        || request.exportComponent != WavExportComponent::full || request.normalizeVolume)
+        || (request.exportComponent != WavExportComponent::full && request.pitchBackend != PitchRenderBackend::psola)
+        || request.normalizeVolume)
         return false;
     const auto neutral = [](const auto& values, float expected)
     {
@@ -50,6 +52,7 @@ bool canPreserveNativeSource(const Mld5FileRenderRequest& request,
         && std::all_of(request.timeMap.begin(), request.timeMap.end(), [&](const auto& point)
             { return std::isfinite(point.sourceSeconds) && std::isfinite(point.targetSeconds)
                 && std::abs(point.sourceSeconds - point.targetSeconds) <= .5 / sampleRate; });
+    if (request.pitchBackend == PitchRenderBackend::speech) return timeUnchanged;
     return timeUnchanged && pitchUnchanged && neutral(request.formantSemitones, 0)
         && neutral(request.tension, 0) && neutral(request.robustPitchCurve, 0);
 }
@@ -318,6 +321,7 @@ juce::AudioBuffer<float> renderFormantPreserved(const juce::AudioBuffer<float>& 
     // elements, which was perceived as an echo.  mld5-specific treatment is
     // deliberately applied only once after this common render below.
     const auto stableVocalClock = pitchBackend == PitchRenderBackend::mld5
+        || pitchBackend == PitchRenderBackend::speech
         || pitchBackend == PitchRenderBackend::nsfHifigan;
     // The stretch selector changes the actual analysis clock, not only the
     // process-call chunk size.  This makes project/MPD algorithm overrides
@@ -717,7 +721,9 @@ public:
         if (shouldExit()) return jobHasFinished;
         juce::AudioFormatManager formats;
         const auto separate = request.exportComponent != WavExportComponent::full;
-        if (separate && request.pitchBackend != PitchRenderBackend::world
+        const bool psola = request.pitchBackend == PitchRenderBackend::psola;
+        const bool speech = request.pitchBackend == PitchRenderBackend::speech;
+        if (separate && !psola && request.pitchBackend != PitchRenderBackend::world
             && !wcsHasComponents(request.pitchBackend))
         {
             RenderedAudio failure;
@@ -844,7 +850,9 @@ public:
         const auto neutral = [](const auto& values, float expected)
         {return std::all_of(values.begin(),values.end(),[&](float value)
             {return std::isfinite(value)&&std::abs(value-expected)<=1.0e-4f;});};
-        if (!request.sourceAssembly && canPreserveNativeSource(request, sourceRate, sourceSamples, targetSamples))
+        const bool preserve = !request.sourceAssembly
+            && canPreserveNativeSource(request, sourceRate, sourceSamples, targetSamples);
+        if (preserve)
         {
             // Keep fractional source offset aligned with the timeline mixer.
             // Rounding only the source side otherwise shifts a free crop by
@@ -877,18 +885,22 @@ public:
             }
             // Detection and display do not edit audio. Gain/breath edits alone
             // can be applied to PCM without rebuilding its spectrum or phase.
-            if (!neutral(request.noteGain,1) || !neutral(request.breath,0))
-                applyExpressionAndTension(source,sourceRate,request.framePeriodMs,
-                    request.targetMidi,request.noteGain,{},request.breath);
-            if (shouldExit()) return jobHasFinished;
-            if (completion) completion({std::move(source),sourceRate,"native-source-preserved"});
-            return jobHasFinished;
+            // Component exports still need PSOLA's voicing mask on untouched PCM.
+            if (!(psola && separate))
+            {
+                if (!neutral(request.noteGain,1) || !neutral(request.breath,0))
+                    applyExpressionAndTension(source,sourceRate,request.framePeriodMs,
+                        request.targetMidi,request.noteGain,{},request.breath);
+                if (shouldExit()) return jobHasFinished;
+                if (completion) completion({std::move(source),sourceRate,"native-source-preserved"});
+                return jobHasFinished;
+            }
         }
         // Robust pitch curve is a native analysis stabilizer, not a UTAU flag.
         // NSF has no source-MIDI input tensor, so apply the same corrected
         // target curve before its F0 conversion instead of silently dropping
         // the feature on the neural backend.
-        if (request.pitchBackend == PitchRenderBackend::mld5
+        if (psola || request.pitchBackend == PitchRenderBackend::mld5
             || request.pitchBackend == PitchRenderBackend::nsfHifigan)
             applyRobustPitchCurve(request.sourceMidi, request.targetMidi,
                                   request.robustPitchCurve);
@@ -898,7 +910,30 @@ public:
         auto* noiseOutput = separate ? &noise : nullptr;
         auto usedNsfModel = false;
         juce::String nsfInference,wcsRoute;
-        if (request.pitchBackend == PitchRenderBackend::world)
+        if (speech)
+        {
+            // Never send pitch, vibrato, spectral colouring or concert pitch
+            // to the stretcher, even for requests restored from a tuned track.
+            rendered = renderFormantPreserved(source, targetSamples, sourceRate, request.framePeriodMs,
+                {}, {}, {}, request.noteGain, {}, {}, request.timeMap, request.pitchBackend, 0, 440.);
+        }
+        else if (psola)
+        {
+            rendered = PsolaRenderer::render(source, sourceRate, targetSamples, request,
+                noiseOutput, preserve, [this] { return shouldExit(); });
+            if (shouldExit()) return jobHasFinished;
+            if (rendered.getNumSamples() != targetSamples)
+            {
+                RenderedAudio failure;
+                failure.backend = PsolaRenderer::implementationId;
+                failure.warning = "PSOLA rejected invalid source, time map or controls";
+                if (completion) completion(std::move(failure));
+                return jobHasFinished;
+            }
+            applyExpressionAndTension(rendered, sourceRate, request.framePeriodMs, request.targetMidi,
+                request.noteGain, request.tension, request.breath, noiseOutput);
+        }
+        else if (request.pitchBackend == PitchRenderBackend::world)
         {
             std::vector<WorldTimeMapPoint> worldTimeMap;
             worldTimeMap.reserve(request.timeMap.size());
@@ -1151,12 +1186,14 @@ public:
                 ? (usedNsfModel ? juce::String("nsf-hifigan-onnx")
                                 : juce::String("nsf-hifigan-fallback"))
             : isWcsBackend(request.pitchBackend) ? wcsRoute
+            : psola ? juce::String(PsolaRenderer::implementationId)
+            : speech ? juce::String(speechRendererId)
             : request.pitchBackend == PitchRenderBackend::world ? juce::String("WORLD")
             : juce::String("vslib");
         if (usedNsfModel && nsfInference.isNotEmpty()) backend << "[" << nsfInference << "]";
         if (request.sourceAssembly) backend << "+source-assembly-v" << nativeSourceAssemblyVersion;
         if (request.normalizeVolume) backend << "+normalized";
-        backend += request.stretchAlgorithm == 5 ? "+hifishifter-mel"
+        backend += (psola || speech) ? "+native-time-map" : request.stretchAlgorithm == 5 ? "+hifishifter-mel"
             : request.stretchAlgorithm == 1 ? "+variable-mel-hop-splice-first"
             : request.stretchAlgorithm == 4 ? "+nsf-shift-then-splice"
             : request.stretchAlgorithm == 2 ? "+loop"

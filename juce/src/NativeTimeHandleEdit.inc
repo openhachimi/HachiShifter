@@ -7,7 +7,7 @@ bool ProjectModel::editTimeHandle(const juce::String& id,double from,double to,b
     const juce::ScopedLock guard(lock);
     if(expected!=revision)return fail("The project changed. Try dragging again.");
     if(!std::isfinite(from)||!std::isfinite(to))return false;
-    for(auto& track:project.tracks)if(trackShowsAllNativeRegions(track)&&!track.accompaniment&&!track.referenceOnly&&!track.scoreReferenceOnly)
+    for(auto& track:project.tracks)if(trackShowsAllNativeRegions(track)&&!track.accompaniment&&!track.scoreReferenceOnly)
     for(auto& clip:track.clips)for(auto& note:clip.notes)if(note.id==id){
         const auto area=timeHandleRegion(clip,note);
         if(!area.owner)return fail("Time handles require an unambiguous native audio source.");

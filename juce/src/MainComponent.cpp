@@ -897,6 +897,8 @@ MainComponent::MainComponent()
     fbfq::updateChoices(pitchAlgorithm, strings);
     pitchAlgorithm.addItem("nsf-hifigan", 2);
     pitchAlgorithm.addItem("WORLD", 3);
+    pitchAlgorithm.addItem("PSOLA", psolaItem);
+    pitchAlgorithm.addItem(strings.text("algo.pitch.speech"), speechItem);
     for(auto& c:nativeWcsChoices)if(visibleWcs(c.algorithm))pitchAlgorithm.addItem(c.label,c.id);
     pitchAlgorithm.addItem("UTAU", 7);
     // The other UTAU modes.  Same algorithm as item 7 plus TrackData::utauMode,
@@ -955,6 +957,8 @@ MainComponent::MainComponent()
         const auto algorithm = id == 1 ? PitchAlgorithm::mld5
             : nsfPickerItem(id) ? PitchAlgorithm::nsfHifigan
             : id == 3 ? PitchAlgorithm::world
+            : id == psolaItem ? PitchAlgorithm::psola
+            : id == speechItem ? PitchAlgorithm::speech
             : id == 4 ? PitchAlgorithm::vocalShifter
             : id == pitchAlgorithmPickerItem(PitchAlgorithm::mld3) ? PitchAlgorithm::mld3
             : id == pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth) ? PitchAlgorithm::mld3Smooth
@@ -1004,7 +1008,7 @@ MainComponent::MainComponent()
         // apply a stale/hidden native choice to UTAU or DiffSinger.
         if (selectedTrack == data.tracks.end()
             || effectiveTrackType(*selectedTrack) != TrackType::hachi
-            || !selectedTrack->compose || selectedTrack->accompaniment || selectedTrack->referenceOnly
+            || !trackShowsAllNativeRegions(*selectedTrack)
             || trackUsesVoicebankSynthesis(*selectedTrack)
              || (selectedTrack->pitchAlgorithm != PitchAlgorithm::mld5
                 && selectedTrack->pitchAlgorithm != PitchAlgorithm::mld3
@@ -2142,6 +2146,8 @@ void MainComponent::refreshTrackPitchItems(const TrackData* track)
         fbfq::updateChoices(pitchAlgorithm, strings);
         pitchAlgorithm.addItem("nsf-hifigan", 2);
         pitchAlgorithm.addItem("WORLD", 3);
+        pitchAlgorithm.addItem("PSOLA", psolaItem);
+        pitchAlgorithm.addItem(strings.text("algo.pitch.speech"), speechItem);
         for(auto& c:nativeWcsChoices)if(visibleWcs(c.algorithm))pitchAlgorithm.addItem(c.label,c.id);
     }
     else if(type==TrackType::utau)
@@ -2165,23 +2171,24 @@ void MainComponent::configureNativeTools()
     };
     auto activate=[this](T t){closeEnvelopeLanes();pianoRoll.setTool(t);};
     add(0,"pointer","tool.main","  F1",[this]{noteEditButton.onClick();});
-    add(0,"draw","tool.draw","",[this]{drawButton.onClick();},[this]{return !spliceView&&drawButton.isEnabled();});
-    add(0,"line","tool.line","",[this]{lineButton.onClick();},[this]{return !spliceView&&lineButton.isEnabled();});
-    add(0,"points","tool.points","",[this]{pointButton.onClick();},[this]{return !spliceView&&pointButton.isEnabled();});
+    add(0,"draw","tool.draw","",[this]{drawButton.onClick();},[this]{return pitchAlgorithm.getSelectedId()!=speechItem&&!spliceView&&drawButton.isEnabled();});
+    add(0,"line","tool.line","",[this]{lineButton.onClick();},[this]{return pitchAlgorithm.getSelectedId()!=speechItem&&!spliceView&&lineButton.isEnabled();});
+    add(0,"points","tool.points","",[this]{pointButton.onClick();},[this]{return pitchAlgorithm.getSelectedId()!=speechItem&&!spliceView&&pointButton.isEnabled();});
     toolBanks[0].secondary=[this](auto pos){if(!spliceView&&toolBanks[0].current==1)showDrawSettingsMenu(pos);
         else if(!spliceView&&toolBanks[0].current==3)showPitchPointModeMenu(pos);else toolBanks[0].open();};
-    add(1,"pitch","param.pitch","  F2",[activate]{activate(T::pitchCentre);});
-    add(1,"mod","native.modulation.label","  F2 × 2",[activate]{activate(T::modulation);});
-    add(1,"drift","param.drift","  F2 × 3",[activate]{activate(T::drift);});
-    add(2,"formant","param.formant","  F3",[activate]{activate(T::formant);});
+    const auto tuning = [this]{return pitchAlgorithm.getSelectedId() != speechItem;};
+    add(1,"pitch","param.pitch","  F2",[activate]{activate(T::pitchCentre);},tuning);
+    add(1,"mod","native.modulation.label","  F2 × 2",[activate]{activate(T::modulation);},tuning);
+    add(1,"drift","param.drift","  F2 × 3",[activate]{activate(T::drift);},tuning);
+    add(2,"formant","param.formant","  F3",[activate]{activate(T::formant);},tuning);
     add(3,"amplitude","view.gainShape","  F4",[this]{setEnvelopeLane(EnvelopeLane::amplitude);});
     const auto parameter=[this](int index,ParameterMode mode){
         closeEnvelopeLanes();pianoRoll.setTool(T::note);expressionSlot=index;parameterMode=mode;
         refreshSelectedNoteParameter();reflectNativeTools();
     };
     add(3,"volume","param.volume","",[parameter]{parameter(1,ParameterMode::volume);});
-    add(3,"breath","param.breath","",[parameter]{parameter(2,ParameterMode::breath);});
-    add(3,"tension","param.tension","",[parameter]{parameter(3,ParameterMode::tension);});
+    add(3,"breath","param.breath","",[parameter]{parameter(2,ParameterMode::breath);},tuning);
+    add(3,"tension","param.tension","",[parameter]{parameter(3,ParameterMode::tension);},tuning);
     const auto timing=[this]{return !spliceView&&timeHandleButton.isEnabled();};
     add(4,"time","timing.tool","  F5",[activate]{activate(T::timing);},timing);
     add(4,"handle","timing.handles","  F5 × 2",[this,activate]{activate(T::timeHandle);showStatusText(strings.text("timing.help"));},timing);
@@ -2364,7 +2371,14 @@ void MainComponent::refreshTrackEditingInterface(const TrackData* track)
         }
         menuItemsChanged(); // Track semantics, not a possibly stale algorithm picker.
     }
-    projectedTrackEditable=track&&track->compose&&!track->accompaniment&&!track->referenceOnly&&!track->scoreReferenceOnly;
+    projectedTrackEditable = track && track->compose && !track->accompaniment && !track->scoreReferenceOnly
+        && (!track->referenceOnly || trackShowsAllNativeRegions(*track));
+    if (track && trackIsSpeech(*track))
+    {
+        if (!PianoRollComponent::allowsSpeechTool(pianoRoll.currentTool()))
+            pianoRoll.setTool(PianoRollComponent::Tool::note);
+        if (expressionSlot > 1) { expressionSlot=0; parameterMode=ParameterMode::volume; }
+    }
     drawNoteButton.setEnabled(track && trackAllowsUtauNoteDrawing(*track));
     if (!drawNoteButton.isEnabled() && pianoRoll.currentTool() == PianoRollComponent::Tool::drawNote)
         pianoRoll.setTool(PianoRollComponent::Tool::note);
@@ -2418,7 +2432,7 @@ void MainComponent::refreshProjectControls(const ProjectData* reuseSnapshot)
 
     const auto overlapTrack=std::find_if(data.tracks.begin(),data.tracks.end(),[&](const auto& t){return t.id==selectedTrackId;});
     nativeAudioOverlapButton.setVisible(overlapTrack!=data.tracks.end()&&trackShowsAllNativeRegions(*overlapTrack)&&!sourceEditActive);
-    nativeVibratoButton.setVisible(nativeAudioOverlapButton.isVisible());
+    nativeVibratoButton.setVisible(nativeAudioOverlapButton.isVisible() && !trackIsSpeech(*overlapTrack));
     nsfPitchTransitionsButton.setVisible(overlapTrack!=data.tracks.end()
         && trackShowsAllNativeRegions(*overlapTrack) && overlapTrack->pitchAlgorithm==PitchAlgorithm::nsfHifigan
         && !sourceEditActive);
@@ -2442,7 +2456,7 @@ void MainComponent::refreshProjectControls(const ProjectData* reuseSnapshot)
                                          juce::dontSendNotification);
     if (trackSettingsVisible) layoutTrackSettingsPanel();
     trimButton.setEnabled(overlapTrack!=data.tracks.end()&&trackShowsAllNativeRegions(*overlapTrack)&&!sourceEditActive);
-    timeHandleButton.setEnabled(trimButton.isEnabled()&&!overlapTrack->referenceOnly&&!spliceView&&!pianoRoll.registrationViewActive());
+    timeHandleButton.setEnabled(trimButton.isEnabled()&&!spliceView&&!pianoRoll.registrationViewActive());
     if(!timeHandleButton.isEnabled()&&(pianoRoll.currentTool()==PianoRollComponent::Tool::timeHandle||pianoRoll.currentTool()==PianoRollComponent::Tool::timing||pianoRoll.currentTool()==PianoRollComponent::Tool::attackTiming))pianoRoll.setTool(PianoRollComponent::Tool::note);
     const bool separationEnabled = pianoRoll.separationToolsAvailable();
     separationButton.setEnabled(separationEnabled);
@@ -2490,6 +2504,8 @@ void MainComponent::refreshProjectControls(const ProjectData* reuseSnapshot)
 
         pitchAlgorithm.setSelectedId(pitchAlgorithm.indexOfItemId(pitchId) >= 0 ? pitchId : 0,
                                      juce::dontSendNotification);
+        // The engine can change without a track or editor-type change.
+        pianoRoll.setShowPitchLine(viewOptions.pitchLine && (sourceEditActive || !trackIsSpeech(*selected)));
 
         const auto utauItem = trackUsesVoicebankSynthesis(*selected);
         if (pitchAlgorithm.getSelectedId() == 0 && utauAmplitudeEnvelopeActive)
@@ -3461,10 +3477,12 @@ void MainComponent::addAccompanimentTrackFromMenu()
 
 void MainComponent::addReferenceTrackFromMenu()
 {
-    // An audio track: material is a recording to work against, not a part to
-    // be composed.
-    selectedTrackId = project.addTrack(strings.text("track.newReference"), false, true);
+    pianoRoll.cancelPendingEditingForTrackChange();
+    selectedClipId.clear();
+    selectedNoteId.clear();
+    selectedTrackId = project.addTrack(strings.text("track.newReference"), true, true);
     trackList.setSelectedTrack(selectedTrackId);
+    pianoRoll.setFocusedTrack(selectedTrackId);
     refreshProjectControls();
     menuItemsChanged();
 }
@@ -3901,7 +3919,7 @@ void MainComponent::applyViewOptions()
     pianoRoll.setShowNativeRenderedWaveforms(native&&viewOptions.nativeRenderedWaveform&&waves);
     timeline.setShowNativeRenderedWaveforms(viewOptions.nativeRenderedWaveform);
     if(!waves||!viewOptions.nativeRenderedWaveform)pianoRoll.setNativeWaveformRefreshPending(false);
-    pianoRoll.setShowPitchLine(viewOptions.pitchLine);
+    pianoRoll.setShowPitchLine(viewOptions.pitchLine && (sourceEditActive || pitchAlgorithm.getSelectedId()!=speechItem));
     pianoRoll.setShowOriginalPitchLine(clean?viewOptions.cleanOriginal:viewOptions.originalPitchLine);
     pianoRoll.setConsonantPitchDashed(native&&viewOptions.pitchLine&&viewOptions.consonantPitchDashed);
     pianoRoll.setShowIntendedNotes(native&&viewOptions.intendedNotes);
@@ -5599,6 +5617,15 @@ std::pair<double, juce::String> MainComponent::audioDropTarget(int x, int y) con
         targetTrackId = timeline.trackIdForPixel(y - timelineViewport.getY()
                                                  + timelineViewport.getViewPositionY());
     }
+    else if (trackViewport.getBounds().contains(x, y))
+    {
+        // Dropping on a material track header uses the playhead as its time.
+        const auto id = timeline.trackIdForPixel(y - trackViewport.getY() + trackViewport.getViewPositionY());
+        const auto data = project.readSnapshot();
+        for (const auto& track : data->tracks)
+            if (track.id == id && track.referenceOnly && trackAcceptsNativeAudio(track))
+                targetTrackId = id;
+    }
     else if(spliceView&&spliceEditor&&spliceEditor->getBounds().contains(x,y))
     {
         dropSeconds=spliceEditor->dropPosition(x-spliceEditor->getX());
@@ -5626,8 +5653,9 @@ void MainComponent::itemDropped(const juce::DragAndDropTarget::SourceDetails& de
     if (communityDatasetImportBlocksProjectEdits()) return;
     if (!isInterestedInDragSource(details)) return;
     const auto point = details.localPosition;
-    if (!timelineViewport.getBounds().contains(point) && !pianoViewport.getBounds().contains(point)) return;
+    if (!timelineViewport.getBounds().contains(point) && !trackViewport.getBounds().contains(point) && !pianoViewport.getBounds().contains(point)) return;
     const auto [seconds, track] = audioDropTarget(point.x, point.y);
+    if (trackViewport.getBounds().contains(point) && track.isEmpty()) return;
     if(details.description["type"].toString()=="hachi-collection")
     {placeMaterialCollection(details.description["id"].toString(),track,seconds);return;}
     if (static_cast<bool>(details.description["nativeMaterial"]))
@@ -5673,7 +5701,18 @@ void MainComponent::filesDropped(const juce::StringArray& files, int x, int y)
         });return;
     }
     auto lane=targetTrackId;
-    if(onRoll)for(const auto& t:project.snapshot().tracks)if(t.id==lane&&(!trackShowsAllNativeRegions(t)||t.referenceOnly||t.scoreReferenceOnly))lane.clear();
+    bool materialTarget = false;
+    if (lane.isNotEmpty())
+    {
+        const auto data = project.readSnapshot();
+        for (const auto& track : data->tracks)
+            if (track.id == lane)
+            {
+                materialTarget = track.referenceOnly && trackAcceptsNativeAudio(track);
+                if (onRoll && !trackAcceptsNativeAudio(track)) lane.clear();
+                break;
+            }
+    }
     auto nextDropSeconds = dropSeconds;
     for (const auto& path : files)
     {
@@ -5684,7 +5723,7 @@ void MainComponent::filesDropped(const juce::StringArray& files, int x, int y)
             {
                 const auto added=addAnalysedAudioFile(file,*duration,nextDropSeconds,lane);
                 if(added.isEmpty())continue;
-                if(onRoll)
+                if (onRoll || materialTarget)
                 {
                     pianoRoll.clearNoteSelection();selectedNoteId.clear();
                     focusClip(added);lane=selectedTrackId;
@@ -5950,7 +5989,7 @@ void MainComponent::resized()
         static_cast<juce::Component*>(&driftCaption),static_cast<juce::Component*>(&driftSlider),
         static_cast<juce::Component*>(&pitchParamButton),static_cast<juce::Component*>(&driftParamButton),
         static_cast<juce::Component*>(&attackParamButton),static_cast<juce::Component*>(&breathParamButton),
-        static_cast<juce::Component*>(&tensionParamButton),static_cast<juce::Component*>(&formantParamButton)})c->setVisible(hachi);
+        static_cast<juce::Component*>(&tensionParamButton),static_cast<juce::Component*>(&formantParamButton)})c->setVisible(hachi && pitchAlgorithm.getSelectedId()!=speechItem);
     attackParamButton.setVisible(timeHandleButton.isVisible());
     // Drift owns a permanent slider now; the mode button would duplicate it.
     driftParamButton.setVisible(false);
@@ -7401,10 +7440,11 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         menu.addItem(18, strings.text("edit.pasteNotes"), canPaste);
         menu.addSeparator();
         menu.addItem(58, utf8("HAMOOD 自动和声…"), !diffSingerBusy);
-        menu.addItem(27, strings.text("edit.transposeCents"), hasNotes);
-        menu.addItem(28, strings.text("edit.setPitch"), hasNotes);
-        menu.addItem(29, strings.text("edit.averagePitch"), hasNotes);
-        menu.addItem(19, strings.text("edit.quantizePitch"), hasNotes);
+        const bool canPitchEdit = hasNotes && pitchAlgorithm.getSelectedId()!=speechItem;
+        menu.addItem(27, strings.text("edit.transposeCents"), canPitchEdit);
+        menu.addItem(28, strings.text("edit.setPitch"), canPitchEdit);
+        menu.addItem(29, strings.text("edit.averagePitch"), canPitchEdit);
+        menu.addItem(19, strings.text("edit.quantizePitch"), canPitchEdit);
         menu.addSeparator();
         // Text pronunciation tools do not choose or change a synthesis backend.
         menu.addItem(hanziToPinyinMenuItem, strings.text("edit.hanziToPinyin"),
@@ -7499,7 +7539,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         if (uiReanalyseSourcePitchEnabled())
             menu.addItem(reanalyseSourcePitchMenuItem,
                          strings.text("track.reanalyseSourcePitch"),
-                         hasSelectedTrack && !selected->accompaniment && !selected->referenceOnly
+                         hasSelectedTrack && !selected->accompaniment && (!selected->referenceOnly || trackShowsAllNativeRegions(*selected))
                              && !selected->scoreReferenceOnly && pendingNativeAnalyses == 0
                              && !exportBlocksProjectEdits()
                              && !communityDatasetImportBlocksProjectEdits()
@@ -8564,8 +8604,8 @@ void MainComponent::reanalyseSelectedTrackSourcePitch()
     const auto selected = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
         [&trackId](const auto& candidate) { return candidate.id == trackId; });
     if (selected == snapshot.tracks.end()) return;
-    // A reference/backing lane has no source of its own to measure.
-    if (selected->accompaniment || selected->referenceOnly || selected->scoreReferenceOnly) return;
+    if (selected->accompaniment || selected->scoreReferenceOnly
+        || (selected->referenceOnly && !trackShowsAllNativeRegions(*selected))) return;
     std::size_t measuredClips = 0, measuredNotes = 0;
     for (const auto& clip : selected->clips)
         for (const auto* source : clipSourceRegions(clip))
@@ -10371,7 +10411,7 @@ void MainComponent::importMaterialPronunciations(const juce::File& file, const j
             if(duration)
             {
                 juce::String target;
-                for(const auto& t:safe->project.snapshot().tracks)if(t.id==targetTrack&&trackShowsAllNativeRegions(t))target=t.id;
+                for(const auto& t:safe->project.snapshot().tracks)if(t.id==targetTrack&&trackAcceptsNativeAudio(t))target=t.id;
                 const auto added=safe->addAnalysedAudioFile(file,*duration,start,target);
                 if(added.isNotEmpty()){safe->pianoRoll.clearNoteSelection();safe->selectedNoteId.clear();safe->focusClip(added);}return;
             }

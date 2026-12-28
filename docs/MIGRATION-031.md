@@ -1,5 +1,64 @@
 # 0.31 → 本地 dev 276 → 回补上游
 
+<a id="splice-19"></a>
+## 2026-12-28 · 拼接、调音与素材轨
+
+本次以 dev `b23112c` 为基础，保留整段换轨、辅音合并、整组移动及未测音高邻音旁的伸缩修复。右键查询在一次遍历内查找相邻辅音，菜单和实际合并共享判定。换轨时检查目标音轨、选区归属和修订号，保留原声轨和只读参考谱的限制。
+
+在原生音符具有完整、密集的实测音高且另存控制曲线时，`setNotePitchCurve` 仅更新采样点的手绘目标。控制曲线保留非采样时刻的锚点，原始采样序列保持不变。稀疏曲线仍按需补点。`unified-draw-action` 由 68/69 提升至 69/69。
+
+### Windows x64 验证
+
+使用 MSVC 和 Ninja 编译，在隔离桌面运行 31 组专项检查，23 组通过。对比移植前的 Windows 本地构建，其余 8 组出现相同的失败。未进行完整发布回归或长工程性能测量。
+
+拼接编辑、时长、界面、扳手同步、画线五组在安装后再次通过。用 `--smoke-splice-editing`、`--smoke-splice-pitch`、`--smoke-splice-editor`、`--smoke-wrench-sync`、`--smoke-unified-draw-action` 复测，每项附一个新的独立输出目录。`--smoke-splice-envelope` 需要含有相接且发声范围重叠的 UTAU 音符对。测试默认包络时，样本不能已经应用相同的自动交叉淡化。
+
+### 已知失败
+
+| 测试 | 仍待查的问题 |
+| --- | --- |
+| native-final-pitch-editing | 连接图预览和最终目标采样四项 |
+| native-audio-trim | 中段裁剪、时间映射和接缝三项 |
+| native-audio-overlap-focus | 切换选区后时间线相邻素材变暗 |
+| native-connection-graph | 定向替换与零时长起始连接 |
+| native-pitch-seam | 跨八度测试的接缝平滑判定 |
+| forced-portamento | 旧连接图断言失败后，两个测试进程均异常退出，Windows 返回 3221225477。尚未确认日常操作是否会触发 |
+| unified-material-editor | 快速标注重开、视图保持与只读检查 |
+| clip-editor-scope | 多区域可见性和选区范围等，删除后保留无关录音的检查通过 |
+
+<a id="psola-speech"></a>
+### PSOLA 与念白
+
+工程键为 `psola`、`speech`。PSOLA 支持音高、时长、锚点和包络。念白仅允许时间和音量相关编辑，切换时保存既有音高数据。`--smoke-mld5-picker` 覆盖两种模式的选择、念白的工具限制和切回调音。渲染测试见 [PsolaSmoke.h](../juce/src/tests/PsolaSmoke.h)。
+
+<a id="mode-hints"></a>
+### 跨模式音符提示
+
+在时间轴的片段菜单开启提示，原生、素材、UTAU 及 DiffSinger 钢琴窗可查看其他轨道的位置。`--smoke-note-hints` 覆盖跨模式显示和重复绘制保护。
+
+<a id="delete-scope"></a>
+### 删除范围
+
+删除和收拢只清理本次从有音符变为空的录音，保留伴奏及其他录音。`clip-editor-scope` 中对应断言通过，多区域显示相关失败见上表。
+
+<a id="material-visible"></a>
+<a id="material-tuning"></a>
+<a id="material-playback"></a>
+### 素材轨调音、拖放与试听
+
+新建素材轨默认启用调音。旧工程已有音符的独立素材轨在缺少明确开关时启用调音，之后记住手动选择。对照轨和只读参考谱不自动启用。向素材轨拖入录音会沿用落点轨道。播放时按选中轨道区分素材试听和普通混音，保留原有静音、独奏及导出规则。`--smoke-editing-mix-menu` 传入测试音频目录和新输出目录，覆盖试听、拖放与撤销。
+
+<a id="material-kind"></a>
+### 发音身份
+
+总览和详细参数共用 `editPronunciationKind`。切回普通音节时清理过渡中点，保留手动分区和边缘窗口。`--smoke-native-transition-detection` 覆盖身份往返与重开。
+
+<a id="splice-delete"></a>
+<a id="splice-popup"></a>
+### 拼接视图右键和删除
+
+右键记录点击位置，Delete、Backspace 与菜单删除共用裁剪入口。`--smoke-splice-editor` 覆盖菜单定位、剪贴板保护和切分后的短块删除。
+
 <a id="score-switch"></a>
 ## 2026-12-25 · UTAU 与 DiffSinger 轨道互换
 

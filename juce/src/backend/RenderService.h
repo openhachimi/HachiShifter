@@ -23,8 +23,10 @@ enum class PitchRenderBackend
     world = 3,
     vslib = 4,
     wcsK2 = 5, llsm2=wcsK2,
-    mld3Smooth = 6, wcsPK=7, wcsK0=8, wcsK1=9, wcsV1=10, wcsV2=11, wcsHF=12, wcsHN=13
+    mld3Smooth = 6, wcsPK=7, wcsK0=8, wcsK1=9, wcsV1=10, wcsV2=11, wcsHF=12, wcsHN=13,
+    psola = 14, speech = 15
 };
+inline constexpr auto speechRendererId = "speech-time-only-v1";
 inline bool usesWcsK1(PitchRenderBackend b){return b==PitchRenderBackend::wcsK1||b==PitchRenderBackend::wcsV1||b==PitchRenderBackend::wcsV2;}
 inline bool isWcsNeural(PitchRenderBackend b){return b==PitchRenderBackend::wcsHF||b==PitchRenderBackend::wcsHN;}
 inline bool isWcsBackend(PitchRenderBackend b){return b==PitchRenderBackend::wcsK2||b==PitchRenderBackend::wcsPK||b==PitchRenderBackend::wcsK0||usesWcsK1(b)||isWcsNeural(b);}

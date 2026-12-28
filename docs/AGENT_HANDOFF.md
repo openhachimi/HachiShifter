@@ -1,5 +1,11 @@
 # 合作者交接：比较、修改和回退
 
+## 2026-12-28 · 素材轨、拼接与原生变调
+
+在 dev `b23112c` 上保留拼接换轨、多选、辅音合并以及未测音高邻音旁的时长调整。素材轨支持独立调音，检查编辑权限时请区分 `referenceOnly` 与 `scoreReferenceOnly`。共用播放逻辑的改动也要核对编辑混音与导出。
+
+原生轨已恢复 PSOLA 并新增念白。当前构建清单要求注册 `PsolaRenderer`，仍排除独立 LLSM2。早期排除 PSOLA 的记录仅反映当时的实现。改动入口见[逐文件索引](AI_SOURCE_INDEX.md)，测试输入和已知问题见[验证记录](MIGRATION-031.md#splice-19)。
+
 ## UTAU 与 DiffSinger 轨道互换
 
 两个编辑器共用原来的片段和音符，按轨道保存另一侧音源和原 UTAU 模式。首次转 UTAU 默认用谋。验证菜单与工程往返用 `--smoke-track-editing-interfaces-ui`，验证手绘偏移用 `--smoke-diffsinger-pitch-offset`。两个命令分别指定独立输出目录。详见[迁移台账](MIGRATION-031.md#score-switch)。

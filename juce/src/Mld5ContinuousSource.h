@@ -106,6 +106,8 @@ inline void uniqueTimes(std::vector<double>& times)
             return fail("Clip/request source or duration mismatch");
         if ((r.pitchBackend != backend::PitchRenderBackend::mld5
              && r.pitchBackend != backend::PitchRenderBackend::mld3
+             && r.pitchBackend != backend::PitchRenderBackend::psola
+             && r.pitchBackend != backend::PitchRenderBackend::speech
              && r.pitchBackend != backend::PitchRenderBackend::mld3Smooth) || r.sourceAssembly
             || !std::isfinite(r.framePeriodMs) || r.framePeriodMs <= 0
             || !std::isfinite(r.sourceRate) || r.sourceRate < 0 || !optionsMatch(requests[order.front()], r))

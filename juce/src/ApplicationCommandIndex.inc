@@ -520,6 +520,7 @@
 {"--smoke-project-sharing", 1, true},
 {"--smoke-project-voicebank-assets", 1, false},
 {"--smoke-pronunciation-timing", 1, false},
+{"--smoke-psola-speech", 1, false},
 {"--smoke-reference-layered-real-project", 3, false},
 {"--smoke-reference-track", 0, false},
 {"--smoke-reference-tuning-layers", 1, false},

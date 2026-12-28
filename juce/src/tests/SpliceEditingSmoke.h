@@ -22,7 +22,7 @@ inline bool MainComponent::diagnosticSpliceEditing(const juce::File& output,cons
     const auto clip=[&](const char* id,double at,double offset,double length,std::vector<NoteData> notes){ClipData c;c.id=id;c.sourceFile=wav;c.startSeconds=at;c.durationSeconds=c.sourceDurationSeconds=length;c.sourceOffsetSeconds=offset;c.audioDurationSeconds=length;
         c.sourceTimeMap={{0,0},{length,length}};c.spliceImported=true;c.notes=std::move(notes);
         auto facts=std::make_shared<std::vector<NativeSourcePitchPoint>>();for(double t=0;t<=2.;t+=.005)facts->push_back({t,60,60,true});c.nativeSourcePitch=facts;c.nativeSourcePitchComplete=true;return c;};
-    const auto load=[&](std::vector<ClipData> clips){if(pianoRoll.registrationViewActive())finishRegistrationExit();if(spliceView)setSpliceView(false);ProjectData data;TrackData lane;lane.id="lane";lane.pitchAlgorithm=PitchAlgorithm::mld5;lane.allowNativeAudioOverlap=true;lane.clips=std::move(clips);data.tracks={lane};
+    const auto load=[&](std::vector<ClipData> clips,bool material=false){if(pianoRoll.registrationViewActive())finishRegistrationExit();if(spliceView)setSpliceView(false);ProjectData data;TrackData lane;lane.id="lane";lane.referenceOnly=material;lane.pitchAlgorithm=PitchAlgorithm::mld5;lane.allowNativeAudioOverlap=true;lane.clips=std::move(clips);data.tracks={lane};
         project.resetDocument(data);pump();selectedTrackId="lane";selectedClipId=data.tracks[0].clips[0].id;pianoRoll.setFocusedTrack("lane");pianoRoll.setFocusedClip(selectedClipId);pianoRoll.diagnosticRefresh();};
     const auto clipOf=[&](const juce::String& id){const auto now=project.snapshot();for(const auto& t:now.tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)if(n.id==id)return c;return ClipData{};};
     const auto noteOf=[&](const juce::String& id){for(const auto c=clipOf(id);const auto& n:c.notes)if(n.id==id)return n;return NoteData{};};
@@ -105,6 +105,40 @@ inline bool MainComponent::diagnosticSpliceEditing(const juce::File& output,cons
         check("menu_joins_following_syllable",joinedWell("menu")&&noteOf("p").durationSeconds==.1);}
     // Two ordinary syllables still join as before: the first one stays.
     load({linked()});check("ordinary_join_unchanged",!project.nativeFragmentJoinable("a","b")&&project.removeNativeSeparations("a","b",{})==std::vector<juce::String>{"a"});pump();
+
+    // The local material lane is editable, the score reference and raw
+    // recording are not a pool of stray consonants.
+    load({broken()},true);
+    check("material_join_neighbour", project.nativeFragmentNeighbour("u")=="v");
+    check("material_fragment_keeps_onset",project.removeNativeSeparations("u","v",{})==std::vector<juce::String>{"v"}&&joinedWell("material"));
+    pump();
+    load({linked(),clip("single",3.,1.,.5,{note("s",0,.5,60)})},true);
+    check("material_open_splice",splice());
+    const auto materialStart=project.contentFingerprint();
+    const auto rev=project.revisionNumber();
+    check("material_group_and_lane",project.moveSpliceNotes("lane",{"a","b","s"},.125,0,rev,error)
+        &&clipOf("a").spliceLane==0&&std::abs(at("a")-1.125)<1.e-6&&std::abs(at("s")-3.125)<1.e-6);
+    check("reject_stale_lane_edit",!project.moveSpliceNotes("lane",{"a"},0.,1,rev,error));
+    project.undo();pump();check("material_group_single_undo",project.contentFingerprint()==materialStart);
+    project.setTrackPitchAlgorithm("lane",PitchAlgorithm::speech);pump();
+    check("speech_group_keeps_pitch",project.moveSpliceNotes("lane",{"a","b","s"},.1,{},project.revisionNumber(),error)
+        &&std::abs(at("a")-1.1)<1.e-6&&noteOf("a").midiNote==62&&noteOf("b").midiNote==64);
+    auto raw=clip("raw",1.1,.1,.2,{note("u",0.,.2,60,true)});raw.spliceLane=2;raw.spliceLaneAssigned=true;
+    auto v=syllable();v.startSeconds=0;
+    load({raw,clip("plain",1.3,.3,.5,{v})});
+    check("raw_not_a_fragment",project.nativeFragmentNeighbour("u").isEmpty()&&!project.nativeFragmentJoinable("u","v"));
+    load({broken()});auto ref=project.snapshot();ref.tracks[0].scoreReferenceOnly=true;
+    project.resetDocument(ref);pump();
+    check("score_reference_remains_locked",project.nativeFragmentNeighbour("u").isEmpty()
+        &&!project.moveSpliceNotes("lane",{"u"},.2,0,project.revisionNumber(),error));
+    load({broken()});auto guarded=project.snapshot();
+    NativeLogicalTransition logical;logical.evidence.frontNoteId="u";logical.evidence.backNoteId="v";
+    guarded.logicalTransitions.push_back(logical);project.resetDocument(guarded);pump();
+    check("protected_fragment_not_offered",!project.nativeFragmentJoinable("u","v"));
+    load({linked(),clip("first",3.,1.,.5,{note("s",0,.5,60)}),clip("second",3.,1.,.5,{note("t",0,.5,60)})});
+    const auto snapshot=project.contentFingerprint();
+    check("third_overlap_rejected",!project.moveSpliceNotes("lane",{"a","b"},2.,{},project.revisionNumber(),error)
+        && project.contentFingerprint()==snapshot);
 
     if(song.existsAsFile())
     {

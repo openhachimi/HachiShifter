@@ -587,7 +587,7 @@ juce::var McpServer::diagnosticTools()
                 { .name = "pitch_algorithm", .type = "string",
                   .description = "What sings the notes. mld5 selects FBFQ·羽. mld3 selects FBFQ·角 Crisp. mld3-smooth selects FBFQ·角 Smooth. "
                                  "utau is a plain UTAU track; utau4 (jie) and utaumou (mou) are the four-region modes.",
-                  .choices = { "mld5", "mld3", "mld3-smooth", "wcsndm-k2", "wcsndm-pk", "wcsndm-k0", "wcsndm-k1", "wcsndm-v1", "wcsndm-v2", "wcsndm-hf", "wcsndm-hn", "world", "vslib", "nsf-hifigan",
+                  .choices = { "mld5", "mld3", "mld3-smooth", "psola", "speech", "wcsndm-k2", "wcsndm-pk", "wcsndm-k0", "wcsndm-k1", "wcsndm-v1", "wcsndm-v2", "wcsndm-hf", "wcsndm-hn", "world", "vslib", "nsf-hifigan",
                                "utau", "utau4", "jie", "utaumou", "mou" } },
                 { .name = "output_engine", .type = "string",
                   .description = "UTAU output backend, independent of classic/jie/mou editing mode. pc-nsf-hifigan selects HiFisampler (PC-NSF-HiFiGAN); inherit follows Settings; DiffSinger keeps its own renderer.",
@@ -1076,6 +1076,16 @@ bool McpServer::resolveUtauRenderSelection(const ProjectData& data,const juce::v
 juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
 {
     juce::String error;
+    if (name=="transpose_note" || name=="set_pitch_curve" || (name=="set_note" &&
+        (args.hasProperty("modulation") || args.hasProperty("drift") || args.hasProperty("tension")
+        || args.hasProperty("breath") || args.hasProperty("formant_semitones") || args.hasProperty("robust_pitch_curve"))))
+    {
+        const auto id=string(args,"note_id");
+        const auto data=project.readSnapshot();
+        for (const auto& lane:data->tracks) if (trackIsSpeech(lane))
+            for (const auto& clip:lane.clips) for (const auto& note:clip.notes)
+                if (note.id==id) return toolResult("Speech mode locks pitch and timbre",true);
+    }
     if(name=="edit_notes_pitch"||name=="duplicate_notes"||name=="set_notes_portamento"){
         std::set<juce::String> requested;
         if(args.hasProperty("note_ids")){
@@ -1087,7 +1097,7 @@ juce::var McpServer::dispatch(const juce::String& name, const juce::var& args)
         if(requested.empty())return toolResult("Choose notes first",true);
         auto remaining=requested;const auto data=project.readSnapshot();
         for(const auto& t:data->tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)if(requested.contains(n.id))
-            if(t.scoreReferenceOnly||!remaining.erase(n.id))return toolResult("Ambiguous or read-only note ID",true);
+            if((name=="edit_notes_pitch" && trackIsSpeech(t))||t.scoreReferenceOnly||!remaining.erase(n.id))return toolResult("Ambiguous or read-only note ID",true);
         if(!remaining.empty())return toolResult("Unknown note ID",true);
     }
     std::vector<juce::String> voiceSelection;

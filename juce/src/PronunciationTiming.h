@@ -93,6 +93,8 @@ struct PronunciationTiming
 [[nodiscard]] PronunciationTiming pronunciationTimingFor(const SampleRegionSetting&);
 [[nodiscard]] double protectedPronunciationSourceEnd(const PronunciationTiming&);
 [[nodiscard]] double consonantAfterAlignmentSeconds(const PronunciationTiming&);
+// Explicit editor action only. Imported legacy roles remain independent of identity.
+void editPronunciationKind(SampleRegionSetting&, PronunciationKind);
 bool applyPronunciationTiming(SampleRegionSetting&, PronunciationTiming, juce::String& error);
 bool editPronunciationAlignment(SampleRegionSetting&, double absoluteSourceSeconds, juce::String& error);
 bool editPronunciationConsonant(SampleRegionSetting&, double absoluteSourceSeconds, juce::String& error);

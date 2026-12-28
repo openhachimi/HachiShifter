@@ -304,6 +304,54 @@ inline bool runSpliceSmoke(const juce::File& dir)
         editor.snap.setSelectedId(SpliceReference::tenMs,juce::dontSendNotification);
     }
     m.resetDocument(seed);m.dispatchPendingMessages();drop(203,175);
+    // Select a short interior slice while the separation tool remains active.
+    // Checking only the number of notes misses audio left in the original clip.
+    {
+        const auto sourceHash=juce::SHA256(wav).toHexString();
+        editor.selectTool(true);
+        editor.separateAt(.35);editor.separateAt(.4163);
+        const auto beforeDelete=m.contentFingerprint();
+        const auto take=m.snapshot();
+        const auto& notes=take.tracks.front().clips.front().notes;
+        check("delete_66ms_split_fixture",notes.size()==3);
+        if(notes.size()==3)
+        {
+            const auto x=editor.px(.38315);
+            const auto click=mouse(x,175,x,175);
+            editor.mouseDown(click);editor.mouseUp(click);
+            check("delete_short_selected",editor.selectedId()==notes[1].id&&editor.remove.isEnabled()
+                &&editor.current()&&!editor.current()->independent&&editor.splitting());
+            check("delete_short_key",editor.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)));
+            m.dispatchPendingMessages();
+            const auto hasGap=[&](const ProjectData& data){
+                const auto& clips=data.tracks.front().clips;
+                return clips.size()==2&&clips[0].notes.size()==1&&clips[1].notes.size()==1
+                    &&clips[0].notes[0].id==notes[0].id&&clips[1].notes[0].id==notes[2].id
+                    &&std::abs(clips[0].startSeconds+clips[0].durationSeconds-.35)<1.e-7
+                    &&std::abs(clips[1].startSeconds-.4163)<1.e-7
+                    &&std::abs(clips[1].sourceOffsetSeconds-.2163)<1.e-7;
+            };
+            const auto edited=m.snapshot();
+            check("delete_short_gap_no_ripple",hasGap(edited)&&editor.blocks.size()==2&&editor.selectedNotes().empty());
+            engine.syncProject(edited);
+            const auto deadline=juce::Time::getMillisecondCounterHiRes()+30000.;
+            while(engine.renderProgress()&&juce::Time::getMillisecondCounterHiRes()<deadline)juce::Thread::sleep(10);
+            const auto deleted=dir.getChildFile("deleted-slice.wav");
+            check("delete_short_export",engine.exportWav(deleted,err,t.id,0,.7,options));
+            std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(deleted));
+            juce::AudioBuffer<float> samples(2,33600);samples.clear();
+            check("delete_short_silent_only_inside",reader&&reader->read(&samples,0,33600,0,true,true)
+                &&samples.getMagnitude(14880,960)>.01f&&samples.getMagnitude(17280,2160)<1.e-5f
+                &&samples.getMagnitude(21120,960)>.01f);
+            ProjectModel reopened;const auto saved=dir.getChildFile("deleted-slice.hjpx");
+            check("delete_short_reopen",m.save(saved,err)&&reopened.load(saved,err)&&hasGap(reopened.snapshot()));
+            check("delete_short_original_untouched",juce::SHA256(wav).toHexString()==sourceHash);
+            check("delete_short_one_undo",m.undo()&&m.contentFingerprint()==beforeDelete);
+            m.dispatchPendingMessages();
+            check("delete_short_redo",m.redo()&&hasGap(m.snapshot()));
+        }
+        editor.selectTool();m.resetDocument(seed);m.dispatchPendingMessages();drop(203,175);
+    }
     engine.setPosition(.35);editor.keyPressed(juce::KeyPress('S'));engine.setPosition(.53);editor.keyPressed(juce::KeyPress('S'));
     auto shared=m.snapshot();const auto& src=shared.tracks.front().clips.front();
     check("two_soft_cuts_one_recording",shared.tracks.front().clips.size()==1&&src.notes.size()==3);
@@ -345,6 +393,45 @@ inline bool runSpliceSmoke(const juce::File& dir)
     auto second=mouse(420,170,420,170);
     const auto shift=juce::MouseEvent(second.source,second.position,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier|juce::ModifierKeys::shiftModifier),0,0,0,0,0,&editor,&editor,juce::Time::getCurrentTime(),second.position,juce::Time::getCurrentTime(),1,false);
     editor.mouseDown(shift);editor.mouseUp(shift);check("adjacent_multiselect",editor.ids().size()==2);
+    if(const auto* note=editor.current())
+    {
+        const auto selectedBefore=editor.ids();
+        const auto beforeMenu=m.revisionNumber();
+        const auto original=editor.getPosition();
+        const auto rect=editor.bounds(*note).toNearestInt();
+        const auto desktop=juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+        const juce::Point<int> negative(-400,310);
+        const auto options=editor.popupAt(negative);
+        check("splice_popup_signed_screen_point",options.getTargetScreenArea().getPosition()==negative
+            &&options.getTargetScreenArea().isEmpty()&&options.getTargetComponent()==editor.getTopLevelComponent());
+        if(desktop!=nullptr)
+        {
+            const auto area=desktop->userArea;
+            const auto checkPopup=[&](const char* name,juce::Point<int> local,juce::Point<int> screen)
+            {
+                editor.setTopLeftPosition(screen-local);
+                const auto now=juce::Time::getCurrentTime();
+                const juce::MouseEvent click(second.source,local.toFloat(),juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                    0,0,0,0,0,&editor,&editor,now,local.toFloat(),now,1,false);
+                // Fractional desktop scaling can round a synthetic local point by one pixel.
+                const auto actual=click.getScreenPosition();
+                editor.mouseDown(click);
+                auto* popup=juce::Component::getCurrentlyModalComponent();
+                const auto box=popup?popup->getScreenBounds():juce::Rectangle<int>{};
+                std::cout<<name<<" click "<<actual.toString()<<" menu "<<box.toString()<<std::endl;
+                check(name,actual.getDistanceFrom(screen)<=1.5f&&!box.isEmpty()&&box.expanded(8).contains(actual)
+                    &&area.expanded(2).contains(box));
+                juce::PopupMenu::dismissAllActiveMenus();
+                editor.mouseUp(click);
+            };
+            const auto point=rect.getCentre();
+            checkPopup("splice_popup_upper",{point.x,rect.getY()+12},area.getRelativePoint(.35f,.23f));
+            checkPopup("splice_popup_lower",{point.x,rect.getBottom()-12},area.getRelativePoint(.35f,.78f));
+            checkPopup("splice_popup_bottom_right",point,area.getBottomRight()-juce::Point<int>(3,3));
+            editor.setTopLeftPosition(original);
+        }
+        check("splice_popup_preserves_multiselect",editor.ids()==selectedBefore&&m.revisionNumber()==beforeMenu);
+    }
     if(view&&editor.ids().size()==2){
         auto& p=main.project;const auto ids=editor.ids();p.resetDocument(m.snapshot());p.dispatchPendingMessages();main.diagnosticSelectTrack("lead");
         {
@@ -413,6 +500,15 @@ inline bool runSpliceSmoke(const juce::File& dir)
         view->choose(ids.back());view->choose(tail,true);
         const auto beforePaste=p.contentFingerprint();
         main.keyPressed(juce::KeyPress('C',juce::ModifierKeys::commandModifier,0));
+        view->choose(tail);
+        const auto clipboardSize=main.copiedNotes.size();
+        const bool removed=main.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));
+        p.dispatchPendingMessages();
+        check("delete_tail_preserves_head_and_clipboard",removed&&view->selectedNotes().empty()
+            &&main.pianoRoll.selectedNoteIds().empty()&&clipboardSize==2&&main.copiedNotes.size()==clipboardSize
+            &&std::any_of(view->blocks.begin(),view->blocks.end(),[&](const auto& b){return b.note==ids.back()&&std::abs(b.start+b.length-cutTime)<1.e-7;})
+            &&std::none_of(view->blocks.begin(),view->blocks.end(),[&](const auto& b){return b.note==tail;}));
+        check("delete_tail_undo",p.undo()&&p.contentFingerprint()==beforePaste);p.dispatchPendingMessages();
         main.setSpliceView(false);
         main.pianoRoll.onPasteAudioNotes(p.snapshot().durationSeconds()+1.);
         const auto pasted=main.pianoRoll.selectedNoteIds();

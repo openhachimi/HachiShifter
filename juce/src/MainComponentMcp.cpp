@@ -122,7 +122,7 @@ juce::var toolsForWindow(bool backgroundOnly=false)
         {"document_id",property("string","Current document")},{"request",property("string","Original musical request, no file instructions")},
         {"start",relative},{"end",relative},{"targets",targets},{"preserve_pitch",property("boolean","Default true. Only disable for explicit pitch expression edits.")}});
     auto nativeEngine=property("string","Built-in native pitch engine; the change affects the whole track");
-    put(nativeEngine,"enum",juce::Array<juce::var>{"mld5","mld3","mld3-smooth","world"});
+    put(nativeEngine,"enum",juce::Array<juce::var>{"mld5","mld3","mld3-smooth","world","psola","speech"});
     add("native_engine_preview","Preview one whole native track engine change without editing. Selection limits only audition. Focus the track; obtain approval before commit.",{
         {"document_id",property("string","Current document ID")},{"track_id",property("string","Focused editable native track ID")},{"pitch_algorithm",nativeEngine}});
     add("native_tuning_commit","Commit the last native parameter, curve or whole-track engine preview as one Undo. Refuses changed document, revision or selection.",{
@@ -555,7 +555,12 @@ bool MainComponent::diagnosticMcpTransport(const juce::File& folder)
         fixture.tracks[0].clips.clear();project.resetDocument(fixture);selectedTrackId="a";pianoRoll.clearNoteSelection();
         const auto base=project.savePoint();auto engineArgs=obj();put(engineArgs,"document_id",mcp->document);
         put(engineArgs,"track_id","a");put(engineArgs,"expected_revision",juce::int64(project.revisionNumber()));
-        for(const auto* blocked:{"llsm2","psola","utau","unknown","mld3"}){
+        for (const auto* key : {"psola","speech"}) {
+            put(engineArgs,"pitch_algorithm",key);
+            check("new_native_engine_preview_only",call("native_engine_preview",engineArgs)
+                && mcp->tuning.engine==parsePitchAlgorithm(key) && project.savePoint()==base);
+        }
+        for(const auto* blocked:{"llsm2","utau","unknown","mld3"}){
             put(engineArgs,"pitch_algorithm",blocked);check("invalid_or_unchanged_engine_rejected",!call("native_engine_preview",engineArgs));
         }
         put(engineArgs,"pitch_algorithm","mld5");put(engineArgs,"track_id","b");selectedTrackId="b";
@@ -743,7 +748,7 @@ juce::var MainComponent::liveMcpNotes(const juce::var& args, bool selectionOnly)
             put(n,"material_alias",note.materialBoundAlias);
         }
         put(n,"midi",note.midiNote);
-        put(n,"native_tuning_note",trackShowsAllNativeRegions(*row.track)&&!row.track->referenceOnly
+        put(n,"native_tuning_note",trackShowsAllNativeRegions(*row.track)
             &&row.track->pitchAlgorithm!=PitchAlgorithm::utau&&note.pronunciationKind==PronunciationKind::normal&&!note.nativeUnpitched);
         put(n,"reference_only",row.track->referenceOnly||row.track->scoreReferenceOnly);
         put(n,"score_reference_only",row.track->scoreReferenceOnly);put(n,"reference_track_id",row.track->referenceTrackId);
@@ -1164,7 +1169,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                 const auto matches=[&](const auto& t){return t.id==id;};
                 if(std::count_if(data->tracks.begin(),data->tracks.end(),matches)!=1)return fail("Ambiguous track");
                 const auto& track=*std::find_if(data->tracks.begin(),data->tracks.end(),matches);
-                if(track.referenceOnly||track.scoreReferenceOnly||!track.compose||!trackShowsAllNativeRegions(track))return fail("Choose an editable native track");
+                if(!trackShowsAllNativeRegions(track))return fail("Choose an editable native track");
                 if(track.pitchAlgorithm==*engine)return fail("Unchanged engine");
                 std::set<juce::String> remaining(selection.begin(),selection.end());
                 for(const auto& c:track.clips)for(const auto& n:c.notes)remaining.erase(n.id);
@@ -1185,7 +1190,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                 auto data=project.snapshot();const auto it=std::find_if(data.nativeVirtualGroups.begin(),data.nativeVirtualGroups.end(),[&](const auto& g){return g.id==proposal.glideGroup&&g.enabled;});
                 if(it==data.nativeVirtualGroups.end())return fail("Unknown enabled group");
                 auto members=it->orderedNoteIds;std::sort(members.begin(),members.end());if(members!=selection)return fail("Select exactly the whole group including VC");
-                if(std::none_of(data.tracks.begin(),data.tracks.end(),[&](const auto& t){return t.id==it->trackId&&trackShowsAllNativeRegions(t)&&!t.referenceOnly;}))return fail("Not an editable native group");
+                if(std::none_of(data.tracks.begin(),data.tracks.end(),[&](const auto& t){return t.id==it->trackId&&trackShowsAllNativeRegions(t);}))return fail("Not an editable native group");
                 ProjectModel scratch;scratch.resetDocument(std::move(data));juce::String diagnostic;
                 if(!scratch.generateNativeVirtualPitch(proposal.glideGroup,error,proposal.replaceControls,&diagnostic,proposal.amplitude))
                     return fail(error.isNotEmpty()?error:diagnostic.isNotEmpty()?diagnostic:juce::String("No effective glide change"));
@@ -1215,8 +1220,8 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                     for(const auto& t:data.tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)if(pending.engine?(t.id==pending.engineTrack&&(selection.empty()||ids.contains(n.id))):ids.contains(n.id))
                     {
                         if((lane.isNotEmpty()&&lane!=t.id)||t.muted||c.muted||!trackShowsAllNativeRegions(t)
-                            ||(!pending.engine&&t.pitchAlgorithm!=PitchAlgorithm::mld5&&t.pitchAlgorithm!=PitchAlgorithm::mld3&&t.pitchAlgorithm!=PitchAlgorithm::mld3Smooth))
-                            return fail(juce::String::fromUTF8("Audition requires one unmuted native FBFQ·羽 or FBFQ·角 track"));
+                            ||(!pending.engine&&t.pitchAlgorithm!=PitchAlgorithm::mld5&&t.pitchAlgorithm!=PitchAlgorithm::mld3&&t.pitchAlgorithm!=PitchAlgorithm::mld3Smooth&&t.pitchAlgorithm!=PitchAlgorithm::psola))
+                            return fail(juce::String::fromUTF8("Audition requires one unmuted native FBFQ·羽 , FBFQ·角 or PSOLA track"));
                         lane=t.id;first=std::min(first,c.startSeconds+n.startSeconds);last=std::max(last,c.startSeconds+n.startSeconds+n.durationSeconds);
                     }
                     first=std::max(0.,first-pad);last+=pad;
@@ -1326,7 +1331,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                 const auto skip=[&](const NoteData& n,const char* reason){auto v=obj();put(v,"note_id",n.id);put(v,"reason",reason);skipped.add(v);};
                 for(const auto& t:data.tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)if(remaining.erase(n.id))
                 {
-                    if(!trackShowsAllNativeRegions(t)||t.referenceOnly||t.scoreReferenceOnly||t.muted||c.muted||(!lane.isEmpty()&&lane!=t.id))return fail("Select one editable unmuted native track");
+                    if(!trackShowsAllNativeRegions(t)||t.muted||c.muted||(!lane.isEmpty()&&lane!=t.id))return fail("Select one editable unmuted native track");
                     lane=t.id;
                     if(n.nativeUnpitched||n.pronunciationKind!=PronunciationKind::normal){skip(n,"non-sung or transition");continue;}
                     ordered.push_back({c.startSeconds+n.startSeconds,&n});
@@ -1369,7 +1374,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                 std::map<juce::String,const NoteData*> targets;
                 for(const auto& t:data.tracks)for(const auto& c:t.clips)for(const auto& n:c.notes){
                     if(!std::binary_search(selection.begin(),selection.end(),n.id))continue;
-                    if(t.id!=next.curveTrack||t.referenceOnly||t.scoreReferenceOnly||!trackShowsAllNativeRegions(t)||!t.compose
+                    if(t.id!=next.curveTrack||!trackShowsAllNativeRegions(t)||!t.compose
                         ||!targets.emplace(n.id,&n).second)return fail("Expected a unique selection on one editable native track");
                 }
                 if(targets.size()!=selection.size())return fail("Selection changed; select the notes again");
@@ -1455,7 +1460,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
             for(const auto& t:data.tracks)for(const auto& c:t.clips)for(const auto& n:c.notes)if(n.id==id)
             {
                 ++matches;
-                if(t.referenceOnly||t.scoreReferenceOnly||!trackShowsAllNativeRegions(t)||t.pitchAlgorithm==PitchAlgorithm::utau
+                if(!trackShowsAllNativeRegions(t)||t.pitchAlgorithm==PitchAlgorithm::utau
                     ||n.pronunciationKind==PronunciationKind::transition)return fail("Select an ordinary native tuning note");
                 if(name=="editor_review_material"&&(n.materialAudioId.isEmpty()||n.materialRegionId.isEmpty()||n.materialAudioId!=str(args,"material_audio_id")
                     ||n.materialRegionId!=str(args,"material_region_id")))return fail("STALE_BINDING: query the current note again");

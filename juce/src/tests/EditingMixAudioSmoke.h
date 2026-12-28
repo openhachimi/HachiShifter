@@ -48,6 +48,63 @@ inline bool smokeEditingMixAudio(const juce::File& output)
     const auto near=[](float a,float b){return std::abs(a-b)<1.e-6f;};
     const auto [beforeReady,before]=block(false);
     check("ordinary_mix_before_local",beforeReady&&near(before,.15625f));
+    audio.stop();
+    audio.setAuditionTrack("reference");
+    audio.syncProject(data);
+    check("material_only_sync",near(block(false).second,.0625f));
+    audio.stop();
+
+    // Exercise the live document path as well as synchronous preparation.
+    // Distinct sample values reveal leakage even if several tracks overlap.
+    auto session=data;
+    session.tracks[2].accompaniment=true;
+    auto second=session.tracks[1];
+    second.id="second-material";
+    second.clips.front()=session.tracks[3].clips.front();
+    second.clips.front().id="second-material-clip";
+    session.tracks.push_back(std::move(second));
+    constexpr std::uint64_t document=427;
+    const auto playFocus=[&](const juce::String& id){
+        audio.stop();
+        audio.setAuditionTrack(id);
+        const auto generation=audio.queueSnapshot(std::make_shared<const ProjectData>(session),
+                                                  false,WavExportComponent::full,document);
+        const auto deadline=juce::Time::getMillisecondCounterHiRes()+10000.;
+        while(audio.completedPreparationGeneration()<generation && juce::Time::getMillisecondCounterHiRes()<deadline)
+            juce::Thread::sleep(2);
+        if(!generation || audio.completedPreparationGeneration()!=generation)return -1.f;
+        return block(false).second;
+    };
+    check("material_live_normal",near(playFocus("edit"),.15625f));
+    check("material_live_only_first",near(playFocus("reference"),.0625f));
+    audio.stop();
+    const auto resumeAt=audio.position();
+    audio.play();
+    juce::AudioBuffer<float> resumed(2,512);
+    resumed.clear();
+    audio.getNextAudioBlock({&resumed,0,resumed.getNumSamples()});
+    check("material_live_resume",audio.position()>resumeAt && near(resumed.getSample(0,256),.0625f)
+        && near(resumed.getSample(1,256),.0625f) && near(audio.trackPeak("rest"),0.f)
+        && near(audio.trackPeak("edit"),0.f));
+    session.tracks[1].muted=true;
+    audio.updateTrackMix(session,document);
+    check("material_live_muted",near(block(false).second,0.f));
+    session.tracks[1].muted=false;
+    audio.updateTrackMix(session,document);
+    check("material_live_unmute",near(block(false).second,.0625f));
+    check("material_live_only_second",near(playFocus("second-material"),.25f));
+    check("material_live_return_normal",near(playFocus("rest"),.15625f));
+    session.tracks[0].solo=true;
+    audio.updateTrackMix(session,document);
+    check("material_live_manual_solo",near(block(false).second,.03125f));
+    session.tracks[0].solo=false;
+    audio.updateTrackMix(session,document);
+    session.tracks.pop_back();
+    check("material_live_deleted_focus",near(playFocus("second-material"),.15625f));
+    check("material_live_no_focus",near(playFocus({}),.15625f));
+    audio.stop();
+    audio.setAuditionTrack("edit");
+
     audio.setEditingMixTrack("edit");audio.syncProject(data);
     const auto prepared=audio.completedPreparationGeneration();
     for(const auto [position,expected]:{std::pair{0.f,.03125f},std::pair{.25f,.0625f},std::pair{.5f,.09375f},

@@ -74,7 +74,7 @@ inline SourceEdges edgePictures(const TrackData& track,const std::vector<NativeC
 inline AutomaticMap automatic(const TrackData& t,const std::set<juce::String>& reserved)
 {
     AutomaticMap result;
-    if(!trackShowsAllNativeRegions(t)||t.referenceOnly)return result;
+    if(!trackShowsAllNativeRegions(t))return result;
     struct Item {juce::String id;double a,b;bool vc;double middle;bool left,right;};
     std::vector<Item> items;
     const auto add=[&](const ClipData& c){

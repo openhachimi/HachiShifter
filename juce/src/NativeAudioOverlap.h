@@ -151,7 +151,8 @@ inline bool nativeMovingClipsCollide(const ProjectData& data,const std::vector<j
     {
         if(std::find(ids.begin(),ids.end(),moving.id)==ids.end())continue;
         const auto target=row+rows;if(target<0||target>=static_cast<int>(data.tracks.size()))return true;
-        const auto& track=data.tracks[static_cast<std::size_t>(target)];if(!trackShowsAllNativeRegions(track)||track.allowNativeAudioOverlap)continue;
+        const auto& track=data.tracks[static_cast<std::size_t>(target)];
+        if(!trackAcceptsNativeAudio(track)||track.allowNativeAudioOverlap)continue;
         auto one=track;one.clips={moving};one.clips[0].startSeconds+=delta;
         for(const auto& a:nativeAudioWindows(one))for(const auto& b:nativeAudioWindows(track))
             if(std::find(ids.begin(),ids.end(),b.owner)==ids.end()&&std::min(a.end,b.end)-std::max(a.start,b.start)>1.e-7)return true;
@@ -225,7 +226,7 @@ inline double constrainedNativeClipMoves(const ProjectData& data,const std::vect
 }
 inline double nativePasteStart(const TrackData& track,const std::vector<ClipData>& clips,double start)
 {
-    if(track.allowNativeAudioOverlap||!trackShowsAllNativeRegions(track))return start;
+    if(track.allowNativeAudioOverlap||!trackAcceptsNativeAudio(track))return start;
     auto candidate=track;candidate.clips=clips;const auto moving=nativeAudioWindows(candidate),fixed=nativeAudioWindows(track);
     for(std::size_t pass=0;pass<=moving.size()*fixed.size();++pass)
     {

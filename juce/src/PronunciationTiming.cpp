@@ -392,6 +392,26 @@ std::vector<NativeSegment> pronunciationSegmentsFor(const SampleRegionSetting& r
     return segments;
 }
 
+void editPronunciationKind(SampleRegionSetting& row, PronunciationKind kind)
+{
+    if (kind == row.pronunciationKind) return;
+    row.pronunciationKind = kind;
+    if (kind == PronunciationKind::transition) return; // The precise editor owns midpoint creation.
+
+    // Older drafts could retain the transition shape even after switching to breath.
+    // Drop the structural marker, but keep independently edited edges and named zones.
+    const bool hadShape = row.nativeTransition.has_value();
+    row.nativeTransition.reset();
+    if (row.vowelSplitsExplicit) return;
+
+    const auto special = [](NativeSegmentRole role)
+    { return role == NativeSegmentRole::transition || role == NativeSegmentRole::breath; };
+    if (hadShape || std::any_of(row.segments.begin(), row.segments.end(),
+                               [&](const auto& segment) { return special(segment.role); }))
+        row.segments = canonicalAbsoluteSegments(row, pronunciationTimingFor(row));
+    if (special(row.role) && !row.segments.empty()) row.role = row.segments.front().role;
+}
+
 bool applyPronunciationTiming(SampleRegionSetting& row, PronunciationTiming timing, juce::String& error)
 {
     error.clear();

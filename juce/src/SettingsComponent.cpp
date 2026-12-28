@@ -247,6 +247,8 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     fbfq::updateChoices(importedAlgorithm, strings);
     importedAlgorithm.addItem("nsf-hifigan", 2);
     importedAlgorithm.addItem("WORLD", 3);
+    importedAlgorithm.addItem("PSOLA", psolaItem);
+    importedAlgorithm.addItem(strings.text("algo.pitch.speech"), speechItem);
     for(auto& c:nativeWcsChoices)if(visibleWcs(c.algorithm))importedAlgorithm.addItem(c.label,c.id);
     refreshImportedStretchItems(properties.getIntValue("import.stretchAlgorithm", 1));
     importedAlgorithm.onChange = [this]

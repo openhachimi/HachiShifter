@@ -40,6 +40,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         float normalization=1.f;
     };
     enum Action {none,move,left,right,fadeIn,fadeOut,pan,boundary,marquee};
+    std::set<juce::String> draggingClips;
     bool groupDrag=false,marqueeAdds=false;       // dragging all selected notes / extending the selection
     juce::Point<float> marqueeFrom,marqueeTo;
     static bool tabHeld(){return juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::tabKey);}
@@ -167,7 +168,7 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
             if(std::abs(g->midi-b.midi)>1.e-6f){targets.emplace(b.note,g->midi);notes.push_back(b.note);}
         if(notes.empty()){report(tr("noChange"));return;}
         model.updateNotePitchCentres(notes,[&](const TrackData& t,const NoteData& n)->std::optional<float>{
-            if(t.id!=track||t.referenceOnly||t.scoreReferenceOnly)return {};
+            if(t.id!=track||!trackShowsAllNativeRegions(t))return {};
             const auto i=targets.find(n.id);if(i==targets.end())return {};return i->second;
         });
         model.dispatchPendingMessages();report(tr("aligned")+"  "+juce::String(int(notes.size()))+" / "+juce::String(int(selection.size())));
@@ -201,8 +202,10 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
     {
         auto next=b;
         if(action!=move)return next;
-        if(groupDrag?selection.contains(b.note):b.clip==before.clip&&ghost.lane!=before.lane)
-        {if(groupDrag)next.start+=ghost.start-before.start;if(ghost.lane!=before.lane)next.lane=ghost.lane;}
+        if(groupDrag && selection.contains(b.note)) next.start+=ghost.start-before.start;
+        // A lane belongs to the physical clip, including its unselected notes.
+        if(ghost.lane!=before.lane && (groupDrag ? draggingClips.contains(b.clip) : b.clip==before.clip))
+            next.lane=ghost.lane;
         return next;
     }
     void adjustEdge(bool first,double d)
@@ -232,15 +235,13 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         if(created.empty()){report(tr("softBlocked"));return;}
         selected=created.front();selection={created.begin(),created.end()};report({});model.dispatchPendingMessages();
     }
-    // The tuning view's own command: every selected note, whether it owns its
-    // clip or shares it, with its links, as one undo step.
     void deleteSelection()
     {
         const auto targets=ids();if(targets.empty()||!ready())return;
         action=none;stopLoop(false);
-        const auto before=model.revisionNumber();
-        model.removeNotes(targets);
-        if(model.revisionNumber()==before){report(tr("blocked"));return;}
+        // A split note still shares its recording. Cut its playback span in
+        // one undo step, without replacing the user's clipboard.
+        if(!model.cutNativeAudioNotes(targets,document,revision)){report(tr("blocked"));return;}
         clearSelection();report({});model.dispatchPendingMessages();
     }
     void execute(int command,double at)
@@ -266,7 +267,13 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         if(command>=12&&command<=15){auto next=b;next.in=next.out=std::min(b.support()*.5,command==12?0.:command==13?.005:command==14?.015:.03);apply(next);return;}
         if(ok){report({});model.dispatchPendingMessages();}else report(error.isNotEmpty()?error:tr("blocked"));
     }
-    void contextMenu(double at)
+    juce::PopupMenu::Options popupAt(juce::Point<int> screenPoint)
+    {
+        // Set the owner first: withTargetComponent also sets the whole window as the target.
+        return juce::PopupMenu::Options().withTargetComponent(getTopLevelComponent())
+            .withTargetScreenArea(juce::Rectangle<int>{}.withPosition(screenPoint));
+    }
+    void contextMenu(double at, juce::Point<int> screenPoint)
     {
         const auto* b=current();if(!b)return;
         juce::PopupMenu menu;const auto list=ids();
@@ -293,15 +300,12 @@ class SpliceEditor final : public juce::Component, public juce::FileDragAndDropT
         menu.addItem(3,tr("join"),pitched&&list.size()==2);menu.addItem(4,strings.text("melodyne.separationTypeTool"),pitched&&list.size()==2);
         menu.addItem(10,tr("detach"),pitched&&list.size()>1&&b->shared&&b->group.isEmpty());
         juce::Component::SafePointer<SpliceEditor> self(this);
-        const auto rect=bounds(*b).getSmallestIntegerContainer().getIntersection(body);
-        if(rect.isEmpty())return;
-        const auto anchor=localAreaToGlobal(juce::Rectangle<int>(std::clamp(int(px(at)),rect.getX(),rect.getRight()-1),rect.getY(),1,rect.getHeight()));
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(anchor),[self,at,list,id=selected,rev=revision,doc=document,owner=track](int v){
+        menu.showMenuAsync(popupAt(screenPoint),[self,at,list,id=selected,rev=revision,doc=document,owner=track](int v){
             if(!v||!self||!self->isVisible()||self->document!=doc||self->track!=owner||self->revision!=rev||self->selected!=id||self->ids()!=list||!self->ready())return;
             if(v==19){if(self->onCopyAudioNotes)self->onCopyAudioNotes();return;}
             if(v==21){if(self->onCutAudioNotes)self->onCutAudioNotes();return;}
             if(v==22){self->deleteSelection();return;}
-            if(v>=30&&v<33){self->moveNotes(list,0.,v-30);return;}
+            if(v>=30&&v<30+int(self->lanes.size())){self->moveNotes(list,0.,v-30);return;}
             if(v==20){if(self->onPasteAudioNotes)self->onPasteAudioNotes(at);return;}
             self->execute(v,at);});
     }
@@ -634,7 +638,7 @@ public:
         for(const auto& edge:data.nativeConnections){connected.insert(edge.leftNoteId);connected.insert(edge.rightNoteId);}
         for(const auto& t:data.tracks)if(t.id==track)
         {
-            editable=trackShowsAllNativeRegions(t)&&!t.referenceOnly&&!t.scoreReferenceOnly;
+            editable=trackShowsAllNativeRegions(t);
             monitorsLevel=editable&&t.normalizeVolume;levelRevision=nativeLevelRevision();
             const auto automatic=vocal::automatic(t,std::set<juce::String>(connected.begin(),connected.end()));
             reference.reload(data,t);
@@ -657,7 +661,7 @@ public:
                 }
                 b.shared=c.notes.size()>1||c.nativeAudioLinked||connected.contains(n.id)||n.connectedToPrevious||n.connectedToNext;
                 b.midi=n.midiNote;
-                b.pitchable=editable&&!synthetic&&!b.raw&&!n.nativeUnpitched&&n.pronunciationKind==PronunciationKind::normal
+                b.pitchable=editable&&!trackIsSpeech(t)&&!synthetic&&!b.raw&&!n.nativeUnpitched&&n.pronunciationKind==PronunciationKind::normal
                     &&lanes[b.lane]==SpliceKind::normal&&!n.nativeTransition&&!transitions.contains(n.id)&&!n.melodyneConsonantCandidate
                     &&n.nativeRole!=NativeSegmentRole::transition&&n.nativeRole!=NativeSegmentRole::breath&&n.nativeRole!=NativeSegmentRole::noise
                     &&n.nativeRole!=NativeSegmentRole::silence&&!backend::isRestLyric(n.label);
@@ -787,6 +791,9 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e)override
     {
+        // Selection can change the viewport. Keep the click position and edit time independent.
+        const auto popupPoint=e.mods.isPopupMenu()?e.getScreenPosition():juce::Point<int>{};
+        const auto at=seconds(e.x);
         grabKeyboardFocus();stopLoop(false);message.clear();action=none;const int i=laneAt(e.y);
         if(e.mods.isMiddleButtonDown()){action=pan;downOffset=offset;return;}
         if(e.x<head){if(i>=0)laneMenu(i);return;}
@@ -813,7 +820,7 @@ public:
             if(multi&&selection.contains(it->note)&&!e.mods.isPopupMenu()){selection.erase(it->note);choose(selection.empty()?juce::String{}:*selection.begin(),true);return;}
             choose(it->note,multi||groupDrag||(e.mods.isPopupMenu()&&selection.contains(it->note)));before=ghost=*it;const auto r=bounds(*it);
             if(!editable||it->note.startsWith("view-only:")){report(tr("readOnly"));return;}
-            if(e.mods.isPopupMenu()){contextMenu(seconds(e.x));return;}
+            if(e.mods.isPopupMenu()){contextMenu(at,popupPoint);return;}
             if(mode!=pointer||multi)return;
             const bool raw=it->raw;
             const float dxIn=e.position.x-r.getX()-float(it->in*pps),dxOut=e.position.x-r.getRight()+float(it->out*pps);
@@ -824,14 +831,16 @@ public:
             else if(!raw&&r.getRight()-e.position.x<std::min(8.f,r.getWidth()/3))action=right;
             else action=move;
             if(action!=move)groupDrag=false;
+            draggingClips.clear();
+            if(groupDrag)for(const auto& b:blocks)if(selection.contains(b.note))draggingClips.insert(b.clip);
             return;
         }
         if(e.mods.isPopupMenu()){
             if(!editable||!canPasteAudioNotes||!canPasteAudioNotes())return;
             juce::PopupMenu menu;menu.addItem(20,strings.text("edit.pasteAudioNotes"));
-            juce::Component::SafePointer<SpliceEditor> self(this);const auto p=e.getScreenPosition();
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea({p.x,p.y,1,1}),
-                [self,at=seconds(e.x),rev=revision,doc=document,owner=track](int result){
+            juce::Component::SafePointer<SpliceEditor> self(this);
+            menu.showMenuAsync(popupAt(popupPoint),
+                [self,at,rev=revision,doc=document,owner=track](int result){
                     if(result&&self&&self->isVisible()&&self->document==doc&&self->revision==rev&&self->track==owner
                         &&self->ready()&&self->onPasteAudioNotes)self->onPasteAudioNotes(at);
                 });return;
@@ -863,7 +872,7 @@ public:
         const auto dx=dragDelta(anchor,d,e.mods.isAltDown(),action==left||action==right,action==right);
         if(action==move)
         {
-            ghost.start=std::max(before.prefix,before.start+dx);if(laneAt(e.y)>=0)ghost.lane=laneAt(e.y);
+            ghost.start=std::max(before.prefix,before.start+dx);ghost.lane=laneAt(e.y)>=0 ? laneAt(e.y) : before.lane;
             if(groupDrag)
             {
                 double first=before.start-before.prefix;for(const auto& b:blocks)if(selection.contains(b.note))first=std::min(first,b.start-b.prefix);

@@ -1226,18 +1226,42 @@ std::unique_ptr<NativeMaterialWaveformEditor> NativeMaterialWaveformEditor::forM
     editor->materialPronunciationKindChoice.onChange = [safe]
     {
         if (!safe || safe->loadingMaterial || !safe->materialDetail) return;
-        const auto requestedKind=safe->materialPronunciationKindChoice.getSelectedId();juce::String error;
-        if(!safe->syncMaterialTiming(error)){safe->helpLabel.setText(error,juce::dontSendNotification);return;}
-        safe->materialDetailDraft.pronunciationKind = static_cast<PronunciationKind>(juce::jlimit(1,3,requestedKind)-1);
-        if(safe->materialDetailDraft.pronunciationKind==PronunciationKind::transition)
+        // Committing the old controls can refresh the combo. Capture the user's choice first.
+        const auto id = safe->materialPronunciationKindChoice.getSelectedId();
+        if (id < 1 || id > 3) return;
+        const auto kind = static_cast<PronunciationKind>(id - 1);
+        juce::String error;
+        if (!safe->commitMaterialVowelFields() || !safe->syncMaterialTiming(error))
         {
-            auto& row=safe->materialDetailDraft;
-            if(!row.nativeTransition)row.nativeTransition=NativeTransitionShape{1,(row.regionStartSeconds+row.regionEndSeconds)*.5,"draft-midpoint-editable"};
-            if(!applyPronunciationTiming(row,pronunciationTimingFor(row),error))safe->helpLabel.setText(error,juce::dontSendNotification);
-            else if(!row.nativePronunciationEdges){NativePronunciationEdges edges;if(defaultNativeTransitionEdges(row,edges,error))row.nativePronunciationEdges=edges;}
-            safe->materialMode.setSelectedId(1,juce::dontSendNotification);safe->jie=safe->mou=false;safe->waveform.setTimingMode(false,false);safe->waveform.nativeDetail=true;
+            if (error.isNotEmpty()) safe->helpLabel.setText(error, juce::dontSendNotification);
+            safe->materialPronunciationKindChoice.setSelectedId(
+                static_cast<int>(safe->materialDetailDraft.pronunciationKind) + 1, juce::dontSendNotification);
+            return;
         }
-        safe->refreshMaterialTimingControls();safe->refreshMaterialVisibility();
+        auto row = safe->materialDetailDraft;
+        editPronunciationKind(row, kind);
+        if (kind == PronunciationKind::transition)
+        {
+            if (!row.nativeTransition)
+                row.nativeTransition = NativeTransitionShape{1, (row.regionStartSeconds + row.regionEndSeconds) * .5, "draft-midpoint-editable"};
+            NativePronunciationEdges edges;
+            if (!applyPronunciationTiming(row, pronunciationTimingFor(row), error)
+                || (!row.nativePronunciationEdges && !defaultNativeTransitionEdges(row, edges, error)))
+            {
+                safe->helpLabel.setText(error, juce::dontSendNotification);
+                return;
+            }
+            if (!row.nativePronunciationEdges) row.nativePronunciationEdges = edges;
+            safe->materialVowelSplitPending = false;
+            safe->materialPendingSplitId.clear();
+            safe->materialMode.setSelectedId(1, juce::dontSendNotification);
+            safe->jie = safe->mou = false;
+            safe->waveform.setTimingMode(false, false);
+            safe->waveform.nativeDetail = true;
+        }
+        safe->materialDetailDraft = std::move(row);
+        safe->refreshMaterialTimingControls();
+        safe->refreshMaterialVisibility();
     };
     editor->materialSimplifiedConsonant.onClick = [safe]
     {

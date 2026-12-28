@@ -1,5 +1,32 @@
 ## 0.31 → dev 276 集成导航（优先）
 
+## 拼接视图及原生辅音
+
+- [SpliceEditor.h](../juce/src/SpliceEditor.h) 处理矩形选区、Tab 追加、拖动预览、方向键、移到音轨菜单。[SpliceModel.inc](../juce/src/SpliceModel.inc) 的 `ProjectModel::moveSpliceNotes` 在同一修订号下校验选区、片段归属和目标音轨，整批撤销。
+- [NativeFragmentJoin.h](../juce/src/NativeFragmentJoin.h) 判定同源相邻及主体音节并合并。`nativeFragmentNeighbour` 供菜单一次查询，`nativeFragmentJoinable` 复核指定一对。调音区、拼接区、扳手视图共用模型约束。
+- [ProjectModel.cpp](../juce/src/ProjectModel.cpp) 中 `setNotePitchCurve` 保留完整的实测网格，`removeNativeSeparations` 处理合并。使用 [拼接测试](../juce/src/tests/SpliceEditingSmoke.h)、[时长测试](../juce/src/tests/SplicePitchSmoke.h) 和 `--smoke-unified-draw-action` 验证。详见[拼接验证记录](MIGRATION-031.md#splice-19)。
+
+## PSOLA 与念白 · 变调算法
+
+- `ProjectModel.h/.cpp` 定义 `psola`、`speech` 的工程键、菜单映射及 `trackIsSpeech`。`MainComponent.cpp`、`SettingsComponent.cpp`、`TrackListComponent.cpp` 处理轨道选择、导入默认值及显示。`PianoRollComponent`、`SpliceEditor`、`MainComponentMcp.cpp` 和 `backend/McpServer.cpp` 与模型共用念白限制。
+- `AudioEngine.cpp` 构造目标、时间映射和缓存标识，`backend/RenderService.cpp` 分发到 `backend/PsolaRenderer.cpp` 或 Signalsmith 保调拉伸。`tests/PsolaSmoke.h` 检查播放和导出，`tests/Mld5PickerSmoke.h` 检查真实菜单和工具，另见[记录](MIGRATION-031.md#psola-speech)。
+
+**跨轨提示显示**　[MainComponent.cpp](../juce/src/MainComponent.cpp) 的 `clipContextMenuItemChosen` 调用 `ProjectModel::setClipNoteHints` 设置片段开关。工程钢琴窗 [PianoRollComponent.cpp](../juce/src/PianoRollComponent.cpp) 的 `paint` 在音符和波形前绘制 `drawNoteHints`，由 `clipIsVisible` 排除已经正常显示的片段。简洁样式、参考谱和目标音符开关均不控制提示。用 [NoteHintsSmoke.h](../juce/src/tests/NoteHintsSmoke.h) 的 `--smoke-note-hints` 对比不同轨道聚焦后的像素及可编辑音符数。见[验证记录](MIGRATION-031.md#mode-hints)。
+
+**删音符后伴奏消失**　[ProjectModel.cpp](../juce/src/ProjectModel.cpp) 的 `removeNotes` 和 `removeNotesRippling` 仅对有删除目标的片段及其切分结果调用 `pruneAfterNoteRemoval`。伴奏、未分析录音和空乐谱都允许没有音符。`--smoke-clip-editor-scope` 的输出目录可预置 `delete-scope.hjpx` 测试副本，要求有伴奏且上次激活的原生轨首个片段包含至少两个音符。验证内容见 [ClipEditorScopeSmoke.h](../juce/src/tests/ClipEditorScopeSmoke.h) 和[验证记录](MIGRATION-031.md#delete-scope)。
+
+**旧素材轨有波形但钢琴窗空白**　先查 `referenceOnly`、`compose` 和片段内的音符。在 [ProjectModel.cpp](../juce/src/ProjectModel.cpp) 中，`fromValueTree` 识别旧版未标记的已分析素材轨，`toValueTree` 用 `materialTuningVersion` 区分新版保存的 C 状态。跨轨移动和复制走 `moveClips`、`duplicateClips` 和 [duplicateGraphLocked](../juce/src/DuplicateTrack.inc)，重叠检查见 [NativeAudioOverlap.h](../juce/src/NativeAudioOverlap.h)。`--smoke-editing-mix-menu` 的输入目录可附加 `legacy-material.hjpx`，该副本上次选中的轨道应是已分析的独立原生素材轨，保存的视口内应有带音高的音符。见[验证记录](MIGRATION-031.md#material-visible)。
+
+**素材轨调音和拖放**　[MainComponent.cpp](../juce/src/MainComponent.cpp) 的 `addReferenceTrackFromMenu` 负责初始选中和调音模式，`audioDropTarget`、`filesDropped`、`importMaterialPronunciations` 负责选轨。`referenceOnly` 用于素材轨的播放身份，`compose` 决定是否调音。由 [ProjectModel.h](../juce/src/ProjectModel.h) 的 `trackAcceptsNativeAudio` 判断能否接收音频，成功插入时在同一撤销步骤内调用 `enableMaterialTuningOnInsert`。编辑时沿用 `trackShowsAllNativeRegions`。回归入口为 [EditingMixMenuSmoke.h](../juce/src/tests/EditingMixMenuSmoke.h) 的 `--smoke-editing-mix-menu` 和 `--smoke-note-hints`。见[验证记录](MIGRATION-031.md#material-tuning)。
+
+**素材轨道互斥播放**　[MainComponent.cpp](../juce/src/MainComponent.cpp) 在同步播放数据时传入选中轨道。[AudioEngine.cpp](../juce/src/AudioEngine.cpp) 的 `rebuildLoadedClips` 在轨道复用后设置临时监听范围，`getNextAudioBlock` 的重叠计算和混音、`pendingAudioInRange` 的等待检查按此过滤。入口为 [EditingMixAudioSmoke.h](../juce/src/tests/EditingMixAudioSmoke.h) 的 `--smoke-editing-mix-audio`。见[行为和验证](MIGRATION-031.md#material-playback)。
+
+**发音身份切换**　[详细参数](../juce/src/NativeMaterialWaveformEditor.cpp) 与 [发音总览](../juce/src/MaterialAnnotationEditor.cpp) 共用 [editPronunciationKind](../juce/src/PronunciationTiming.cpp)。退出过渡形态时清理中点及自动分区，保护手工元音、源边缘窗口。运行 `--smoke-native-transition-detection <测试目录>` 检查 [身份往返测试](../juce/src/tests/NativeTransitionDetectionSmoke.h) 中的 `kind_*` 结果。[迁移记录](MIGRATION-031.md#material-kind)
+
+**删除素材音符**　[SpliceEditor::deleteSelection](../juce/src/SpliceEditor.h) 统一处理 Delete、Backspace、删除按钮和菜单。它直接调用 [ProjectModel::cutNativeAudioNotes](../juce/src/ProjectModel.cpp) 裁去播放区间，保留剪贴板。定向测试见 [SpliceSmoke.h](../juce/src/tests/SpliceSmoke.h) 的 `delete_short_*`、`delete_tail_*` 与 [WrenchSyncSmoke.h](../juce/src/tests/WrenchSyncSmoke.h) 的删除用例。[迁移记录](MIGRATION-031.md#splice-delete)
+
+**素材轨道右键菜单**　[SpliceEditor.h](../juce/src/SpliceEditor.h) 的 `mouseDown` 记录鼠标按下时的屏幕位置和编辑时间。`contextMenu` 与空白区粘贴入口共用 `popupAt`。菜单命令仍用时间参数，轨道头另走 `laneMenu`。回归入口为 [SpliceSmoke.h](../juce/src/tests/SpliceSmoke.h) 内的 `splice_popup_*`，执行 `--smoke-splice-editor <测试目录>`。见[验证记录](MIGRATION-031.md#splice-popup)。
+
 **UTAU 与 DiffSinger 互换**　轨道菜单由 `MainComponent::addEditorTypeMenu` 构建，`selectTrackEditor` 按目标轨 ID 调用 `ProjectModel::setTrackEditingType`。音高偏移在 `PianoRollComponent::pitchLineBreaks` 与 `AudioEngine.cpp` 的 `prepareVoicebankPitch` 处理。见[回归入口](MIGRATION-031.md#score-switch)。
 
 **MIDI 与新建 UTAU 轨道**　默认模式在 `ProjectModel.cpp` 的 `configureNewTrackType`。整份、单轨分别走 `addMidiFile` 和 `addMidiTrack`，界面在 `MainComponent::addMidiTrackFrom` 定位到第一条新轨。见[回归入口](MIGRATION-031.md#midi-mou)。

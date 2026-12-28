@@ -45,6 +45,12 @@ public:
     // Deletes the selection and the time it took up, closing the gap.
     void deleteSelectedNotesRippling(const juce::String& noteId);
     enum class Tool { note, draw, line, points, amplitude, flagCurve, connect, trim, modulation, drift, pitchCentre, formant, noteSeparation, noteSeparationType, timing, timeHandle, attackTiming, drawNote };
+    static bool allowsSpeechTool(Tool t)
+    {
+        return t == Tool::note || t == Tool::trim || t == Tool::timing || t == Tool::timeHandle
+            || t == Tool::attackTiming || t == Tool::noteSeparation || t == Tool::noteSeparationType
+            || t == Tool::amplitude || t == Tool::connect;
+    }
     // An explicit view/tool choice, never inferred from a track's sound engine.
     enum class DrawAction { pitchCurve, notes };
     enum class PitchScope { focusedClip, currentTrack };
@@ -1208,7 +1214,6 @@ private:
     const NoteHit* prefixBadgeAt(juce::Point<float>) const;
     void drawPrefixBadges(juce::Graphics&) const;
     void selectClickedNote(juce::String,juce::ModifierKeys);
-    [[nodiscard]] juce::String nativeFragmentNeighbour(const juce::String& noteId) const;
     [[nodiscard]] bool noteSeparationEditable(const juce::String& id) const;
     [[nodiscard]] std::optional<double> noteSeparationAt(const NoteHit&, juce::Point<float>) const;
     [[nodiscard]] std::pair<const NoteHit*,const NoteHit*> nativeSeamAt(juce::Point<float>,float tolerance) const;

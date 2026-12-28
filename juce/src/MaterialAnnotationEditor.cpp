@@ -523,6 +523,7 @@ MaterialAnnotationEditor::MaterialAnnotationEditor(std::shared_ptr<MaterialAnnot
         "U unknown, C consonant, V vowel, T transition, S silence, B breath, N noise, E ending. Edited form makes contiguous segments ending at pronunciation end. Untouched form preserves all metadata and gaps."));
     alias.onTextChange = extraAliases.onTextChange = segmentEditor.onTextChange = [this] { if (!refreshing) fieldsDirty = true; };
     pronunciationKindLabel.setText(tr("发音身份", "Pronunciation identity"), juce::dontSendNotification);
+    pronunciationKindChoice.setComponentID("material.overviewPronunciationKind");
     pronunciationKindChoice.addItem(tr("普通音节", "Normal syllable"), 1);
     pronunciationKindChoice.addItem(tr("过渡发音", "Transition pronunciation"), 2);
     pronunciationKindChoice.addItem(tr("呼吸", "Breath"), 3);
@@ -841,7 +842,7 @@ bool MaterialAnnotationEditor::commitFields()
     if (changed[0] || changed[3])
         row.alignmentSeconds = row.regionStartSeconds + (changed[3] ? values[3] / 1000 : before[3]);
     if (changed[4]) row.overlapSeconds = values[4] / 1000;
-    row.pronunciationKind = static_cast<PronunciationKind>(juce::jlimit(1, 3, pronunciationKindChoice.getSelectedId()) - 1);
+    editPronunciationKind(row, static_cast<PronunciationKind>(juce::jlimit(1, 3, pronunciationKindChoice.getSelectedId()) - 1));
     if (segmentEditor.getText() != segmentBaseline)
     {
         const auto tokens = juce::StringArray::fromTokens(segmentEditor.getText(), ",", "");

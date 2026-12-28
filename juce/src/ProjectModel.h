@@ -122,8 +122,10 @@ enum class PitchAlgorithm
     wcsK2, llsm2=wcsK2, // legacy source compatibility; no separate LLSM renderer
     utau,
     mld3Smooth,
-    wcsPK, wcsK0, wcsK1, wcsV1, wcsV2, wcsHF, wcsHN
+    wcsPK, wcsK0, wcsK1, wcsV1, wcsV2, wcsHF, wcsHN,
+    psola, speech
 };
+inline constexpr int psolaItem = 21, speechItem = 22;
 struct NativeWcsChoice { PitchAlgorithm algorithm; int id; const char* label; const char* key; };
 inline constexpr NativeWcsChoice nativeWcsChoices[]{
     {PitchAlgorithm::wcsK0,15,"WCSNDM K0","wcsndm-k0"},
@@ -860,6 +862,10 @@ struct TrackData
         && track.spliceLanes[static_cast<std::size_t>(clip.spliceLane)] == SpliceKind::raw;
 }
 [[nodiscard]] TrackType effectiveTrackType(const TrackData&);
+[[nodiscard]] inline bool trackIsSpeech(const TrackData& t)
+{
+    return t.pitchAlgorithm == PitchAlgorithm::speech && effectiveTrackType(t) == TrackType::hachi;
+}
 void initialiseMld5RenderPolicy(TrackData&);
 
 // One pitch line for UTAU notes whose pitch points reach into one another.
@@ -1040,9 +1046,17 @@ struct SharedPitchLines
     return track.compose && !track.accompaniment && !track.scoreReferenceOnly
         && effectiveTrackType(track)==TrackType::hachi;
 }
+// A material track is a playback role. Older projects may have saved it
+// with tuning off. An insertion can enable it even before notes exist.
+[[nodiscard]] inline bool trackAcceptsNativeAudio(const TrackData& track)
+{
+    return trackShowsAllNativeRegions(track)
+        || (track.referenceOnly && !track.accompaniment && !track.scoreReferenceOnly
+            && effectiveTrackType(track) == TrackType::hachi);
+}
 [[nodiscard]] inline bool trackAllowsMld5NativeGridChoice(const TrackData& track)
 {
-    return trackShowsAllNativeRegions(track) && !track.referenceOnly && track.pitchAlgorithm==PitchAlgorithm::mld5;
+    return trackShowsAllNativeRegions(track) && track.pitchAlgorithm==PitchAlgorithm::mld5;
 }
 // Shared automatic-index/apply capability, matching current full-output virtual
 // assembly: native NSF/WORLD only, no WCS non-loop or HiFiShifter stretch.
@@ -1070,7 +1084,7 @@ struct SharedPitchLines
 [[nodiscard]] inline bool trackTakesFlagCurves(const TrackData& track)
 {
     if(trackShowsAllNativeRegions(track)&&isNativeWcsPitch(track.pitchAlgorithm))
-        return !track.referenceOnly&&!track.scoreReferenceOnly;
+        return true;
     return !track.accompaniment && track.pitchAlgorithm == PitchAlgorithm::utau
         && utauModeUsesFlagCurves(track.utauMode);
 }
@@ -1994,6 +2008,7 @@ public:
                          std::optional<int> lane, std::uint64_t expectedRevision, juce::String& error);
     // Whether one of two neighbouring pieces is a consonant fragment of the other.
     bool nativeFragmentJoinable(const juce::String& a, const juce::String& b) const;
+    [[nodiscard]] juce::String nativeFragmentNeighbour(const juce::String& id) const;
     bool splitSpliceClip(const juce::String& trackId, const juce::String& clipId, double absoluteSeconds,
                          juce::String& error);
     // Explicitly enables note editing on a non-accompaniment track, in one undo step.
@@ -2288,18 +2303,10 @@ private:
     // audio -- so that a new audio format the importer learns is treated
     // correctly without anyone remembering to come back here.
     [[nodiscard]] static bool clipIsRecording(const ClipData& clip);
-    // Drops any clip that is a recording and has just lost its last note.
-    //
-    // The notes are what a recording is played through; with none left the
-    // clip renders its source straight out, so deleting every note left the
-    // material sounding at full volume with its waveform still drawn --
-    // measured at 0.1996 RMS against 0 for no clip at all.  Deleting the
-    // notes is how the sound is meant to go away, so the recording goes with
-    // them.  A composed clip has nothing to sound and is kept: with no notes
-    // it is a silent span of timeline, which is what a new track is drawn
-    // into.  Call with the lock, inside an operation that has already pushed
-    // an undo step, so the notes and the clip come back together.
-    void dropEmptyRecordedClipsLocked();
+    // Only for clips affected by this deletion. When the last note of a
+    // recording goes away, keeping its clip would play the raw source.
+    // Empty score spans, by contrast, must stay available for drawing notes.
+    [[nodiscard]] static bool pruneAfterNoteRemoval(ClipData& clip);
     // The one place a drawn note is built, so the two entry points cannot
     // drift apart over what a new note starts life as.  Call with the lock.
     [[nodiscard]] juce::String addNoteLocked(ClipData& destination,
