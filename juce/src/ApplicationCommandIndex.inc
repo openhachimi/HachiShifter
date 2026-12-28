@@ -312,6 +312,7 @@
 {"--smoke-native-assembly-support-clock", 1, false},
 {"--smoke-native-asset-transition-display", 1, false},
 {"--smoke-native-async-preparation", 1, false},
+{"--smoke-native-audio-coverage", 1, false},
 {"--smoke-native-audio-disconnect", 1, false},
 {"--smoke-native-audio-link", 1, false},
 {"--smoke-native-audio-overlap", 1, false},

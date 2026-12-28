@@ -2267,7 +2267,7 @@ private:
         std::optional<bool> leftEdge,juce::String* error);
     bool stretchSelectedTiming(const std::vector<juce::String>& ids,const juce::String& handle,
         double deltaSeconds,std::uint64_t expectedRevision,bool pair);
-    bool decodeProjectState(const juce::MemoryBlock&,const juce::File&,juce::String&,bool claimedRecovery);
+    bool decodeProjectState(const juce::MemoryBlock&,const juce::File&,juce::String&,bool claimedRecovery,bool editorDocument=true);
     MaterialSourceReplacementReport replaceNotesMaterialSourcesPrepared(
         const std::vector<MaterialSourceChoice>&,std::uint64_t,juce::String&,bool apply,
         bool independentManual,const std::vector<juce::String>& vowelOnly);

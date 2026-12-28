@@ -2172,6 +2172,79 @@ void ProjectModel::recordHistoryLocked(HistoryState state)
     editIdentity=++revision;
 }
 
+namespace
+{
+// Only replace a physical source when there is an actual hole. Keep raw
+// recordings, other tracks and intentionally linked/merged owners intact.
+bool cropNativeRecording(const ClipData& clip, std::vector<ClipData>& out,
+                         const std::set<juce::String>& removed = {})
+{
+    if (clip.notes.empty() || clip.spliceImported || clip.materialSourceAnalysisPending) return false;
+    std::vector<ClipData> pieces;
+    if (clip.parts.empty())
+    {
+        auto cut=nativeNoteSlices(clip,removed);
+        if (!cut) return false;
+        pieces=std::move(*cut);
+    }
+    else
+    {
+        for (const auto& note : clip.notes) if (!exactMaterialOwner(clip,&note)) return false;
+        bool changed=false;
+        for (auto& part : expandedClipParts(clip))
+        {
+            if (auto cut=nativeNoteSlices(part,removed))
+            {
+                changed=true;
+                for (auto& piece : *cut) pieces.push_back(std::move(piece));
+            }
+            else
+            {
+                std::erase_if(part.notes,[&](const auto& note){return removed.contains(note.id);});
+                pieces.push_back(std::move(part));
+            }
+        }
+        if (!changed) return false;
+        if (!pieces.empty() && (clip.nativeAudioLinked || removed.empty()))
+        {
+            auto grouped=assembledLinkedAudio(pieces);
+            grouped.nativeAudioLinked=clip.nativeAudioLinked;
+            pieces.clear();
+            pieces.push_back(std::move(grouped));
+        }
+    }
+    for (size_t i=0;i<pieces.size();++i)
+    {
+        pieces[i].id=i==0?clip.id:"clip_"+juce::Uuid().toString();
+        out.push_back(std::move(pieces[i]));
+    }
+    return true;
+}
+
+// Called at document/import boundaries, never in paint or the audio callback.
+void cropNativeRecordings(TrackData& track, const juce::String& only = {})
+{
+    if (!trackShowsAllNativeRegions(track)) return;
+    std::vector<ClipData> retained;
+    for (size_t i=0;i<track.clips.size();++i)
+    {
+        auto& clip=track.clips[i];
+        std::vector<ClipData> cut;
+        if ((only.isEmpty() || only==clip.id) && cropNativeRecording(clip,cut))
+        {
+            if (retained.empty())
+            {
+                retained.reserve(track.clips.size()+cut.size());
+                for (size_t j=0;j<i;++j) retained.push_back(std::move(track.clips[j]));
+            }
+            for (auto& piece : cut) retained.push_back(std::move(piece));
+        }
+        else if (!retained.empty()) retained.push_back(std::move(clip));
+    }
+    if (!retained.empty()) track.clips=std::move(retained);
+}
+}
+
 void ProjectModel::replace(ProjectData replacement)
 {
     replaceInternal(std::move(replacement), false);
@@ -2334,8 +2407,14 @@ bool ProjectModel::transferHistoryLocked(std::vector<HistoryState>& from,std::ve
         std::swap(*target,inverse.data.nativeVirtualGroups.front());
         inverse.edit=editIdentity;inverse.derived=derivedIdentity;editIdentity=restored;
     }else{
-        if(!state.imports.empty())for(auto& t:state.data.tracks)for(auto& c:t.clips)
-            if(const auto it=state.imports.find(c.id);it!=state.imports.end()&&c.notes.empty())c.notes=*it->second;
+        if(!state.imports.empty())for(auto& t:state.data.tracks)
+        {
+            std::vector<juce::String> restored;
+            for(auto& c:t.clips)
+                if(const auto it=state.imports.find(c.id);it!=state.imports.end()&&c.notes.empty())
+                { c.notes=*it->second; restored.push_back(c.id); }
+            for(const auto& id:restored)cropNativeRecordings(t,id);
+        }
         to.push_back({std::move(project),editIdentity,derivedIdentity});
         project=std::move(state.data);editIdentity=state.imports.empty()?state.edit:revision+1;derivedIdentity=state.derived;
         preserveTrackViews(project,to.back().data);
@@ -2595,6 +2674,7 @@ juce::String ProjectModel::addAudioFile(const juce::File& file, double durationS
             if (trackIsDiffSinger(*target)) for (auto& note : clip.notes) note.utauFlagCurveEnabled = true;
             auto relative=clip;relative.startSeconds=0;clip.startSeconds=nativePasteStart(*target,{relative},clip.startSeconds);
             target->clips.push_back(std::move(clip));
+            cropNativeRecordings(*target,clipId);
         }
         else
         {
@@ -2602,6 +2682,7 @@ juce::String ProjectModel::addAudioFile(const juce::File& file, double durationS
             track.id = makeId("track");
             track.name = file.getFileNameWithoutExtension();
             track.clips.push_back(std::move(clip));
+            cropNativeRecordings(track,clipId);
             project.tracks.push_back(std::move(track));
         }
         if (project.name == "Untitled")
@@ -3722,6 +3803,8 @@ bool ProjectModel::setClipNotesIfEmpty(const juce::String& clipId,
                     }
                     clip.notes = std::move(notes);
                     finishImportLocked(clip);
+                    // History matches the pending file and its original clock.
+                    cropNativeRecordings(track,clipId);
                     changed = true;
                     break;
                 }
@@ -7367,6 +7450,26 @@ bool ProjectModel::moveNativeNotes(const std::vector<juce::String>& ids,
             sendChangeMessage();return true;
         }
         bool bound=false;for(const auto& track:project.tracks)bound|=nativeSelectionHasConnectedSeams(track,project.nativeVirtualGroups,ids);
+        // A rigid speech recording with no authored pitch does not use the
+        // track's synthesized fallback spline. Unmeasured neighbours can
+        // otherwise make the spline appear edited and veto a pure translation.
+        const auto& recording=*owners.front();
+        const bool plainSpeech=owners.size()==1&&!bound&&trackIsSpeech(*ownerTracks.at(&recording))
+            &&recording.parts.empty()&&recording.nativePitchGroupId.isEmpty()
+            &&!nativeRecordingWindow(recording,recording.startSeconds).isEmpty()
+            &&ids.size()==recording.notes.size()
+            &&std::all_of(recording.notes.begin(),recording.notes.end(),[](const auto& n){
+                return !n.nativeScoreMaterialAligned&&!n.nativePitchHandlesPlaced
+                    &&n.pitchControlPoints.empty()&&!n.materialTargetPitchLocked;
+            })
+            &&std::none_of(project.nativeConnections.begin(),project.nativeConnections.end(),[&](const auto& edge){
+                return std::find(ids.begin(),ids.end(),edge.leftNoteId)!=ids.end()
+                    ||std::find(ids.begin(),ids.end(),edge.rightNoteId)!=ids.end();
+            });
+        const SharedPitchLines noPitch;
+        const auto moveLines=[&](const TrackData& track)->const SharedPitchLines*{
+            return plainSpeech?&noPitch:&context.authoring(track);
+        };
         auto delta = seconds; float low = -127, high = 127;
         const bool oneLinked=owners.size()==1&&owners.front()->nativeAudioLinked&&!owners.front()->parts.empty();
         auto* memo=oneLinked?&context.forOwner(*ownerTracks.at(owners.front()),*owners.front()):nullptr;
@@ -7374,7 +7477,7 @@ bool ProjectModel::moveNativeNotes(const std::vector<juce::String>& ids,
         for (const auto* clip : owners)        {
             for (const auto& note : clip->notes) if (std::find(ids.begin(),ids.end(),note.id)!=ids.end())
             { low=std::max(low,-note.midiNote); high=std::min(high,127-note.midiNote); }
-            auto plan = planNativeNoteMove(*clip, ids, seconds, 0,NativeNoteTimeEdit::move,bound,&context.authoring(*ownerTracks.at(clip)),memo);
+            auto plan = planNativeNoteMove(*clip, ids, seconds, 0,NativeNoteTimeEdit::move,bound,moveLines(*ownerTracks.at(clip)),memo);
             if (!plan) return false;
             delta = seconds < 0 ? std::max(delta,plan->delta) : std::min(delta,plan->delta);
             if(oneLinked&&delta==seconds&&plan->delta==seconds)firstPlan=std::move(plan);
@@ -7382,7 +7485,7 @@ bool ProjectModel::moveNativeNotes(const std::vector<juce::String>& ids,
         for(const auto& track:project.tracks)
         {
             if(std::none_of(ownerTracks.begin(),ownerTracks.end(),[&](const auto& entry){return entry.second==&track;}))continue;
-            const auto safe=constrainedNativeNoteDelta(track,ids,delta,NativeNoteTimeEdit::move,&project.nativeVirtualGroups,memo,&context.authoring(track),owners.front(),firstPlan?&*firstPlan:nullptr);
+            const auto safe=constrainedNativeNoteDelta(track,ids,delta,NativeNoteTimeEdit::move,&project.nativeVirtualGroups,memo,moveLines(track),owners.front(),firstPlan?&*firstPlan:nullptr);
             delta=delta<0?std::max(delta,safe):std::min(delta,safe);
         }
         const auto pitch = juce::jlimit(low,high,semitones);
@@ -7390,7 +7493,7 @@ bool ProjectModel::moveNativeNotes(const std::vector<juce::String>& ids,
         std::vector<NativeNoteMovePlan> plans;
         for (const auto* clip : owners)
         {
-            auto plan = firstPlan&&delta==seconds&&pitch==0.f?std::move(firstPlan):planNativeNoteMove(*clip,ids,delta,pitch,NativeNoteTimeEdit::move,bound,&context.authoring(*ownerTracks.at(clip)),memo);
+            auto plan = firstPlan&&delta==seconds&&pitch==0.f?std::move(firstPlan):planNativeNoteMove(*clip,ids,delta,pitch,NativeNoteTimeEdit::move,bound,moveLines(*ownerTracks.at(clip)),memo);
             if (!plan) return false;
             plans.push_back(std::move(*plan));
         }
@@ -7662,6 +7765,8 @@ void ProjectModel::quantizeNotesMidi(const std::vector<juce::String>& noteIds,
 void ProjectModel::removeNotesRippling(const std::vector<juce::String>& noteIds)
 {
     if (noteIds.empty()) return;
+    const std::set<juce::String> requested(noteIds.begin(),noteIds.end());
+    std::set<juce::String> removed;
     auto changed = false;
     {
         const juce::ScopedLock guard(lock);
@@ -7686,6 +7791,31 @@ void ProjectModel::removeNotesRippling(const std::vector<juce::String>& noteIds)
                 const auto span = to - from;
                 if (!changed) pushUndoLocked();
                 changed = true;
+                // Close the gap only after slicing the original source. Simply
+                // moving note timestamps would replay the deleted syllable.
+                if (trackShowsAllNativeRegions(track) && clip.parts.empty())
+                {
+                    std::vector<ClipData> cut;
+                    if (cropNativeRecording(clip,cut,requested))
+                    {
+                        for (const auto& note : clip.notes)
+                            if (requested.contains(note.id)) removed.insert(note.id);
+                        auto limit=clip.startSeconds;
+                        for (auto& piece : cut)
+                        {
+                            if (piece.startSeconds>=clip.startSeconds+to-1.e-7)
+                                piece.startSeconds=std::max(limit,piece.startSeconds-span);
+                            limit=piece.startSeconds+piece.durationSeconds;
+                        }
+                        it=track.clips.erase(it);
+                        if (!cut.empty())
+                        {
+                            it=track.clips.insert(it,std::make_move_iterator(cut.begin()),std::make_move_iterator(cut.end()));
+                            it+=cut.size();
+                        }
+                        continue;
+                    }
+                }
                 std::erase_if(clip.notes, [&noteIds](const auto& note)
                 {
                     return std::find(noteIds.begin(), noteIds.end(), note.id)
@@ -7703,6 +7833,7 @@ void ProjectModel::removeNotesRippling(const std::vector<juce::String>& noteIds)
                 else ++it;
             }
         }
+        if (!removed.empty()) detachRemovedOwners(project,std::move(removed));
     }
     if (changed) sendChangeMessage();
 }
@@ -12371,18 +12502,11 @@ void ProjectModel::removeNotes(const std::vector<juce::String>& noteIds)
                     retained.push_back(std::move(clip));
                     continue;
                 }
+                // Cut the physical source as well as the note. Ordinary and
+                // unpitched notes share the same non-rippling deletion path.
+                if (native && cropNativeRecording(clip,retained,requested)) continue;
                 if (native) rememberNativeTrimSources(clip);
-                if (native && std::any_of(clip.notes.begin(), clip.notes.end(),
-                        [&](const auto& note) { return note.nativeUnpitched && selected(note); }))
-                {
-                    auto parts = removeNativeUnpitchedAudio(clip, noteIds);
-                    for (std::size_t i = 0; i < parts.size(); ++i)
-                    {
-                        parts[i].id = i == 0 ? clip.id : makeId("clip");
-                        finish(parts[i]);
-                    }
-                }
-                else finish(clip);
+                finish(clip);
             }
             track.clips = std::move(retained);
         }
@@ -16734,15 +16858,15 @@ bool ProjectModel::load(const juce::File& file, juce::String& error)
     juce::MemoryBlock bytes;
     if(!file.loadFileAsData(bytes))
     {error="Invalid HachiShifter Next project: "+file.getFullPathName();return false;}
-    return loadSerializedState(bytes,file,error);
+    return decodeProjectState(bytes,file,error,false,true);
 }
 
 bool ProjectModel::loadSerializedState(const juce::MemoryBlock& bytes, const juce::File& file, juce::String& error)
 {
-    return decodeProjectState(bytes,file,error,false);
+    return decodeProjectState(bytes,file,error,false,false);
 }
 
-bool ProjectModel::decodeProjectState(const juce::MemoryBlock& bytes,const juce::File& file,juce::String& error,bool claimedRecovery)
+bool ProjectModel::decodeProjectState(const juce::MemoryBlock& bytes,const juce::File& file,juce::String& error,bool claimedRecovery,bool editorDocument)
 {
     error.clear();
     // File loading and registered analysis packages use this same complete
@@ -16797,6 +16921,7 @@ bool ProjectModel::decodeProjectState(const juce::MemoryBlock& bytes,const juce:
                 if(staging.length()==32&&staging.containsOnly("0123456789abcdef"))loaded.recoveredTtsStagingId=staging;
             }
             restoreLegacyNativeSourceUsages(loaded,tree);
+            if (editorDocument) for (auto& track : loaded.tracks) cropNativeRecordings(track);
             juce::StringArray missing;
             for (const auto& track : loaded.tracks)
                 for (const auto& clip : track.clips)

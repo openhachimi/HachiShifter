@@ -1,4 +1,5 @@
 #pragma once
+#include "backend/AudioFileReader.h"
 #include "NativeConsonantMergePlan.h"
 #include "NativeSplitTransitionDetection.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -23,7 +24,7 @@ inline std::vector<NativeConsonantMergeCandidate> detectMelodyneConsonantMerges(
         const auto clock=nativeClipClock(onset);const auto from=onset.sourceOffsetSeconds+nativeSourceTimeAt(clock,0.);
         const auto to=plan.preutteranceSourceSeconds,span=to-from;
         if(!std::isfinite(span)||span<.004||span>.5)continue;
-        auto [it,inserted]=readers.try_emplace(onset.sourceFile.getFullPathName());if(inserted)it->second.reset(formats.createReaderFor(onset.sourceFile));auto* reader=it->second.get();
+        auto [it,inserted]=readers.try_emplace(onset.sourceFile.getFullPathName());if(inserted)it->second=backend::openProjectReader(formats, onset.sourceFile);auto* reader=it->second.get();
         if(!reader||reader->sampleRate<8000||reader->numChannels==0)continue;
         const auto first=juce::int64(std::floor(from*reader->sampleRate)),last=juce::int64(std::ceil(to*reader->sampleRate));
         if(first<0||last>reader->lengthInSamples||last-first<64||last-first>reader->sampleRate*.51)continue;

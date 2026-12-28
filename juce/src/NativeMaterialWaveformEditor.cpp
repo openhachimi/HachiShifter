@@ -1,4 +1,5 @@
 #include "NativeMaterialWaveformEditor.h"
+#include "backend/AudioFileReader.h"
 #include "MaterialAnnotationEditor.h"
 #include "MaterialAnnotationSession.h"
 #include "OttoMaterialMigration.h"
@@ -64,7 +65,7 @@ juce::AudioBuffer<float> readRecording(const juce::File& file, double& sampleRat
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    const std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    const auto reader = backend::openProjectReader(formats, file);
     if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0
         || reader->lengthInSamples > std::numeric_limits<int>::max())
         return {};
@@ -792,8 +793,7 @@ void NativeMaterialWaveformEditor::WaveformView::loadWaveform()
 {
     waveformPeaks.clear();
     if (!entry.audioFile.existsAsFile()) return;
-    auto reader = std::unique_ptr<juce::AudioFormatReader>(
-        formats.createReaderFor(entry.audioFile));
+    auto reader = backend::openProjectReader(formats, entry.audioFile);
     if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0)
         return;
 

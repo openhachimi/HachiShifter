@@ -1,4 +1,5 @@
 #pragma once
+#include "backend/AudioFileReader.h"
 #include "NativeSplitTransitionPlan.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <map>
@@ -81,7 +82,7 @@ inline std::vector<NativeSplitTransitionCandidate> detectMelodyneSplitTransition
                 const auto end=backOwner->sourceOffsetSeconds+nativeSourceTimeAt(nativeClipClock(*backOwner),b.to-back->parent->startSeconds-backOffset);
                 const auto span=end-begin,middle=plan.middleSourceSeconds;
                 if(!std::isfinite(span)||span<.016||span>.23||middle<=begin+span*.15||middle>=end-span*.15)continue;
-                auto [it,inserted]=readers.try_emplace(a.source.getFullPathName());if(inserted)it->second.reset(formats.createReaderFor(a.source));auto* reader=it->second.get();
+                auto [it,inserted]=readers.try_emplace(a.source.getFullPathName());if(inserted)it->second=backend::openProjectReader(formats, a.source);auto* reader=it->second.get();
                 if(!reader||reader->sampleRate<=0||reader->numChannels==0)continue;
                 const auto first=juce::int64(std::floor(begin*reader->sampleRate)),last=juce::int64(std::ceil(end*reader->sampleRate));
                 if(first<0||last>reader->lengthInSamples||last-first<64||last-first>reader->sampleRate*.24)continue;

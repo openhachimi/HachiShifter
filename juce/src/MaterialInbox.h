@@ -1,4 +1,5 @@
 #pragma once
+#include "backend/AudioFileReader.h"
 #include "OttoMaterialIO.h"
 #include "MaterialSourceAnalysisCache.h"
 #include "PronunciationTiming.h"
@@ -85,7 +86,7 @@ inline bool excerpt(const juce::File& file,double from,double to,Excerpt& result
         return reject(error,"Choose up to 30 seconds of source audio");
     const auto a=juce::int64(std::llround(from*s.rate)),b=juce::int64(std::llround(std::min(to,s.duration)*s.rate));
     if(b<=a)return reject(error,"Empty audio range");
-    juce::AudioFormatManager formats;formats.registerBasicFormats();std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    juce::AudioFormatManager formats;formats.registerBasicFormats();auto reader = backend::openProjectReader(formats, file);
     if(!reader||reader->sampleRate!=s.rate||reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<b)return reject(error,"Audio changed");
     result.id=juce::Uuid().toString();result.begin=a/s.rate;result.end=b/s.rate;
     result.wav=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("HachiListen-"+result.id+".wav");

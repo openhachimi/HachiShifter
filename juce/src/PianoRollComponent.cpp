@@ -2,6 +2,7 @@
 #include "backend/WcsK0Compatibility.h"
 #include "NativeAudioFocus.h"
 #include "NativeAudioLink.h"
+#include "NativeAudioOverlap.h"
 #include "NativeOverlapConnection.h"
 #include "NativeAudioDisconnect.h"
 #include "SourceWaveformPreview.h"
@@ -48,7 +49,7 @@ bool physicalOverlapSource(const ClipData& clip)
         && std::isfinite(clip.audioLength()) && clip.audioLength() > 1.e-9;
 }
 juce::Range<double> physicalOverlapWindow(const ClipData& clip)
-{ const auto start = clip.startSeconds + clip.audioStartSeconds; return {start,start+clip.audioLength()}; }
+{ return nativeRecordingWindow(clip,clip.startSeconds); }
 
 // Same rule, one definition: Palette::isLight() (HACHI_UI_THEME_LIGHT_TOKEN=0
 // restores the exact-value comparison it replaced).
@@ -8622,64 +8623,7 @@ std::size_t PianoRollComponent::diagnosticPendingNativeWaveforms(juce::Rectangle
     return pending.size();
 }
 
-void PianoRollComponent::drawNativeNoteWaveforms(juce::Graphics& g)
-{
-    if (sourceEditMode) return; // source editing retains the full recording overview
-    const auto dirty=g.getClipBounds().expanded(3);
-
-    for (const auto& track : snapshot.tracks)
-    {
-        if (!track.compose || track.accompaniment || trackUsesVoicebankSynthesis(track)) continue;
-        if (focusedTrack.isNotEmpty() && track.id != focusedTrack) continue;
-        for (const auto* source : nativeAudioFocusOrder(track,sourceEditMode?juce::String{}:selectedNote,sourceEditMode?juce::String{}:focusedClip))
-        {
-            const auto& clip=*source;
-            if (!clipIsVisible(track, clip)) continue;
-            const auto left=clip.startSeconds+clip.audioStartSeconds;
-            const bool moving=timingSession&&timingSession->busy&&timingSession->pendingOwners.contains(clip.id)
-                &&std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return timingSession->pendingNotes.contains(n.id);});
-            if(!moving&&(timeToX(left)>dirty.getRight()||timeToX(left+clip.audioLength())<dirty.getX()))continue;
-            const auto* rendered = nativeRenderedPeaksFor(clip);
-            if(!rendered && !showNativeWaveforms&&!showWaveforms&&!(showNativeRenderedWaveforms&&(moving||previewReplacedClipIds.contains(clip.id))))continue;
-            const NativeAudioFocusLayer focus(g,1.f); // selection brightens its own ink; other notes retain their imported base
-            const auto found = thumbnails.find(clip.sourceFile.getFullPathName().toStdString());
-            if (!rendered && found == thumbnails.end()) continue;
-            const auto audio = nativeAudioPreviewClip(clip);
-            const auto map = nativeSourceTimeMap(audio);
-            const auto height = rowHeight*(cleanNotes?1.65f:noteStyle==NoteStyle::rep?.78f:showWaveforms?4.f:2.4f);
-            const auto noteClock=nativeClipClock(clip);
-            for (const auto& note : clip.notes)
-            {
-                if (note.durationSeconds <= 1.0e-9) continue;
-                const auto intent=timeIntentTransform(clip,note);
-                std::optional<juce::Graphics::ScopedSaveState> movingInk;
-                if(!intent.isIdentity()){movingInk.emplace(g);g.addTransform(intent);}
-                auto visual=nativeNoteVisualSpan(note,clip,&noteClock);
-                if(transitionInView(note)){visual.transition=true;visual.p=visual.from;}
-                double from=visual.from,to=visual.to;
-                if(const auto at=materialOwnedStarts.find(note.id.toStdString());at!=materialOwnedStarts.end())from=std::max(from,at->second);
-                if(const auto at=materialOwnedEnds.find(note.id.toStdString());at!=materialOwnedEnds.end())to=std::min(to,at->second);
-                if(to<=from)continue;
-                const auto centre = midiToY(note.midiNote) + rowHeight * 0.5f;
-                const juce::Rectangle<float> bounds(timeToX(audio.startSeconds),centre-height*.5f,
-                    static_cast<float>(audio.durationSeconds)*pixelsPerSecond,height);
-                const auto opacity=track.muted||clip.muted ? .30f : cleanNotes?.83f:.86f;
-                const auto selected=selectedNotes.contains(note.id.toStdString());
-                const auto drawPhase=[&](double first,double last,bool pre)
-                {
-                    if(last<=first||(intent.isIdentity()&&(timeToX(last)<dirty.getX()||timeToX(first)>dirty.getRight())))return;const juce::Graphics::ScopedSaveState save(g);
-                    const auto band=cleanNotes?rowHeight*.78f:height;
-                    g.reduceClipRegion(juce::Rectangle<float>(timeToX(first),centre-band*.5f,timeToX(last)-timeToX(first),band).getSmallestIntegerContainer());
-                    const auto phase=nativeNotePhaseColour(pre,visual.transition,false);
-                    if(rendered)drawNativeRenderedWaveform(g,*rendered,audio.durationSeconds,bounds,opacity,selected,phase);
-                    else drawNativeSourceWaveform(g,*found->second,audio,map,bounds,opacity,selected,phase);
-                };
-                const auto p=juce::jlimit(from,to,visual.p);
-                drawPhase(from,p,true);drawPhase(p,to,false);
-            }
-        }
-    }
-}
+#include "PianoRollAudioCoverage.inc"
 
 void PianoRollComponent::drawClipWaveforms(juce::Graphics& g)
 {
@@ -10198,6 +10142,7 @@ void PianoRollComponent::requestTimePreview()
                 }
             }else if(std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return ids.contains(n.id);}))
                 timingSession->pendingOwners.insert(clip.id);
+        prepareRecordingPreview(*timingSession);
     }
     if(timingSession->wanted==edit)return;
     timingSession->wanted=std::move(edit);
@@ -10304,7 +10249,8 @@ juce::AffineTransform PianoRollComponent::timeIntentTransform(const ClipData& cl
 {
     if(!timingSession||!timingSession->wanted||!timingSession->busy||!timingSession->pendingNotes.contains(note.id))return {};
     const auto& edit=*timingSession->wanted;
-    if(edit.kind==TimingGesture::move)return juce::AffineTransform::translation(float(edit.delta*pixelsPerSecond),-edit.pitch*rowHeight);
+    if(edit.kind==TimingGesture::move)
+        return juce::AffineTransform::translation(float(std::clamp(edit.delta,timingSession->moveMin,timingSession->moveMax)*pixelsPerSecond),-edit.pitch*rowHeight);
     if(note.durationSeconds<=1.e-9)return {};
     if(edit.kind==TimingGesture::scaleSelection){
         const auto span=timingSession->selectionHandle-timingSession->selectionAnchor;

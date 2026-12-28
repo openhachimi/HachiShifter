@@ -1,4 +1,5 @@
 #include "NativePitchVoicingDisplay.h"
+#include "backend/AudioFileReader.h"
 #include "backend/SourceBreathiness.h"
 #include "NativePitchIdentity.h"
 #include <atomic>
@@ -31,7 +32,7 @@ struct NativePitchVoicingCache::Job final : juce::ThreadPoolJob
         try
         {
             juce::AudioFormatManager formats; formats.registerBasicFormats();
-            std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+            auto reader = backend::openProjectReader(formats, file);
             if (reader && reader->sampleRate > 0 && reader->numChannels > 0)
             {
                 // Stream into a 16 kHz mono buffer rather than keeping a full

@@ -7621,22 +7621,22 @@
       },
       {
         "name": "diagnosticTimingPending",
-        "line": 1824,
+        "line": 1825,
         "signature": "bool diagnosticTimingPending() const"
       },
       {
         "name": "diagnosticOverlapMarkerCount",
-        "line": 1861,
+        "line": 1863,
         "signature": "std::size_t diagnosticOverlapMarkerCount() const"
       },
       {
         "name": "diagnosticOverlapMarker",
-        "line": 1862,
+        "line": 1864,
         "signature": "std::optional<juce::Point<float>> diagnosticOverlapMarker(std::size_t index) const"
       },
       {
         "name": "applyNativeOverlapOrganize",
-        "line": 1866,
+        "line": 1868,
         "signature": "bool applyNativeOverlapOrganize(std::size_t markerIndex, int action, juce::String& error)"
       }
     ]
@@ -8116,322 +8116,323 @@
   "main_flags": {
     "--apply-native-slow-drift-policy": 417,
     "--assemble-native-verified-lane": 179,
-    "--audit-hamood-keys": 1482,
+    "--audit-hamood-keys": 1487,
     "--audit-native-articulation": 354,
     "--audit-native-auto-pitch": 555,
-    "--audit-native-output-pitch": 98,
+    "--audit-native-output-pitch": 99,
     "--audit-native-prepared-pitch": 950,
     "--audit-native-prepared-pitch-all": 977,
-    "--audit-native-sustain": 23,
+    "--audit-native-sustain": 24,
     "--audit-native-tail-glides": 1037,
-    "--audit-native-vc-registration": 72,
+    "--audit-native-vc-registration": 73,
     "--audit-native-vc-routes": 154,
-    "--audit-project-material-registration": 1234,
-    "--audit-project-pitch": 1076,
+    "--audit-project-material-registration": 1239,
+    "--audit-project-pitch": 1077,
     "--build-native-auto-material-variants": 585,
     "--build-native-compatible-variants": 585,
-    "--check-mld-consonant-clocks": 2193,
+    "--check-mld-consonant-clocks": 2198,
     "--copy-native-half-body-residual": 393,
     "--copy-native-project-mld5": 702,
     "--diagnose-pitch-window": 1092,
     "--diagnose-project-summary": 844,
-    "--ds-native": 529,
-    "--export-otto-folder": 365,
-    "--export-translations": 1032,
+    "--ds-native": 530,
+    "--export-otto-folder": 366,
+    "--export-translations": 1033,
     "--finalize-native-auto-material-variant": 541,
-    "--import-dataset-annotations": 644,
-    "--import-mpd": 21899,
-    "--inspect-analysis": 21380,
-    "--inspect-audio": 21864,
-    "--inspect-fcpe": 21402,
-    "--inspect-melodyne-tracks": 9734,
-    "--inspect-midi": 21841,
-    "--inspect-mpd": 21995,
-    "--inspect-mpd-joins": 21988,
-    "--inspect-mpd-split-transitions": 21934,
-    "--inspect-piano-project": 21101,
-    "--inspect-project": 21303,
-    "--inspect-settings": 21340,
-    "--list-material-roots": 389,
-    "--mcp": 2370,
-    "--mcp-list-sessions": 2350,
-    "--mcp-live": 2350,
-    "--mcp-live-background": 2350,
-    "--migrate-otto-folder": 364,
+    "--import-dataset-annotations": 645,
+    "--import-mpd": 21904,
+    "--inspect-analysis": 21385,
+    "--inspect-audio": 21869,
+    "--inspect-fcpe": 21407,
+    "--inspect-melodyne-tracks": 9739,
+    "--inspect-midi": 21846,
+    "--inspect-mpd": 22000,
+    "--inspect-mpd-joins": 21993,
+    "--inspect-mpd-split-transitions": 21939,
+    "--inspect-piano-project": 21106,
+    "--inspect-project": 21308,
+    "--inspect-settings": 21345,
+    "--list-material-roots": 390,
+    "--mcp": 2375,
+    "--mcp-list-sessions": 2355,
+    "--mcp-live": 2355,
+    "--mcp-live-background": 2355,
+    "--migrate-otto-folder": 365,
     "--mld3-frontend-analyze": 1216,
     "--mld3-frontend-calibrate": 1299,
     "--mld3-frontend-rows": 1265,
-    "--native-vocal-envelope": 2088,
+    "--native-vocal-envelope": 2093,
     "--prepare-native-auto-material-library": 585,
     "--preview-japanese-batch": 101,
-    "--preview-note-dance": 2327,
-    "--probe-melodyne-vst3-instance": 9770,
+    "--preview-note-dance": 2332,
+    "--probe-melodyne-vst3-instance": 9775,
     "--probe-mld5-formants": 385,
     "--probe-native-vc-alternatives": 252,
     "--probe-roundtrip": 387,
-    "--profile-interaction": 395,
-    "--profile-main-native-pitch-editing": 454,
-    "--profile-material-operations": 466,
-    "--profile-material-performance": 401,
+    "--profile-interaction": 396,
+    "--profile-main-native-pitch-editing": 455,
+    "--profile-material-operations": 467,
+    "--profile-material-performance": 402,
     "--profile-native-note-drag": 513,
-    "--profile-native-open": 61,
+    "--profile-native-open": 62,
     "--profile-native-pitch-editing": 524,
     "--profile-native-score-import": 484,
-    "--profile-teio-request-fingerprint": 804,
-    "--real-partial-cut-drag": 908,
+    "--profile-teio-request-fingerprint": 805,
+    "--real-partial-cut-drag": 909,
     "--register-material-analysis": 569,
     "--reissue-native-material-library-receipt": 561,
-    "--render-mld5-orders": 728,
-    "--render-mld5-original-authoring": 726,
-    "--render-native-seam": 127,
-    "--render-project": 21106,
-    "--render-project-mld3": 21108,
-    "--render-project-mld3-no-transition": 21111,
-    "--render-project-mld3-smooth": 21107,
-    "--render-project-mld3-splice": 21109,
-    "--render-project-mld5": 21108,
-    "--render-project-mld5-no-transition": 21110,
-    "--render-project-mld5-splice": 21109,
-    "--render-project-world": 21106,
-    "--render-saved-nsf-three": 799,
-    "--render-teio-full-virtual": 816,
-    "--repair-mou-oto": 3531,
+    "--render-mld5-orders": 729,
+    "--render-mld5-original-authoring": 727,
+    "--render-native-seam": 128,
+    "--render-project": 21111,
+    "--render-project-mld3": 21113,
+    "--render-project-mld3-no-transition": 21116,
+    "--render-project-mld3-smooth": 21112,
+    "--render-project-mld3-splice": 21114,
+    "--render-project-mld5": 21113,
+    "--render-project-mld5-no-transition": 21115,
+    "--render-project-mld5-splice": 21114,
+    "--render-project-world": 21111,
+    "--render-saved-nsf-three": 800,
+    "--render-teio-full-virtual": 817,
+    "--repair-mou-oto": 3536,
     "--repair-native-project-sources": 668,
     "--replay-native-material-selection": 1231,
-    "--smoke-accompaniment": 1537,
-    "--smoke-accompaniment-tempo": 1521,
-    "--smoke-active-resampler": 15852,
-    "--smoke-adjacent-pronunciation": 1325,
-    "--smoke-advanced-envelope": 1912,
-    "--smoke-advanced-envelope-panel": 1912,
-    "--smoke-ai-sidebar": 2111,
-    "--smoke-ai-tool-contract": 1088,
-    "--smoke-amplitude-waveform": 10564,
-    "--smoke-analysis-cache": 2103,
-    "--smoke-analysis-delivery": 554,
-    "--smoke-anchor-frequency": 15955,
-    "--smoke-asset-audio": 18793,
-    "--smoke-asset-context": 1427,
-    "--smoke-asset-manager": 18822,
-    "--smoke-asset-register-dir": 18736,
-    "--smoke-asset-search": 18813,
-    "--smoke-audition-position": 5041,
-    "--smoke-auto-crossfade": 1887,
-    "--smoke-batch-lyrics": 9941,
-    "--smoke-bundled-resampler": 15897,
-    "--smoke-cache-project": 2098,
+    "--smoke-accompaniment": 1542,
+    "--smoke-accompaniment-tempo": 1526,
+    "--smoke-active-resampler": 15857,
+    "--smoke-adjacent-pronunciation": 1330,
+    "--smoke-advanced-envelope": 1917,
+    "--smoke-advanced-envelope-panel": 1917,
+    "--smoke-ai-sidebar": 2116,
+    "--smoke-ai-tool-contract": 1089,
+    "--smoke-amplitude-waveform": 10569,
+    "--smoke-analysis-cache": 2108,
+    "--smoke-analysis-delivery": 555,
+    "--smoke-anchor-frequency": 15960,
+    "--smoke-asset-audio": 18798,
+    "--smoke-asset-context": 1432,
+    "--smoke-asset-manager": 18827,
+    "--smoke-asset-register-dir": 18741,
+    "--smoke-asset-search": 18818,
+    "--smoke-audition-position": 5046,
+    "--smoke-auto-crossfade": 1892,
+    "--smoke-batch-lyrics": 9946,
+    "--smoke-bundled-resampler": 15902,
+    "--smoke-cache-project": 2103,
     "--smoke-candidate-note-row": 1260,
-    "--smoke-chinese-cvvc": 1715,
-    "--smoke-classic-flag-ui": 1609,
-    "--smoke-classic-note-scope": 486,
-    "--smoke-clip-across-tracks": 6930,
-    "--smoke-clip-editor-scope": 1982,
-    "--smoke-clip-gain-knob": 2267,
-    "--smoke-clip-length": 565,
-    "--smoke-clip-merge": 2275,
-    "--smoke-clip-split": 2300,
-    "--smoke-clip-trim": 2291,
-    "--smoke-community-dataset": 650,
-    "--smoke-community-dataset-menu": 496,
-    "--smoke-community-import-gui": 1196,
-    "--smoke-compressed-source": 2119,
-    "--smoke-connection-pitch-ui": 1263,
-    "--smoke-consonant-edge": 19447,
-    "--smoke-consonant-hold": 2937,
-    "--smoke-consonant-reset": 19603,
-    "--smoke-continuous-flag": 1602,
-    "--smoke-cross-region-editing": 1848,
-    "--smoke-cvvc-layout-cache": 1882,
-    "--smoke-cvvc-linear-project": 1945,
-    "--smoke-cvvc-pitch-project": 1940,
+    "--smoke-chinese-cvvc": 1720,
+    "--smoke-classic-flag-ui": 1614,
+    "--smoke-classic-note-scope": 487,
+    "--smoke-clip-across-tracks": 6935,
+    "--smoke-clip-editor-scope": 1987,
+    "--smoke-clip-gain-knob": 2272,
+    "--smoke-clip-length": 566,
+    "--smoke-clip-merge": 2280,
+    "--smoke-clip-split": 2305,
+    "--smoke-clip-trim": 2296,
+    "--smoke-community-dataset": 651,
+    "--smoke-community-dataset-menu": 497,
+    "--smoke-community-import-gui": 1197,
+    "--smoke-compressed-source": 2124,
+    "--smoke-connection-pitch-ui": 1268,
+    "--smoke-consonant-edge": 19452,
+    "--smoke-consonant-hold": 2942,
+    "--smoke-consonant-reset": 19608,
+    "--smoke-continuous-flag": 1607,
+    "--smoke-cross-region-editing": 1853,
+    "--smoke-cvvc-layout-cache": 1887,
+    "--smoke-cvvc-linear-project": 1950,
+    "--smoke-cvvc-pitch-project": 1945,
     "--smoke-cvvc-position": 1276,
-    "--smoke-decibel-input": 577,
-    "--smoke-delete-clip": 8581,
-    "--smoke-deleted-notes-silent": 8434,
-    "--smoke-dialog-enter": 2817,
-    "--smoke-diffsinger": 1708,
-    "--smoke-diffsinger-cache": 1631,
-    "--smoke-diffsinger-consonants": 1678,
-    "--smoke-diffsinger-expressions": 1671,
-    "--smoke-diffsinger-history-playback": 1694,
-    "--smoke-diffsinger-inference": 1618,
-    "--smoke-diffsinger-parameter-retake": 1624,
-    "--smoke-diffsinger-parameters": 1666,
-    "--smoke-diffsinger-pitch-handles": 1583,
-    "--smoke-diffsinger-pitch-offset": 1514,
-    "--smoke-diffsinger-pitch-persistence": 1575,
-    "--smoke-diffsinger-pitch-reference": 1596,
-    "--smoke-diffsinger-pitch-restore": 1589,
-    "--smoke-diffsinger-timing": 1684,
-    "--smoke-diffsinger-timing-selection": 1699,
-    "--smoke-diffsinger-ui": 1699,
-    "--smoke-dragged-transition": 14313,
-    "--smoke-draw-drag": 8881,
-    "--smoke-draw-overlap": 9053,
-    "--smoke-draw-unit": 8678,
-    "--smoke-dropdown-arrow": 9239,
-    "--smoke-ds-history-fixture": 1663,
-    "--smoke-ds-jobs": 516,
-    "--smoke-ds-scope": 546,
-    "--smoke-ds-timing-fixture": 1691,
-    "--smoke-duplicate-track": 597,
-    "--smoke-edit-follow": 20242,
+    "--smoke-decibel-input": 578,
+    "--smoke-delete-clip": 8586,
+    "--smoke-deleted-notes-silent": 8439,
+    "--smoke-dialog-enter": 2822,
+    "--smoke-diffsinger": 1713,
+    "--smoke-diffsinger-cache": 1636,
+    "--smoke-diffsinger-consonants": 1683,
+    "--smoke-diffsinger-expressions": 1676,
+    "--smoke-diffsinger-history-playback": 1699,
+    "--smoke-diffsinger-inference": 1623,
+    "--smoke-diffsinger-parameter-retake": 1629,
+    "--smoke-diffsinger-parameters": 1671,
+    "--smoke-diffsinger-pitch-handles": 1588,
+    "--smoke-diffsinger-pitch-offset": 1519,
+    "--smoke-diffsinger-pitch-persistence": 1580,
+    "--smoke-diffsinger-pitch-reference": 1601,
+    "--smoke-diffsinger-pitch-restore": 1594,
+    "--smoke-diffsinger-timing": 1689,
+    "--smoke-diffsinger-timing-selection": 1704,
+    "--smoke-diffsinger-ui": 1704,
+    "--smoke-dragged-transition": 14318,
+    "--smoke-draw-drag": 8886,
+    "--smoke-draw-overlap": 9058,
+    "--smoke-draw-unit": 8683,
+    "--smoke-dropdown-arrow": 9244,
+    "--smoke-ds-history-fixture": 1668,
+    "--smoke-ds-jobs": 517,
+    "--smoke-ds-scope": 547,
+    "--smoke-ds-timing-fixture": 1696,
+    "--smoke-duplicate-track": 598,
+    "--smoke-edit-follow": 20247,
     "--smoke-editing-mix-audio": 370,
-    "--smoke-editing-mix-menu": 742,
-    "--smoke-empty-lyric-piano": 1640,
-    "--smoke-empty-tuning-clip": 1990,
-    "--smoke-engine-view-capabilities": 625,
-    "--smoke-envelope-base": 10243,
-    "--smoke-envelope-lanes": 10033,
-    "--smoke-envelope-point-selection": 1902,
-    "--smoke-envelope-presets": 21037,
-    "--smoke-envelope-shapes": 20720,
-    "--smoke-export": 21428,
-    "--smoke-export-preparation-queue": 1563,
-    "--smoke-export-targets": 4935,
-    "--smoke-file-only-translation-ui": 9839,
-    "--smoke-flag-curve-mode": 6113,
-    "--smoke-flag-lane": 3992,
-    "--smoke-flag-overlap": 6386,
-    "--smoke-flag-point-value": 6296,
-    "--smoke-flags-field": 20003,
-    "--smoke-flatten-pitch-line": 6614,
-    "--smoke-focused-defaults": 754,
-    "--smoke-follow-rule": 19872,
-    "--smoke-forced-portamento": 1304,
-    "--smoke-forced-portamento-audio": 1293,
-    "--smoke-forward-bend": 14536,
-    "--smoke-full-source-fcpe": 2122,
-    "--smoke-game-defaults": 21374,
-    "--smoke-gap-menu": 18947,
-    "--smoke-glide-seam": 18220,
-    "--smoke-graph-pitch-edit-batch": 1283,
-    "--smoke-gui198-layout": 9844,
-    "--smoke-hamood": 1507,
-    "--smoke-hamood-persistence": 1848,
-    "--smoke-hamood-utau": 1501,
-    "--smoke-hanzi-pinyin": 11282,
-    "--smoke-hf-daemon-owner": 13650,
-    "--smoke-hf-prewarm": 13663,
-    "--smoke-hifisampler": 1794,
-    "--smoke-hifisampler-envelope": 2358,
-    "--smoke-hifishifter-mel": 1794,
-    "--smoke-hn-cache": 1787,
-    "--smoke-host-pitch-projection": 1273,
-    "--smoke-independent-zoom": 2309,
-    "--smoke-insert-gap": 19066,
-    "--smoke-integrated": 9868,
-    "--smoke-integrated-ui": 9859,
-    "--smoke-isolated-export": 1544,
-    "--smoke-japanese-annotation-safety": 1160,
-    "--smoke-japanese-auto-annotation": 1182,
-    "--smoke-japanese-dialog": 661,
-    "--smoke-japanese-inference-dialog": 661,
-    "--smoke-japanese-inference-modes": 674,
-    "--smoke-japanese-modes": 666,
-    "--smoke-japanese-packaged": 1165,
-    "--smoke-japanese-pronunciation": 442,
-    "--smoke-japanese-safety": 1160,
-    "--smoke-joined-vibrato": 592,
-    "--smoke-keyboard-labels": 4853,
-    "--smoke-lane-labels": 4907,
-    "--smoke-lane-marquee": 3891,
-    "--smoke-legacy-native-source-usage": 2170,
-    "--smoke-legacy-native-usage": 758,
-    "--smoke-live-edit": 2093,
-    "--smoke-load-timing": 6501,
-    "--smoke-local-ai": 1093,
-    "--smoke-local-material-scope": 1258,
-    "--smoke-lyric-envelope": 5083,
-    "--smoke-lyric-gate": 7848,
-    "--smoke-lyric-tab": 7945,
-    "--smoke-lyric-timing": 5155,
-    "--smoke-main-async-project-open": 448,
-    "--smoke-main-auto-material-ui": 473,
-    "--smoke-main-community": 1189,
-    "--smoke-main-community-import": 1189,
-    "--smoke-main-continuous-middle-replace": 406,
-    "--smoke-main-deliverable-window": 1099,
-    "--smoke-main-japanese": 1148,
-    "--smoke-main-japanese-annotation": 1148,
-    "--smoke-main-material-cycle": 460,
-    "--smoke-main-material-picker-scope": 436,
-    "--smoke-main-material-variants": 1228,
-    "--smoke-main-native-three-slider": 413,
-    "--smoke-main-project-registration-ui": 480,
-    "--smoke-main-real-multi-bridge-window": 822,
-    "--smoke-main-source-replacement-ui": 1373,
-    "--smoke-main-tuning-fragment-ui": 1114,
-    "--smoke-manual-material-join": 425,
-    "--smoke-material-annotation": 1442,
-    "--smoke-material-asset-tree": 1436,
-    "--smoke-material-binding": 1448,
+    "--smoke-editing-mix-menu": 743,
+    "--smoke-empty-lyric-piano": 1645,
+    "--smoke-empty-tuning-clip": 1995,
+    "--smoke-engine-view-capabilities": 626,
+    "--smoke-envelope-base": 10248,
+    "--smoke-envelope-lanes": 10038,
+    "--smoke-envelope-point-selection": 1907,
+    "--smoke-envelope-presets": 21042,
+    "--smoke-envelope-shapes": 20725,
+    "--smoke-export": 21433,
+    "--smoke-export-preparation-queue": 1568,
+    "--smoke-export-targets": 4940,
+    "--smoke-file-only-translation-ui": 9844,
+    "--smoke-flag-curve-mode": 6118,
+    "--smoke-flag-lane": 3997,
+    "--smoke-flag-overlap": 6391,
+    "--smoke-flag-point-value": 6301,
+    "--smoke-flags-field": 20008,
+    "--smoke-flatten-pitch-line": 6619,
+    "--smoke-focused-defaults": 755,
+    "--smoke-follow-rule": 19877,
+    "--smoke-forced-portamento": 1309,
+    "--smoke-forced-portamento-audio": 1298,
+    "--smoke-forward-bend": 14541,
+    "--smoke-full-source-fcpe": 2127,
+    "--smoke-game-defaults": 21379,
+    "--smoke-gap-menu": 18952,
+    "--smoke-glide-seam": 18225,
+    "--smoke-graph-pitch-edit-batch": 1288,
+    "--smoke-gui198-layout": 9849,
+    "--smoke-hamood": 1512,
+    "--smoke-hamood-persistence": 1853,
+    "--smoke-hamood-utau": 1506,
+    "--smoke-hanzi-pinyin": 11287,
+    "--smoke-hf-daemon-owner": 13655,
+    "--smoke-hf-prewarm": 13668,
+    "--smoke-hifisampler": 1799,
+    "--smoke-hifisampler-envelope": 2363,
+    "--smoke-hifishifter-mel": 1799,
+    "--smoke-hn-cache": 1792,
+    "--smoke-host-pitch-projection": 1278,
+    "--smoke-independent-zoom": 2314,
+    "--smoke-insert-gap": 19071,
+    "--smoke-integrated": 9873,
+    "--smoke-integrated-ui": 9864,
+    "--smoke-isolated-export": 1549,
+    "--smoke-japanese-annotation-safety": 1161,
+    "--smoke-japanese-auto-annotation": 1183,
+    "--smoke-japanese-dialog": 662,
+    "--smoke-japanese-inference-dialog": 662,
+    "--smoke-japanese-inference-modes": 675,
+    "--smoke-japanese-modes": 667,
+    "--smoke-japanese-packaged": 1166,
+    "--smoke-japanese-pronunciation": 443,
+    "--smoke-japanese-safety": 1161,
+    "--smoke-joined-vibrato": 593,
+    "--smoke-keyboard-labels": 4858,
+    "--smoke-lane-labels": 4912,
+    "--smoke-lane-marquee": 3896,
+    "--smoke-legacy-native-source-usage": 2175,
+    "--smoke-legacy-native-usage": 759,
+    "--smoke-live-edit": 2098,
+    "--smoke-load-timing": 6506,
+    "--smoke-local-ai": 1094,
+    "--smoke-local-material-scope": 1263,
+    "--smoke-lyric-envelope": 5088,
+    "--smoke-lyric-gate": 7853,
+    "--smoke-lyric-tab": 7950,
+    "--smoke-lyric-timing": 5160,
+    "--smoke-main-async-project-open": 449,
+    "--smoke-main-auto-material-ui": 474,
+    "--smoke-main-community": 1190,
+    "--smoke-main-community-import": 1190,
+    "--smoke-main-continuous-middle-replace": 407,
+    "--smoke-main-deliverable-window": 1100,
+    "--smoke-main-japanese": 1149,
+    "--smoke-main-japanese-annotation": 1149,
+    "--smoke-main-material-cycle": 461,
+    "--smoke-main-material-picker-scope": 437,
+    "--smoke-main-material-variants": 1233,
+    "--smoke-main-native-three-slider": 414,
+    "--smoke-main-project-registration-ui": 481,
+    "--smoke-main-real-multi-bridge-window": 823,
+    "--smoke-main-source-replacement-ui": 1378,
+    "--smoke-main-tuning-fragment-ui": 1115,
+    "--smoke-manual-material-join": 426,
+    "--smoke-material-annotation": 1447,
+    "--smoke-material-asset-tree": 1441,
+    "--smoke-material-binding": 1453,
     "--smoke-material-catalog-resolution-session": 1275,
-    "--smoke-material-collection": 1105,
-    "--smoke-material-format-auto": 1409,
-    "--smoke-material-insertion": 1421,
-    "--smoke-material-japanese-fixture": 1465,
-    "--smoke-material-japanese-language": 1454,
-    "--smoke-material-language-fixture": 1469,
-    "--smoke-material-language-ui": 1459,
+    "--smoke-material-collection": 1106,
+    "--smoke-material-format-auto": 1414,
+    "--smoke-material-insertion": 1426,
+    "--smoke-material-japanese-fixture": 1470,
+    "--smoke-material-japanese-language": 1459,
+    "--smoke-material-language-fixture": 1474,
+    "--smoke-material-language-ui": 1464,
     "--smoke-material-library-flow": 78,
-    "--smoke-material-owner": 560,
-    "--smoke-material-pronunciation-catalog": 1278,
-    "--smoke-material-root-registration": 501,
+    "--smoke-material-owner": 561,
+    "--smoke-material-pronunciation-catalog": 1283,
+    "--smoke-material-root-registration": 502,
     "--smoke-material-source-analysis-cache": 1278,
     "--smoke-material-source-cache": 92,
-    "--smoke-material-source-replacement": 1335,
-    "--smoke-material-topology": 1397,
-    "--smoke-material-topology-audio": 1355,
-    "--smoke-material-variants": 639,
-    "--smoke-mcp-roots": 14041,
-    "--smoke-mcp-schema": 14148,
-    "--smoke-mcp-transport-guard": 520,
-    "--smoke-melodyne-japanese-slice-contract": 714,
-    "--smoke-melodyne-japanese-slices": 718,
-    "--smoke-melodyne-optimization-entry": 858,
-    "--smoke-melodyne-pitch-support": 730,
-    "--smoke-melodyne-provider": 9745,
-    "--smoke-melodyne-timing": 1131,
+    "--smoke-material-source-replacement": 1340,
+    "--smoke-material-topology": 1402,
+    "--smoke-material-topology-audio": 1360,
+    "--smoke-material-variants": 640,
+    "--smoke-mcp-roots": 14046,
+    "--smoke-mcp-schema": 14153,
+    "--smoke-mcp-transport-guard": 521,
+    "--smoke-melodyne-japanese-slice-contract": 715,
+    "--smoke-melodyne-japanese-slices": 719,
+    "--smoke-melodyne-optimization-entry": 859,
+    "--smoke-melodyne-pitch-support": 731,
+    "--smoke-melodyne-provider": 9750,
+    "--smoke-melodyne-timing": 1132,
     "--smoke-melodyne-workflow": 1281,
-    "--smoke-midi-export": 15058,
-    "--smoke-midi-export-scope": 1361,
-    "--smoke-midi-track-import": 14708,
-    "--smoke-missing-alias-piano": 5986,
-    "--smoke-mld3-melodic": 752,
-    "--smoke-mld5": 21458,
-    "--smoke-mld5-continuous-audio": 738,
-    "--smoke-mld5-continuous-plan": 740,
-    "--smoke-mld5-false-uv-audio": 732,
-    "--smoke-mld5-live-view": 746,
-    "--smoke-mld5-native-control": 736,
+    "--smoke-midi-export": 15063,
+    "--smoke-midi-export-scope": 1366,
+    "--smoke-midi-track-import": 14713,
+    "--smoke-missing-alias-piano": 5991,
+    "--smoke-mld3-melodic": 753,
+    "--smoke-mld5": 21463,
+    "--smoke-mld5-continuous-audio": 739,
+    "--smoke-mld5-continuous-plan": 741,
+    "--smoke-mld5-false-uv-audio": 733,
+    "--smoke-mld5-live-view": 747,
+    "--smoke-mld5-native-control": 737,
     "--smoke-mld5-original-analysis": 383,
-    "--smoke-mld5-picker": 1837,
-    "--smoke-mld5-recovered": 750,
-    "--smoke-mld5-render-order-ui": 744,
+    "--smoke-mld5-picker": 1842,
+    "--smoke-mld5-recovered": 751,
+    "--smoke-mld5-render-order-ui": 745,
     "--smoke-mld5-sampled-cross-rate": 372,
     "--smoke-mld5-sampled-element": 376,
     "--smoke-mld5-sampled-join": 374,
-    "--smoke-mld5-source-pitch-recovery": 734,
-    "--smoke-model-self-check": 2116,
-    "--smoke-modeless-oto": 1867,
-    "--smoke-mou-boundary-drag": 3401,
-    "--smoke-mou-consonant-ticks": 3248,
-    "--smoke-mou-note-regions": 5367,
-    "--smoke-mou-oto-file": 3552,
-    "--smoke-mou-panel-counts": 3157,
-    "--smoke-mou-to-jie": 1855,
-    "--smoke-named-vowel": 1309,
+    "--smoke-mld5-source-pitch-recovery": 735,
+    "--smoke-model-self-check": 2121,
+    "--smoke-modeless-oto": 1872,
+    "--smoke-mou-boundary-drag": 3406,
+    "--smoke-mou-consonant-ticks": 3253,
+    "--smoke-mou-note-regions": 5372,
+    "--smoke-mou-oto-file": 3557,
+    "--smoke-mou-panel-counts": 3162,
+    "--smoke-mou-to-jie": 1860,
+    "--smoke-named-vowel": 1314,
     "--smoke-native-analysis-context": 1244,
     "--smoke-native-articulation-budget": 152,
     "--smoke-native-assembly-support-clock": 1251,
     "--smoke-native-asset-transition-display": 1247,
-    "--smoke-native-async-preparation": 430,
-    "--smoke-native-audio-disconnect": 2223,
-    "--smoke-native-audio-link": 2072,
-    "--smoke-native-audio-overlap": 2031,
-    "--smoke-native-audio-overlap-focus": 2025,
-    "--smoke-native-audio-trim": 2207,
+    "--smoke-native-async-preparation": 431,
+    "--smoke-native-audio-coverage": 1214,
+    "--smoke-native-audio-disconnect": 2228,
+    "--smoke-native-audio-link": 2077,
+    "--smoke-native-audio-overlap": 2036,
+    "--smoke-native-audio-overlap-focus": 2030,
+    "--smoke-native-audio-trim": 2212,
     "--smoke-native-auto-glide-pitch-guard": 1252,
     "--smoke-native-auto-material": 82,
     "--smoke-native-auto-material-apply": 1266,
@@ -8440,307 +8441,307 @@
     "--smoke-native-auto-material-multitrack": 1261,
     "--smoke-native-auto-material-pitch-modes": 1270,
     "--smoke-native-auto-material-plan": 1265,
-    "--smoke-native-auto-material-ui": 473,
+    "--smoke-native-auto-material-ui": 474,
     "--smoke-native-automatic-body-dwell": 1253,
     "--smoke-native-automatic-material-quality": 1280,
     "--smoke-native-body-pitch-calibration": 150,
-    "--smoke-native-boundary-stretch": 2126,
-    "--smoke-native-connection-graph": 1403,
-    "--smoke-native-consonant-display": 2059,
-    "--smoke-native-consonant-merge-detection": 921,
-    "--smoke-native-consonant-merge-model": 926,
-    "--smoke-native-consonant-merge-plan": 931,
+    "--smoke-native-boundary-stretch": 2131,
+    "--smoke-native-connection-graph": 1408,
+    "--smoke-native-consonant-display": 2064,
+    "--smoke-native-consonant-merge-detection": 922,
+    "--smoke-native-consonant-merge-model": 927,
+    "--smoke-native-consonant-merge-plan": 932,
     "--smoke-native-context-views": 1264,
-    "--smoke-native-crossfade-handle": 2129,
+    "--smoke-native-crossfade-handle": 2134,
     "--smoke-native-cvvc-interior-transition": 1267,
     "--smoke-native-dataset-lossless": 1263,
     "--smoke-native-dataset-physical-projection": 1271,
     "--smoke-native-dataset-standalone-consonant": 1272,
-    "--smoke-native-edge-profile-gui": 691,
-    "--smoke-native-envelope": 1877,
-    "--smoke-native-envelope-base": 18284,
+    "--smoke-native-edge-profile-gui": 692,
+    "--smoke-native-envelope": 1882,
+    "--smoke-native-envelope-base": 18289,
     "--smoke-native-final-pitch-editing": 1256,
-    "--smoke-native-force-connection": 1126,
-    "--smoke-native-force-connection-ui": 1120,
-    "--smoke-native-gap-stretch": 2183,
-    "--smoke-native-hjm": 9874,
+    "--smoke-native-force-connection": 1127,
+    "--smoke-native-force-connection-ui": 1121,
+    "--smoke-native-gap-stretch": 2188,
+    "--smoke-native-hjm": 9879,
     "--smoke-native-hnsep-default": 535,
-    "--smoke-native-import-display": 2132,
-    "--smoke-native-import-performance": 2236,
-    "--smoke-native-incremental": 1757,
-    "--smoke-native-initial-pitch": 2135,
-    "--smoke-native-linked-envelope": 1907,
-    "--smoke-native-linked-pitch": 2037,
+    "--smoke-native-import-display": 2137,
+    "--smoke-native-import-performance": 2241,
+    "--smoke-native-incremental": 1762,
+    "--smoke-native-initial-pitch": 2140,
+    "--smoke-native-linked-envelope": 1912,
+    "--smoke-native-linked-pitch": 2042,
     "--smoke-native-logical-transition-name": 1248,
-    "--smoke-native-logical-transition-registration": 941,
-    "--smoke-native-loudness": 2138,
-    "--smoke-native-manual-material-bridge": 425,
-    "--smoke-native-manual-material-bridge-real": 420,
+    "--smoke-native-logical-transition-registration": 942,
+    "--smoke-native-loudness": 2143,
+    "--smoke-native-manual-material-bridge": 426,
+    "--smoke-native-manual-material-bridge-real": 421,
     "--smoke-native-material-analysis-registration": 1262,
-    "--smoke-native-material-appearance": 1066,
+    "--smoke-native-material-appearance": 1067,
     "--smoke-native-material-audibility": 391,
-    "--smoke-native-material-overlap": 685,
+    "--smoke-native-material-overlap": 686,
     "--smoke-native-material-pitch-compatibility": 1249,
     "--smoke-native-material-recommendation": 1243,
-    "--smoke-native-melodyne-yellow": 760,
-    "--smoke-native-midi-material": 1061,
+    "--smoke-native-melodyne-yellow": 761,
+    "--smoke-native-midi-material": 1062,
     "--smoke-native-mld5-virtual-owner-mix": 1255,
     "--smoke-native-mod100-drift": 1087,
-    "--smoke-native-modulation-inspector": 442,
+    "--smoke-native-modulation-inspector": 443,
     "--smoke-native-modulation-resolved": 1242,
     "--smoke-native-musical-source-capability": 1241,
-    "--smoke-native-noise": 1773,
-    "--smoke-native-noise-option": 1749,
+    "--smoke-native-noise": 1778,
+    "--smoke-native-noise-option": 1754,
     "--smoke-native-nonlinear-timing": 1277,
-    "--smoke-native-note-clicks": 1083,
-    "--smoke-native-note-copy-paste": 2229,
-    "--smoke-native-note-join": 2078,
-    "--smoke-native-note-move": 2013,
-    "--smoke-native-note-separation": 2175,
-    "--smoke-native-note-transition-menu": 794,
-    "--smoke-native-nsf-compatibility": 1340,
+    "--smoke-native-note-clicks": 1084,
+    "--smoke-native-note-copy-paste": 2234,
+    "--smoke-native-note-join": 2083,
+    "--smoke-native-note-move": 2018,
+    "--smoke-native-note-separation": 2180,
+    "--smoke-native-note-transition-menu": 795,
+    "--smoke-native-nsf-compatibility": 1345,
     "--smoke-native-only-compatibility": 1279,
-    "--smoke-native-partial-cut-drag-gesture": 903,
-    "--smoke-native-partial-cut-move": 916,
-    "--smoke-native-permanent-seam": 764,
-    "--smoke-native-pitch-points": 7299,
-    "--smoke-native-pitch-seam": 7227,
-    "--smoke-native-pitch-visibility": 2066,
-    "--smoke-native-point-first": 2141,
+    "--smoke-native-partial-cut-drag-gesture": 904,
+    "--smoke-native-partial-cut-move": 917,
+    "--smoke-native-permanent-seam": 765,
+    "--smoke-native-pitch-points": 7304,
+    "--smoke-native-pitch-seam": 7232,
+    "--smoke-native-pitch-visibility": 2071,
+    "--smoke-native-point-first": 2146,
     "--smoke-native-preparation-cache": 1250,
-    "--smoke-native-pronunciation-edge-edit": 696,
-    "--smoke-native-real-multi-split-audio": 828,
-    "--smoke-native-reference-pitch": 2145,
-    "--smoke-native-rendered-waveform": 2006,
-    "--smoke-native-score-material-replacement": 1017,
-    "--smoke-native-score-replacement-ui": 1011,
-    "--smoke-native-seam-ui": 2148,
-    "--smoke-native-separation-ui": 2179,
-    "--smoke-native-shutdown": 1765,
-    "--smoke-native-source-assembly": 706,
-    "--smoke-native-source-edge-mixer": 1006,
-    "--smoke-native-source-edge-plan": 1137,
-    "--smoke-native-source-pitch": 2243,
-    "--smoke-native-source-pitch-restore": 2019,
-    "--smoke-native-source-reopen-scope": 679,
-    "--smoke-native-source-slice-edges": 701,
+    "--smoke-native-pronunciation-edge-edit": 697,
+    "--smoke-native-real-multi-split-audio": 829,
+    "--smoke-native-reference-pitch": 2150,
+    "--smoke-native-rendered-waveform": 2011,
+    "--smoke-native-score-material-replacement": 1018,
+    "--smoke-native-score-replacement-ui": 1012,
+    "--smoke-native-seam-ui": 2153,
+    "--smoke-native-separation-ui": 2184,
+    "--smoke-native-shutdown": 1770,
+    "--smoke-native-source-assembly": 707,
+    "--smoke-native-source-edge-mixer": 1007,
+    "--smoke-native-source-edge-plan": 1138,
+    "--smoke-native-source-pitch": 2248,
+    "--smoke-native-source-pitch-restore": 2024,
+    "--smoke-native-source-reopen-scope": 680,
+    "--smoke-native-source-slice-edges": 702,
     "--smoke-native-source-sustain": 1245,
-    "--smoke-native-source-trend": 1051,
-    "--smoke-native-sparse-pitch": 2151,
-    "--smoke-native-split-transition-detection": 946,
-    "--smoke-native-split-transition-mixer": 951,
-    "--smoke-native-split-transition-plan": 956,
-    "--smoke-native-time-handles": 2197,
-    "--smoke-native-timing": 9782,
-    "--smoke-native-transition-detection": 1046,
-    "--smoke-native-transition-shape": 1056,
-    "--smoke-native-trim-edges": 2188,
-    "--smoke-native-trim-expand": 2083,
-    "--smoke-native-unpitched-regions": 2051,
+    "--smoke-native-source-trend": 1052,
+    "--smoke-native-sparse-pitch": 2156,
+    "--smoke-native-split-transition-detection": 947,
+    "--smoke-native-split-transition-mixer": 952,
+    "--smoke-native-split-transition-plan": 957,
+    "--smoke-native-time-handles": 2202,
+    "--smoke-native-timing": 9787,
+    "--smoke-native-transition-detection": 1047,
+    "--smoke-native-transition-shape": 1057,
+    "--smoke-native-trim-edges": 2193,
+    "--smoke-native-trim-expand": 2088,
+    "--smoke-native-unpitched-regions": 2056,
     "--smoke-native-unregistered-manual": 1246,
     "--smoke-native-utau-independent": 364,
-    "--smoke-native-vibrato": 1732,
-    "--smoke-native-vibrato-render": 1743,
-    "--smoke-native-virtual-auto": 961,
-    "--smoke-native-virtual-chain-extension": 868,
-    "--smoke-native-virtual-chain-shared": 883,
-    "--smoke-native-virtual-connection-ui": 936,
-    "--smoke-native-virtual-coupled-move": 789,
-    "--smoke-native-virtual-curve-tool": 843,
-    "--smoke-native-virtual-entrypoints": 991,
-    "--smoke-native-virtual-export-parity": 893,
-    "--smoke-native-virtual-flat-bezier": 784,
+    "--smoke-native-vibrato": 1737,
+    "--smoke-native-vibrato-render": 1748,
+    "--smoke-native-virtual-auto": 962,
+    "--smoke-native-virtual-chain-extension": 869,
+    "--smoke-native-virtual-chain-shared": 884,
+    "--smoke-native-virtual-connection-ui": 937,
+    "--smoke-native-virtual-coupled-move": 790,
+    "--smoke-native-virtual-curve-tool": 844,
+    "--smoke-native-virtual-entrypoints": 992,
+    "--smoke-native-virtual-export-parity": 894,
+    "--smoke-native-virtual-flat-bezier": 785,
     "--smoke-native-virtual-generate-pitch": 1254,
-    "--smoke-native-virtual-glide-audio": 898,
-    "--smoke-native-virtual-groups": 2154,
-    "--smoke-native-virtual-handover-gesture": 779,
-    "--smoke-native-virtual-handover-window": 774,
-    "--smoke-native-virtual-hop-curve": 833,
-    "--smoke-native-virtual-mixer": 986,
-    "--smoke-native-virtual-model": 996,
-    "--smoke-native-virtual-move": 971,
-    "--smoke-native-virtual-multi-split": 863,
-    "--smoke-native-virtual-nonlinear-curve": 848,
-    "--smoke-native-virtual-outer-trim": 762,
-    "--smoke-native-virtual-peer-waveform": 838,
-    "--smoke-native-virtual-pitch-edit": 966,
-    "--smoke-native-virtual-pitch-plan": 981,
-    "--smoke-native-virtual-pitch-request": 976,
-    "--smoke-native-virtual-plan": 1001,
-    "--smoke-native-virtual-same-file-skip": 853,
-    "--smoke-native-virtual-shared-pitch-gesture": 878,
-    "--smoke-native-virtual-single-line": 769,
-    "--smoke-native-virtual-unavailable-group": 873,
-    "--smoke-native-virtual-waveform-hash": 888,
-    "--smoke-native-waveform-preview": 2251,
-    "--smoke-native-workflow-e2e": 1346,
-    "--smoke-new-track-draw": 8772,
-    "--smoke-normal-display": 1966,
-    "--smoke-note-across-tracks": 6774,
-    "--smoke-note-drag-threshold": 20342,
-    "--smoke-note-hints": 1974,
-    "--smoke-note-material-local-override": 1253,
-    "--smoke-note-menu-split": 7666,
-    "--smoke-note-oto": 16141,
-    "--smoke-note-stp": 17397,
-    "--smoke-note-waveform": 12278,
-    "--smoke-nsf-native-expression": 1389,
-    "--smoke-nsf-picker": 1839,
-    "--smoke-nsf-pitch-transitions": 1811,
-    "--smoke-nsf-project-note": 2364,
-    "--smoke-nsf-regions": 1803,
-    "--smoke-nsf-utau-f0": 18448,
-    "--smoke-nsf-utau-mix": 18493,
-    "--smoke-nsf-utau-phrase": 18368,
-    "--smoke-nsf-utau-plan": 18558,
-    "--smoke-nsf-utau-synth": 18400,
-    "--smoke-oto-audio": 18780,
-    "--smoke-oto-continuity": 1872,
-    "--smoke-oto-editor": 2584,
-    "--smoke-oto-hjm-discipline": 18666,
-    "--smoke-oto-overlap": 1861,
-    "--smoke-oto-playback": 2384,
-    "--smoke-oto-provenance": 491,
-    "--smoke-oto-spectrum": 21367,
-    "--smoke-otto-material": 1473,
+    "--smoke-native-virtual-glide-audio": 899,
+    "--smoke-native-virtual-groups": 2159,
+    "--smoke-native-virtual-handover-gesture": 780,
+    "--smoke-native-virtual-handover-window": 775,
+    "--smoke-native-virtual-hop-curve": 834,
+    "--smoke-native-virtual-mixer": 987,
+    "--smoke-native-virtual-model": 997,
+    "--smoke-native-virtual-move": 972,
+    "--smoke-native-virtual-multi-split": 864,
+    "--smoke-native-virtual-nonlinear-curve": 849,
+    "--smoke-native-virtual-outer-trim": 763,
+    "--smoke-native-virtual-peer-waveform": 839,
+    "--smoke-native-virtual-pitch-edit": 967,
+    "--smoke-native-virtual-pitch-plan": 982,
+    "--smoke-native-virtual-pitch-request": 977,
+    "--smoke-native-virtual-plan": 1002,
+    "--smoke-native-virtual-same-file-skip": 854,
+    "--smoke-native-virtual-shared-pitch-gesture": 879,
+    "--smoke-native-virtual-single-line": 770,
+    "--smoke-native-virtual-unavailable-group": 874,
+    "--smoke-native-virtual-waveform-hash": 889,
+    "--smoke-native-waveform-preview": 2256,
+    "--smoke-native-workflow-e2e": 1351,
+    "--smoke-new-track-draw": 8777,
+    "--smoke-normal-display": 1971,
+    "--smoke-note-across-tracks": 6779,
+    "--smoke-note-drag-threshold": 20347,
+    "--smoke-note-hints": 1979,
+    "--smoke-note-material-local-override": 1258,
+    "--smoke-note-menu-split": 7671,
+    "--smoke-note-oto": 16146,
+    "--smoke-note-stp": 17402,
+    "--smoke-note-waveform": 12283,
+    "--smoke-nsf-native-expression": 1394,
+    "--smoke-nsf-picker": 1844,
+    "--smoke-nsf-pitch-transitions": 1816,
+    "--smoke-nsf-project-note": 2369,
+    "--smoke-nsf-regions": 1808,
+    "--smoke-nsf-utau-f0": 18453,
+    "--smoke-nsf-utau-mix": 18498,
+    "--smoke-nsf-utau-phrase": 18373,
+    "--smoke-nsf-utau-plan": 18563,
+    "--smoke-nsf-utau-synth": 18405,
+    "--smoke-oto-audio": 18785,
+    "--smoke-oto-continuity": 1877,
+    "--smoke-oto-editor": 2589,
+    "--smoke-oto-hjm-discipline": 18671,
+    "--smoke-oto-overlap": 1866,
+    "--smoke-oto-playback": 2389,
+    "--smoke-oto-provenance": 492,
+    "--smoke-oto-spectrum": 21372,
+    "--smoke-otto-material": 1478,
     "--smoke-otto-material-batch": 1273,
-    "--smoke-output-engine": 1723,
-    "--smoke-output-selection": 616,
-    "--smoke-output-watch-fixture": 1660,
-    "--smoke-overlap-selector": 1288,
-    "--smoke-pane-split": 570,
-    "--smoke-paste-at-pointer": 7523,
-    "--smoke-paste-notes": 19271,
-    "--smoke-piano-roll": 21053,
-    "--smoke-piano-transport": 1645,
+    "--smoke-output-engine": 1728,
+    "--smoke-output-selection": 617,
+    "--smoke-output-watch-fixture": 1665,
+    "--smoke-overlap-selector": 1293,
+    "--smoke-pane-split": 571,
+    "--smoke-paste-at-pointer": 7528,
+    "--smoke-paste-notes": 19276,
+    "--smoke-piano-roll": 21058,
+    "--smoke-piano-transport": 1650,
     "--smoke-pitch-curve-natural-local": 1257,
-    "--smoke-pitch-line": 9330,
+    "--smoke-pitch-line": 9335,
     "--smoke-pitch-overlay-sharing": 1258,
-    "--smoke-pitch-point-selection": 1892,
-    "--smoke-play-until": 19944,
-    "--smoke-playback-priority": 1917,
-    "--smoke-playback-recovery": 1656,
-    "--smoke-playhead-band": 20548,
-    "--smoke-point-first-pitch": 2157,
-    "--smoke-point-group": 1897,
-    "--smoke-prefix-jie": 16571,
-    "--smoke-prefix-map": 3490,
-    "--smoke-prefix-note": 16725,
-    "--smoke-prefix-pair": 1268,
-    "--smoke-prefix-waveform": 1950,
-    "--smoke-project-material-memory": 1431,
-    "--smoke-project-material-registration": 1248,
-    "--smoke-project-material-registration-model": 1243,
-    "--smoke-project-safety": 1958,
-    "--smoke-project-sharing": 1919,
-    "--smoke-project-voicebank-assets": 18807,
-    "--smoke-pronunciation-timing": 1320,
-    "--smoke-psola-speech": 1832,
-    "--smoke-reference-layered-real-project": 748,
-    "--smoke-reference-track": 7079,
+    "--smoke-pitch-point-selection": 1897,
+    "--smoke-play-until": 19949,
+    "--smoke-playback-priority": 1922,
+    "--smoke-playback-recovery": 1661,
+    "--smoke-playhead-band": 20553,
+    "--smoke-point-first-pitch": 2162,
+    "--smoke-point-group": 1902,
+    "--smoke-prefix-jie": 16576,
+    "--smoke-prefix-map": 3495,
+    "--smoke-prefix-note": 16730,
+    "--smoke-prefix-pair": 1273,
+    "--smoke-prefix-waveform": 1955,
+    "--smoke-project-material-memory": 1436,
+    "--smoke-project-material-registration": 1253,
+    "--smoke-project-material-registration-model": 1248,
+    "--smoke-project-safety": 1963,
+    "--smoke-project-sharing": 1924,
+    "--smoke-project-voicebank-assets": 18812,
+    "--smoke-pronunciation-timing": 1325,
+    "--smoke-psola-speech": 1837,
+    "--smoke-reference-layered-real-project": 749,
+    "--smoke-reference-track": 7084,
     "--smoke-reference-tuning-layers": 366,
-    "--smoke-region-guides": 5653,
-    "--smoke-region-split": 19710,
-    "--smoke-registered-project-audio": 1202,
-    "--smoke-registration-facts": 1208,
-    "--smoke-registration-japanese-choice": 716,
-    "--smoke-render-capability": 18615,
+    "--smoke-region-guides": 5658,
+    "--smoke-region-split": 19715,
+    "--smoke-registered-project-audio": 1203,
+    "--smoke-registration-facts": 1209,
+    "--smoke-registration-japanese-choice": 717,
+    "--smoke-render-capability": 18620,
     "--smoke-render-key": 389,
-    "--smoke-render-order": 18036,
-    "--smoke-rest-lyric": 5823,
-    "--smoke-rest-playback": 5727,
-    "--smoke-ripple-delete": 19182,
-    "--smoke-roll-cull": 20601,
-    "--smoke-roll-drag": 20417,
-    "--smoke-roll-timing": 20674,
-    "--smoke-save-point": 1929,
+    "--smoke-render-order": 18041,
+    "--smoke-rest-lyric": 5828,
+    "--smoke-rest-playback": 5732,
+    "--smoke-ripple-delete": 19187,
+    "--smoke-roll-cull": 20606,
+    "--smoke-roll-drag": 20422,
+    "--smoke-roll-timing": 20679,
+    "--smoke-save-point": 1934,
     "--smoke-score-baseline": 368,
-    "--smoke-scroll-sync": 20161,
-    "--smoke-scroll-zoom": 2318,
-    "--smoke-selection-transport-fixture": 1636,
-    "--smoke-shared-pitch-line": 11421,
-    "--smoke-single-entry-ui": 1381,
-    "--smoke-single-syllable": 8327,
-    "--smoke-source-breathiness": 2044,
-    "--smoke-source-edit-view": 2875,
-    "--smoke-source-preview-ui": 1142,
-    "--smoke-splice-editing": 1213,
-    "--smoke-splice-editor": 2218,
-    "--smoke-splice-envelope": 2707,
-    "--smoke-splice-pitch": 1218,
-    "--smoke-stretch-items": 17984,
-    "--smoke-syllable-cuts": 8145,
-    "--smoke-teio-transition-registration": 1041,
-    "--smoke-tempo-change": 2335,
-    "--smoke-time-handles": 2202,
-    "--smoke-time-handles-mld5": 2197,
-    "--smoke-timeline-notes": 2259,
-    "--smoke-timeline-pit": 2344,
-    "--smoke-timeline-selection": 2283,
-    "--smoke-track-area-menu": 17883,
-    "--smoke-track-editing-interfaces-ui": 632,
-    "--smoke-track-editor-view": 582,
-    "--smoke-track-gain-envelope": 1998,
+    "--smoke-scroll-sync": 20166,
+    "--smoke-scroll-zoom": 2323,
+    "--smoke-selection-transport-fixture": 1641,
+    "--smoke-shared-pitch-line": 11426,
+    "--smoke-single-entry-ui": 1386,
+    "--smoke-single-syllable": 8332,
+    "--smoke-source-breathiness": 2049,
+    "--smoke-source-edit-view": 2880,
+    "--smoke-source-preview-ui": 1143,
+    "--smoke-splice-editing": 1218,
+    "--smoke-splice-editor": 2223,
+    "--smoke-splice-envelope": 2712,
+    "--smoke-splice-pitch": 1223,
+    "--smoke-stretch-items": 17989,
+    "--smoke-syllable-cuts": 8150,
+    "--smoke-teio-transition-registration": 1042,
+    "--smoke-tempo-change": 2340,
+    "--smoke-time-handles": 2207,
+    "--smoke-time-handles-mld5": 2202,
+    "--smoke-timeline-notes": 2264,
+    "--smoke-timeline-pit": 2349,
+    "--smoke-timeline-selection": 2288,
+    "--smoke-track-area-menu": 17888,
+    "--smoke-track-editing-interfaces-ui": 633,
+    "--smoke-track-editor-view": 583,
+    "--smoke-track-gain-envelope": 2003,
     "--smoke-track-meter-refresh": 1259,
-    "--smoke-track-pitch-scope": 1299,
-    "--smoke-track-reorder": 577,
-    "--smoke-track-source-pitch": 2160,
-    "--smoke-track-toggle-tips": 17636,
-    "--smoke-track-types": 620,
-    "--smoke-track-views": 587,
-    "--smoke-transition-pair-import-options": 756,
-    "--smoke-translation-file": 1027,
-    "--smoke-translation-no-file": 1022,
-    "--smoke-tts-material-import": 2163,
-    "--smoke-tts-plugin": 2166,
-    "--smoke-tts-transfer": 550,
-    "--smoke-tuning-fragment-store": 1071,
-    "--smoke-unified-draw-action": 1367,
-    "--smoke-unified-material-editor": 1415,
-    "--smoke-unsaved-project": 1930,
-    "--smoke-ust": 15647,
-    "--smoke-ust-encoding": 15495,
-    "--smoke-ust-fidelity": 1918,
-    "--smoke-ust-import": 15351,
-    "--smoke-ust-pitch": 13224,
-    "--smoke-ust-vibrato": 13796,
-    "--smoke-ustx-importer": 656,
+    "--smoke-track-pitch-scope": 1304,
+    "--smoke-track-reorder": 578,
+    "--smoke-track-source-pitch": 2165,
+    "--smoke-track-toggle-tips": 17641,
+    "--smoke-track-types": 621,
+    "--smoke-track-views": 588,
+    "--smoke-transition-pair-import-options": 757,
+    "--smoke-translation-file": 1028,
+    "--smoke-translation-no-file": 1023,
+    "--smoke-tts-material-import": 2168,
+    "--smoke-tts-plugin": 2171,
+    "--smoke-tts-transfer": 551,
+    "--smoke-tuning-fragment-store": 1072,
+    "--smoke-unified-draw-action": 1372,
+    "--smoke-unified-material-editor": 1420,
+    "--smoke-unsaved-project": 1935,
+    "--smoke-ust": 15652,
+    "--smoke-ust-encoding": 15500,
+    "--smoke-ust-fidelity": 1923,
+    "--smoke-ust-import": 15356,
+    "--smoke-ust-pitch": 13229,
+    "--smoke-ust-vibrato": 13801,
+    "--smoke-ustx-importer": 657,
     "--smoke-ustx-pitch-corners": 1274,
-    "--smoke-utau": 21755,
-    "--smoke-utau-mode": 3751,
-    "--smoke-utau-overlap": 17082,
-    "--smoke-utau-overlap-pitch": 1935,
-    "--smoke-utau-resampler-settings": 604,
-    "--smoke-utau-selection": 21558,
-    "--smoke-utau-selection-playback": 1650,
-    "--smoke-utau-selection-scope": 524,
-    "--smoke-utau-voicebank": 21672,
-    "--smoke-utau-waveform": 12584,
-    "--smoke-variant-asset-ui": 506,
-    "--smoke-vertical-drag": 20068,
-    "--smoke-vibrato-bake": 5254,
-    "--smoke-vibrato-end": 11022,
-    "--smoke-vibrato-presets": 19802,
-    "--smoke-view-menu": 9621,
-    "--smoke-voicebank-family": 511,
-    "--smoke-voicebank-import": 1817,
-    "--smoke-voicebank-index": 12758,
-    "--smoke-voicebank-multiselect": 608,
-    "--smoke-voicebank-selection": 1823,
-    "--smoke-vowel-stretch-alignment": 1330,
-    "--smoke-vowel-timing-audio": 1314,
-    "--smoke-wav-export-options": 1550,
-    "--smoke-waveform-alignment": 12079,
-    "--smoke-waveform-toggle": 10133,
-    "--smoke-wcs-case": 1931,
-    "--smoke-wcs-dialect": 1954,
-    "--smoke-wcs-k2-length": 18168,
-    "--smoke-wcs-native": 2213,
-    "--smoke-wcs-nonloop": 1780,
-    "--smoke-wheel": 10092,
-    "--smoke-world-source-assembly": 710,
-    "--smoke-wrench-sync": 1223,
-    "--version": 362
+    "--smoke-utau": 21760,
+    "--smoke-utau-mode": 3756,
+    "--smoke-utau-overlap": 17087,
+    "--smoke-utau-overlap-pitch": 1940,
+    "--smoke-utau-resampler-settings": 605,
+    "--smoke-utau-selection": 21563,
+    "--smoke-utau-selection-playback": 1655,
+    "--smoke-utau-selection-scope": 525,
+    "--smoke-utau-voicebank": 21677,
+    "--smoke-utau-waveform": 12589,
+    "--smoke-variant-asset-ui": 507,
+    "--smoke-vertical-drag": 20073,
+    "--smoke-vibrato-bake": 5259,
+    "--smoke-vibrato-end": 11027,
+    "--smoke-vibrato-presets": 19807,
+    "--smoke-view-menu": 9626,
+    "--smoke-voicebank-family": 512,
+    "--smoke-voicebank-import": 1822,
+    "--smoke-voicebank-index": 12763,
+    "--smoke-voicebank-multiselect": 609,
+    "--smoke-voicebank-selection": 1828,
+    "--smoke-vowel-stretch-alignment": 1335,
+    "--smoke-vowel-timing-audio": 1319,
+    "--smoke-wav-export-options": 1555,
+    "--smoke-waveform-alignment": 12084,
+    "--smoke-waveform-toggle": 10138,
+    "--smoke-wcs-case": 1936,
+    "--smoke-wcs-dialect": 1959,
+    "--smoke-wcs-k2-length": 18173,
+    "--smoke-wcs-native": 2218,
+    "--smoke-wcs-nonloop": 1785,
+    "--smoke-wheel": 10097,
+    "--smoke-world-source-assembly": 711,
+    "--smoke-wrench-sync": 1228,
+    "--version": 363
   },
   "application_commands": {
     "--apply-native-slow-drift-policy": {
@@ -8757,7 +8758,7 @@
     },
     "--audit-hamood-keys": {
       "file": "Main.cpp",
-      "line": 1482,
+      "line": 1487,
       "min_args": 2,
       "exact": false
     },
@@ -8775,7 +8776,7 @@
     },
     "--audit-native-output-pitch": {
       "file": "NativeSeamDiagnostics.cpp",
-      "line": 98,
+      "line": 99,
       "min_args": 2,
       "exact": false
     },
@@ -8793,7 +8794,7 @@
     },
     "--audit-native-sustain": {
       "file": "NativeSeamDiagnostics.cpp",
-      "line": 23,
+      "line": 24,
       "min_args": 2,
       "exact": false
     },
@@ -8805,7 +8806,7 @@
     },
     "--audit-native-vc-registration": {
       "file": "NativeSeamDiagnostics.cpp",
-      "line": 72,
+      "line": 73,
       "min_args": 2,
       "exact": false
     },
@@ -8817,13 +8818,13 @@
     },
     "--audit-project-material-registration": {
       "file": "Main.cpp",
-      "line": 1234,
+      "line": 1239,
       "min_args": 2,
       "exact": false
     },
     "--audit-project-pitch": {
       "file": "Main.cpp",
-      "line": 1076,
+      "line": 1077,
       "min_args": 2,
       "exact": false
     },
@@ -8841,7 +8842,7 @@
     },
     "--check-mld-consonant-clocks": {
       "file": "Main.cpp",
-      "line": 2193,
+      "line": 2198,
       "min_args": 1,
       "exact": true
     },
@@ -8871,19 +8872,19 @@
     },
     "--ds-native": {
       "file": "Main.cpp",
-      "line": 529,
+      "line": 530,
       "min_args": 3,
       "exact": true
     },
     "--export-otto-folder": {
       "file": "Main.cpp",
-      "line": 365,
+      "line": 366,
       "min_args": 1,
       "exact": false
     },
     "--export-translations": {
       "file": "Main.cpp",
-      "line": 1032,
+      "line": 1033,
       "min_args": 0,
       "exact": false
     },
@@ -8895,115 +8896,115 @@
     },
     "--import-dataset-annotations": {
       "file": "Main.cpp",
-      "line": 644,
+      "line": 645,
       "min_args": 3,
       "exact": false
     },
     "--import-mpd": {
       "file": "Main.cpp",
-      "line": 21899,
+      "line": 21904,
       "min_args": 2,
       "exact": false
     },
     "--inspect-analysis": {
       "file": "Main.cpp",
-      "line": 21380,
+      "line": 21385,
       "min_args": 0,
       "exact": false
     },
     "--inspect-audio": {
       "file": "Main.cpp",
-      "line": 21864,
+      "line": 21869,
       "min_args": 1,
       "exact": false
     },
     "--inspect-fcpe": {
       "file": "Main.cpp",
-      "line": 21402,
+      "line": 21407,
       "min_args": 2,
       "exact": false
     },
     "--inspect-melodyne-tracks": {
       "file": "Main.cpp",
-      "line": 9734,
+      "line": 9739,
       "min_args": 1,
       "exact": false
     },
     "--inspect-midi": {
       "file": "Main.cpp",
-      "line": 21841,
+      "line": 21846,
       "min_args": 1,
       "exact": false
     },
     "--inspect-mpd": {
       "file": "Main.cpp",
-      "line": 21995,
+      "line": 22000,
       "min_args": 1,
       "exact": false
     },
     "--inspect-mpd-joins": {
       "file": "Main.cpp",
-      "line": 21988,
+      "line": 21993,
       "min_args": 2,
       "exact": false
     },
     "--inspect-mpd-split-transitions": {
       "file": "Main.cpp",
-      "line": 21934,
+      "line": 21939,
       "min_args": 2,
       "exact": false
     },
     "--inspect-piano-project": {
       "file": "Main.cpp",
-      "line": 21101,
+      "line": 21106,
       "min_args": 2,
       "exact": false
     },
     "--inspect-project": {
       "file": "Main.cpp",
-      "line": 21303,
+      "line": 21308,
       "min_args": 1,
       "exact": false
     },
     "--inspect-settings": {
       "file": "Main.cpp",
-      "line": 21340,
+      "line": 21345,
       "min_args": 0,
       "exact": false
     },
     "--list-material-roots": {
       "file": "Main.cpp",
-      "line": 389,
+      "line": 390,
       "min_args": 0,
       "exact": false
     },
     "--mcp": {
       "file": "Main.cpp",
-      "line": 2370,
+      "line": 2375,
       "min_args": 0,
       "exact": false
     },
     "--mcp-list-sessions": {
       "file": "Main.cpp",
-      "line": 2350,
+      "line": 2355,
       "min_args": 0,
       "exact": false
     },
     "--mcp-live": {
       "file": "Main.cpp",
-      "line": 2350,
+      "line": 2355,
       "min_args": 0,
       "exact": false
     },
     "--mcp-live-background": {
       "file": "Main.cpp",
-      "line": 2350,
+      "line": 2355,
       "min_args": 0,
       "exact": false
     },
     "--migrate-otto-folder": {
       "file": "Main.cpp",
-      "line": 364,
+      "line": 365,
       "min_args": 1,
       "exact": false
     },
@@ -9027,7 +9028,7 @@
     },
     "--native-vocal-envelope": {
       "file": "Main.cpp",
-      "line": 2088,
+      "line": 2093,
       "min_args": 2,
       "exact": false
     },
@@ -9045,13 +9046,13 @@
     },
     "--preview-note-dance": {
       "file": "Main.cpp",
-      "line": 2327,
+      "line": 2332,
       "min_args": 1,
       "exact": false
     },
     "--probe-melodyne-vst3-instance": {
       "file": "Main.cpp",
-      "line": 9770,
+      "line": 9775,
       "min_args": 0,
       "exact": false
     },
@@ -9075,25 +9076,25 @@
     },
     "--profile-interaction": {
       "file": "Main.cpp",
-      "line": 395,
+      "line": 396,
       "min_args": 2,
       "exact": false
     },
     "--profile-main-native-pitch-editing": {
       "file": "Main.cpp",
-      "line": 454,
+      "line": 455,
       "min_args": 2,
       "exact": false
     },
     "--profile-material-operations": {
       "file": "Main.cpp",
-      "line": 466,
+      "line": 467,
       "min_args": 2,
       "exact": false
     },
     "--profile-material-performance": {
       "file": "Main.cpp",
-      "line": 401,
+      "line": 402,
       "min_args": 2,
       "exact": false
     },
@@ -9105,7 +9106,7 @@
     },
     "--profile-native-open": {
       "file": "NativeSeamDiagnostics.cpp",
-      "line": 61,
+      "line": 62,
       "min_args": 2,
       "exact": false
     },
@@ -9123,13 +9124,13 @@
     },
     "--profile-teio-request-fingerprint": {
       "file": "Main.cpp",
-      "line": 804,
+      "line": 805,
       "min_args": 1,
       "exact": false
     },
     "--real-partial-cut-drag": {
       "file": "Main.cpp",
-      "line": 908,
+      "line": 909,
       "min_args": 2,
       "exact": false
     },
@@ -9147,91 +9148,91 @@
     },
     "--render-mld5-orders": {
       "file": "Main.cpp",
-      "line": 728,
+      "line": 729,
       "min_args": 2,
       "exact": false
     },
     "--render-mld5-original-authoring": {
       "file": "Main.cpp",
-      "line": 726,
+      "line": 727,
       "min_args": 2,
       "exact": false
     },
     "--render-native-seam": {
       "file": "NativeSeamDiagnostics.cpp",
-      "line": 127,
+      "line": 128,
       "min_args": 4,
       "exact": false
     },
     "--render-project": {
       "file": "Main.cpp",
-      "line": 21106,
+      "line": 21111,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld3": {
       "file": "Main.cpp",
-      "line": 21108,
+      "line": 21113,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld3-no-transition": {
       "file": "Main.cpp",
-      "line": 21111,
+      "line": 21116,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld3-smooth": {
       "file": "Main.cpp",
-      "line": 21107,
+      "line": 21112,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld3-splice": {
       "file": "Main.cpp",
-      "line": 21109,
+      "line": 21114,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld5": {
       "file": "Main.cpp",
-      "line": 21108,
+      "line": 21113,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld5-no-transition": {
       "file": "Main.cpp",
-      "line": 21110,
+      "line": 21115,
       "min_args": 2,
       "exact": false
     },
     "--render-project-mld5-splice": {
       "file": "Main.cpp",
-      "line": 21109,
+      "line": 21114,
       "min_args": 2,
       "exact": false
     },
     "--render-project-world": {
       "file": "Main.cpp",
-      "line": 21106,
+      "line": 21111,
       "min_args": 2,
       "exact": false
     },
     "--render-saved-nsf-three": {
       "file": "Main.cpp",
-      "line": 799,
+      "line": 800,
       "min_args": 3,
       "exact": false
     },
     "--render-teio-full-virtual": {
       "file": "Main.cpp",
-      "line": 816,
+      "line": 817,
       "min_args": 3,
       "exact": false
     },
     "--repair-mou-oto": {
       "file": "Main.cpp",
-      "line": 3531,
+      "line": 3536,
       "min_args": 1,
       "exact": false
     },
@@ -9249,133 +9250,133 @@
     },
     "--smoke-accompaniment": {
       "file": "Main.cpp",
-      "line": 1537,
+      "line": 1542,
       "min_args": 1,
       "exact": false
     },
     "--smoke-accompaniment-tempo": {
       "file": "Main.cpp",
-      "line": 1521,
+      "line": 1526,
       "min_args": 1,
       "exact": false
     },
     "--smoke-active-resampler": {
       "file": "Main.cpp",
-      "line": 15852,
+      "line": 15857,
       "min_args": 0,
       "exact": false
     },
     "--smoke-adjacent-pronunciation": {
       "file": "Main.cpp",
-      "line": 1325,
+      "line": 1330,
       "min_args": 1,
       "exact": false
     },
     "--smoke-advanced-envelope": {
       "file": "Main.cpp",
-      "line": 1912,
+      "line": 1917,
       "min_args": 1,
       "exact": false
     },
     "--smoke-advanced-envelope-panel": {
       "file": "Main.cpp",
-      "line": 1912,
+      "line": 1917,
       "min_args": 1,
       "exact": false
     },
     "--smoke-ai-sidebar": {
       "file": "Main.cpp",
-      "line": 2111,
+      "line": 2116,
       "min_args": 0,
       "exact": false
     },
     "--smoke-ai-tool-contract": {
       "file": "Main.cpp",
-      "line": 1088,
+      "line": 1089,
       "min_args": 1,
       "exact": true
     },
     "--smoke-amplitude-waveform": {
       "file": "Main.cpp",
-      "line": 10564,
+      "line": 10569,
       "min_args": 0,
       "exact": false
     },
     "--smoke-analysis-cache": {
       "file": "Main.cpp",
-      "line": 2103,
+      "line": 2108,
       "min_args": 3,
       "exact": false
     },
     "--smoke-analysis-delivery": {
       "file": "Main.cpp",
-      "line": 554,
+      "line": 555,
       "min_args": 1,
       "exact": true
     },
     "--smoke-anchor-frequency": {
       "file": "Main.cpp",
-      "line": 15955,
+      "line": 15960,
       "min_args": 0,
       "exact": false
     },
     "--smoke-asset-audio": {
       "file": "Main.cpp",
-      "line": 18793,
+      "line": 18798,
       "min_args": 2,
       "exact": false
     },
     "--smoke-asset-context": {
       "file": "Main.cpp",
-      "line": 1427,
+      "line": 1432,
       "min_args": 1,
       "exact": false
     },
     "--smoke-asset-manager": {
       "file": "Main.cpp",
-      "line": 18822,
+      "line": 18827,
       "min_args": 0,
       "exact": false
     },
     "--smoke-asset-register-dir": {
       "file": "Main.cpp",
-      "line": 18736,
+      "line": 18741,
       "min_args": 1,
       "exact": false
     },
     "--smoke-asset-search": {
       "file": "Main.cpp",
-      "line": 18813,
+      "line": 18818,
       "min_args": 1,
       "exact": false
     },
     "--smoke-audition-position": {
       "file": "Main.cpp",
-      "line": 5041,
+      "line": 5046,
       "min_args": 1,
       "exact": false
     },
     "--smoke-auto-crossfade": {
       "file": "Main.cpp",
-      "line": 1887,
+      "line": 1892,
       "min_args": 1,
       "exact": false
     },
     "--smoke-batch-lyrics": {
       "file": "Main.cpp",
-      "line": 9941,
+      "line": 9946,
       "min_args": 0,
       "exact": false
     },
     "--smoke-bundled-resampler": {
       "file": "Main.cpp",
-      "line": 15897,
+      "line": 15902,
       "min_args": 0,
       "exact": false
     },
     "--smoke-cache-project": {
       "file": "Main.cpp",
-      "line": 2098,
+      "line": 2103,
       "min_args": 3,
       "exact": false
     },
@@ -9387,139 +9388,139 @@
     },
     "--smoke-chinese-cvvc": {
       "file": "Main.cpp",
-      "line": 1715,
+      "line": 1720,
       "min_args": 1,
       "exact": false
     },
     "--smoke-classic-flag-ui": {
       "file": "Main.cpp",
-      "line": 1609,
+      "line": 1614,
       "min_args": 0,
       "exact": false
     },
     "--smoke-classic-note-scope": {
       "file": "Main.cpp",
-      "line": 486,
+      "line": 487,
       "min_args": 1,
       "exact": false
     },
     "--smoke-clip-across-tracks": {
       "file": "Main.cpp",
-      "line": 6930,
+      "line": 6935,
       "min_args": 0,
       "exact": false
     },
     "--smoke-clip-editor-scope": {
       "file": "Main.cpp",
-      "line": 1982,
+      "line": 1987,
       "min_args": 1,
       "exact": false
     },
     "--smoke-clip-gain-knob": {
       "file": "Main.cpp",
-      "line": 2267,
+      "line": 2272,
       "min_args": 1,
       "exact": false
     },
     "--smoke-clip-length": {
       "file": "Main.cpp",
-      "line": 565,
+      "line": 566,
       "min_args": 1,
       "exact": false
     },
     "--smoke-clip-merge": {
       "file": "Main.cpp",
-      "line": 2275,
+      "line": 2280,
       "min_args": 1,
       "exact": false
     },
     "--smoke-clip-split": {
       "file": "Main.cpp",
-      "line": 2300,
+      "line": 2305,
       "min_args": 1,
       "exact": false
     },
     "--smoke-clip-trim": {
       "file": "Main.cpp",
-      "line": 2291,
+      "line": 2296,
       "min_args": 1,
       "exact": false
     },
     "--smoke-community-dataset": {
       "file": "Main.cpp",
-      "line": 650,
+      "line": 651,
       "min_args": 1,
       "exact": false
     },
     "--smoke-community-dataset-menu": {
       "file": "Main.cpp",
-      "line": 496,
+      "line": 497,
       "min_args": 1,
       "exact": false
     },
     "--smoke-community-import-gui": {
       "file": "Main.cpp",
-      "line": 1196,
+      "line": 1197,
       "min_args": 2,
       "exact": false
     },
     "--smoke-compressed-source": {
       "file": "Main.cpp",
-      "line": 2119,
+      "line": 2124,
       "min_args": 2,
       "exact": true
     },
     "--smoke-connection-pitch-ui": {
       "file": "Main.cpp",
-      "line": 1263,
+      "line": 1268,
       "min_args": 1,
       "exact": false
     },
     "--smoke-consonant-edge": {
       "file": "Main.cpp",
-      "line": 19447,
+      "line": 19452,
       "min_args": 1,
       "exact": false
     },
     "--smoke-consonant-hold": {
       "file": "Main.cpp",
-      "line": 2937,
+      "line": 2942,
       "min_args": 0,
       "exact": false
     },
     "--smoke-consonant-reset": {
       "file": "Main.cpp",
-      "line": 19603,
+      "line": 19608,
       "min_args": 1,
       "exact": false
     },
     "--smoke-continuous-flag": {
       "file": "Main.cpp",
-      "line": 1602,
+      "line": 1607,
       "min_args": 1,
       "exact": false
     },
     "--smoke-cross-region-editing": {
       "file": "Main.cpp",
-      "line": 1848,
+      "line": 1853,
       "min_args": 1,
       "exact": false
     },
     "--smoke-cvvc-layout-cache": {
       "file": "Main.cpp",
-      "line": 1882,
+      "line": 1887,
       "min_args": 2,
       "exact": false
     },
     "--smoke-cvvc-linear-project": {
       "file": "Main.cpp",
-      "line": 1945,
+      "line": 1950,
       "min_args": 3,
       "exact": false
     },
     "--smoke-cvvc-pitch-project": {
       "file": "Main.cpp",
-      "line": 1940,
+      "line": 1945,
       "min_args": 3,
       "exact": false
     },
@@ -9531,187 +9532,187 @@
     },
     "--smoke-decibel-input": {
       "file": "Main.cpp",
-      "line": 577,
+      "line": 578,
       "min_args": 1,
       "exact": false
     },
     "--smoke-delete-clip": {
       "file": "Main.cpp",
-      "line": 8581,
+      "line": 8586,
       "min_args": 0,
       "exact": false
     },
     "--smoke-deleted-notes-silent": {
       "file": "Main.cpp",
-      "line": 8434,
+      "line": 8439,
       "min_args": 0,
       "exact": false
     },
     "--smoke-dialog-enter": {
       "file": "Main.cpp",
-      "line": 2817,
+      "line": 2822,
       "min_args": 0,
       "exact": false
     },
     "--smoke-diffsinger": {
       "file": "Main.cpp",
-      "line": 1708,
+      "line": 1713,
       "min_args": 2,
       "exact": false
     },
     "--smoke-diffsinger-cache": {
       "file": "Main.cpp",
-      "line": 1631,
+      "line": 1636,
       "min_args": 3,
       "exact": false
     },
     "--smoke-diffsinger-consonants": {
       "file": "Main.cpp",
-      "line": 1678,
+      "line": 1683,
       "min_args": 2,
       "exact": false
     },
     "--smoke-diffsinger-expressions": {
       "file": "Main.cpp",
-      "line": 1671,
+      "line": 1676,
       "min_args": 0,
       "exact": false
     },
     "--smoke-diffsinger-history-playback": {
       "file": "Main.cpp",
-      "line": 1694,
+      "line": 1699,
       "min_args": 2,
       "exact": false
     },
     "--smoke-diffsinger-inference": {
       "file": "Main.cpp",
-      "line": 1618,
+      "line": 1623,
       "min_args": 2,
       "exact": false
     },
     "--smoke-diffsinger-parameter-retake": {
       "file": "Main.cpp",
-      "line": 1624,
+      "line": 1629,
       "min_args": 2,
       "exact": false
     },
     "--smoke-diffsinger-parameters": {
       "file": "Main.cpp",
-      "line": 1666,
+      "line": 1671,
       "min_args": 1,
       "exact": false
     },
     "--smoke-diffsinger-pitch-handles": {
       "file": "Main.cpp",
-      "line": 1583,
+      "line": 1588,
       "min_args": 1,
       "exact": false
     },
     "--smoke-diffsinger-pitch-offset": {
       "file": "Main.cpp",
-      "line": 1514,
+      "line": 1519,
       "min_args": 1,
       "exact": false
     },
     "--smoke-diffsinger-pitch-persistence": {
       "file": "Main.cpp",
-      "line": 1575,
+      "line": 1580,
       "min_args": 2,
       "exact": false
     },
     "--smoke-diffsinger-pitch-reference": {
       "file": "Main.cpp",
-      "line": 1596,
+      "line": 1601,
       "min_args": 1,
       "exact": false
     },
     "--smoke-diffsinger-pitch-restore": {
       "file": "Main.cpp",
-      "line": 1589,
+      "line": 1594,
       "min_args": 1,
       "exact": false
     },
     "--smoke-diffsinger-timing": {
       "file": "Main.cpp",
-      "line": 1684,
+      "line": 1689,
       "min_args": 2,
       "exact": false
     },
     "--smoke-diffsinger-timing-selection": {
       "file": "Main.cpp",
-      "line": 1699,
+      "line": 1704,
       "min_args": 2,
       "exact": false
     },
     "--smoke-diffsinger-ui": {
       "file": "Main.cpp",
-      "line": 1699,
+      "line": 1704,
       "min_args": 2,
       "exact": false
     },
     "--smoke-dragged-transition": {
       "file": "Main.cpp",
-      "line": 14313,
+      "line": 14318,
       "min_args": 0,
       "exact": false
     },
     "--smoke-draw-drag": {
       "file": "Main.cpp",
-      "line": 8881,
+      "line": 8886,
       "min_args": 0,
       "exact": false
     },
     "--smoke-draw-overlap": {
       "file": "Main.cpp",
-      "line": 9053,
+      "line": 9058,
       "min_args": 0,
       "exact": false
     },
     "--smoke-draw-unit": {
       "file": "Main.cpp",
-      "line": 8678,
+      "line": 8683,
       "min_args": 0,
       "exact": false
     },
     "--smoke-dropdown-arrow": {
       "file": "Main.cpp",
-      "line": 9239,
+      "line": 9244,
       "min_args": 0,
       "exact": false
     },
     "--smoke-ds-history-fixture": {
       "file": "Main.cpp",
-      "line": 1663,
+      "line": 1668,
       "min_args": 1,
       "exact": true
     },
     "--smoke-ds-jobs": {
       "file": "Main.cpp",
-      "line": 516,
+      "line": 517,
       "min_args": 1,
       "exact": true
     },
     "--smoke-ds-scope": {
       "file": "Main.cpp",
-      "line": 546,
+      "line": 547,
       "min_args": 1,
       "exact": true
     },
     "--smoke-ds-timing-fixture": {
       "file": "Main.cpp",
-      "line": 1691,
+      "line": 1696,
       "min_args": 1,
       "exact": true
     },
     "--smoke-duplicate-track": {
       "file": "Main.cpp",
-      "line": 597,
+      "line": 598,
       "min_args": 1,
       "exact": false
     },
     "--smoke-edit-follow": {
       "file": "Main.cpp",
-      "line": 20242,
+      "line": 20247,
       "min_args": 1,
       "exact": false
     },
@@ -9723,535 +9724,535 @@
     },
     "--smoke-editing-mix-menu": {
       "file": "Main.cpp",
-      "line": 742,
+      "line": 743,
       "min_args": 2,
       "exact": false
     },
     "--smoke-empty-lyric-piano": {
       "file": "Main.cpp",
-      "line": 1640,
+      "line": 1645,
       "min_args": 1,
       "exact": false
     },
     "--smoke-empty-tuning-clip": {
       "file": "Main.cpp",
-      "line": 1990,
+      "line": 1995,
       "min_args": 1,
       "exact": false
     },
     "--smoke-engine-view-capabilities": {
       "file": "Main.cpp",
-      "line": 625,
+      "line": 626,
       "min_args": 1,
       "exact": false
     },
     "--smoke-envelope-base": {
       "file": "Main.cpp",
-      "line": 10243,
+      "line": 10248,
       "min_args": 0,
       "exact": false
     },
     "--smoke-envelope-lanes": {
       "file": "Main.cpp",
-      "line": 10033,
+      "line": 10038,
       "min_args": 0,
       "exact": false
     },
     "--smoke-envelope-point-selection": {
       "file": "Main.cpp",
-      "line": 1902,
+      "line": 1907,
       "min_args": 1,
       "exact": false
     },
     "--smoke-envelope-presets": {
       "file": "Main.cpp",
-      "line": 21037,
+      "line": 21042,
       "min_args": 1,
       "exact": false
     },
     "--smoke-envelope-shapes": {
       "file": "Main.cpp",
-      "line": 20720,
+      "line": 20725,
       "min_args": 0,
       "exact": false
     },
     "--smoke-export": {
       "file": "Main.cpp",
-      "line": 21428,
+      "line": 21433,
       "min_args": 2,
       "exact": false
     },
     "--smoke-export-preparation-queue": {
       "file": "Main.cpp",
-      "line": 1563,
+      "line": 1568,
       "min_args": 1,
       "exact": false
     },
     "--smoke-export-targets": {
       "file": "Main.cpp",
-      "line": 4935,
+      "line": 4940,
       "min_args": 0,
       "exact": false
     },
     "--smoke-file-only-translation-ui": {
       "file": "Main.cpp",
-      "line": 9839,
+      "line": 9844,
       "min_args": 1,
       "exact": false
     },
     "--smoke-flag-curve-mode": {
       "file": "Main.cpp",
-      "line": 6113,
+      "line": 6118,
       "min_args": 0,
       "exact": false
     },
     "--smoke-flag-lane": {
       "file": "Main.cpp",
-      "line": 3992,
+      "line": 3997,
       "min_args": 2,
       "exact": false
     },
     "--smoke-flag-overlap": {
       "file": "Main.cpp",
-      "line": 6386,
+      "line": 6391,
       "min_args": 2,
       "exact": false
     },
     "--smoke-flag-point-value": {
       "file": "Main.cpp",
-      "line": 6296,
+      "line": 6301,
       "min_args": 1,
       "exact": false
     },
     "--smoke-flags-field": {
       "file": "Main.cpp",
-      "line": 20003,
+      "line": 20008,
       "min_args": 2,
       "exact": false
     },
     "--smoke-flatten-pitch-line": {
       "file": "Main.cpp",
-      "line": 6614,
+      "line": 6619,
       "min_args": 0,
       "exact": false
     },
     "--smoke-focused-defaults": {
       "file": "Main.cpp",
-      "line": 754,
+      "line": 755,
       "min_args": 1,
       "exact": false
     },
     "--smoke-follow-rule": {
       "file": "Main.cpp",
-      "line": 19872,
+      "line": 19877,
       "min_args": 0,
       "exact": false
     },
     "--smoke-forced-portamento": {
       "file": "Main.cpp",
-      "line": 1304,
+      "line": 1309,
       "min_args": 1,
       "exact": false
     },
     "--smoke-forced-portamento-audio": {
       "file": "Main.cpp",
-      "line": 1293,
+      "line": 1298,
       "min_args": 2,
       "exact": false
     },
     "--smoke-forward-bend": {
       "file": "Main.cpp",
-      "line": 14536,
+      "line": 14541,
       "min_args": 0,
       "exact": false
     },
     "--smoke-full-source-fcpe": {
       "file": "Main.cpp",
-      "line": 2122,
+      "line": 2127,
       "min_args": 3,
       "exact": false
     },
     "--smoke-game-defaults": {
       "file": "Main.cpp",
-      "line": 21374,
+      "line": 21379,
       "min_args": 1,
       "exact": false
     },
     "--smoke-gap-menu": {
       "file": "Main.cpp",
-      "line": 18947,
+      "line": 18952,
       "min_args": 1,
       "exact": false
     },
     "--smoke-glide-seam": {
       "file": "Main.cpp",
-      "line": 18220,
+      "line": 18225,
       "min_args": 0,
       "exact": false
     },
     "--smoke-graph-pitch-edit-batch": {
       "file": "Main.cpp",
-      "line": 1283,
+      "line": 1288,
       "min_args": 1,
       "exact": false
     },
     "--smoke-gui198-layout": {
       "file": "Main.cpp",
-      "line": 9844,
+      "line": 9849,
       "min_args": 1,
       "exact": false
     },
     "--smoke-hamood": {
       "file": "Main.cpp",
-      "line": 1507,
+      "line": 1512,
       "min_args": 1,
       "exact": false
     },
     "--smoke-hamood-persistence": {
       "file": "Main.cpp",
-      "line": 1848,
+      "line": 1853,
       "min_args": 1,
       "exact": false
     },
     "--smoke-hamood-utau": {
       "file": "Main.cpp",
-      "line": 1501,
+      "line": 1506,
       "min_args": 3,
       "exact": false
     },
     "--smoke-hanzi-pinyin": {
       "file": "Main.cpp",
-      "line": 11282,
+      "line": 11287,
       "min_args": 0,
       "exact": false
     },
     "--smoke-hf-daemon-owner": {
       "file": "Main.cpp",
-      "line": 13650,
+      "line": 13655,
       "min_args": 2,
       "exact": false
     },
     "--smoke-hf-prewarm": {
       "file": "Main.cpp",
-      "line": 13663,
+      "line": 13668,
       "min_args": 1,
       "exact": false
     },
     "--smoke-hifisampler": {
       "file": "Main.cpp",
-      "line": 1794,
+      "line": 1799,
       "min_args": 2,
       "exact": false
     },
     "--smoke-hifisampler-envelope": {
       "file": "Main.cpp",
-      "line": 2358,
+      "line": 2363,
       "min_args": 1,
       "exact": false
     },
     "--smoke-hifishifter-mel": {
       "file": "Main.cpp",
-      "line": 1794,
+      "line": 1799,
       "min_args": 2,
       "exact": false
     },
     "--smoke-hn-cache": {
       "file": "Main.cpp",
-      "line": 1787,
+      "line": 1792,
       "min_args": 3,
       "exact": false
     },
     "--smoke-host-pitch-projection": {
       "file": "Main.cpp",
-      "line": 1273,
+      "line": 1278,
       "min_args": 1,
       "exact": false
     },
     "--smoke-independent-zoom": {
       "file": "Main.cpp",
-      "line": 2309,
+      "line": 2314,
       "min_args": 0,
       "exact": false
     },
     "--smoke-insert-gap": {
       "file": "Main.cpp",
-      "line": 19066,
+      "line": 19071,
       "min_args": 1,
       "exact": false
     },
     "--smoke-integrated": {
       "file": "Main.cpp",
-      "line": 9868,
+      "line": 9873,
       "min_args": 0,
       "exact": false
     },
     "--smoke-integrated-ui": {
       "file": "Main.cpp",
-      "line": 9859,
+      "line": 9864,
       "min_args": 1,
       "exact": false
     },
     "--smoke-isolated-export": {
       "file": "Main.cpp",
-      "line": 1544,
+      "line": 1549,
       "min_args": 1,
       "exact": true
     },
     "--smoke-japanese-annotation-safety": {
       "file": "Main.cpp",
-      "line": 1160,
+      "line": 1161,
       "min_args": 3,
       "exact": false
     },
     "--smoke-japanese-auto-annotation": {
       "file": "Main.cpp",
-      "line": 1182,
+      "line": 1183,
       "min_args": 2,
       "exact": false
     },
     "--smoke-japanese-dialog": {
       "file": "Main.cpp",
-      "line": 661,
+      "line": 662,
       "min_args": 3,
       "exact": false
     },
     "--smoke-japanese-inference-dialog": {
       "file": "Main.cpp",
-      "line": 661,
+      "line": 662,
       "min_args": 3,
       "exact": false
     },
     "--smoke-japanese-inference-modes": {
       "file": "Main.cpp",
-      "line": 674,
+      "line": 675,
       "min_args": 3,
       "exact": false
     },
     "--smoke-japanese-modes": {
       "file": "Main.cpp",
-      "line": 666,
+      "line": 667,
       "min_args": 1,
       "exact": false
     },
     "--smoke-japanese-packaged": {
       "file": "Main.cpp",
-      "line": 1165,
+      "line": 1166,
       "min_args": 2,
       "exact": false
     },
     "--smoke-japanese-pronunciation": {
       "file": "Main.cpp",
-      "line": 442,
+      "line": 443,
       "min_args": 1,
       "exact": false
     },
     "--smoke-japanese-safety": {
       "file": "Main.cpp",
-      "line": 1160,
+      "line": 1161,
       "min_args": 3,
       "exact": false
     },
     "--smoke-joined-vibrato": {
       "file": "Main.cpp",
-      "line": 592,
+      "line": 593,
       "min_args": 1,
       "exact": true
     },
     "--smoke-keyboard-labels": {
       "file": "Main.cpp",
-      "line": 4853,
+      "line": 4858,
       "min_args": 1,
       "exact": false
     },
     "--smoke-lane-labels": {
       "file": "Main.cpp",
-      "line": 4907,
+      "line": 4912,
       "min_args": 0,
       "exact": false
     },
     "--smoke-lane-marquee": {
       "file": "Main.cpp",
-      "line": 3891,
+      "line": 3896,
       "min_args": 1,
       "exact": false
     },
     "--smoke-legacy-native-source-usage": {
       "file": "Main.cpp",
-      "line": 2170,
+      "line": 2175,
       "min_args": 1,
       "exact": false
     },
     "--smoke-legacy-native-usage": {
       "file": "Main.cpp",
-      "line": 758,
+      "line": 759,
       "min_args": 2,
       "exact": false
     },
     "--smoke-live-edit": {
       "file": "Main.cpp",
-      "line": 2093,
+      "line": 2098,
       "min_args": 1,
       "exact": false
     },
     "--smoke-load-timing": {
       "file": "Main.cpp",
-      "line": 6501,
+      "line": 6506,
       "min_args": 1,
       "exact": false
     },
     "--smoke-local-ai": {
       "file": "Main.cpp",
-      "line": 1093,
+      "line": 1094,
       "min_args": 1,
       "exact": false
     },
     "--smoke-local-material-scope": {
       "file": "Main.cpp",
-      "line": 1258,
+      "line": 1263,
       "min_args": 1,
       "exact": false
     },
     "--smoke-lyric-envelope": {
       "file": "Main.cpp",
-      "line": 5083,
+      "line": 5088,
       "min_args": 3,
       "exact": false
     },
     "--smoke-lyric-gate": {
       "file": "Main.cpp",
-      "line": 7848,
+      "line": 7853,
       "min_args": 0,
       "exact": false
     },
     "--smoke-lyric-tab": {
       "file": "Main.cpp",
-      "line": 7945,
+      "line": 7950,
       "min_args": 0,
       "exact": false
     },
     "--smoke-lyric-timing": {
       "file": "Main.cpp",
-      "line": 5155,
+      "line": 5160,
       "min_args": 4,
       "exact": false
     },
     "--smoke-main-async-project-open": {
       "file": "Main.cpp",
-      "line": 448,
+      "line": 449,
       "min_args": 2,
       "exact": false
     },
     "--smoke-main-auto-material-ui": {
       "file": "Main.cpp",
-      "line": 473,
+      "line": 474,
       "min_args": 1,
       "exact": false
     },
     "--smoke-main-community": {
       "file": "Main.cpp",
-      "line": 1189,
+      "line": 1190,
       "min_args": 1,
       "exact": false
     },
     "--smoke-main-community-import": {
       "file": "Main.cpp",
-      "line": 1189,
+      "line": 1190,
       "min_args": 1,
       "exact": false
     },
     "--smoke-main-continuous-middle-replace": {
       "file": "Main.cpp",
-      "line": 406,
+      "line": 407,
       "min_args": 3,
       "exact": false
     },
     "--smoke-main-deliverable-window": {
       "file": "Main.cpp",
-      "line": 1099,
+      "line": 1100,
       "min_args": 2,
       "exact": false
     },
     "--smoke-main-japanese": {
       "file": "Main.cpp",
-      "line": 1148,
+      "line": 1149,
       "min_args": 3,
       "exact": false
     },
     "--smoke-main-japanese-annotation": {
       "file": "Main.cpp",
-      "line": 1148,
+      "line": 1149,
       "min_args": 3,
       "exact": false
     },
     "--smoke-main-material-cycle": {
       "file": "Main.cpp",
-      "line": 460,
+      "line": 461,
       "min_args": 1,
       "exact": false
     },
     "--smoke-main-material-picker-scope": {
       "file": "Main.cpp",
-      "line": 436,
+      "line": 437,
       "min_args": 1,
       "exact": false
     },
     "--smoke-main-material-variants": {
       "file": "Main.cpp",
-      "line": 1228,
+      "line": 1233,
       "min_args": 1,
       "exact": false
     },
     "--smoke-main-native-three-slider": {
       "file": "Main.cpp",
-      "line": 413,
+      "line": 414,
       "min_args": 3,
       "exact": false
     },
     "--smoke-main-project-registration-ui": {
       "file": "Main.cpp",
-      "line": 480,
+      "line": 481,
       "min_args": 1,
       "exact": false
     },
     "--smoke-main-real-multi-bridge-window": {
       "file": "Main.cpp",
-      "line": 822,
+      "line": 823,
       "min_args": 2,
       "exact": false
     },
     "--smoke-main-source-replacement-ui": {
       "file": "Main.cpp",
-      "line": 1373,
+      "line": 1378,
       "min_args": 2,
       "exact": false
     },
     "--smoke-main-tuning-fragment-ui": {
       "file": "Main.cpp",
-      "line": 1114,
+      "line": 1115,
       "min_args": 1,
       "exact": false
     },
     "--smoke-manual-material-join": {
       "file": "Main.cpp",
-      "line": 425,
+      "line": 426,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-annotation": {
       "file": "Main.cpp",
-      "line": 1442,
+      "line": 1447,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-asset-tree": {
       "file": "Main.cpp",
-      "line": 1436,
+      "line": 1441,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-binding": {
       "file": "Main.cpp",
-      "line": 1448,
+      "line": 1453,
       "min_args": 1,
       "exact": false
     },
@@ -10263,43 +10264,43 @@
     },
     "--smoke-material-collection": {
       "file": "Main.cpp",
-      "line": 1105,
+      "line": 1106,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-format-auto": {
       "file": "Main.cpp",
-      "line": 1409,
+      "line": 1414,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-insertion": {
       "file": "Main.cpp",
-      "line": 1421,
+      "line": 1426,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-japanese-fixture": {
       "file": "Main.cpp",
-      "line": 1465,
+      "line": 1470,
       "min_args": 1,
       "exact": true
     },
     "--smoke-material-japanese-language": {
       "file": "Main.cpp",
-      "line": 1454,
+      "line": 1459,
       "min_args": 3,
       "exact": false
     },
     "--smoke-material-language-fixture": {
       "file": "Main.cpp",
-      "line": 1469,
+      "line": 1474,
       "min_args": 1,
       "exact": true
     },
     "--smoke-material-language-ui": {
       "file": "Main.cpp",
-      "line": 1459,
+      "line": 1464,
       "min_args": 1,
       "exact": true
     },
@@ -10311,19 +10312,19 @@
     },
     "--smoke-material-owner": {
       "file": "Main.cpp",
-      "line": 560,
+      "line": 561,
       "min_args": 1,
       "exact": true
     },
     "--smoke-material-pronunciation-catalog": {
       "file": "Main.cpp",
-      "line": 1278,
+      "line": 1283,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-root-registration": {
       "file": "Main.cpp",
-      "line": 501,
+      "line": 502,
       "min_args": 1,
       "exact": false
     },
@@ -10341,79 +10342,79 @@
     },
     "--smoke-material-source-replacement": {
       "file": "Main.cpp",
-      "line": 1335,
+      "line": 1340,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-topology": {
       "file": "Main.cpp",
-      "line": 1397,
+      "line": 1402,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-topology-audio": {
       "file": "Main.cpp",
-      "line": 1355,
+      "line": 1360,
       "min_args": 1,
       "exact": false
     },
     "--smoke-material-variants": {
       "file": "Main.cpp",
-      "line": 639,
+      "line": 640,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mcp-roots": {
       "file": "Main.cpp",
-      "line": 14041,
+      "line": 14046,
       "min_args": 0,
       "exact": false
     },
     "--smoke-mcp-schema": {
       "file": "Main.cpp",
-      "line": 14148,
+      "line": 14153,
       "min_args": 0,
       "exact": false
     },
     "--smoke-mcp-transport-guard": {
       "file": "Main.cpp",
-      "line": 520,
+      "line": 521,
       "min_args": 1,
       "exact": true
     },
     "--smoke-melodyne-japanese-slice-contract": {
       "file": "Main.cpp",
-      "line": 714,
+      "line": 715,
       "min_args": 1,
       "exact": false
     },
     "--smoke-melodyne-japanese-slices": {
       "file": "Main.cpp",
-      "line": 718,
+      "line": 719,
       "min_args": 3,
       "exact": false
     },
     "--smoke-melodyne-optimization-entry": {
       "file": "Main.cpp",
-      "line": 858,
+      "line": 859,
       "min_args": 1,
       "exact": false
     },
     "--smoke-melodyne-pitch-support": {
       "file": "Main.cpp",
-      "line": 730,
+      "line": 731,
       "min_args": 1,
       "exact": false
     },
     "--smoke-melodyne-provider": {
       "file": "Main.cpp",
-      "line": 9745,
+      "line": 9750,
       "min_args": 0,
       "exact": false
     },
     "--smoke-melodyne-timing": {
       "file": "Main.cpp",
-      "line": 1131,
+      "line": 1132,
       "min_args": 2,
       "exact": false
     },
@@ -10425,67 +10426,67 @@
     },
     "--smoke-midi-export": {
       "file": "Main.cpp",
-      "line": 15058,
+      "line": 15063,
       "min_args": 0,
       "exact": false
     },
     "--smoke-midi-export-scope": {
       "file": "Main.cpp",
-      "line": 1361,
+      "line": 1366,
       "min_args": 1,
       "exact": false
     },
     "--smoke-midi-track-import": {
       "file": "Main.cpp",
-      "line": 14708,
+      "line": 14713,
       "min_args": 0,
       "exact": false
     },
     "--smoke-missing-alias-piano": {
       "file": "Main.cpp",
-      "line": 5986,
+      "line": 5991,
       "min_args": 0,
       "exact": false
     },
     "--smoke-mld3-melodic": {
       "file": "Main.cpp",
-      "line": 752,
+      "line": 753,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mld5": {
       "file": "Main.cpp",
-      "line": 21458,
+      "line": 21463,
       "min_args": 3,
       "exact": false
     },
     "--smoke-mld5-continuous-audio": {
       "file": "Main.cpp",
-      "line": 738,
+      "line": 739,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mld5-continuous-plan": {
       "file": "Main.cpp",
-      "line": 740,
+      "line": 741,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mld5-false-uv-audio": {
       "file": "Main.cpp",
-      "line": 732,
+      "line": 733,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mld5-live-view": {
       "file": "Main.cpp",
-      "line": 746,
+      "line": 747,
       "min_args": 2,
       "exact": false
     },
     "--smoke-mld5-native-control": {
       "file": "Main.cpp",
-      "line": 736,
+      "line": 737,
       "min_args": 1,
       "exact": false
     },
@@ -10497,19 +10498,19 @@
     },
     "--smoke-mld5-picker": {
       "file": "Main.cpp",
-      "line": 1837,
+      "line": 1842,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mld5-recovered": {
       "file": "Main.cpp",
-      "line": 750,
+      "line": 751,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mld5-render-order-ui": {
       "file": "Main.cpp",
-      "line": 744,
+      "line": 745,
       "min_args": 1,
       "exact": false
     },
@@ -10533,61 +10534,61 @@
     },
     "--smoke-mld5-source-pitch-recovery": {
       "file": "Main.cpp",
-      "line": 734,
+      "line": 735,
       "min_args": 1,
       "exact": false
     },
     "--smoke-model-self-check": {
       "file": "Main.cpp",
-      "line": 2116,
+      "line": 2121,
       "min_args": 0,
       "exact": false
     },
     "--smoke-modeless-oto": {
       "file": "Main.cpp",
-      "line": 1867,
+      "line": 1872,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mou-boundary-drag": {
       "file": "Main.cpp",
-      "line": 3401,
+      "line": 3406,
       "min_args": 2,
       "exact": false
     },
     "--smoke-mou-consonant-ticks": {
       "file": "Main.cpp",
-      "line": 3248,
+      "line": 3253,
       "min_args": 2,
       "exact": false
     },
     "--smoke-mou-note-regions": {
       "file": "Main.cpp",
-      "line": 5367,
+      "line": 5372,
       "min_args": 3,
       "exact": false
     },
     "--smoke-mou-oto-file": {
       "file": "Main.cpp",
-      "line": 3552,
+      "line": 3557,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mou-panel-counts": {
       "file": "Main.cpp",
-      "line": 3157,
+      "line": 3162,
       "min_args": 1,
       "exact": false
     },
     "--smoke-mou-to-jie": {
       "file": "Main.cpp",
-      "line": 1855,
+      "line": 1860,
       "min_args": 1,
       "exact": false
     },
     "--smoke-named-vowel": {
       "file": "Main.cpp",
-      "line": 1309,
+      "line": 1314,
       "min_args": 1,
       "exact": false
     },
@@ -10617,37 +10618,43 @@
     },
     "--smoke-native-async-preparation": {
       "file": "Main.cpp",
-      "line": 430,
+      "line": 431,
+      "min_args": 1,
+      "exact": false
+    },
+    "--smoke-native-audio-coverage": {
+      "file": "Main.cpp",
+      "line": 1214,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-audio-disconnect": {
       "file": "Main.cpp",
-      "line": 2223,
+      "line": 2228,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-audio-link": {
       "file": "Main.cpp",
-      "line": 2072,
+      "line": 2077,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-audio-overlap": {
       "file": "Main.cpp",
-      "line": 2031,
+      "line": 2036,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-audio-overlap-focus": {
       "file": "Main.cpp",
-      "line": 2025,
+      "line": 2030,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-audio-trim": {
       "file": "Main.cpp",
-      "line": 2207,
+      "line": 2212,
       "min_args": 1,
       "exact": false
     },
@@ -10701,7 +10708,7 @@
     },
     "--smoke-native-auto-material-ui": {
       "file": "Main.cpp",
-      "line": 473,
+      "line": 474,
       "min_args": 1,
       "exact": false
     },
@@ -10725,37 +10732,37 @@
     },
     "--smoke-native-boundary-stretch": {
       "file": "Main.cpp",
-      "line": 2126,
+      "line": 2131,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-connection-graph": {
       "file": "Main.cpp",
-      "line": 1403,
+      "line": 1408,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-consonant-display": {
       "file": "Main.cpp",
-      "line": 2059,
+      "line": 2064,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-consonant-merge-detection": {
       "file": "Main.cpp",
-      "line": 921,
+      "line": 922,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-consonant-merge-model": {
       "file": "Main.cpp",
-      "line": 926,
+      "line": 927,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-consonant-merge-plan": {
       "file": "Main.cpp",
-      "line": 931,
+      "line": 932,
       "min_args": 1,
       "exact": false
     },
@@ -10767,7 +10774,7 @@
     },
     "--smoke-native-crossfade-handle": {
       "file": "Main.cpp",
-      "line": 2129,
+      "line": 2134,
       "min_args": 1,
       "exact": false
     },
@@ -10797,19 +10804,19 @@
     },
     "--smoke-native-edge-profile-gui": {
       "file": "Main.cpp",
-      "line": 691,
+      "line": 692,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-envelope": {
       "file": "Main.cpp",
-      "line": 1877,
+      "line": 1882,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-envelope-base": {
       "file": "Main.cpp",
-      "line": 18284,
+      "line": 18289,
       "min_args": 0,
       "exact": false
     },
@@ -10821,25 +10828,25 @@
     },
     "--smoke-native-force-connection": {
       "file": "Main.cpp",
-      "line": 1126,
+      "line": 1127,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-force-connection-ui": {
       "file": "Main.cpp",
-      "line": 1120,
+      "line": 1121,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-gap-stretch": {
       "file": "Main.cpp",
-      "line": 2183,
+      "line": 2188,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-hjm": {
       "file": "Main.cpp",
-      "line": 9874,
+      "line": 9879,
       "min_args": 0,
       "exact": false
     },
@@ -10851,37 +10858,37 @@
     },
     "--smoke-native-import-display": {
       "file": "Main.cpp",
-      "line": 2132,
+      "line": 2137,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-import-performance": {
       "file": "Main.cpp",
-      "line": 2236,
+      "line": 2241,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-incremental": {
       "file": "Main.cpp",
-      "line": 1757,
+      "line": 1762,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-initial-pitch": {
       "file": "Main.cpp",
-      "line": 2135,
+      "line": 2140,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-linked-envelope": {
       "file": "Main.cpp",
-      "line": 1907,
+      "line": 1912,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-linked-pitch": {
       "file": "Main.cpp",
-      "line": 2037,
+      "line": 2042,
       "min_args": 1,
       "exact": false
     },
@@ -10893,25 +10900,25 @@
     },
     "--smoke-native-logical-transition-registration": {
       "file": "Main.cpp",
-      "line": 941,
+      "line": 942,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-loudness": {
       "file": "Main.cpp",
-      "line": 2138,
+      "line": 2143,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-manual-material-bridge": {
       "file": "Main.cpp",
-      "line": 425,
+      "line": 426,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-manual-material-bridge-real": {
       "file": "Main.cpp",
-      "line": 420,
+      "line": 421,
       "min_args": 3,
       "exact": false
     },
@@ -10923,7 +10930,7 @@
     },
     "--smoke-native-material-appearance": {
       "file": "Main.cpp",
-      "line": 1066,
+      "line": 1067,
       "min_args": 1,
       "exact": false
     },
@@ -10935,7 +10942,7 @@
     },
     "--smoke-native-material-overlap": {
       "file": "Main.cpp",
-      "line": 685,
+      "line": 686,
       "min_args": 1,
       "exact": false
     },
@@ -10953,13 +10960,13 @@
     },
     "--smoke-native-melodyne-yellow": {
       "file": "Main.cpp",
-      "line": 760,
+      "line": 761,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-midi-material": {
       "file": "Main.cpp",
-      "line": 1061,
+      "line": 1062,
       "min_args": 1,
       "exact": false
     },
@@ -10977,7 +10984,7 @@
     },
     "--smoke-native-modulation-inspector": {
       "file": "Main.cpp",
-      "line": 442,
+      "line": 443,
       "min_args": 1,
       "exact": false
     },
@@ -10995,13 +11002,13 @@
     },
     "--smoke-native-noise": {
       "file": "Main.cpp",
-      "line": 1773,
+      "line": 1778,
       "min_args": 3,
       "exact": false
     },
     "--smoke-native-noise-option": {
       "file": "Main.cpp",
-      "line": 1749,
+      "line": 1754,
       "min_args": 2,
       "exact": false
     },
@@ -11013,43 +11020,43 @@
     },
     "--smoke-native-note-clicks": {
       "file": "Main.cpp",
-      "line": 1083,
+      "line": 1084,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-note-copy-paste": {
       "file": "Main.cpp",
-      "line": 2229,
+      "line": 2234,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-note-join": {
       "file": "Main.cpp",
-      "line": 2078,
+      "line": 2083,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-note-move": {
       "file": "Main.cpp",
-      "line": 2013,
+      "line": 2018,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-note-separation": {
       "file": "Main.cpp",
-      "line": 2175,
+      "line": 2180,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-note-transition-menu": {
       "file": "Main.cpp",
-      "line": 794,
+      "line": 795,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-nsf-compatibility": {
       "file": "Main.cpp",
-      "line": 1340,
+      "line": 1345,
       "min_args": 1,
       "exact": false
     },
@@ -11061,43 +11068,43 @@
     },
     "--smoke-native-partial-cut-drag-gesture": {
       "file": "Main.cpp",
-      "line": 903,
+      "line": 904,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-partial-cut-move": {
       "file": "Main.cpp",
-      "line": 916,
+      "line": 917,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-permanent-seam": {
       "file": "Main.cpp",
-      "line": 764,
+      "line": 765,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-pitch-points": {
       "file": "Main.cpp",
-      "line": 7299,
+      "line": 7304,
       "min_args": 0,
       "exact": false
     },
     "--smoke-native-pitch-seam": {
       "file": "Main.cpp",
-      "line": 7227,
+      "line": 7232,
       "min_args": 0,
       "exact": false
     },
     "--smoke-native-pitch-visibility": {
       "file": "Main.cpp",
-      "line": 2066,
+      "line": 2071,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-point-first": {
       "file": "Main.cpp",
-      "line": 2141,
+      "line": 2146,
       "min_args": 1,
       "exact": false
     },
@@ -11109,97 +11116,97 @@
     },
     "--smoke-native-pronunciation-edge-edit": {
       "file": "Main.cpp",
-      "line": 696,
+      "line": 697,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-real-multi-split-audio": {
       "file": "Main.cpp",
-      "line": 828,
+      "line": 829,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-reference-pitch": {
       "file": "Main.cpp",
-      "line": 2145,
+      "line": 2150,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-rendered-waveform": {
       "file": "Main.cpp",
-      "line": 2006,
+      "line": 2011,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-score-material-replacement": {
       "file": "Main.cpp",
-      "line": 1017,
+      "line": 1018,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-score-replacement-ui": {
       "file": "Main.cpp",
-      "line": 1011,
+      "line": 1012,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-seam-ui": {
       "file": "Main.cpp",
-      "line": 2148,
+      "line": 2153,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-separation-ui": {
       "file": "Main.cpp",
-      "line": 2179,
+      "line": 2184,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-shutdown": {
       "file": "Main.cpp",
-      "line": 1765,
+      "line": 1770,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-source-assembly": {
       "file": "Main.cpp",
-      "line": 706,
+      "line": 707,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-source-edge-mixer": {
       "file": "Main.cpp",
-      "line": 1006,
+      "line": 1007,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-source-edge-plan": {
       "file": "Main.cpp",
-      "line": 1137,
+      "line": 1138,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-source-pitch": {
       "file": "Main.cpp",
-      "line": 2243,
+      "line": 2248,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-source-pitch-restore": {
       "file": "Main.cpp",
-      "line": 2019,
+      "line": 2024,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-source-reopen-scope": {
       "file": "Main.cpp",
-      "line": 679,
+      "line": 680,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-source-slice-edges": {
       "file": "Main.cpp",
-      "line": 701,
+      "line": 702,
       "min_args": 1,
       "exact": false
     },
@@ -11211,73 +11218,73 @@
     },
     "--smoke-native-source-trend": {
       "file": "Main.cpp",
-      "line": 1051,
+      "line": 1052,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-sparse-pitch": {
       "file": "Main.cpp",
-      "line": 2151,
+      "line": 2156,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-split-transition-detection": {
       "file": "Main.cpp",
-      "line": 946,
+      "line": 947,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-split-transition-mixer": {
       "file": "Main.cpp",
-      "line": 951,
+      "line": 952,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-split-transition-plan": {
       "file": "Main.cpp",
-      "line": 956,
+      "line": 957,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-time-handles": {
       "file": "Main.cpp",
-      "line": 2197,
+      "line": 2202,
       "min_args": 1,
       "exact": true
     },
     "--smoke-native-timing": {
       "file": "Main.cpp",
-      "line": 9782,
+      "line": 9787,
       "min_args": 0,
       "exact": false
     },
     "--smoke-native-transition-detection": {
       "file": "Main.cpp",
-      "line": 1046,
+      "line": 1047,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-transition-shape": {
       "file": "Main.cpp",
-      "line": 1056,
+      "line": 1057,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-trim-edges": {
       "file": "Main.cpp",
-      "line": 2188,
+      "line": 2193,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-trim-expand": {
       "file": "Main.cpp",
-      "line": 2083,
+      "line": 2088,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-unpitched-regions": {
       "file": "Main.cpp",
-      "line": 2051,
+      "line": 2056,
       "min_args": 1,
       "exact": false
     },
@@ -11295,67 +11302,67 @@
     },
     "--smoke-native-vibrato": {
       "file": "Main.cpp",
-      "line": 1732,
+      "line": 1737,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-vibrato-render": {
       "file": "Main.cpp",
-      "line": 1743,
+      "line": 1748,
       "min_args": 2,
       "exact": false
     },
     "--smoke-native-virtual-auto": {
       "file": "Main.cpp",
-      "line": 961,
+      "line": 962,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-chain-extension": {
       "file": "Main.cpp",
-      "line": 868,
+      "line": 869,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-chain-shared": {
       "file": "Main.cpp",
-      "line": 883,
+      "line": 884,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-connection-ui": {
       "file": "Main.cpp",
-      "line": 936,
+      "line": 937,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-coupled-move": {
       "file": "Main.cpp",
-      "line": 789,
+      "line": 790,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-curve-tool": {
       "file": "Main.cpp",
-      "line": 843,
+      "line": 844,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-entrypoints": {
       "file": "Main.cpp",
-      "line": 991,
+      "line": 992,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-export-parity": {
       "file": "Main.cpp",
-      "line": 893,
+      "line": 894,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-flat-bezier": {
       "file": "Main.cpp",
-      "line": 784,
+      "line": 785,
       "min_args": 1,
       "exact": false
     },
@@ -11367,313 +11374,313 @@
     },
     "--smoke-native-virtual-glide-audio": {
       "file": "Main.cpp",
-      "line": 898,
+      "line": 899,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-groups": {
       "file": "Main.cpp",
-      "line": 2154,
+      "line": 2159,
       "min_args": 3,
       "exact": false
     },
     "--smoke-native-virtual-handover-gesture": {
       "file": "Main.cpp",
-      "line": 779,
+      "line": 780,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-handover-window": {
       "file": "Main.cpp",
-      "line": 774,
+      "line": 775,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-hop-curve": {
       "file": "Main.cpp",
-      "line": 833,
+      "line": 834,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-mixer": {
       "file": "Main.cpp",
-      "line": 986,
+      "line": 987,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-model": {
       "file": "Main.cpp",
-      "line": 996,
+      "line": 997,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-move": {
       "file": "Main.cpp",
-      "line": 971,
+      "line": 972,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-multi-split": {
       "file": "Main.cpp",
-      "line": 863,
+      "line": 864,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-nonlinear-curve": {
       "file": "Main.cpp",
-      "line": 848,
+      "line": 849,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-outer-trim": {
       "file": "Main.cpp",
-      "line": 762,
+      "line": 763,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-peer-waveform": {
       "file": "Main.cpp",
-      "line": 838,
+      "line": 839,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-pitch-edit": {
       "file": "Main.cpp",
-      "line": 966,
+      "line": 967,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-pitch-plan": {
       "file": "Main.cpp",
-      "line": 981,
+      "line": 982,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-pitch-request": {
       "file": "Main.cpp",
-      "line": 976,
+      "line": 977,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-plan": {
       "file": "Main.cpp",
-      "line": 1001,
+      "line": 1002,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-same-file-skip": {
       "file": "Main.cpp",
-      "line": 853,
+      "line": 854,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-shared-pitch-gesture": {
       "file": "Main.cpp",
-      "line": 878,
+      "line": 879,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-single-line": {
       "file": "Main.cpp",
-      "line": 769,
+      "line": 770,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-unavailable-group": {
       "file": "Main.cpp",
-      "line": 873,
+      "line": 874,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-virtual-waveform-hash": {
       "file": "Main.cpp",
-      "line": 888,
+      "line": 889,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-waveform-preview": {
       "file": "Main.cpp",
-      "line": 2251,
+      "line": 2256,
       "min_args": 1,
       "exact": false
     },
     "--smoke-native-workflow-e2e": {
       "file": "Main.cpp",
-      "line": 1346,
+      "line": 1351,
       "min_args": 2,
       "exact": false
     },
     "--smoke-new-track-draw": {
       "file": "Main.cpp",
-      "line": 8772,
+      "line": 8777,
       "min_args": 0,
       "exact": false
     },
     "--smoke-normal-display": {
       "file": "Main.cpp",
-      "line": 1966,
+      "line": 1971,
       "min_args": 1,
       "exact": false
     },
     "--smoke-note-across-tracks": {
       "file": "Main.cpp",
-      "line": 6774,
+      "line": 6779,
       "min_args": 0,
       "exact": false
     },
     "--smoke-note-drag-threshold": {
       "file": "Main.cpp",
-      "line": 20342,
+      "line": 20347,
       "min_args": 1,
       "exact": false
     },
     "--smoke-note-hints": {
       "file": "Main.cpp",
-      "line": 1974,
+      "line": 1979,
       "min_args": 1,
       "exact": false
     },
     "--smoke-note-material-local-override": {
       "file": "Main.cpp",
-      "line": 1253,
+      "line": 1258,
       "min_args": 1,
       "exact": false
     },
     "--smoke-note-menu-split": {
       "file": "Main.cpp",
-      "line": 7666,
+      "line": 7671,
       "min_args": 0,
       "exact": false
     },
     "--smoke-note-oto": {
       "file": "Main.cpp",
-      "line": 16141,
+      "line": 16146,
       "min_args": 0,
       "exact": false
     },
     "--smoke-note-stp": {
       "file": "Main.cpp",
-      "line": 17397,
+      "line": 17402,
       "min_args": 0,
       "exact": false
     },
     "--smoke-note-waveform": {
       "file": "Main.cpp",
-      "line": 12278,
+      "line": 12283,
       "min_args": 2,
       "exact": false
     },
     "--smoke-nsf-native-expression": {
       "file": "Main.cpp",
-      "line": 1389,
+      "line": 1394,
       "min_args": 1,
       "exact": false
     },
     "--smoke-nsf-picker": {
       "file": "Main.cpp",
-      "line": 1839,
+      "line": 1844,
       "min_args": 0,
       "exact": false
     },
     "--smoke-nsf-pitch-transitions": {
       "file": "Main.cpp",
-      "line": 1811,
+      "line": 1816,
       "min_args": 2,
       "exact": false
     },
     "--smoke-nsf-project-note": {
       "file": "Main.cpp",
-      "line": 2364,
+      "line": 2369,
       "min_args": 4,
       "exact": false
     },
     "--smoke-nsf-regions": {
       "file": "Main.cpp",
-      "line": 1803,
+      "line": 1808,
       "min_args": 2,
       "exact": false
     },
     "--smoke-nsf-utau-f0": {
       "file": "Main.cpp",
-      "line": 18448,
+      "line": 18453,
       "min_args": 0,
       "exact": false
     },
     "--smoke-nsf-utau-mix": {
       "file": "Main.cpp",
-      "line": 18493,
+      "line": 18498,
       "min_args": 0,
       "exact": false
     },
     "--smoke-nsf-utau-phrase": {
       "file": "Main.cpp",
-      "line": 18368,
+      "line": 18373,
       "min_args": 0,
       "exact": false
     },
     "--smoke-nsf-utau-plan": {
       "file": "Main.cpp",
-      "line": 18558,
+      "line": 18563,
       "min_args": 0,
       "exact": false
     },
     "--smoke-nsf-utau-synth": {
       "file": "Main.cpp",
-      "line": 18400,
+      "line": 18405,
       "min_args": 0,
       "exact": false
     },
     "--smoke-oto-audio": {
       "file": "Main.cpp",
-      "line": 18780,
+      "line": 18785,
       "min_args": 1,
       "exact": false
     },
     "--smoke-oto-continuity": {
       "file": "Main.cpp",
-      "line": 1872,
+      "line": 1877,
       "min_args": 1,
       "exact": false
     },
     "--smoke-oto-editor": {
       "file": "Main.cpp",
-      "line": 2584,
+      "line": 2589,
       "min_args": 2,
       "exact": false
     },
     "--smoke-oto-hjm-discipline": {
       "file": "Main.cpp",
-      "line": 18666,
+      "line": 18671,
       "min_args": 1,
       "exact": false
     },
     "--smoke-oto-overlap": {
       "file": "Main.cpp",
-      "line": 1861,
+      "line": 1866,
       "min_args": 1,
       "exact": false
     },
     "--smoke-oto-playback": {
       "file": "Main.cpp",
-      "line": 2384,
+      "line": 2389,
       "min_args": 0,
       "exact": false
     },
     "--smoke-oto-provenance": {
       "file": "Main.cpp",
-      "line": 491,
+      "line": 492,
       "min_args": 1,
       "exact": false
     },
     "--smoke-oto-spectrum": {
       "file": "Main.cpp",
-      "line": 21367,
+      "line": 21372,
       "min_args": 1,
       "exact": false
     },
     "--smoke-otto-material": {
       "file": "Main.cpp",
-      "line": 1473,
+      "line": 1478,
       "min_args": 0,
       "exact": false
     },
@@ -11685,55 +11692,55 @@
     },
     "--smoke-output-engine": {
       "file": "Main.cpp",
-      "line": 1723,
+      "line": 1728,
       "min_args": 3,
       "exact": false
     },
     "--smoke-output-selection": {
       "file": "Main.cpp",
-      "line": 616,
+      "line": 617,
       "min_args": 1,
       "exact": true
     },
     "--smoke-output-watch-fixture": {
       "file": "Main.cpp",
-      "line": 1660,
+      "line": 1665,
       "min_args": 1,
       "exact": true
     },
     "--smoke-overlap-selector": {
       "file": "Main.cpp",
-      "line": 1288,
+      "line": 1293,
       "min_args": 1,
       "exact": false
     },
     "--smoke-pane-split": {
       "file": "Main.cpp",
-      "line": 570,
+      "line": 571,
       "min_args": 1,
       "exact": true
     },
     "--smoke-paste-at-pointer": {
       "file": "Main.cpp",
-      "line": 7523,
+      "line": 7528,
       "min_args": 0,
       "exact": false
     },
     "--smoke-paste-notes": {
       "file": "Main.cpp",
-      "line": 19271,
+      "line": 19276,
       "min_args": 1,
       "exact": false
     },
     "--smoke-piano-roll": {
       "file": "Main.cpp",
-      "line": 21053,
+      "line": 21058,
       "min_args": 1,
       "exact": false
     },
     "--smoke-piano-transport": {
       "file": "Main.cpp",
-      "line": 1645,
+      "line": 1650,
       "min_args": 1,
       "exact": false
     },
@@ -11745,7 +11752,7 @@
     },
     "--smoke-pitch-line": {
       "file": "Main.cpp",
-      "line": 9330,
+      "line": 9335,
       "min_args": 0,
       "exact": false
     },
@@ -11757,133 +11764,133 @@
     },
     "--smoke-pitch-point-selection": {
       "file": "Main.cpp",
-      "line": 1892,
+      "line": 1897,
       "min_args": 1,
       "exact": false
     },
     "--smoke-play-until": {
       "file": "Main.cpp",
-      "line": 19944,
+      "line": 19949,
       "min_args": 1,
       "exact": false
     },
     "--smoke-playback-priority": {
       "file": "Main.cpp",
-      "line": 1917,
+      "line": 1922,
       "min_args": 2,
       "exact": false
     },
     "--smoke-playback-recovery": {
       "file": "Main.cpp",
-      "line": 1656,
+      "line": 1661,
       "min_args": 2,
       "exact": true
     },
     "--smoke-playhead-band": {
       "file": "Main.cpp",
-      "line": 20548,
+      "line": 20553,
       "min_args": 1,
       "exact": false
     },
     "--smoke-point-first-pitch": {
       "file": "Main.cpp",
-      "line": 2157,
+      "line": 2162,
       "min_args": 2,
       "exact": false
     },
     "--smoke-point-group": {
       "file": "Main.cpp",
-      "line": 1897,
+      "line": 1902,
       "min_args": 1,
       "exact": false
     },
     "--smoke-prefix-jie": {
       "file": "Main.cpp",
-      "line": 16571,
+      "line": 16576,
       "min_args": 0,
       "exact": false
     },
     "--smoke-prefix-map": {
       "file": "Main.cpp",
-      "line": 3490,
+      "line": 3495,
       "min_args": 2,
       "exact": false
     },
     "--smoke-prefix-note": {
       "file": "Main.cpp",
-      "line": 16725,
+      "line": 16730,
       "min_args": 0,
       "exact": false
     },
     "--smoke-prefix-pair": {
       "file": "Main.cpp",
-      "line": 1268,
+      "line": 1273,
       "min_args": 1,
       "exact": true
     },
     "--smoke-prefix-waveform": {
       "file": "Main.cpp",
-      "line": 1950,
+      "line": 1955,
       "min_args": 3,
       "exact": false
     },
     "--smoke-project-material-memory": {
       "file": "Main.cpp",
-      "line": 1431,
+      "line": 1436,
       "min_args": 1,
       "exact": false
     },
     "--smoke-project-material-registration": {
       "file": "Main.cpp",
-      "line": 1248,
+      "line": 1253,
       "min_args": 1,
       "exact": false
     },
     "--smoke-project-material-registration-model": {
       "file": "Main.cpp",
-      "line": 1243,
+      "line": 1248,
       "min_args": 1,
       "exact": false
     },
     "--smoke-project-safety": {
       "file": "Main.cpp",
-      "line": 1958,
+      "line": 1963,
       "min_args": 1,
       "exact": false
     },
     "--smoke-project-sharing": {
       "file": "Main.cpp",
-      "line": 1919,
+      "line": 1924,
       "min_args": 1,
       "exact": true
     },
     "--smoke-project-voicebank-assets": {
       "file": "Main.cpp",
-      "line": 18807,
+      "line": 18812,
       "min_args": 1,
       "exact": false
     },
     "--smoke-pronunciation-timing": {
       "file": "Main.cpp",
-      "line": 1320,
+      "line": 1325,
       "min_args": 1,
       "exact": false
     },
     "--smoke-psola-speech": {
       "file": "Main.cpp",
-      "line": 1832,
+      "line": 1837,
       "min_args": 1,
       "exact": false
     },
     "--smoke-reference-layered-real-project": {
       "file": "Main.cpp",
-      "line": 748,
+      "line": 749,
       "min_args": 3,
       "exact": false
     },
     "--smoke-reference-track": {
       "file": "Main.cpp",
-      "line": 7079,
+      "line": 7084,
       "min_args": 0,
       "exact": false
     },
@@ -11895,37 +11902,37 @@
     },
     "--smoke-region-guides": {
       "file": "Main.cpp",
-      "line": 5653,
+      "line": 5658,
       "min_args": 1,
       "exact": false
     },
     "--smoke-region-split": {
       "file": "Main.cpp",
-      "line": 19710,
+      "line": 19715,
       "min_args": 2,
       "exact": false
     },
     "--smoke-registered-project-audio": {
       "file": "Main.cpp",
-      "line": 1202,
+      "line": 1203,
       "min_args": 3,
       "exact": false
     },
     "--smoke-registration-facts": {
       "file": "Main.cpp",
-      "line": 1208,
+      "line": 1209,
       "min_args": 1,
       "exact": false
     },
     "--smoke-registration-japanese-choice": {
       "file": "Main.cpp",
-      "line": 716,
+      "line": 717,
       "min_args": 1,
       "exact": false
     },
     "--smoke-render-capability": {
       "file": "Main.cpp",
-      "line": 18615,
+      "line": 18620,
       "min_args": 0,
       "exact": false
     },
@@ -11937,49 +11944,49 @@
     },
     "--smoke-render-order": {
       "file": "Main.cpp",
-      "line": 18036,
+      "line": 18041,
       "min_args": 0,
       "exact": false
     },
     "--smoke-rest-lyric": {
       "file": "Main.cpp",
-      "line": 5823,
+      "line": 5828,
       "min_args": 2,
       "exact": false
     },
     "--smoke-rest-playback": {
       "file": "Main.cpp",
-      "line": 5727,
+      "line": 5732,
       "min_args": 3,
       "exact": false
     },
     "--smoke-ripple-delete": {
       "file": "Main.cpp",
-      "line": 19182,
+      "line": 19187,
       "min_args": 1,
       "exact": false
     },
     "--smoke-roll-cull": {
       "file": "Main.cpp",
-      "line": 20601,
+      "line": 20606,
       "min_args": 1,
       "exact": false
     },
     "--smoke-roll-drag": {
       "file": "Main.cpp",
-      "line": 20417,
+      "line": 20422,
       "min_args": 1,
       "exact": false
     },
     "--smoke-roll-timing": {
       "file": "Main.cpp",
-      "line": 20674,
+      "line": 20679,
       "min_args": 1,
       "exact": false
     },
     "--smoke-save-point": {
       "file": "Main.cpp",
-      "line": 1929,
+      "line": 1934,
       "min_args": 1,
       "exact": true
     },
@@ -11991,157 +11998,157 @@
     },
     "--smoke-scroll-sync": {
       "file": "Main.cpp",
-      "line": 20161,
+      "line": 20166,
       "min_args": 1,
       "exact": false
     },
     "--smoke-scroll-zoom": {
       "file": "Main.cpp",
-      "line": 2318,
+      "line": 2323,
       "min_args": 1,
       "exact": false
     },
     "--smoke-selection-transport-fixture": {
       "file": "Main.cpp",
-      "line": 1636,
+      "line": 1641,
       "min_args": 1,
       "exact": true
     },
     "--smoke-shared-pitch-line": {
       "file": "Main.cpp",
-      "line": 11421,
+      "line": 11426,
       "min_args": 0,
       "exact": false
     },
     "--smoke-single-entry-ui": {
       "file": "Main.cpp",
-      "line": 1381,
+      "line": 1386,
       "min_args": 1,
       "exact": false
     },
     "--smoke-single-syllable": {
       "file": "Main.cpp",
-      "line": 8327,
+      "line": 8332,
       "min_args": 0,
       "exact": false
     },
     "--smoke-source-breathiness": {
       "file": "Main.cpp",
-      "line": 2044,
+      "line": 2049,
       "min_args": 1,
       "exact": false
     },
     "--smoke-source-edit-view": {
       "file": "Main.cpp",
-      "line": 2875,
+      "line": 2880,
       "min_args": 1,
       "exact": false
     },
     "--smoke-source-preview-ui": {
       "file": "Main.cpp",
-      "line": 1142,
+      "line": 1143,
       "min_args": 1,
       "exact": false
     },
     "--smoke-splice-editing": {
       "file": "Main.cpp",
-      "line": 1213,
+      "line": 1218,
       "min_args": 1,
       "exact": false
     },
     "--smoke-splice-editor": {
       "file": "Main.cpp",
-      "line": 2218,
+      "line": 2223,
       "min_args": 1,
       "exact": false
     },
     "--smoke-splice-envelope": {
       "file": "Main.cpp",
-      "line": 2707,
+      "line": 2712,
       "min_args": 1,
       "exact": false
     },
     "--smoke-splice-pitch": {
       "file": "Main.cpp",
-      "line": 1218,
+      "line": 1223,
       "min_args": 1,
       "exact": false
     },
     "--smoke-stretch-items": {
       "file": "Main.cpp",
-      "line": 17984,
+      "line": 17989,
       "min_args": 0,
       "exact": false
     },
     "--smoke-syllable-cuts": {
       "file": "Main.cpp",
-      "line": 8145,
+      "line": 8150,
       "min_args": 0,
       "exact": false
     },
     "--smoke-teio-transition-registration": {
       "file": "Main.cpp",
-      "line": 1041,
+      "line": 1042,
       "min_args": 3,
       "exact": false
     },
     "--smoke-tempo-change": {
       "file": "Main.cpp",
-      "line": 2335,
+      "line": 2340,
       "min_args": 0,
       "exact": false
     },
     "--smoke-time-handles": {
       "file": "Main.cpp",
-      "line": 2202,
+      "line": 2207,
       "min_args": 1,
       "exact": false
     },
     "--smoke-time-handles-mld5": {
       "file": "Main.cpp",
-      "line": 2197,
+      "line": 2202,
       "min_args": 1,
       "exact": true
     },
     "--smoke-timeline-notes": {
       "file": "Main.cpp",
-      "line": 2259,
+      "line": 2264,
       "min_args": 1,
       "exact": false
     },
     "--smoke-timeline-pit": {
       "file": "Main.cpp",
-      "line": 2344,
+      "line": 2349,
       "min_args": 0,
       "exact": false
     },
     "--smoke-timeline-selection": {
       "file": "Main.cpp",
-      "line": 2283,
+      "line": 2288,
       "min_args": 1,
       "exact": false
     },
     "--smoke-track-area-menu": {
       "file": "Main.cpp",
-      "line": 17883,
+      "line": 17888,
       "min_args": 0,
       "exact": false
     },
     "--smoke-track-editing-interfaces-ui": {
       "file": "Main.cpp",
-      "line": 632,
+      "line": 633,
       "min_args": 1,
       "exact": false
     },
     "--smoke-track-editor-view": {
       "file": "Main.cpp",
-      "line": 582,
+      "line": 583,
       "min_args": 1,
       "exact": false
     },
     "--smoke-track-gain-envelope": {
       "file": "Main.cpp",
-      "line": 1998,
+      "line": 2003,
       "min_args": 1,
       "exact": false
     },
@@ -12153,139 +12160,139 @@
     },
     "--smoke-track-pitch-scope": {
       "file": "Main.cpp",
-      "line": 1299,
+      "line": 1304,
       "min_args": 1,
       "exact": false
     },
     "--smoke-track-reorder": {
       "file": "Main.cpp",
-      "line": 577,
+      "line": 578,
       "min_args": 1,
       "exact": false
     },
     "--smoke-track-source-pitch": {
       "file": "Main.cpp",
-      "line": 2160,
+      "line": 2165,
       "min_args": 1,
       "exact": false
     },
     "--smoke-track-toggle-tips": {
       "file": "Main.cpp",
-      "line": 17636,
+      "line": 17641,
       "min_args": 0,
       "exact": false
     },
     "--smoke-track-types": {
       "file": "Main.cpp",
-      "line": 620,
+      "line": 621,
       "min_args": 1,
       "exact": false
     },
     "--smoke-track-views": {
       "file": "Main.cpp",
-      "line": 587,
+      "line": 588,
       "min_args": 1,
       "exact": true
     },
     "--smoke-transition-pair-import-options": {
       "file": "Main.cpp",
-      "line": 756,
+      "line": 757,
       "min_args": 1,
       "exact": false
     },
     "--smoke-translation-file": {
       "file": "Main.cpp",
-      "line": 1027,
+      "line": 1028,
       "min_args": 1,
       "exact": false
     },
     "--smoke-translation-no-file": {
       "file": "Main.cpp",
-      "line": 1022,
+      "line": 1023,
       "min_args": 1,
       "exact": false
     },
     "--smoke-tts-material-import": {
       "file": "Main.cpp",
-      "line": 2163,
+      "line": 2168,
       "min_args": 2,
       "exact": false
     },
     "--smoke-tts-plugin": {
       "file": "Main.cpp",
-      "line": 2166,
+      "line": 2171,
       "min_args": 1,
       "exact": false
     },
     "--smoke-tts-transfer": {
       "file": "Main.cpp",
-      "line": 550,
+      "line": 551,
       "min_args": 1,
       "exact": true
     },
     "--smoke-tuning-fragment-store": {
       "file": "Main.cpp",
-      "line": 1071,
+      "line": 1072,
       "min_args": 1,
       "exact": false
     },
     "--smoke-unified-draw-action": {
       "file": "Main.cpp",
-      "line": 1367,
+      "line": 1372,
       "min_args": 1,
       "exact": false
     },
     "--smoke-unified-material-editor": {
       "file": "Main.cpp",
-      "line": 1415,
+      "line": 1420,
       "min_args": 1,
       "exact": false
     },
     "--smoke-unsaved-project": {
       "file": "Main.cpp",
-      "line": 1930,
+      "line": 1935,
       "min_args": 1,
       "exact": false
     },
     "--smoke-ust": {
       "file": "Main.cpp",
-      "line": 15647,
+      "line": 15652,
       "min_args": 1,
       "exact": false
     },
     "--smoke-ust-encoding": {
       "file": "Main.cpp",
-      "line": 15495,
+      "line": 15500,
       "min_args": 1,
       "exact": false
     },
     "--smoke-ust-fidelity": {
       "file": "Main.cpp",
-      "line": 1918,
+      "line": 1923,
       "min_args": 1,
       "exact": false
     },
     "--smoke-ust-import": {
       "file": "Main.cpp",
-      "line": 15351,
+      "line": 15356,
       "min_args": 0,
       "exact": false
     },
     "--smoke-ust-pitch": {
       "file": "Main.cpp",
-      "line": 13224,
+      "line": 13229,
       "min_args": 0,
       "exact": false
     },
     "--smoke-ust-vibrato": {
       "file": "Main.cpp",
-      "line": 13796,
+      "line": 13801,
       "min_args": 0,
       "exact": false
     },
     "--smoke-ustx-importer": {
       "file": "Main.cpp",
-      "line": 656,
+      "line": 657,
       "min_args": 1,
       "exact": false
     },
@@ -12297,211 +12304,211 @@
     },
     "--smoke-utau": {
       "file": "Main.cpp",
-      "line": 21755,
+      "line": 21760,
       "min_args": 0,
       "exact": false
     },
     "--smoke-utau-mode": {
       "file": "Main.cpp",
-      "line": 3751,
+      "line": 3756,
       "min_args": 1,
       "exact": false
     },
     "--smoke-utau-overlap": {
       "file": "Main.cpp",
-      "line": 17082,
+      "line": 17087,
       "min_args": 0,
       "exact": false
     },
     "--smoke-utau-overlap-pitch": {
       "file": "Main.cpp",
-      "line": 1935,
+      "line": 1940,
       "min_args": 2,
       "exact": false
     },
     "--smoke-utau-resampler-settings": {
       "file": "Main.cpp",
-      "line": 604,
+      "line": 605,
       "min_args": 1,
       "exact": true
     },
     "--smoke-utau-selection": {
       "file": "Main.cpp",
-      "line": 21558,
+      "line": 21563,
       "min_args": 1,
       "exact": false
     },
     "--smoke-utau-selection-playback": {
       "file": "Main.cpp",
-      "line": 1650,
+      "line": 1655,
       "min_args": 1,
       "exact": false
     },
     "--smoke-utau-selection-scope": {
       "file": "Main.cpp",
-      "line": 524,
+      "line": 525,
       "min_args": 1,
       "exact": false
     },
     "--smoke-utau-voicebank": {
       "file": "Main.cpp",
-      "line": 21672,
+      "line": 21677,
       "min_args": 1,
       "exact": false
     },
     "--smoke-utau-waveform": {
       "file": "Main.cpp",
-      "line": 12584,
+      "line": 12589,
       "min_args": 2,
       "exact": false
     },
     "--smoke-variant-asset-ui": {
       "file": "Main.cpp",
-      "line": 506,
+      "line": 507,
       "min_args": 1,
       "exact": false
     },
     "--smoke-vertical-drag": {
       "file": "Main.cpp",
-      "line": 20068,
+      "line": 20073,
       "min_args": 1,
       "exact": false
     },
     "--smoke-vibrato-bake": {
       "file": "Main.cpp",
-      "line": 5254,
+      "line": 5259,
       "min_args": 1,
       "exact": false
     },
     "--smoke-vibrato-end": {
       "file": "Main.cpp",
-      "line": 11022,
+      "line": 11027,
       "min_args": 0,
       "exact": false
     },
     "--smoke-vibrato-presets": {
       "file": "Main.cpp",
-      "line": 19802,
+      "line": 19807,
       "min_args": 0,
       "exact": false
     },
     "--smoke-view-menu": {
       "file": "Main.cpp",
-      "line": 9621,
+      "line": 9626,
       "min_args": 0,
       "exact": false
     },
     "--smoke-voicebank-family": {
       "file": "Main.cpp",
-      "line": 511,
+      "line": 512,
       "min_args": 1,
       "exact": false
     },
     "--smoke-voicebank-import": {
       "file": "Main.cpp",
-      "line": 1817,
+      "line": 1822,
       "min_args": 2,
       "exact": false
     },
     "--smoke-voicebank-index": {
       "file": "Main.cpp",
-      "line": 12758,
+      "line": 12763,
       "min_args": 0,
       "exact": false
     },
     "--smoke-voicebank-multiselect": {
       "file": "Main.cpp",
-      "line": 608,
+      "line": 609,
       "min_args": 1,
       "exact": false
     },
     "--smoke-voicebank-selection": {
       "file": "Main.cpp",
-      "line": 1823,
+      "line": 1828,
       "min_args": 2,
       "exact": false
     },
     "--smoke-vowel-stretch-alignment": {
       "file": "Main.cpp",
-      "line": 1330,
+      "line": 1335,
       "min_args": 1,
       "exact": false
     },
     "--smoke-vowel-timing-audio": {
       "file": "Main.cpp",
-      "line": 1314,
+      "line": 1319,
       "min_args": 2,
       "exact": false
     },
     "--smoke-wav-export-options": {
       "file": "Main.cpp",
-      "line": 1550,
+      "line": 1555,
       "min_args": 1,
       "exact": false
     },
     "--smoke-waveform-alignment": {
       "file": "Main.cpp",
-      "line": 12079,
+      "line": 12084,
       "min_args": 2,
       "exact": false
     },
     "--smoke-waveform-toggle": {
       "file": "Main.cpp",
-      "line": 10133,
+      "line": 10138,
       "min_args": 0,
       "exact": false
     },
     "--smoke-wcs-case": {
       "file": "Main.cpp",
-      "line": 1931,
+      "line": 1936,
       "min_args": 1,
       "exact": false
     },
     "--smoke-wcs-dialect": {
       "file": "Main.cpp",
-      "line": 1954,
+      "line": 1959,
       "min_args": 1,
       "exact": true
     },
     "--smoke-wcs-k2-length": {
       "file": "Main.cpp",
-      "line": 18168,
+      "line": 18173,
       "min_args": 0,
       "exact": false
     },
     "--smoke-wcs-native": {
       "file": "Main.cpp",
-      "line": 2213,
+      "line": 2218,
       "min_args": 1,
       "exact": false
     },
     "--smoke-wcs-nonloop": {
       "file": "Main.cpp",
-      "line": 1780,
+      "line": 1785,
       "min_args": 2,
       "exact": false
     },
     "--smoke-wheel": {
       "file": "Main.cpp",
-      "line": 10092,
+      "line": 10097,
       "min_args": 0,
       "exact": false
     },
     "--smoke-world-source-assembly": {
       "file": "Main.cpp",
-      "line": 710,
+      "line": 711,
       "min_args": 1,
       "exact": false
     },
     "--smoke-wrench-sync": {
       "file": "Main.cpp",
-      "line": 1223,
+      "line": 1228,
       "min_args": 1,
       "exact": false
     },
     "--version": {
       "file": "Main.cpp",
-      "line": 362,
+      "line": 363,
       "min_args": 0,
       "exact": false
     }
@@ -12551,9 +12558,9 @@
     },
     {
       "file": "juce/src/ApplicationCommandIndex.inc",
-      "lines": 628,
-      "bytes": 26560,
-      "sha256": "d3a8acb3783def897edee6addb4f48762308d1600e10444af9b26f4a6b207e19"
+      "lines": 629,
+      "bytes": 26605,
+      "sha256": "ad6942101816d9c94c748168b956b1b7f0f7741b324bad4b90cf97a2900630e3"
     },
     {
       "file": "juce/src/AssetManagerComponent.cpp",
@@ -12581,9 +12588,9 @@
     },
     {
       "file": "juce/src/CandidateWaveformCache.h",
-      "lines": 114,
-      "bytes": 4803,
-      "sha256": "fcd4c05388c7ce69f339840a0bf87f5c9627b00288c29feb8ea862aa64b06c38"
+      "lines": 115,
+      "bytes": 4841,
+      "sha256": "5794f983e5a417a784be1bed175b5e68de2a1f2f01978fe5cc404757ec809e74"
     },
     {
       "file": "juce/src/ClipParts.h",
@@ -12845,9 +12852,9 @@
     },
     {
       "file": "juce/src/Main.cpp",
-      "lines": 22210,
-      "bytes": 1310921,
-      "sha256": "2df114f603fb4f9d2157ea8c0d40b6face983700fda85256adad0e9225e275d8"
+      "lines": 22215,
+      "bytes": 1311308,
+      "sha256": "a4c9c50ab09c13fe791b3970b10326bc914640d40b4543cfd87d58c79675db67"
     },
     {
       "file": "juce/src/MainAutoMaterialSelection.cpp",
@@ -12971,9 +12978,9 @@
     },
     {
       "file": "juce/src/MaterialInbox.h",
-      "lines": 152,
-      "bytes": 10408,
-      "sha256": "9e869af2f866d04ac2d70c6e9ab2656727e7e0dc77386ae745166dd35f08ca14"
+      "lines": 153,
+      "bytes": 10422,
+      "sha256": "da114cbc0c3eb6e91a92f35b765b6315d4b55420bc6e390b9a2f2ad06794dfc4"
     },
     {
       "file": "juce/src/MaterialJapaneseLanguage.h",
@@ -13115,9 +13122,9 @@
     },
     {
       "file": "juce/src/NativeAudioOverlap.h",
-      "lines": 314,
-      "bytes": 19306,
-      "sha256": "171e78e701ce35325c63e3077e3780ec699578e99c1cde4817be44dfe42a8002"
+      "lines": 322,
+      "bytes": 19465,
+      "sha256": "d54cfd2209a6f705c44d8ce3d89a2d40f642b06271cd4aa9e845bf6666d12c6d"
     },
     {
       "file": "juce/src/NativeAudioTrim.h",
@@ -13199,9 +13206,9 @@
     },
     {
       "file": "juce/src/NativeConsonantMergeDetection.h",
-      "lines": 79,
-      "bytes": 5815,
-      "sha256": "56ff757616e4c6d0db94c965116d7f58292f92160d654d8a183a316af5b7bb48"
+      "lines": 80,
+      "bytes": 5857,
+      "sha256": "1bf29bc99726a65a56628143a380d49d1cb227ad87d41478e2f42c276f98464b"
     },
     {
       "file": "juce/src/NativeConsonantMergeIO.h",
@@ -13259,9 +13266,9 @@
     },
     {
       "file": "juce/src/NativeLevelEnvelope.h",
-      "lines": 202,
-      "bytes": 8314,
-      "sha256": "9bdae21aeb149460b9997a003ce957171c9a8f69ef37ca49fb33321bf0f3bd6b"
+      "lines": 203,
+      "bytes": 8328,
+      "sha256": "0d6488e4047e1ec262bb23a54e7ac444740177f3d20bbeea57cd358072c69dbe"
     },
     {
       "file": "juce/src/NativeLogicalTransitionIO.h",
@@ -13295,9 +13302,9 @@
     },
     {
       "file": "juce/src/NativeMaterialAudibilityCache.h",
-      "lines": 60,
-      "bytes": 3793,
-      "sha256": "3fad57451ea7b13a8c56e0172cd650c0b107f0fe0535def82e956592d1b53fef"
+      "lines": 61,
+      "bytes": 3807,
+      "sha256": "e12ea2ac78712853c7e2caae9cd4d442e10b9d56b5ef94acf76087c0c28e32d8"
     },
     {
       "file": "juce/src/NativeMaterialContinuity.h",
@@ -13314,8 +13321,8 @@
     {
       "file": "juce/src/NativeMaterialWaveformEditor.cpp",
       "lines": 3172,
-      "bytes": 174464,
-      "sha256": "eda49ba96f35a35ef625b97b18bac5e4756575adf028ec402ec3bc9981643bf1"
+      "bytes": 174439,
+      "sha256": "de54eca65832a18326975bce0e037e9e2b52b4cdc568d279b4e41c47218e67c7"
     },
     {
       "file": "juce/src/NativeMaterialWaveformEditor.h",
@@ -13379,9 +13386,9 @@
     },
     {
       "file": "juce/src/NativePitchVoicingDisplay.cpp",
-      "lines": 310,
-      "bytes": 14265,
-      "sha256": "7d7ad5276e8000fe2326565ef3452b736bbcc792a3b6f78324620746c0c01cdf"
+      "lines": 311,
+      "bytes": 14279,
+      "sha256": "977c08b09bc6b9863e18c94bfc3c8548b23ab0a520d4ecf3e6073d3273c7f424"
     },
     {
       "file": "juce/src/NativePitchVoicingDisplay.h",
@@ -13403,9 +13410,9 @@
     },
     {
       "file": "juce/src/NativeSeamDiagnostics.cpp",
-      "lines": 728,
-      "bytes": 56744,
-      "sha256": "1696b3a30b253d6b6168459ea407a1fb14e0d65c764caf060ac7e77ba6efa0c2"
+      "lines": 729,
+      "bytes": 56758,
+      "sha256": "e07ccc940028e7c13a341af51ae7d662dca7f53db2e8aab54a8c55571dded70a"
     },
     {
       "file": "juce/src/NativeSeamDiagnostics.h",
@@ -13451,9 +13458,9 @@
     },
     {
       "file": "juce/src/NativeSplitTransitionDetection.h",
-      "lines": 123,
-      "bytes": 9270,
-      "sha256": "109a840d6b34cc0b049200625c68ba636fd088a7450b07900f908eae460e3d46"
+      "lines": 124,
+      "bytes": 9312,
+      "sha256": "4b285edc7e0deb48f4e8c9e5724ea4c1bd8109023d640393954cc478199df9a3"
     },
     {
       "file": "juce/src/NativeSplitTransitionPlan.h",
@@ -13475,9 +13482,9 @@
     },
     {
       "file": "juce/src/NativeTransitionDetection.h",
-      "lines": 78,
-      "bytes": 5466,
-      "sha256": "4edfb542b8b5cc6957435e1332ff6c2fb1a13a61bde0f85839d5aa8e53a0b8db"
+      "lines": 79,
+      "bytes": 5508,
+      "sha256": "82dd2e40b4671371ced6f971be2954e9deeb33ffa1a656071d69d9224724d8ca"
     },
     {
       "file": "juce/src/NativeTrimSource.h",
@@ -13487,9 +13494,9 @@
     },
     {
       "file": "juce/src/NativeUnpitchedRegions.h",
-      "lines": 118,
-      "bytes": 5797,
-      "sha256": "30639aa5aed0c580f65d8b006306b42c4b6cd23dbd4d43f22b3f50dd5e8f119f"
+      "lines": 125,
+      "bytes": 6006,
+      "sha256": "05eb91057cce367dfef3852187939c0d1c114d3a32464d5e95fa17c4620bc224"
     },
     {
       "file": "juce/src/NativeUtauIndependentAdapter.h",
@@ -13654,16 +13661,22 @@
       "sha256": "7e56b6f002688affba0ed44f829a588b63a0e58ea786ff439b72e5b1bcdd4657"
     },
     {
+      "file": "juce/src/PianoRollAudioCoverage.inc",
+      "lines": 116,
+      "bytes": 6930,
+      "sha256": "1b2435ebcd09364833bac9bcb41ba191a5f2c905ab4dfcac0f5c1df10a000c68"
+    },
+    {
       "file": "juce/src/PianoRollComponent.cpp",
-      "lines": 15365,
-      "bytes": 850707,
-      "sha256": "4f0eafd8196a0d5afc73e534d1b15510f58d67df7836fdf6c2ccdac4d8ee06dc"
+      "lines": 15311,
+      "bytes": 846527,
+      "sha256": "3c78325a0550ea8f9366020b94831ef656f9f44029a80d62b33181bcf7329900"
     },
     {
       "file": "juce/src/PianoRollComponent.h",
-      "lines": 2212,
-      "bytes": 129060,
-      "sha256": "94d489c3dd25e19263008dff0d0e6331888d71d9d46e149a5afde19c87c6a136"
+      "lines": 2214,
+      "bytes": 129227,
+      "sha256": "1731b96cd614dcc9ae40193aae07891488dde3bf1ef31d89400409d311952511"
     },
     {
       "file": "juce/src/PianoRollCvvcEnvelope.h",
@@ -13775,15 +13788,15 @@
     },
     {
       "file": "juce/src/ProjectModel.cpp",
-      "lines": 16816,
-      "bytes": 997397,
-      "sha256": "6f0175e0de2a9e8b323e4567222ee37d36c865463d4c7986c3100a649c3a466a"
+      "lines": 16941,
+      "bytes": 1003115,
+      "sha256": "ce94955fb3510e5aa36533590c9305cb9b59802184394e12d4f5d09a057883d4"
     },
     {
       "file": "juce/src/ProjectModel.h",
       "lines": 2408,
-      "bytes": 146796,
-      "sha256": "d03dbc0454b59df31b43696bb2a4fca2cc354ee843f1c5ebd6678e0a01620712"
+      "bytes": 146820,
+      "sha256": "bedf7ac8f600f253a6a3498251afeb3be031fa883b23101e23eace817bd87742"
     },
     {
       "file": "juce/src/ProjectRecovery.h",
@@ -14573,9 +14586,9 @@
     },
     {
       "file": "juce/src/backend/RenderService.cpp",
-      "lines": 1371,
-      "bytes": 75241,
-      "sha256": "28312455ca1bcd37a99ea9b23fa7940afd168db6c392387a8f2b293fafea1c7d"
+      "lines": 1383,
+      "bytes": 75739,
+      "sha256": "35874981226ac9a752784aa54552b5c930cf0ad7dba2962a925ee719a3820c39"
     },
     {
       "file": "juce/src/backend/RenderService.h",

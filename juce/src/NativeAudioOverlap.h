@@ -5,16 +5,27 @@
 namespace hachi
 {
 struct NativeAudioWindow { juce::String owner; double start=0,end=0; };
+// Absolute target-time range of one physical recording. For an expanded
+// part the parent-relative offset is already in audioStartSeconds.
+inline juce::Range<double> nativeRecordingWindow(const ClipData& source,double origin)
+{
+    if(!(source.audioLength()>1.e-9)||source.sourceFile==juce::File{})return {};
+    const auto start=origin+source.audioStartSeconds;
+    return {start,start+source.audioLength()};
+}
+inline void appendNativeAudioWindows(std::vector<NativeAudioWindow>& windows,const ClipData& owner)
+{
+    const auto add=[&](const ClipData& source,double origin){
+        const auto range=nativeRecordingWindow(source,origin);
+        if(!range.isEmpty())windows.push_back({owner.id,range.getStart(),range.getEnd()});
+    };
+    if(owner.parts.empty())add(owner,owner.startSeconds);
+    else for(const auto& part:owner.parts)add(part,owner.startSeconds+part.startSeconds);
+}
 inline std::vector<NativeAudioWindow> nativeAudioWindows(const TrackData& track)
 {
     std::vector<NativeAudioWindow> result;
-    for(const auto& clip:track.clips)
-    {
-        const auto add=[&](const ClipData& source,double offset){if(source.audioLength()>1.e-9&&source.sourceFile!=juce::File{})
-            result.push_back({clip.id,offset+source.audioStartSeconds,offset+source.audioStartSeconds+source.audioLength()});};
-        if(clip.parts.empty())add(clip,clip.startSeconds);
-        else for(const auto& part:clip.parts)add(part,clip.startSeconds+part.startSeconds);
-    }
+    for(const auto& clip:track.clips)appendNativeAudioWindows(result,clip);
     return result;
 }
 // Count of physically overlapping audio-window pairs (different owners). Used
@@ -81,10 +92,7 @@ inline double constrainedNativeNoteDelta(const TrackData& track,const std::vecto
         // The caller may hold a plan which the track-wide lines cannot make.
         const bool given=!reuse&&!plan&&planned&&plannedSource==&clip&&planned->delta==delta;
         const auto& owner=reuse||given?planned->clip:plan?plan->clip:clip;
-        const auto add=[&](const ClipData& c,double offset){if(c.audioLength()>1.e-9&&c.sourceFile!=juce::File{})
-            after.push_back({owner.id,offset+c.audioStartSeconds,offset+c.audioStartSeconds+c.audioLength()});};
-        if(owner.parts.empty())add(owner,owner.startSeconds);
-        else for(const auto& part:owner.parts)add(part,owner.startSeconds+part.startSeconds);
+        appendNativeAudioWindows(after,owner);
     }
     // A neighbour's audio window is an immovable obstacle unless overlap was
     // explicitly enabled. Group members are exempt because their shared clock

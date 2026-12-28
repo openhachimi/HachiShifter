@@ -1,5 +1,31 @@
 # 0.31 → 本地 dev 276 → 回补上游
 
+<a id="recording-alignment"></a>
+## 2026-12-28 · 原生录音范围与压缩源对齐
+
+此前，调音区只画出音符，移动时却按整段录音判断碰撞。普通原生录音现在按仍在使用的音符区间裁切，并保留时间映射、增益和内部锚点。打开旧工程时只更新内存中的片段。普通删除保留空位，时序删除按命令闭合时间。已标注的无音高音符和重叠处仍被其他音符占用的声音会保留。伴奏、未分析录音和离线源不按这条规则裁切。
+
+另一个问题出现在长 MP3 的后段。文件渲染单独跳转解码时可能读到相邻位置。现在 `FileRenderJob` 复用 `openProjectReader`，与音高分析和缩略图共享顺序解码的样本。每个读取器保留独立游标。非压缩文件仍可直接读取。详见[实现入口](AI_SOURCE_INDEX.md#recording-audio)。
+
+### 复测方法
+
+按 [README 的 Windows 构建步骤](../README.md#windows-构建)设置 `$app`。将示例路径换成本机可用的长 MP3，使用尚不存在的输出目录。
+
+```powershell
+$exe = Join-Path $app 'HachiShifter Next.exe'
+$audio = (Resolve-Path '.\sample.mp3').Path
+& $exe --smoke-native-audio-coverage (Join-Path $PWD 'qa-native-coverage')
+& $exe --smoke-compressed-source (Join-Path $PWD 'qa-compressed') $audio
+```
+
+Windows x64 完整版和轻量版均通过上面两项检查、窗口启动及缩放、GAME 与 FCPE 自检、绘制工具、音符提示和 AI 侧栏检查。完整版通过日语标注推理，轻量版通过缺少可选模型时的提示检查。
+
+压缩源测试逐声道对比文件后段 32,768 帧，覆盖念白的非整数采样位置和辅伴赋曲·羽的整数采样位置。另用长 MP3 样例比较连续播放、从中途播放和导出 WAV，三者与分析波形的包络在 1 毫秒精度下均未检出偏移。该样例不代表全部压缩格式。
+
+### 已知问题
+
+更新前后仍有三组检查给出相同失败。`native-source-pitch-restore` 涉及变速后还原音高和 UTAU 限制，`native-consonant-display` 涉及辅音虚线和气声着色，`native-waveform-preview` 涉及旧配色和手动时间映射预览。此次未放宽断言，未重跑全部编辑器回归。
+
 <a id="splice-19"></a>
 ## 2026-12-28 · 拼接、调音与素材轨
 

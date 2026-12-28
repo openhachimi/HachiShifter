@@ -1,4 +1,5 @@
 #pragma once
+#include "backend/AudioFileReader.h"
 #include "ProjectModel.h"
 #include <algorithm>
 #include <array>
@@ -75,7 +76,7 @@ inline std::optional<float> measure(const juce::File& file, double offset, doubl
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    auto reader = backend::openProjectReader(formats, file);
     if (!reader || !reader->numChannels || reader->lengthInSamples<=0) return {};
     const auto rate=reader->sampleRate;
     if (!(rate>=1000. && rate<=768000.)) return {};

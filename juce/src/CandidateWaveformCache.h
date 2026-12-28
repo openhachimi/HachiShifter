@@ -1,4 +1,5 @@
 #pragma once
+#include "backend/AudioFileReader.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "SourceWaveformPreview.h"
 #include <deque>
@@ -82,7 +83,7 @@ private:
         }
         auto thumbnail = std::make_unique<juce::AudioThumbnail>(256, formats, thumbnailCache);
         thumbnail->addChangeListener(this);
-        thumbnail->setSource(new juce::FileInputSource(file));
+        backend::setSourceThumbnail(*thumbnail, formats, file);
         ++opened;
         auto* result = thumbnail.get();
         open.emplace(key, std::move(thumbnail));

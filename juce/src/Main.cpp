@@ -60,6 +60,7 @@
 #include "tests/WrenchSyncSmoke.h"
 #include "tests/SplicePitchSmoke.h"
 #include "tests/SpliceEditingSmoke.h"
+#include "tests/NativeAudioCoverageSmoke.h"
 #include "tests/MainProjectRegistrationUiSmoke.h"
 #include "tests/RegistrationJapaneseChoiceUiSmoke.h"
 #include "tests/OtoProvenanceSmoke.h"
@@ -1209,6 +1210,10 @@ public:
         {
             setApplicationReturnValue(runProjectMaterialRegistrationFactsSmoke(juce::File(arguments[1].unquoted())) ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); }); return;
+        }
+        if(arguments.size()>=2&&arguments[0]=="--smoke-native-audio-coverage"){
+            setApplicationReturnValue(hachi::runNativeAudioCoverageSmoke(juce::File(arguments[1].unquoted()),arguments.size()>2?juce::File(arguments[2].unquoted()):juce::File{})?0:4);
+            juce::MessageManager::callAsync([this]{quit();});return;
         }
         if(arguments.size()>=2&&arguments[0]=="--smoke-splice-editing"){
             auto component=std::make_unique<MainComponent>();

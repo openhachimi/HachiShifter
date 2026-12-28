@@ -1,4 +1,5 @@
 #pragma once
+#include "backend/AudioFileReader.h"
 #include "NativeMaterialAudibility.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_cryptography/juce_cryptography.h>
@@ -21,7 +22,7 @@ inline std::shared_ptr<const NativeMaterialRmsProfile> nativeMaterialRmsProfileF
     if(expectedSHA.length()!=64){error="audibility requires a complete source SHA";return {};}
     {std::lock_guard<std::mutex> guard(cache.lock);if(const auto at=cache.values.find(expectedSHA);at!=cache.values.end())return at->second;}
     juce::AudioFormatManager formats;formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    auto reader = backend::openProjectReader(formats, file);
     if(!reader||reader->sampleRate<=0||reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<=0)
     {error="audibility PCM unavailable";return {};}
     const auto duration=reader->lengthInSamples/reader->sampleRate;

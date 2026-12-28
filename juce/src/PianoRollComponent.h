@@ -1800,6 +1800,7 @@ private:
         std::optional<TimingGesture> wanted;
         std::unordered_set<juce::String> pendingOwners;
         std::unordered_set<juce::String> pendingNotes;
+        double moveMin=-std::numeric_limits<double>::infinity(),moveMax=std::numeric_limits<double>::infinity();
         double selectionAnchor=std::numeric_limits<double>::infinity(),selectionHandle=0.;
         std::shared_ptr<TimePreviewFrame> frame;
         std::atomic<std::shared_ptr<ProjectModel::PreparedTiming>> commitReady;
@@ -1827,6 +1828,7 @@ private:
     std::unordered_map<std::string, std::vector<backend::UtauPhonemeSpan>> diffSingerPhonemes;
     std::unordered_set<std::string> diffSingerNoteIds;
     void drawUtauNoteWaveforms(juce::Graphics& g);
+    void prepareRecordingPreview(TimingSession&) const;
     void drawNativeNoteWaveforms(juce::Graphics& g);
     [[nodiscard]] juce::Rectangle<float> nativeWaveformLabelBounds(
         const TrackData&, const ClipData&, const NoteData&, juce::Rectangle<float>) const;

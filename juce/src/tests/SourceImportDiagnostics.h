@@ -3,6 +3,8 @@
 #include "../AiChatPanel.h"
 #include "../SettingsComponent.h"
 #include "../backend/AudioFileReader.h"
+#include "../backend/RenderService.h"
+#include <future>
 #include "../backend/AnalysisService.h"
 #include "TtsTransferSmoke.h"
 
@@ -64,6 +66,45 @@ inline bool compressed(const juce::File& out,const juce::File& input)
     if(!input.hasIdenticalContentTo(copy))return false;
     sequential.reset();
     if(!a->read(&slice,0,1024,a->lengthInSamples-1024,true,true))return false;
+
+    // An independent decoder can seek to the wrong syllable far into a long MP3.
+    // Exercise the actual file job, including its fractional-sample alignment read.
+    backend::RenderService renderer;
+    const auto frames = int(std::min<juce::int64>(32768, a->lengthInSamples / 8));
+    const auto start = a->lengthInSamples / 5 * 4;
+    juce::AudioBuffer<float> expected(int(a->numChannels), frames + 1);
+    if (!a->read(&expected, 0, frames + 1, start, true, true)) return false;
+    for (auto mode : { backend::PitchRenderBackend::speech, backend::PitchRenderBackend::mld5 })
+    {
+        const auto fraction = mode == backend::PitchRenderBackend::speech ? 0.75f : 0.f;
+        backend::Mld5FileRenderRequest request;
+        request.pitchBackend = mode;
+        request.sourceFile = copy;
+        request.sourceOffsetSeconds = (static_cast<double>(start) + fraction) / a->sampleRate;
+        request.sourceDurationSeconds = request.targetDurationSeconds = frames / a->sampleRate;
+        request.preserveUneditedSource = true;
+        auto result = std::make_shared<std::promise<backend::RenderedAudio>>();
+        auto future = result->get_future();
+        renderer.renderMld5File(std::move(request), [result](backend::RenderedAudio audio)
+        {
+            result->set_value(std::move(audio));
+        });
+        if (future.wait_for(std::chrono::seconds(30)) != std::future_status::ready) return false;
+        const auto rendered = future.get();
+        if (rendered.backend != "native-source-preserved" || rendered.warning.isNotEmpty()
+            || rendered.sampleRate != a->sampleRate || rendered.buffer.getNumSamples() != frames
+            || rendered.buffer.getNumChannels() != expected.getNumChannels()) return false;
+        for (int ch = 0; ch < expected.getNumChannels(); ++ch)
+            for (int i = 0; i < frames; ++i)
+            {
+                const float x = expected.getSample(ch, i), y = expected.getSample(ch, i + 1);
+                const float actual = rendered.buffer.getSample(ch, i);
+                if (!std::isfinite(actual) || std::abs(actual - (x + (y - x) * fraction)) > 1.e-6f)
+                    return false;
+            }
+        std::cout << (fraction > 0 ? "speech_fractional_crop" : "mld5_integer_crop")
+                  << "_matches_analysis_pcm=PASS" << std::endl;
+    }
     const auto oldStamp=backend::audioSourceStamp(copy);
     if(!copy.setLastModificationTime(copy.getLastModificationTime()+juce::RelativeTime::seconds(3.)))return false;
     auto replaced=backend::openProjectReader(formats,copy);

@@ -1,5 +1,21 @@
 ## 0.31 → dev 276 集成导航（优先）
 
+<a id="recording-audio"></a>
+## 原生录音剪辑
+
+### 压缩源与渲染
+
+- [AudioFileReader.cpp](../juce/src/backend/AudioFileReader.cpp) 的 `openProjectReader` 按文件路径和版本共用顺序解码样本，各消费者单独持有读取器。`setSourceThumbnail` 供钢琴窗、时间线和候选预览使用。`createAudioReader` 供 Native、GAME 和 FCPE 分析使用。
+- [RenderService.cpp](../juce/src/backend/RenderService.cpp) 的 `FileRenderJob` 负责原生文件片段、边界上下文和亚采样偏移对齐。从文件取样必须与分析共用源坐标，内存组装输入保持独立。
+- [SourceImportDiagnostics.h](../juce/src/tests/SourceImportDiagnostics.h) 的 `--smoke-compressed-source <新结果目录> <MP3>` 验证文件后段渲染和分析逐样本一致，并核对源文件版本变化后的缓存隔离。
+
+### 音符与录音范围
+
+- [NativeUnpitchedRegions.h](../juce/src/NativeUnpitchedRegions.h) 的 `nativeNoteSlices` 按保留音符合并连续区间，复用物理录音的非线性时间映射。`appendNativeUnpitchedRegions` 用于显式无音高音符，删除后不调用。
+- [ProjectModel.cpp](../juce/src/ProjectModel.cpp) 的 `cropNativeRecording` 处理物理片段，`cropNativeRecordings` 负责工程打开、导入和导入历史回填。`removeNotes` 在删除前计算保留区间。分析缓存和素材片段的内存解码不执行文件迁移。
+- [PianoRollAudioCoverage.inc](../juce/src/PianoRollAudioCoverage.inc) 仅绘制真实音符的原声或渲染波形，仍按录音边界限制拖动预览。`--smoke-native-audio-coverage <输出目录> [工程副本]` 检查绘制、命中、整组移动和撤销。默认样例另测旧工程、删除、导入、覆盖和导出静音。
+- [NativeAudioOverlap.h](../juce/src/NativeAudioOverlap.h) 的 `appendNativeAudioWindows` 统一计算编辑前后的录音范围。测试用例见 [NativeAudioCoverageSmoke.h](../juce/src/tests/NativeAudioCoverageSmoke.h)。
+
 ## 拼接视图及原生辅音
 
 - [SpliceEditor.h](../juce/src/SpliceEditor.h) 处理矩形选区、Tab 追加、拖动预览、方向键、移到音轨菜单。[SpliceModel.inc](../juce/src/SpliceModel.inc) 的 `ProjectModel::moveSpliceNotes` 在同一修订号下校验选区、片段归属和目标音轨，整批撤销。

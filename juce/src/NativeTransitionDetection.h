@@ -1,4 +1,5 @@
 #pragma once
+#include "backend/AudioFileReader.h"
 #include "NativeNoteTiming.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <array>
@@ -42,7 +43,7 @@ inline std::vector<NativeTransitionCandidate> detectMelodyneTransitions(const Pr
         const auto end=owner->sourceOffsetSeconds+nativeSourceTimeAt(clock,note.startSeconds-offset+note.durationSeconds);
         const auto span=end-begin;if(!std::isfinite(begin)||!std::isfinite(end)||begin<0||span<.008||span>.22)continue;
         const auto key=owner->sourceFile.getFullPathName();auto [it,inserted]=readers.try_emplace(key);
-        if(inserted)it->second.reset(formats.createReaderFor(owner->sourceFile));auto* reader=it->second.get();
+        if(inserted)it->second=backend::openProjectReader(formats, owner->sourceFile);auto* reader=it->second.get();
         if(!reader||reader->sampleRate<=0||reader->numChannels==0)continue;
         const auto first=juce::int64(std::floor(begin*reader->sampleRate));const auto length=juce::int64(std::ceil(end*reader->sampleRate))-first;
         if(first<0||length<64||first+length>reader->lengthInSamples||length>reader->sampleRate*.23)continue;

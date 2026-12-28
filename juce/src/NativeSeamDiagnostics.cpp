@@ -1,4 +1,5 @@
 #include "NativeSeamDiagnostics.h"
+#include "backend/AudioFileReader.h"
 #include "AudioEngine.h"
 #include "ClipParts.h"
 #include "NativeVirtualRenderPlan.h"
@@ -470,7 +471,7 @@ std::optional<int> runNativeSeamDiagnostic(const juce::StringArray& args)
                         // witness above. Require the same source crop and controls.
                         const auto& rr=r->second;
                         juce::AudioFormatManager formats;formats.registerBasicFormats();
-                        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(juce::File(rr.getProperty("file",{}).toString())));
+                        auto reader = backend::openProjectReader(formats, juce::File(rr.getProperty("file",{}).toString()));
                         if(!reader)return fail("Cannot read VC factor source");
                         const auto offset=juce::int64(std::llround(double(rr.getProperty("sourceStart",0.))*reader->sampleRate));
                         const auto seconds=double(rr.getProperty("sourceEnd",0.))-double(rr.getProperty("sourceStart",0.));

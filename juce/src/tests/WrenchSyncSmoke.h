@@ -133,7 +133,27 @@ inline bool MainComponent::diagnosticWrenchSync(const juce::File& output,const j
     const auto plain=project.splitNativeNotesAt({"note-a"},1.5);pump();pianoRoll.diagnosticRefresh();
     pianoRoll.setSelectedNoteIds(plain);selectedNoteId=plain.empty()?juce::String{}:plain[0];wrenchButton.onClick();
     check("plain_recording_pieces_and_whole",matches()&&rows().size()==2&&pianoRoll.registrationParents().size()==1&&selectedNotes()==plain);
-    key(juce::KeyPress::deleteKey);check("delete_is_live",notes().size()==1&&matches());
+    key(juce::KeyPress::deleteKey);
+    {
+        // Registration rows are in the original WAV. After a physical cut
+        // the retained note's local zero is the first surviving sample.
+        const auto snapshot=project.snapshot();
+        const auto& clips=snapshot.tracks.front().clips;
+        const auto live=rows();
+        const auto near=[](double a,double b){return std::abs(a-b)<1.e-6;};
+        bool exact=clips.size()==1&&clips.front().notes.size()==1&&live.size()==1;
+        if(exact)
+        {
+            const auto& c=clips.front();
+            const auto& n=c.notes.front();
+            exact=n.id=="note-a"&&n.label==live[0].name&&near(c.startSeconds+n.startSeconds,1.12)
+                &&near(n.durationSeconds,.38)&&near(c.startSeconds+c.audioStartSeconds,1.12)
+                &&near(c.audioLength(),.38)&&near(c.sourceOffsetSeconds,.12)&&near(c.sourceDurationSeconds,.38)
+                &&near(live[0].regionStartSeconds,n.nativeSourceStartSeconds)&&near(live[0].regionEndSeconds,n.nativeSourceEndSeconds)
+                &&near(live[0].regionStartSeconds,.12)&&near(live[0].regionEndSeconds,.5);
+        }
+        check("delete_is_live",exact);
+    }
     key('Z',juce::ModifierKeys::commandModifier);check("delete_undone",notes().size()==2&&matches());
     // An uncut note may still edit from the library row; the first edit applies.
     check("uncut_fixture",load(true));wrenchButton.onClick();session=pianoRoll.registrationSession();

@@ -1,4 +1,5 @@
 #include "RenderService.h"
+#include "AudioFileReader.h"
 #include "PsolaRenderer.h"
 #include "Mld5SampledJoin.h"
 #include "../Mld5OriginalAnalysis.h"
@@ -761,10 +762,10 @@ public:
             if(shouldExit())return jobHasFinished;
         }
         formats.registerBasicFormats();
-        // The file and immutable-memory inputs share all downstream renderers,
-        // time maps and resampling. No filesystem bridge and no second DSP path.
+        // Keep file crops on the same sample clock as analysis and thumbnails.
+        // Seeking an independent compressed decoder can return another syllable.
         auto reader = request.sourceBuffer ? std::unique_ptr<juce::AudioFormatReader>{}
-            : std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(request.sourceFile));
+                                           : openProjectReader(formats, request.sourceFile);
         const auto sourceRate = request.sourceBuffer ? request.sourceRate : reader ? reader->sampleRate : 0.0;
         const auto sourceLength = request.sourceBuffer
             ? static_cast<juce::int64>(request.sourceBuffer->getNumSamples()) : reader ? reader->lengthInSamples : 0;
@@ -774,21 +775,31 @@ public:
         {
             RenderedAudio failure;
             if (request.sourceBuffer) failure.warning = "Invalid immutable in-memory native source";
+            else failure.warning = "Cannot open native source audio";
             if (completion) completion(std::move(failure));
             return jobHasFinished;
         }
         const auto readSource = [&](juce::AudioBuffer<float>& destination, int count, juce::int64 start)
         {
-            if (reader) { reader->read(&destination, 0, count, start, true, destination.getNumChannels() > 1); return; }
+            if (reader)
+                return reader->read(&destination, 0, count, start, true, destination.getNumChannels() > 1);
             destination.clear();
             const auto from = std::max<juce::int64>(0, start);
             const auto offset = static_cast<int>(std::min<juce::int64>(count, from - start));
             const auto copied = static_cast<int>(std::max<juce::int64>(0,
                 std::min<juce::int64>(count - offset, sourceLength - from)));
-            if (copied <= 0) return;
+            if (copied <= 0) return true;
             for (int ch = 0; ch < destination.getNumChannels(); ++ch)
                 destination.copyFrom(ch, offset, *request.sourceBuffer, std::min(ch, sourceChannels - 1),
                                      static_cast<int>(from), copied);
+            return true;
+        };
+        const auto decodeFailed = [&]
+        {
+            RenderedAudio failure;
+            failure.warning = "Cannot decode native source audio";
+            if (!shouldExit() && completion) completion(std::move(failure));
+            return jobHasFinished;
         };
         const auto sourceStart = juce::jlimit<juce::int64>(0, sourceLength,
             static_cast<juce::int64>(std::llround(request.sourceOffsetSeconds * sourceRate)));
@@ -801,7 +812,7 @@ public:
         const auto channels = juce::jlimit(1, 2, sourceChannels);
         juce::AudioBuffer<float> source(channels, sourceSamples);
         source.clear();
-        readSource(source, sourceSamples, sourceStart);
+        if (!readSource(source, sourceSamples, sourceStart)) return decodeFailed();
         if (shouldExit()) return jobHasFinished;
         // Read-only context around an owner crop. The emitted range, time map and
         // author controls stay exactly as authored; only the decoder sees the real
@@ -837,7 +848,7 @@ public:
                     {
                         juce::AudioBuffer<float> padded(channels, sourceSamples + leading + trailing);
                         padded.clear();
-                        readSource(padded, padded.getNumSamples(), newStart);
+                        if (!readSource(padded, padded.getNumSamples(), newStart)) return decodeFailed();
                         source = std::move(padded);
                         sourceTimeShift = double(leading) / sourceRate;
                     }
@@ -863,7 +874,8 @@ public:
             if (fraction > 1.e-7f)
             {
                 juce::AudioBuffer<float> aligned(channels, targetSamples + 1);
-                aligned.clear(); readSource(aligned,targetSamples+1,floorStart);
+                aligned.clear();
+                if (!readSource(aligned, targetSamples + 1, floorStart)) return decodeFailed();
                 const auto available = static_cast<int>(std::max<juce::int64>(1,
                     std::min<juce::int64>(targetSamples+1,sourceLength-floorStart)));
                 source.setSize(channels,targetSamples);
