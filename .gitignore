@@ -73,3 +73,30 @@ cmake-build-*/
 
 # Machine-specific Python configuration
 /tools/hamood_audio/runtime.json
+
+# Local caches and generated outputs retained from the dev cross-platform setup
+/build*/
+/_deps/
+/.cache/
+/dist/
+*.zip
+*.7z
+*.obj
+*.ilk
+*.log
+*.pyc
+[Rr][Ee][Aa][Dd][Mm][Ee].[Mm][Dd]
+.env
+.env.*
+*.pem
+*.key
+# Runtime binaries and private/generated files are cloud artifacts, not source.
+*.pyd
+*.npz
+*.bin
+*.hjpx
+*.settings
+*.dmp
+/validation/
+/verification/
+/dist/

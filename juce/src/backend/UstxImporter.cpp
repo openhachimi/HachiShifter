@@ -1,4 +1,5 @@
 #include "UstxImporter.h"
+#include "../NumericParsing.h"
 // Format semantics inspected against OpenUtau commit
 // 33302b3d7cecf9ae830d4229639e06788f717b3c (MIT):
 // https://github.com/openutau/OpenUtau/blob/33302b3d7cecf9ae830d4229639e06788f717b3c/OpenUtau.Core/Format/USTx.cs
@@ -130,8 +131,7 @@ int intOr(const YAML::Node& n, const std::string& path, int fallback, int lo, in
 double number(const YAML::Node& n, const std::string& path, double lo = -1.e12, double hi = 1.e12)
 {
     auto s = scalar(n, path); double v = 0;
-    const auto result = std::from_chars(s.data(), s.data() + s.size(), v, std::chars_format::general);
-    if (result.ec != std::errc() || result.ptr != s.data() + s.size() || !std::isfinite(v) || v < lo || v > hi)
+    if (!hachi::numeric::parseFiniteDouble(s, v) || v < lo || v > hi)
         fail(path + " must be a finite number within supported bounds");
     return v;
 }

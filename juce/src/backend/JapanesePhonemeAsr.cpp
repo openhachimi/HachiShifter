@@ -50,7 +50,7 @@ bool JapaneseNoteAsr::transcribe(const AnnotationAudio& audio,JapaneseAsrResult&
     if (const auto* object = vocabulary.getDynamicObject())
         for (const auto& property : object->getProperties())
         {
-            const auto id = std::int64_t(property.value);
+            const auto id = static_cast<std::int64_t>(static_cast<juce::int64>(property.value));
             if (id < 0 || symbols.contains(id)) { error = "Malformed Japanese ASR vocabulary"; return false; }
             symbols.emplace(id, property.name.toString());
         }
@@ -58,7 +58,11 @@ bool JapaneseNoteAsr::transcribe(const AnnotationAudio& audio,JapaneseAsrResult&
     { error = "Japanese ASR vocabulary has no valid blank token"; return false; }
     static Ort::Env environment(ORT_LOGGING_LEVEL_WARNING,"hachi-japanese-asr");
     auto options=makeOrtSessionOptions(execution,activeBackend);
+#if JUCE_WINDOWS
     session=std::make_unique<Ort::Session>(environment,model.getFullPathName().toWideCharPointer(),options);
+#else
+    session=std::make_unique<Ort::Session>(environment,model.getFullPathName().toRawUTF8(),options);
+#endif
     }
     std::vector<float> input;
     if (!audio.resample(16000, input, error, cancel)) return false;

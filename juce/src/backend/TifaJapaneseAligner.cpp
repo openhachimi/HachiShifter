@@ -33,6 +33,10 @@ namespace
 {
 constexpr int maxFrames = 6000, maxTokens = 1024;
 constexpr std::size_t maxMatrix = 8 * 1024 * 1024;
+std::int64_t varInt64(const juce::var& value)
+{
+    return static_cast<std::int64_t>(static_cast<juce::int64>(value));
+}
 void checkCancel(const AnnotationCancel& cancel)
 {
     if (cancel && cancel()) throw std::runtime_error("Annotation cancelled");
@@ -206,8 +210,8 @@ bool TifaJapaneseAligner::align(const AnnotationAudio& audio, const juce::String
         const auto symbols = vocabulary.getProperty("symbols", juce::var());
         require(symbols.isObject(), "TIFA vocabulary has no symbols object");
         for (const auto& property : symbols.getDynamicObject()->getProperties())
-            require((property.value.isInt() || property.value.isInt64()) && int64_t(property.value) >= 3
-                && int64_t(property.value) < 256, "Invalid TIFA vocabulary ID");
+            require((property.value.isInt() || property.value.isInt64()) && varInt64(property.value) >= 3
+                && varInt64(property.value) < 256, "Invalid TIFA vocabulary ID");
         std::vector<int64_t> tokens; tokens.reserve(std::size_t(N));
         for (const auto& phone : phones)
         {
@@ -215,7 +219,7 @@ bool TifaJapaneseAligner::align(const AnnotationAudio& audio, const juce::String
             auto id = symbols.getProperty(juce::Identifier(phone), juce::var());
             if (id.isVoid()) id = symbols.getProperty(juce::Identifier("ja/" + phone), juce::var());
             if (id.isVoid()) throw std::runtime_error(("Unknown TIFA phone: " + phone).toStdString());
-            tokens.push_back(int64_t(id));
+            tokens.push_back(varInt64(id));
         }
         std::vector<float> waveform;
         if (!audio.resample(48000, waveform, error, cancel))
