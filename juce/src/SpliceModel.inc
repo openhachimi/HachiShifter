@@ -412,6 +412,76 @@ bool ProjectModel::editSpliceNote(const juce::String& trackId,const juce::String
     return splice::reject(error,"splice.stale");
 }
 
+bool ProjectModel::moveSpliceNotes(const juce::String& trackId,const std::vector<juce::String>& ids,double delta,
+    std::optional<int> lane,std::uint64_t expected,juce::String& error)
+{
+    const juce::ScopedLock guard(lock);
+    if(expected!=revision)return splice::reject(error,"splice.stale");
+    auto* track=splice::target(project,trackId,error);if(!track)return false;
+    if(!std::isfinite(delta)||ids.empty())return splice::reject(error,"splice.blocked");
+    const std::set<juce::String> wanted(ids.begin(),ids.end());
+    const auto picked=[&](const NoteData& n){return wanted.contains(n.id);};
+    std::set<juce::String> touched;std::size_t count=0;bool whole=true;double earliest=std::numeric_limits<double>::infinity();
+    for(const auto& c:track->clips)
+    {
+        const auto hits=std::count_if(c.notes.begin(),c.notes.end(),picked);if(!hits)continue;
+        touched.insert(c.id);count+=std::size_t(hits);whole&=std::size_t(hits)==c.notes.size();earliest=std::min(earliest,c.startSeconds);
+    }
+    if(count!=wanted.size())return splice::reject(error,"splice.stale");
+    const auto toRaw=[&](int i){return track->spliceLanes[std::size_t(i)]==SpliceKind::raw;};
+    bool laneChanges=false;
+    if(lane)
+    {
+        if(!splice::validLane(track->spliceLanes,*lane))return splice::reject(error,"splice.blocked");
+        for(const auto& c:track->clips)if(touched.contains(c.id))
+        {
+            // Notes without an assigned lane are shown by their kind, so an
+            // explicit choice is stored even when the number is the same.
+            laneChanges|=c.spliceLane!=*lane||!c.spliceLaneAssigned;
+            if(toRaw(*lane)!=isRawSpliceClip(*track,c)&&(!splice::isolated(project,c)||!splice::direct(c)||!c.sourceFile.existsAsFile()))
+                return splice::reject(error,"splice.rawLinked");
+        }
+    }
+    const bool shifts=std::abs(delta)>1.e-9;
+    if(!laneChanges&&!shifts)return true;
+    ProjectModel draft;draft.project=project;draft.suppressNestedUndo=true;
+    if(shifts)
+    {
+        // Complete clips with no tie to an unselected note keep their timing
+        // and simply move. Anything else uses the tuning view's note move.
+        const auto split=[&](const juce::String& a,const juce::String& b){return a.isNotEmpty()&&b.isNotEmpty()&&wanted.contains(a)!=wanted.contains(b);};
+        for(const auto& edge:project.nativeConnections)whole&=!split(edge.leftNoteId,edge.rightNoteId);
+        for(const auto& link:project.logicalTransitions)whole&=!split(link.evidence.frontNoteId,link.evidence.backNoteId);
+        for(const auto& group:project.nativeVirtualGroups)for(const auto& id:group.orderedNoteIds)whole&=!split(id,group.orderedNoteIds.front());
+        for(const auto& c:track->clips)for(const auto& n:c.notes)if(picked(n))
+            whole&=!(n.connectedToNext&&split(n.id,n.originallySoftNextNoteId))&&!(n.connectedToPrevious&&split(n.id,n.originallySoftPreviousNoteId));
+        if(whole)
+        {
+            delta=std::max(delta,-earliest);
+            if(std::abs(delta)<1.e-9&&!laneChanges)return splice::reject(error,"splice.blocked");
+            auto rest=*track;std::erase_if(rest.clips,[&](const auto& c){return touched.contains(c.id);});
+            splice::Occupancy occupancy;
+            for(const auto& c:track->clips)if(touched.contains(c.id))for(const auto& n:c.notes)
+            {occupancy.add(c.startSeconds+n.startSeconds,n.durationSeconds,1,0);occupancy.add(c.startSeconds+delta+n.startSeconds,n.durationSeconds,0,1);}
+            if(!occupancy.allowed(rest,nullptr,error))return false;
+            for(auto& t:draft.project.tracks)if(t.id==trackId)for(auto& c:t.clips)if(touched.contains(c.id))c.startSeconds=std::max(0.,c.startSeconds+delta);
+        }
+        else if(!draft.moveNativeNotes(ids,delta,0.f,&error))
+            return error.isNotEmpty()?false:splice::reject(error,"splice.blocked");
+    }
+    for(auto& t:draft.project.tracks)if(t.id==trackId)
+    {
+        if(laneChanges)for(auto& c:t.clips)if(std::any_of(c.notes.begin(),c.notes.end(),picked))
+        {
+            const bool raw=toRaw(*lane);
+            if(raw!=isRawSpliceClip(t,c))for(auto& n:c.notes)n.nativeUnpitched=raw;
+            c.spliceLane=*lane;c.spliceLaneAssigned=true;
+        }
+        splice::sortClips(t);
+    }
+    pushUndoLocked();project=std::move(draft.project);sendChangeMessage();return true;
+}
+
 bool ProjectModel::removeSpliceClip(const juce::String& trackId, const juce::String& clipId, juce::String& error)
 {
     const juce::ScopedLock guard(lock);

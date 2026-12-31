@@ -183,6 +183,91 @@ inline bool MainComponent::diagnosticTrackViews(const juce::File& folder)
     juce::ValueTree invalid("TrackEditorView");invalid.setProperty("trackId","view-1",nullptr);
     invalid.setProperty("horizontalZoom",-1,nullptr);invalid.setProperty("verticalZoom",1,nullptr);tree.addChild(invalid,-1,nullptr);
     check("invalid_saved_view_ignored",testState("invalid.hjpx"));
+
+    // Exercise the actual toolbar and mouse handlers, including an empty track
+    // above a populated one. A missing clip must never redirect the first note.
+    using Tool = PianoRollComponent::Tool;
+    using Action = PianoRollComponent::DrawAction;
+    pianoRoll.setDrawAction(Action::pitchCurve);
+    const auto event = [&](juce::Point<float> at, juce::Point<float> down)
+    {
+        return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), at,
+            juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier), 0,0,0,0,0, &pianoRoll,&pianoRoll,
+            juce::Time::getCurrentTime(), down, juce::Time::getCurrentTime(), 1, at != down);
+    };
+    for (const auto mode : { UtauMode::classic, UtauMode::jie, UtauMode::mou })
+    {
+        ProjectData score;
+        TrackData lane;
+        lane.id = "draw"; lane.trackType = TrackType::utau; lane.compose = true;
+        lane.pitchAlgorithm = PitchAlgorithm::utau; lane.utauMode = mode;
+        score.tracks = {lane, song.tracks.front()};
+        project.resetDocument(score); project.dispatchPendingMessages(); pianoRoll.diagnosticRefresh();
+        diagnosticSelectTrack(lane.id); resized();
+        const auto test = [&](const char* name, bool result)
+        { check(("draw_" + juce::String(int(mode)) + "_" + name).toRawUTF8(), result); };
+        test("between_wrench_and_arrow", drawNoteButton.isVisible() && drawNoteButton.isEnabled()
+            && drawNoteButton.getWidth() > 0 && wrenchButton.getRight() <= drawNoteButton.getX()
+            && drawNoteButton.getRight() <= noteEditButton.getX() && drawNoteButton.getY() == noteEditButton.getY());
+        const auto initial = project.revisionNumber();
+        drawNoteButton.onClick();
+        test("independent_of_pencil", pianoRoll.currentTool() == Tool::drawNote && drawNoteButton.getToggleState()
+            && !drawButton.getToggleState() && !noteEditButton.getToggleState() && pianoRoll.drawAction() == Action::pitchCurve);
+        if (mode == UtauMode::classic)
+        {
+            auto image = createComponentSnapshot(wrenchButton.getBounds().getUnion(lineButton.getBounds()).expanded(3), true, 2.f);
+            auto stream = folder.getChildFile("utau-draw-toolbar.png").createOutputStream();
+            test("toolbar_snapshot", stream && image.isValid() && juce::PNGImageFormat().writeImageToStream(image,*stream));
+        }
+        pianoRoll.setPixelsPerSecond(200.f); pianoRoll.setRowHeight(24.f);
+        pianoRoll.setDrawLengthDivision(64); pianoViewport.setViewPosition(0,0);
+        const juce::Point<float> from(pianoRoll.diagnosticEdgeX(.51), pianoRoll.diagnosticYForMidi(64)+5.f);
+        const auto to = from.translated(85.f, 0.f);
+        pianoRoll.mouseDown(event(from,from)); pianoRoll.mouseDrag(event(to,from));
+        test("preview_only", pianoRoll.diagnosticDrawingNote() && pianoRoll.diagnosticDrawnLength() > .35
+            && project.revisionNumber() == initial && project.snapshot().tracks[0].clips.empty());
+        pianoRoll.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        pianoRoll.mouseUp(event(to,from));
+        test("cancel_no_clip", project.revisionNumber() == initial && project.snapshot().tracks[0].clips.empty());
+        pianoRoll.mouseDown(event(from,from)); pianoRoll.mouseDrag(event(to,from));
+        const auto start = pianoRoll.diagnosticDrawnStart(), length = pianoRoll.diagnosticDrawnLength();
+        pianoRoll.mouseUp(event(to,from));
+        project.dispatchPendingMessages(); pianoRoll.diagnosticRefresh();
+        const auto written = project.snapshot();
+        const auto firstFingerprint = project.contentFingerprint();
+        const auto& clips = written.tracks[0].clips;
+        const auto* note = clips.size() == 1 && clips[0].notes.size() == 1 ? &clips[0].notes[0] : nullptr;
+        test("one_empty_note", note && note->label.isEmpty() && note->midiNote == 64.f
+            && std::abs(note->startSeconds-start) < 1.e-6 && std::abs(note->durationSeconds-length) < 1.e-6
+            && written.tracks[1].clips[0].notes.size() == 1 && project.revisionNumber() == initial + 1);
+        const auto again = to.translated(92.f, -24.f);
+        pianoRoll.mouseDown(event(again,again)); pianoRoll.mouseUp(event(again,again));
+        const auto second = project.snapshot();
+        test("draw_again", second.tracks[0].clips.size() == 1 && second.tracks[0].clips[0].notes.size() == 2);
+        test("undo_second", project.undo() && project.contentFingerprint() == firstFingerprint);
+        test("undo_first_removes_seed", project.undo() && project.snapshot().tracks[0].clips.empty());
+        project.dispatchPendingMessages(); pianoRoll.diagnosticRefresh();
+        drawButton.onClick();
+        test("pencil_restored", pianoRoll.currentTool() == Tool::draw && pianoRoll.drawAction() == Action::pitchCurve
+            && !drawNoteButton.getToggleState());
+        drawNoteButton.onClick(); pianoRoll.mouseDown(event(from,from));
+        diagnosticSelectTrack("a"); resized(); pianoRoll.mouseUp(event(to,from));
+        test("native_switch_cancels", !drawNoteButton.isVisible() && pianoRoll.currentTool() != Tool::drawNote
+            && project.snapshot().tracks[0].clips.empty());
+    }
+    for (const auto type : { TrackType::diffSinger, TrackType::utau })
+    {
+        ProjectData blocked;
+        TrackData track; track.id = "blocked"; track.trackType = type; track.pitchAlgorithm = PitchAlgorithm::utau;
+        track.compose = true; track.accompaniment = type == TrackType::utau;
+        blocked.tracks.push_back(track);
+        project.resetDocument(blocked); project.dispatchPendingMessages(); pianoRoll.diagnosticRefresh();
+        diagnosticSelectTrack(track.id); resized();
+        drawNoteButton.onClick();
+        check(track.accompaniment ? "draw_hidden_accompaniment" : "draw_hidden_diffsinger",
+            !drawNoteButton.isVisible() && !drawNoteButton.isEnabled() && pianoRoll.currentTool() != Tool::drawNote
+            && project.addNoteFrom({},.1,.2,60,track.id).isEmpty());
+    }
     return ok;
 }
 

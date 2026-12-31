@@ -81,7 +81,16 @@ inline bool warpNativePitchCurveExact(const std::vector<PitchCurveEditPoint>& or
     }
     std::vector<double> cuts{first,last};
     for(const auto time:oldTimeCorners)
-    {if(!std::isfinite(time))return false;if(time>first&&time<last)cuts.push_back(time);}
+    {
+        if(!std::isfinite(time))return false;
+        if(time<=first||time>=last)continue;
+        // Project-to-local conversion can put a clock corner a few ULPs
+        // away from its control. Do not slice a fictitious sub-ns cubic.
+        const auto right=std::lower_bound(original.begin(),original.end(),time,[](const auto& k,double x){return k.timeSeconds<x;});
+        if(right!=original.end()&&right->timeSeconds-time<1.e-10)cuts.push_back(right->timeSeconds);
+        else if(right!=original.begin()&&time-std::prev(right)->timeSeconds<1.e-10)cuts.push_back(std::prev(right)->timeSeconds);
+        else cuts.push_back(time);
+    }
     std::sort(cuts.begin(),cuts.end());cuts.erase(std::unique(cuts.begin(),cuts.end()),cuts.end());
     std::vector<PitchCurveEditPoint> result;
     double previous=-std::numeric_limits<double>::infinity();

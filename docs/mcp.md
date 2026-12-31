@@ -78,7 +78,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | "HachiShifte
 | 工具 | 做什么 | 参数 |
 |---|---|---|
 | `import_audio` | 导入音频 | **path**、start_seconds、track_id |
-| `import_midi` | 导入 MIDI | **path** |
+| `import_midi` | 追加 MIDI，每个含音符的声部默认生成一条可编辑的谋•UTAU 轨。用 `project_open` 打开 MIDI 时模式相同。 | **path** |
 | `import_ust` | 导入 UST | **path** |
 | `import_melodyne` | 导入 Melodyne 工程并控制素材搜索、工程编辑与原始 F0 | **path**、recursive_media、preserve_edits、source_pitch |
 | `export_midi` | 导出 MIDI | **path** |

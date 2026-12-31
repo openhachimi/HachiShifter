@@ -209,13 +209,14 @@ def config(root, **values):
 def bank_vocoder(root):
     folder = root / 'dsvocoder'
     folder.mkdir(parents=True)
-    # The editor's own NSF-HiFiGAN takes [1,bins,T]; DiffSinger banks use [1,T,bins].
+    # Some editor vocoders already expose the DiffSinger layout [1,T,128].
     model = onnx.load(str(vocoder))
-    for node in model.graph.node:
-        node.input[:] = ['mel_bins_first' if i == 'mel' else i for i in node.input]
-    model.graph.node.insert(0, h.make_node('Transpose', ['mel'], ['mel_bins_first'], perm=[0, 2, 1]))
     mel = next(i for i in model.graph.input if i.name == 'mel')
-    mel.CopyFrom(h.make_tensor_value_info('mel', T.FLOAT, [1, 'frames', 128]))
+    if mel.type.tensor_type.shape.dim[2].dim_value != 128:
+        for node in model.graph.node:
+            node.input[:] = ['mel_bins_first' if i == 'mel' else i for i in node.input]
+        model.graph.node.insert(0, h.make_node('Transpose', ['mel'], ['mel_bins_first'], perm=[0, 2, 1]))
+        mel.CopyFrom(h.make_tensor_value_info('mel', T.FLOAT, [1, 'frames', 128]))
     onnx.save(model, str(folder / 'model.onnx'))
     (folder / 'vocoder.yaml').write_text('name: test\nmodel: model.onnx\nsample_rate: 44100\nhop_size: 512\nwin_size: 2048\nfft_size: 2048\n'
                                          'num_mel_bins: 128\nmel_fmin: 40\nmel_fmax: 16000\nmel_base: e\nmel_scale: slaney\npitch_controllable: true\n', encoding='utf-8')

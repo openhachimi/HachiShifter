@@ -101,6 +101,7 @@ AnalysisConfig AnalysisService::configFromProperties(const juce::PropertiesFile*
 {
     if (properties == nullptr) return configFromEnvironment();
     AnalysisConfig config;
+    config.useAstra=properties->getValue("algorithm.f0","astraf0")=="astraf0";
     const auto game = properties->getValue("algorithm.gamePath").trim();
     const auto fcpe = properties->getValue("algorithm.fcpePath").trim();
     if (game.isNotEmpty()) config.gameModelDirectory = juce::File(game);
@@ -135,6 +136,7 @@ AnalysisConfig AnalysisService::configFromEnvironment()
         if (directory != juce::File{}) fcpe = directory.getChildFile("fcpe.onnx");
     }
     config.fcpeModelPath = fcpe;
+    config.useAstra=juce::SystemStats::getEnvironmentVariable("HACHI_F0",fcpe==juce::File{}?"astraf0":"fcpe").equalsIgnoreCase("astraf0");
     const auto inference = juce::SystemStats::getEnvironmentVariable(
         "HACHISHIFTER_INFERENCE", "auto").toLowerCase();
     config.inference = inference == "cpu" ? InferenceBackend::cpu
@@ -153,14 +155,17 @@ juce::File AnalysisService::resolveGameDirectory(const AnalysisConfig& config)
     const auto resolveRoot = [&](const juce::File& root) -> juce::File
     {
         if (root == juce::File{}) return {};
-        if (isGameDirectory(root)) return root;
-        auto candidate = root.getChildFile(variant);
-        if (isGameDirectory(candidate)) return candidate;
-        candidate = root.getChildFile("game").getChildFile(variant);
-        if (isGameDirectory(candidate)) return candidate;
-        // Continue accepting older flat model packs and explicit folders.
-        candidate = root.getChildFile("game");
-        if (isGameDirectory(candidate)) return candidate;
+        // Upgraded installs can contain both the old flat weights and named
+        // variants. Never identify an unlabelled flat pack as a missing variant.
+        for (const auto& base : {root, root.getChildFile("game")})
+        {
+            const auto candidate=base.getChildFile(variant);
+            if(isGameDirectory(candidate))return candidate;
+            if(!isGameDirectory(base))continue;
+            if(!isGameDirectory(base.getChildFile("medium"))
+                &&!isGameDirectory(base.getChildFile("small"))
+                &&!isGameDirectory(base.getChildFile("large")))return base;
+        }
         return {};
     };
 
@@ -208,14 +213,22 @@ AnalysisStatus AnalysisService::status(const AnalysisConfig& config)
             result.gameModel = actualVariant;
     }
     result.fcpeModelPath = resolveFcpePath(config, result.gameModelDirectory);
+    if(config.useAstra){
+        result.requestedBackend="GAME+AstraF0";
+        auto model=executableDirectory().getChildFile("models/astraf0/astraf0.onnx");
+        if(!model.existsAsFile()&&result.gameModelDirectory!=juce::File{})
+            model=result.gameModelDirectory.getParentDirectory().getParentDirectory().getChildFile("astraf0/astraf0.onnx");
+        if(model.existsAsFile())result.fcpeModelPath=model;
+    }
+    const bool astra=result.fcpeModelPath.getFileName().equalsIgnoreCase("astraf0.onnx");
     result.gameModelReady = result.gameModelDirectory != juce::File{};
     result.fcpeModelReady = result.fcpeModelPath != juce::File{};
     result.onnxRuntimeReady = GameAnalyzer::runtimeAvailable();
     if (result.gameModelReady && result.onnxRuntimeReady)
     {
-        result.activeBackend = result.fcpeModelReady ? "GAME+FCPE" : "GAME+native-hq";
+        result.activeBackend = result.fcpeModelReady ? (astra?"GAME+AstraF0":"GAME+FCPE") : "GAME+native-hq";
         result.message = "GAME " + result.gameModel
-            + (result.fcpeModelReady ? " ready; FCPE model ready"
+            + (result.fcpeModelReady ? (astra?" ready; AstraF0 model ready":" ready; FCPE model ready")
                                      : " ready; FCPE model missing")
             + "; inference=" + result.activeInference;
     }
@@ -256,6 +269,7 @@ AnalysisResult AnalysisService::analyse(const juce::File& file,
 {
     AnalysisResult result;
     result.status = status(config);
+    if(config.useAstra&&result.status.activeBackend!="GAME+AstraF0")result.warning="AstraF0 unavailable; "+result.status.activeBackend;
     if (result.status.gameModelReady && result.status.onnxRuntimeReady)
     {
         GameAnalyzer::Options options;
@@ -279,9 +293,9 @@ AnalysisResult AnalysisService::analyse(const juce::File& file,
         }
         if (!result.notes.empty())
         {
-            result.status.activeBackend = game.fcpeUsed ? "GAME+FCPE" : "GAME+native-hq";
+            if(!game.fcpeUsed)result.status.activeBackend="GAME+native-hq";
             result.status.activeInference = game.activeInference;
-            result.warning = game.warning;
+            if(game.warning.isNotEmpty())result.warning = game.warning;
             if (!game.fcpeUsed && !result.status.fcpeModelReady)
                 result.warning = "FCPE model missing; GAME uses native-hq source F0";
             error.clear();
@@ -393,6 +407,63 @@ bool AnalysisService::reanalyseProjectSourcePitch(ProjectData& project,
                                                    Progress progress,
                                                    AnalysisStatus* usedStatus)
 {
+    if(config.preserveTarget)
+    {
+        // A detector switch measures the source, not the score. Keep the exact
+        // authoring knots (including shared/overhanging handles) and vibrato.
+        error.clear();auto active=status(config);
+        const bool astra=active.fcpeModelPath.getFileName().equalsIgnoreCase("astraf0.onnx");
+        if(!active.fcpeModelReady||astra!=config.useAstra){error=config.useAstra?"AstraF0 model unavailable":"FCPE model unavailable";return false;}
+        auto eligible=[](const TrackData& t){return trackShowsAllNativeRegions(t)&&!t.accompaniment&&!t.referenceOnly&&!t.scoreReferenceOnly;};
+        auto audio=[](const ClipData& c){return c.sourceFile!=juce::File{}&&!c.sourceFile.hasFileExtension("mid;midi;ust;ustx;mpd;hjpx;hspx");};
+        std::map<juce::String,std::vector<NoteData>> measured;
+        for(const auto& t:project.tracks)if(eligible(t))for(const auto& c:t.clips)if(!isRawSpliceClip(t,c))
+            for(const auto* o:clipSourceRegions(c))if(audio(*o))measured.try_emplace(o->sourceFile.getFullPathName());
+        if(measured.empty()){error="No source recordings";return false;}
+        GameAnalyzer::Options options;options.pitchOnly=options.preserveFullSourcePitch=true;
+        options.inference=config.inference;options.deviceIndex=config.deviceIndex;options.intraOpThreads=4;
+        size_t index=0;
+        for(auto& [path,facts]:measured){
+            const juce::File file(path);if(!file.existsAsFile()){error=path;return false;}
+            const auto hash=juce::SHA256(file);
+            auto result=GameAnalyzer::analyse(file,{},active.fcpeModelPath,options,error,[&](double f){if(progress)progress((index+f)/measured.size());});
+            if(result.sourcePitchNotes.empty()||hash!=juce::SHA256(file)){error=file.getFileName()+": "+error;return false;}
+            facts=std::move(result.sourcePitchNotes);active.activeInference=result.activeInference;++index;
+        }
+        size_t updated=0;
+        for(auto& t:project.tracks)if(eligible(t))for(auto& parent:t.clips)if(!isRawSpliceClip(t,parent)){
+            auto refresh=[&](ClipData& owner,double offset){
+                if(!audio(owner))return;
+                const auto& facts=measured.at(owner.sourceFile.getFullPathName());
+                const auto clock=nativeClipClock(owner);
+                owner.nativeSourcePitch=nativeSourcePitchReference(facts,[](double x){return x;});
+                owner.nativeSourcePitchComplete=true;owner.nativeSourcePitchPending=false;
+                for(auto& n:parent.notes)if(!n.nativeUnpitched&&(&owner==&parent||n.clipPartId==owner.id)){
+                    const auto old=ownPitchPoints(n);
+                    std::vector<double> times{0.,n.durationSeconds};
+                    for(const auto& k:n.contour)times.push_back(k.timeSeconds);
+                    for(const auto& k:clock)if(const auto x=offset+k.targetSeconds-n.startSeconds;x>0&&x<n.durationSeconds)times.push_back(x);
+                    for(double x=.005;x<n.durationSeconds;x+=.005)times.push_back(x);
+                    std::sort(times.begin(),times.end());times.erase(std::unique(times.begin(),times.end(),[](double a,double b){return b-a<1.e-9;}),times.end());
+                    std::vector<float> voiced;std::vector<PitchPoint> contour;
+                    for(double x:times){
+                        const double local=n.startSeconds-offset+x;
+                        PitchPoint k;k.timeSeconds=x;k.hasManualTarget=true;k.manualTargetCents=(evaluatePitchCurve(old,x)-n.midiNote)*100.f;
+                        const auto ref=nativeReferencePitchAt(owner,owner.sourceOffsetSeconds+nativeSourceTimeAt(clock,local));
+                        k.voiced=local>=owner.audioStartSeconds-1.e-8&&local<=owner.audioStartSeconds+owner.audioLength()+1.e-8&&ref&&ref->voiced;
+                        if(k.voiced){voiced.push_back(ref->midi);k.relativeCents=ref->midi;k.withoutVibratoCents=ref->withoutVibratoMidi;}
+                        contour.push_back(k);
+                    }
+                    if(!voiced.empty())n.sourceMidiCenter=median(std::move(voiced));
+                    for(auto& k:contour)if(k.voiced){k.relativeCents=(k.relativeCents-n.sourceMidiCenter)*100.f;k.withoutVibratoCents=(k.withoutVibratoCents-n.sourceMidiCenter)*100.f;}
+                    n.contour=std::move(contour);n.sourcePitchMeasured=true;++updated;
+                }
+            };
+            if(parent.parts.empty())refresh(parent,0.);else for(auto& part:parent.parts)refresh(part,part.startSeconds);
+        }
+        active.activeBackend=astra?"AstraF0":"FCPE";if(usedStatus)*usedStatus=active;
+        if(progress)progress(1.);if(!updated)error="No pitched source notes";return updated>0;
+    }
     std::map<juce::String, juce::File> files;
     for (const auto& track : project.tracks)
         for (const auto& clip : track.clips)

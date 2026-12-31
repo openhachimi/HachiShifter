@@ -17,13 +17,15 @@ python tools/package-windows-profiles.py --runtime '本地完整软件目录' --
 | 内容 | 完整版 | 轻量版 |
 | --- | --- | --- |
 | 编辑器、五语文件、运行库、UTAU/WCSNDM、DS 桥接与 Python 依赖 | 保留 | 保留 |
-| FCPE 音高检测、GAME 原生分段、NSF 声码器、HN-SEP | 保留 | 保留 |
+| AstraF0 默认音高检测及其 MIT 声明、FCPE 备选、GAME 原生分段、NSF 声码器、HN-SEP | 保留 | 保留 |
 | 日语 ASR + TIFA 模型、词典及元数据 | 保留 | 省略整个 models/japanese_annotation |
 | HAMOOD 伴奏节拍、和弦、分离模型 | 保留 | 省略 JSON 中指定的模型路径 |
 | 无中生有（IndexTTS 声音生成器） | 提供素材管理器入口及插件安装、桥接文件 | 省略入口及整个 plugins/tts |
 | 用户工程、个人设置、缓存、开发日志和备份 | 不随软件配布 | 不随软件配布 |
 
 “完整”指随软件配布的全部功能资源，不打包用户私人音源、工程或开发用 PyTorch 导出环境。轻量版省略已明确归类的可选分析模型和完整版专属插件；禁止按 `.onnx` 扩展名一概删除，也不能删除 DS/UTAU 的共享运行依赖。原生调音离不开的音高检测与分段必须保留。
+
+两版均需保留 `models/astraf0/astraf0.onnx` 与同目录 `LICENSE`。用 `tools/prepare-astraf0.ps1 -Models <模型根目录> -CheckOnly` 离线验证两者；该模式不写文件、不下载。GAME medium 还必须保留 `config.json` 和 `bd2dur.onnx`。详见[外部输入及许可](external-inputs.md)。
 
 未来增加模型时先更新 JSON 分类，再打包。未知顶层模型目录使脚本失败，避免新模型被静默遗漏或误删。共享引擎目录中的新权重也须人工核对功能用途并更新清单。
 

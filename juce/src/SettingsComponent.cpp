@@ -1,4 +1,5 @@
 #include "SettingsComponent.h"
+#include "FbfqLabels.h"
 #include "WindowLayout.h"
 #include "AudioEngine.h"
 #include "VoicebankFolderChooser.h"
@@ -107,7 +108,7 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     theme.addItem("Light", 2);
     theme.setComponentID("settings-theme");
     noteStyle.setComponentID("settings-note-style");
-    noteStyle.addItem("mld", 1);
+    noteStyle.addItem(strings.text("algo.pitch.fbfq"), 1);
     noteStyle.addItem("rep", 2);
     interfacePage.addRow(languageLabel, language);
     interfacePage.addRow(themeLabel, theme);
@@ -185,6 +186,9 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     inference.onChange = refreshInferenceDevice;
     algorithmPage.addRow(gamePathLabel, gamePath);
     algorithmPage.addRow(gameModelLabel, gameModel);
+    pitchDetector.setComponentID("settings-f0");
+    pitchDetector.addItem("AstraF0",1);pitchDetector.addItem("FCPE",2);
+    algorithmPage.addRow(pitchDetectorLabel,pitchDetector);
     algorithmPage.addRow(fcpePathLabel, fcpePath);
     algorithmPage.addRow(hifiganPathLabel, hifiganPath);
     algorithmPage.addRow(inferenceLabel, inference);
@@ -243,9 +247,7 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     melodyneCompose.addItem("Audio only", 4);
     melodynePitchSource.addItem("Project data", 1);
     melodynePitchSource.addItem("GAME + FCPE / Native fallback", 2);
-    importedAlgorithm.addItem("F8FQ-A", 1);
-    importedAlgorithm.addItem(strings.text("algo.pitch.mld3Crisp"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3));
-    importedAlgorithm.addItem(strings.text("algo.pitch.mld3Smooth"), pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth));
+    fbfq::updateChoices(importedAlgorithm, strings);
     importedAlgorithm.addItem("nsf-hifigan", 2);
     importedAlgorithm.addItem("WORLD", 3);
     for(auto& c:nativeWcsChoices)if(visibleWcs(c.algorithm))importedAlgorithm.addItem(c.label,c.id);
@@ -325,6 +327,15 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
     // tab click, making the settings dialog appear completely empty.
     tabs.setCurrentTabIndex(0, false);
     loadValues();
+    pitchDetector.onChange=[this]{
+        const bool astra=pitchDetector.getSelectedId()==1;
+        const juce::String id=astra?"astraf0":"fcpe";
+        if(properties.getValue("algorithm.f0","astraf0")==id)return;
+        properties.setValue("algorithm.f0",id);
+        properties.setValue("algorithm.fcpePath",fcpePath.getText());
+        properties.saveIfNeeded();refreshAnalysisStatus();
+        if(onPitchDetectorChanged)onPitchDetectorChanged();
+    };
     if(!properties.containsKey("import.autoRegisterTransitions"))autoRegisterTransitions.setToggleState(true,juce::dontSendNotification);
     theme.onChange=[this]{themeEdited=true;};
     refreshInferenceDevice();
@@ -338,7 +349,7 @@ SettingsComponent::SettingsComponent(I18n& stringsToUse,
         sendLookAndFeelChange();
         repaint();
     };
-    setSize(720, 570);
+    setSize(720, 630);
 }
 
 SettingsComponent::~SettingsComponent()
@@ -382,6 +393,7 @@ void SettingsComponent::loadValues()
                             : analysisConfig.gameModel == "large" ? 1 : 3,
                             juce::dontSendNotification);
     fcpePath.setText(properties.getValue("algorithm.fcpePath"), false);
+    pitchDetector.setSelectedId(analysisConfig.useAstra?1:2,juce::dontSendNotification);
     hifiganPath.setText(properties.getValue("algorithm.hifiganPath"), false);
     inference.setSelectedId(properties.getIntValue("algorithm.inference", 1), juce::dontSendNotification);
     inferenceDevice.setSelectedId(properties.getIntValue("algorithm.device", 1), juce::dontSendNotification);
@@ -475,6 +487,7 @@ void SettingsComponent::refreshAnalysisStatus()
     // checked before Apply writes it.  The keys and picker ids are the ones
     // saveValues() writes and AnalysisService::configFromProperties() reads.
     backend::AnalysisConfig config;
+    config.useAstra=pitchDetector.getSelectedId()==1;
     const auto game = gamePath.getText().trim();
     const auto fcpe = fcpePath.getText().trim();
     if (game.isNotEmpty()) config.gameModelDirectory = juce::File(game);
@@ -486,9 +499,11 @@ void SettingsComponent::refreshAnalysisStatus()
         ? -1 : inferenceDevice.getSelectedId() - 2;
     // The check itself is the one behind the MCP analysis_status command.
     const auto status = backend::AnalysisService::status(config);
-    analysisStatusReady = status.gameModelReady && status.fcpeModelReady && status.onnxRuntimeReady;
+    const bool missingAstra=config.useAstra&&!status.fcpeModelPath.getFileName().equalsIgnoreCase("astraf0.onnx");
+    analysisStatusReady = status.gameModelReady && status.fcpeModelReady && status.onnxRuntimeReady&&!missingAstra;
     if (analysisStatusReady)
         analysisStatus.setText(strings.text("settings.analysisReady")
+                .replace("FCPE",config.useAstra?"AstraF0":"FCPE")
                 .replace("{variant}", status.gameModel)
                 .replace("{inference}", status.activeInference),
             juce::dontSendNotification);
@@ -496,7 +511,8 @@ void SettingsComponent::refreshAnalysisStatus()
     {
         juce::StringArray missing;
         if (!status.gameModelReady) missing.add("GAME " + status.gameModel);
-        if (!status.fcpeModelReady) missing.add("FCPE");
+        if(missingAstra)missing.add("models/astraf0/astraf0.onnx");
+        else if (!status.fcpeModelReady) missing.add("FCPE");
         if (!status.onnxRuntimeReady) missing.add("ONNX");
         analysisStatus.setText(strings.text("settings.analysisMissing")
                 .replace("{items}", missing.joinIntoString(" / ")),
@@ -631,6 +647,7 @@ void SettingsComponent::setTexts()
     advancedAudio.setButtonText(strings.text("settings.advancedAudio"));
     gamePathLabel.setText(strings.text("settings.gamePath"), juce::dontSendNotification);
     gameModelLabel.setText(strings.text("settings.gameModel"), juce::dontSendNotification);
+    pitchDetectorLabel.setText(strings.text("settings.f0"),juce::dontSendNotification);
     fcpePathLabel.setText(strings.text("settings.fcpePath"), juce::dontSendNotification);
     hifiganPathLabel.setText(strings.text("settings.hifiganPath"), juce::dontSendNotification);
     inferenceLabel.setText(strings.text("settings.inference"), juce::dontSendNotification);
@@ -657,8 +674,8 @@ void SettingsComponent::setTexts()
     melodynePitchSource.changeItemText(1, strings.text("settings.pitchProject"));
     melodynePitchSource.changeItemText(2, strings.text("settings.pitchReanalyse"));
     importedAlgorithmLabel.setText(strings.text("settings.importAlgorithm"), juce::dontSendNotification);
-    importedAlgorithm.changeItemText(pitchAlgorithmPickerItem(PitchAlgorithm::mld3), strings.text("algo.pitch.mld3Crisp"));
-    importedAlgorithm.changeItemText(pitchAlgorithmPickerItem(PitchAlgorithm::mld3Smooth), strings.text("algo.pitch.mld3Smooth"));
+    fbfq::updateChoices(importedAlgorithm, strings);
+    noteStyle.changeItemText(1, strings.text("algo.pitch.fbfq"));
     importedStretchAlgorithmLabel.setText(strings.text("settings.importStretchAlgorithm"),
                                            juce::dontSendNotification);
     refreshImportedStretchItems(importedStretchAlgorithm.getSelectedId());

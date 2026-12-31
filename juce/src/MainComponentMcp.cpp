@@ -1216,7 +1216,7 @@ juce::var MainComponent::handleLiveMcp(const juce::var& request,bool& respond)
                     {
                         if((lane.isNotEmpty()&&lane!=t.id)||t.muted||c.muted||!trackShowsAllNativeRegions(t)
                             ||(!pending.engine&&t.pitchAlgorithm!=PitchAlgorithm::mld5&&t.pitchAlgorithm!=PitchAlgorithm::mld3&&t.pitchAlgorithm!=PitchAlgorithm::mld3Smooth))
-                            return fail("Audition requires one unmuted native MLD3/5 track");
+                            return fail(juce::String::fromUTF8("Audition requires one unmuted native FBFQ·羽 or FBFQ·角 track"));
                         lane=t.id;first=std::min(first,c.startSeconds+n.startSeconds);last=std::max(last,c.startSeconds+n.startSeconds+n.durationSeconds);
                     }
                     first=std::max(0.,first-pad);last+=pad;

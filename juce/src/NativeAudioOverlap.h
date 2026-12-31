@@ -78,7 +78,9 @@ inline double constrainedNativeNoteDelta(const TrackData& track,const std::vecto
         const bool reuse=planned&&plannedSource==&clip&&clip.nativeAudioLinked&&!clip.parts.empty()&&planned->delta==delta;
         if(!reuse&&touches(clip))plan=planNativeNoteMove(clip,ids,delta,0,edit,false,&authoringLines,
             naturalMemo!=nullptr&&naturalMemo->clipId==clip.id?naturalMemo:nullptr);
-        const auto& owner=reuse?planned->clip:plan?plan->clip:clip;
+        // The caller may hold a plan which the track-wide lines cannot make.
+        const bool given=!reuse&&!plan&&planned&&plannedSource==&clip&&planned->delta==delta;
+        const auto& owner=reuse||given?planned->clip:plan?plan->clip:clip;
         const auto add=[&](const ClipData& c,double offset){if(c.audioLength()>1.e-9&&c.sourceFile!=juce::File{})
             after.push_back({owner.id,offset+c.audioStartSeconds,offset+c.audioStartSeconds+c.audioLength()});};
         if(owner.parts.empty())add(owner,owner.startSeconds);

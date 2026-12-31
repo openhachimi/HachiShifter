@@ -1,8 +1,28 @@
 # 合作者交接：比较、修改和回退
 
+## UTAU 与 DiffSinger 轨道互换
+
+两个编辑器共用原来的片段和音符，按轨道保存另一侧音源和原 UTAU 模式。首次转 UTAU 默认用谋。验证菜单与工程往返用 `--smoke-track-editing-interfaces-ui`，验证手绘偏移用 `--smoke-diffsinger-pitch-offset`。两个命令分别指定独立输出目录。详见[迁移台账](MIGRATION-031.md#score-switch)。
+
+## MIDI 默认谋•UTAU
+
+整份 MIDI 和单轨导入会直接创建可编辑轨。新建 UTAU 轨沿用同一默认模式。检查界面用 `--smoke-midi-track-import`，模型用 `--smoke-native-midi-material` 和 `--smoke-track-types`（后两项各带独立输出目录）。保留旧工程读取和 UST／USTX 目标模式规则。详见[改动记录](MIGRATION-031.md#midi-mou)。
+
+## UTAU 绘制音符
+
+三个 UTAU 模式在调音视图中共用独立的「绘制音符」按钮。核对空轨、已有片段、切轨和撤销时，运行 `--smoke-track-views` 并传入新的输出目录，检查其中的 `utau-draw-toolbar.png`。再用 `--smoke-unified-draw-action` 检查原画笔。详见[改动记录](MIGRATION-031.md#utau-draw-note)。
+
+## 五音版的维护入口
+
+`dev` 已通过 `fc04513` 合入 `0.32-rc1` 的 `65eb666`。开发者可以直接从仓库构建当前源码，步骤见 [README](../README.md#windows-构建)。下文保留早期迁移与交接记录，其中的工作目录、待推送范围和当时的发布计划仅供追溯。
+
+[辅伴赋曲名称](../juce/src/FbfqLabels.h)按历史引擎编号映射。请保留 `mld5`、`mld3`、`mld3-smooth` 的工程、缓存与自动化标识。变更后按[本次验证范围](MIGRATION-031.md#fbfq-1225)复测。
+
+## 历史交接记录
+
 **114 后最新约定优先**：第 114 层以 `funnymdzz` 身份推送到 `openhachimi/HachiShifter` 新分支 `0.32-rc1`，提交 `acb6b23bea41aebf774e3ae399a8e8648cdc2041` 直接继承 `0.31`。本地迁移工作树仍在原基线。下文构建、逐层回放及验收命令等所有功能完成再统一运行；用户已授权统一验证修复完成后以相同身份追加到该分支，不提前推送或改写历史。
 
-**最新发布**：119 层已推送为 `b5b651153c8474b35056acf85d0f46f6543b0230`（父提交 `acb6b23`）。后续推送以它为父提交，用 `git commit-tree` 追加。用户要求：等其提供模型、DiffSinger 最终测试通过后才能推送 120 及以后各层。
+**最新发布**：2026-12-25 用户明确要求后，124 层（树 `aeeba78f1900b02d41f9ad0b29f7786b5d449e2b`）推送为 `0.32-rc1` 的 `65eb666cf23f8ca853d4fc2fd1d511e51828ca8d`（父 `b5b6511`）和 `dev` 的合并提交 `fc04513f1b82f0e1b4a09eeb0ea2163068e1319b`（父 `d4fae18`、`65eb666`），两者树相同。dev 源码目录由根目录改为 `juce/`；旧布局的云构建工作流未带入，推送 dev 不再自动构建。后续推送：rc1 以 `65eb666` 为父，dev 以 `fc04513` 和新 rc1 提交为父，用 `git commit-tree` 追加，须用户另行授权。真实 DiffSinger 歌手仍未验收。
 
 先看[修改清单](CHANGELIST-031.md)、[迁移台账](MIGRATION-031.md)和 [AGENTS](../AGENTS.md)。源目录 `new-031` 与同级 `new-031-history` 必须一起交接；后者在 Git 仓库外，单独复制源码或拉远端分支拿不到未提交历史。原 0.31 分支是基线；01 是实际本地 dev，而非线上 dev。原开发目录、用户工程、在用二进制均只读。旧方向归档及个人路径日志不作为复现输入。
 

@@ -91,7 +91,7 @@ inline bool runNativeUnpitchedRegionsSmoke(const juce::File& folder,
     model.redo();check("redo_removes_gap_again",model.snapshot().tracks[0].clips.size()==2);
     const auto render=[&](const ProjectData& d,const char* name,juce::AudioBuffer<float>& output)
     {
-        AudioEngine engine; engine.prepareToPlay(256,48000); engine.syncProject(d);
+        AudioEngine engine(false); engine.prepareToPlay(256,48000); engine.syncProject(d);
         for(int i=0;i<1000 && engine.renderProgress();++i)juce::Thread::sleep(10);
         WavExportOptions options;options.sampleRate=48000;options.channels=1;options.bitDepth=32;
         const auto dest=folder.getChildFile(name); if(!engine.hasCurrentRenderedAudio()||!engine.exportWav(dest,error,track.id,1,4,options))return false;
@@ -109,6 +109,27 @@ inline bool runNativeUnpitchedRegionsSmoke(const juce::File& folder,
         check("surrounding_source_pcm_unchanged",difference<1.e-5);
     }
     else check("export_length_preserved",false);
+    model.resetDocument(marked);
+    const auto full=model.contentFingerprint();
+    model.removeNotes({"voice0"});
+    const auto deleted=model.contentFingerprint();
+    ProjectModel afterDelete;
+    const auto cutFile=folder.getChildFile("deleted.hjpx");
+    check("pitched_delete_roundtrip",model.save(cutFile,error)&&afterDelete.load(cutFile,error));
+    juce::AudioBuffer<float> cutVoice;
+    const bool exported=render(afterDelete.snapshot(),"pitched-cut.wav",cutVoice)&&cutVoice.getNumSamples()==144000;
+    check("pitched_delete_silences_pcm",exported&&before.getNumSamples()==144000&&before.getRMSLevel(0,26000,19000)>.01f
+        &&cutVoice.getMagnitude(0,26000,19000)<1.e-7f&&cutVoice.getRMSLevel(0,98000,19000)>.01f);
+    check("pitched_delete_history",model.undo()&&model.contentFingerprint()==full&&model.redo()&&model.contentFingerprint()==deleted);
+    auto layered=data;
+    auto& pair=layered.tracks[0].clips[0].notes;
+    pair[0].originallySoftNextNoteId=pair[1].id;pair[1].originallySoftPreviousNoteId=pair[0].id;
+    pair[0].connectedToNext=pair[1].connectedToPrevious=true;
+    auto other=clip;other.id="other";other.notes.front().id="cut";other.notes.back().id="stay";
+    other.startSeconds+=.25;layered.tracks[0].clips.push_back(other);
+    model.resetDocument(layered);model.removeNotes({"cut"});
+    const auto keptPair=model.snapshot().tracks[0].clips[0].notes;
+    check("other_recording_link_survives",keptPair.size()==2&&keptPair[0].connectedToNext&&keptPair[1].connectedToPrevious);
     // The ordinary source-backed clipboard and trim tool also work on gaps.
     model.replace(marked);const auto copied=copyNativeAudioNotes(marked,{middle});
     check("clipboard_keeps_noise_source_and_type",copied.clips.size()==1 && copied.clips[0].notes.size()==1

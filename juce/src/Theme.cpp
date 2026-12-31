@@ -358,8 +358,8 @@ void HachiLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
     // See juce/assets/toolbar-icons/LICENSE.txt. Cache parsing; tint copies.
     static const auto toolIcons = []
     {
-        std::array<std::unique_ptr<juce::Drawable>, 22> icons;
-        const std::array<const char*, 22> shapes {{
+        std::array<std::unique_ptr<juce::Drawable>, 23> icons;
+        const std::array<const char*, 23> shapes {{
             "<path d='M7.904 17.563a1.2 1.2 0 0 0 2.228 .308l2.09 -3.093l4.907 4.907a1.067 1.067 0 0 0 1.509 0l1.047 -1.047a1.067 1.067 0 0 0 0 -1.509l-4.907 -4.907l3.113 -2.09a1.2 1.2 0 0 0 -.309 -2.228l-13.582 -3.904l3.904 13.563z'/>",
             "<path d='M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4'/><path d='M13.5 6.5l4 4'/>",
             "<path d='M6 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0'/><path d='M18 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0'/><path d='M7.5 16.5l9 -9'/>",
@@ -382,7 +382,9 @@ void HachiLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
             "<path d='M3 5v14 M21 5v14 M3 12l9 -6 9 6 -9 6z'/>",
             "<path d='M3 12h18 M7 8l-4 4 4 4 M17 8l4 4 -4 4 M12 5v14'/>",
             "<path d='M12 3l4 4 -4 4 -4 -4z M12 11v10 M3 16h5 M16 16h5'/>",
-            "<path d='M3 19L8 4l4 9 9 4 M3 21h18'/>"
+            "<path d='M3 19L8 4l4 9 9 4 M3 21h18'/>",
+            // A piano-roll block in shallow perspective with a separate add sign.
+            "<path d='M2 13h14v7H2z M2 13l4 -3h14l-4 3 M20 10v7l-4 3 M18 1v6 M15 4h6'/>"
         }};
         for (std::size_t index = 0; index < icons.size(); ++index)
         {
@@ -393,10 +395,10 @@ void HachiLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
         }
         return icons;
     }();
-    const std::array<const char*, 22> toolIds {{ "icon.pointer", "icon.draw",
+    const std::array<const char*, 23> toolIds {{ "icon.pointer", "icon.draw",
         "icon.line", "icon.points", "icon.wrench", "icon.connect", "icon.trim",
         "icon.separation", "icon.separationType", "icon.tuning", "icon.splice", "icon.pitch", "icon.mod", "icon.drift",
-        "icon.formant", "icon.amplitude", "icon.volume", "icon.breath", "icon.tension", "icon.time", "icon.handle", "icon.attack" }};
+        "icon.formant", "icon.amplitude", "icon.volume", "icon.breath", "icon.tension", "icon.time", "icon.handle", "icon.attack", "icon.drawNote" }};
     for (std::size_t index = 0; index < toolIds.size(); ++index)
         if (id == toolIds[index] && toolIcons[index])
         {

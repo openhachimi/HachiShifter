@@ -1,4 +1,6 @@
 #pragma once
+#include "../NativeTrimSource.h"
+#include "../backend/AnalysisService.h"
 #include "../SpliceEditor.h"
 #include "../ImportedScoreReference.h"
 namespace hachi
@@ -210,7 +212,25 @@ inline bool runSpliceSmoke(const juce::File& dir)
         for(int i=0;i<5;++i){auto& n=clip.notes.emplace_back();n.id="song-"+juce::String(i);n.startSeconds=.5+.625*i;n.durationSeconds=.5;n.midiNote=float(65-i*2);n.label=juce::StringArray{"wa","ta","shi","no","a"}[i];}
         const auto midi=dir.getChildFile("score.mid");check("write_input_midi",ProjectModel::writeMidiFile(input,midi,err));
         auto& project=main.diagnosticProject();project.resetDocument({});project.dispatchPendingMessages();open->onClick();
+        main.addTrackFromMenu(TrackType::utau);project.dispatchPendingMessages();
+        const auto empty=project.snapshot();
+        check("splice_new_utau_returns_to_mou_tuning",!main.spliceView&&main.drawNoteButton.isVisible()
+            &&empty.tracks.size()==1&&trackAllowsUtauNoteDrawing(empty.tracks.front())
+            &&empty.tracks.front().utauMode==UtauMode::mou&&empty.tracks.front().clips.empty());
+        project.resetDocument({});project.dispatchPendingMessages();open->onClick();
         main.openExternalFile(midi);project.dispatchPendingMessages();
+        const auto imported=project.snapshot();
+        check("splice_midi_returns_to_direct_mou_tuning",!main.spliceView&&main.drawNoteButton.isVisible()
+            &&imported.tracks.size()==1&&trackAllowsUtauNoteDrawing(imported.tracks.front())
+            &&imported.tracks.front().utauMode==UtauMode::mou&&main.selectedTrackId==imported.tracks.front().id
+            &&imported.tracks.front().clips.size()==1&&imported.tracks.front().clips.front().notes.size()==5);
+        // Exercise the native score/reference workflow explicitly. MIDI now
+        // starts in Mou, so native pairing is no longer an import side effect.
+        main.selectTrackEditor(main.diagnosticSelectedTrack(),MainComponent::editorTypeFirst);
+        std::vector<juce::String> tuning;
+        check("explicit_native_score_pair",project.layerImportedScore({},tuning,err)&&tuning.size()==1);
+        if(tuning.size()!=1)return false;
+        project.dispatchPendingMessages();main.diagnosticSelectTrack(tuning.front());open->onClick();
         const auto layered=project.snapshot();const auto* ref=project.scoreReferenceFor(layered,view->track);
         check("gui_midi_score_layer",ref&&layered.tracks.size()==2&&ref->scoreReferenceOnly&&!ref->compose&&ref->clips.front().notes.size()==5);
         check("empty_tuning_has_score_guides",view->editable&&view->blocks.empty()&&view->reference.guides.size()==5&&!view->alignPitch.isEnabled());
@@ -327,6 +347,27 @@ inline bool runSpliceSmoke(const juce::File& dir)
     editor.mouseDown(shift);editor.mouseUp(shift);check("adjacent_multiselect",editor.ids().size()==2);
     if(view&&editor.ids().size()==2){
         auto& p=main.project;const auto ids=editor.ids();p.resetDocument(m.snapshot());p.dispatchPendingMessages();main.diagnosticSelectTrack("lead");
+        {
+            // The same two samples when the measurement lands between a stretch
+            // in the splice view and a resize in the tuning view.
+            backend::AnalysisConfig config;config.preserveFullSourcePitch=true;
+            for(const auto& late:{ids.front(),ids.back()})
+            {
+                ProjectModel q;q.resetDocument(m.snapshot());juce::String why;ClipData owner;NoteData n;
+                const auto find=[&]{const auto now=q.snapshot();for(const auto& c:now.tracks[0].clips)for(const auto& x:c.notes)if(x.id==late){owner=c;n=x;}};
+                find();const auto length=n.durationSeconds;
+                const bool longer=q.editSpliceClip("lead",owner.id,owner.spliceLane,owner.startSeconds,length+.025,owner.gain,owner.fadeInSeconds,owner.fadeOutSeconds,q.revisionNumber(),why);
+                for(const auto& file:{wav,other}){const auto r=backend::AnalysisService::analyse(file,config,why);(void)q.setNativeTrimSourceAnalysis(file,r.sourcePitchNotes.empty()?r.notes:r.sourcePitchNotes,juce::SHA256(file).toHexString(),q.documentIdentity());}
+                find();const bool known=n.sourcePitchMeasured;const bool back=q.resizeNativeNoteEdge(late,-.025,false);const auto tried=n.durationSeconds;find();
+                std::cout<<"late "<<(late==ids.front()?"first":"second")<<" longer="<<longer<<" measured="<<known<<" from="<<tried<<" back="<<back<<" length="<<n.durationSeconds-length<<" "<<why<<std::endl;
+                check("resize_after_late_measurement",longer&&known&&back&&std::abs(n.durationSeconds-length)<1.e-6);
+            }
+        }
+        // Dropped recordings are measured in the background and the result also
+        // enters the undo states. Compare exact content after it has arrived.
+        const auto measured=[&]{const auto now=p.snapshot();for(const auto& t:now.tracks)for(const auto& c:t.clips)if(splicePitchMissing(c)&&c.sourceFile.existsAsFile())return false;return true;};
+        for(int i=0;i<2000&&!measured();++i){juce::Thread::sleep(10);p.dispatchPendingMessages();}
+        p.dispatchPendingMessages();check("dropped_recordings_measured",measured());
         main.pianoRoll.setSelectedNoteIds({ids.back(),ids.front()});main.setSpliceView(true);
         check("multi_focus_tuning_to_splice",view->selectedNotes().size()==2&&view->selectedId()==ids.back());
         view->choose(ids.front(),true);const auto revision=p.revisionNumber();const auto before=p.contentFingerprint();

@@ -14,6 +14,8 @@ struct AnalysisConfig
     InferenceBackend inference = InferenceBackend::automatic;
     int deviceIndex = -1;
     bool preserveFullSourcePitch = false; // never enabled by ordinary import defaults
+    bool useAstra = false; // UI defaults to Astra; explicit legacy API configs keep FCPE
+    bool preserveTarget = false;
 };
 
 struct AnalysisStatus

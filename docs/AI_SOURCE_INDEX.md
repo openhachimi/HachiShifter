@@ -1,6 +1,36 @@
 ## 0.31 → dev 276 集成导航（优先）
 
-121：扳手实时对应工程音符。入口 `MainRegistrationView.inc`（`showPlacementInRegistration`、`commitRegistrationEdit`、`refreshRegistrationFromProject`），诊断 `--smoke-wrench-sync <输出> [工程]`。124：拼接素材音高见 `NativeTrimSource.h` 的 `adoptSplicePitch`，诊断 `--smoke-splice-pitch`。122：跨片段分段见 `registrationPieces` 与 `ProjectModel::editWrenchPieces`。
+135：`Main.cpp --smoke-note-menu-split` 对照真实 UTAU / 原生菜单；`--smoke-gap-menu --fixture` 生成八音符空隙测试。`tools/run-editor-smoke.py` 收入 8 项菜单与布局检查。
+
+
+134：`packaging/profiles.json` 分类，`tools/audit-profile-policy.py` 离线规则检查，`tools/prepare-astraf0.ps1 -CheckOnly` 检查权重及许可。
+
+
+133：隔离设置下 `HACHI_QA_NATIVE_DRAG=1` 结合 `--smoke-splice-pitch <新目录>` 运行真实窗口绘制与恢复检查，使用局部组件事件，不发送全局输入。
+
+
+132：`tests/UnifiedDrawActionSmoke.h` 核对实测元组与插值；`Main.cpp --smoke-draw-overlap` 分开检查严格插入和自动找空位；`tests/SingleEntryUiSmoke.h` 核对原生窗口身份。
+
+
+131：GAME 路径优先级 `backend/AnalysisService.cpp::resolveGameDirectory`；纯平铺、混合布局与缺档检查 `--smoke-game-defaults`。
+
+
+130：`PianoRollComponent::startTimePreview` 保持拖动预览；`ProjectModel.cpp` 的 `pinNativeBeat` 锁拍；`MainComponent::pitchDetectorChanged` → `AnalysisService` → `GameAnalyzer` / `FcpeAnalyzer`，见 `tools/prepare-astraf0.ps1`、`--smoke-splice-pitch`。
+
+129：删除原生音符 `ProjectModel::removeNotes` → `NativeUnpitchedRegions.h::removeNativeNoteAudio`；导出回归 `--smoke-native-unpitched-regions`。
+
+
+**UTAU 与 DiffSinger 互换**　轨道菜单由 `MainComponent::addEditorTypeMenu` 构建，`selectTrackEditor` 按目标轨 ID 调用 `ProjectModel::setTrackEditingType`。音高偏移在 `PianoRollComponent::pitchLineBreaks` 与 `AudioEngine.cpp` 的 `prepareVoicebankPitch` 处理。见[回归入口](MIGRATION-031.md#score-switch)。
+
+**MIDI 与新建 UTAU 轨道**　默认模式在 `ProjectModel.cpp` 的 `configureNewTrackType`。整份、单轨分别走 `addMidiFile` 和 `addMidiTrack`，界面在 `MainComponent::addMidiTrackFrom` 定位到第一条新轨。见[回归入口](MIGRATION-031.md#midi-mou)。
+
+**绘制 UTAU 音符**　从 `MainComponent.cpp` 的 `drawNoteButton` 进入 `PianoRollComponent::beginDrawingNote`，松键后由 `ProjectModel::addNoteFrom` 提交。图标在 `Theme.cpp`，界面检查在 `tests/ProjectSafetySmoke.h`。
+
+**五音版**　[合入与验证记录](MIGRATION-031.md#fbfq-1225)。嵌套分割看 `ProjectModel.cpp`，音频复制看 `NativeAudioClipboard.h`，扳手同步看 `MainRegistrationView.inc`，拼接音高看 `SpliceEditor.h` 和 `SpliceModel.inc`，实时混音看 `MainComponentMcp.cpp` 和 `AudioEngine.cpp`。DiffSinger 入口为 `backend/DiffSingerRenderer.cpp`，转入 `backend/DiffSingerNative.cpp` 与 `backend/DiffSingerLexicon.cpp`。
+
+**变调菜单显示名称**　[辅伴赋曲](../juce/src/FbfqLabels.h) 的 FBFQ·羽 对应 `mld5`，FBFQ·角 清脆对应 `mld3`，FBFQ·角 平滑对应 `mld3-smooth`。下文保留历史名称。
+
+121：扳手实时对应工程音符。入口 `MainRegistrationView.inc`（`showPlacementInRegistration`、`commitRegistrationEdit`、`refreshRegistrationFromProject`），诊断 `--smoke-wrench-sync <输出> [工程]`。125：辅音碎片合并见 `NativeFragmentJoin.h`，换轨与整组移动见 `ProjectModel::moveSpliceNotes`，诊断 `--smoke-splice-editing`。124：拼接素材音高见 `NativeTrimSource.h` 的 `adoptSplicePitch`，诊断 `--smoke-splice-pitch`。122：跨片段分段见 `registrationPieces` 与 `ProjectModel::editWrenchPieces`。
 
 120：DiffSinger 改为 `DiffSingerNative.cpp`／`DiffSingerLexicon.cpp` 进程内 ONNX，不再启动 Python；参考对比见 `tools/diffsinger-native`。
 

@@ -48,10 +48,12 @@ inline bool runNativeMidiMaterialSmoke(const juce::File& output)
         if (pitch == 80) return 2400.0;
         return (pitch >= 69 ? pitch - 61 : pitch - 60) * 480.0;
     };
-    const auto nativeScore = [](const TrackData& track, const juce::File& file)
+    const auto mouScore = [](const TrackData& track, const juce::File& file)
     {
-        return effectiveTrackType(track) == TrackType::hachi && track.compose
-            && !track.accompaniment && track.clips.size() == 1
+        return track.trackType == TrackType::utau && track.utauMode == UtauMode::mou
+            && track.pitchAlgorithm == PitchAlgorithm::utau && !track.nativeNsfAudio
+            && trackAllowsUtauNoteDrawing(track) && track.referenceTrackId.isEmpty()
+            && track.clips.size() == 1
             && track.clips[0].sourceFile == file;
     };
     juce::String error;
@@ -94,8 +96,8 @@ inline bool runNativeMidiMaterialSmoke(const juce::File& output)
     const auto before = whole.contentFingerprint();
     check("whole_file_import", whole.addMidiFile(file, error));
     const auto all = whole.snapshot();
-    check("whole_import_keeps_hachi_and_mid_source_for_existing_replacement",
-          all.tracks.size() == 2 && nativeScore(all.tracks[0], file) && nativeScore(all.tracks[1], file));
+    check("whole_import_uses_mou_UTAU_and_keeps_mid_source",
+          all.tracks.size() == 2 && mouScore(all.tracks[0], file) && mouScore(all.tracks[1], file));
     const auto expected = [&](int pitch) -> juce::String
     {
         if (pitch == 65) return lyric;
@@ -104,8 +106,8 @@ inline bool runNativeMidiMaterialSmoke(const juce::File& output)
         if (pitch == 80) return "independent";
         return "-";
     };
-    bool labels = all.tracks.size() == 2 && nativeScore(all.tracks[0], file)
-        && nativeScore(all.tracks[1], file) && all.tracks[0].clips[0].notes.size() == 13
+    bool labels = all.tracks.size() == 2 && mouScore(all.tracks[0], file)
+        && mouScore(all.tracks[1], file) && all.tracks[0].clips[0].notes.size() == 13
         && all.tracks[1].clips[0].notes.size() == 1;
     bool clock = labels;
     const auto imported = whole.contentFingerprint();
@@ -126,6 +128,20 @@ inline bool runNativeMidiMaterialSmoke(const juce::File& output)
     check("whole_import_is_one_undo_and_redo_restores_labels",
           whole.canUndo() && whole.undo() && whole.contentFingerprint() == before
           && !whole.canUndo() && whole.redo() && whole.contentFingerprint() == imported);
+    std::vector<juce::String> tuningIds;
+    check("score_pipeline_leaves_midi_directly_editable", whole.layerImportedScore({}, tuningIds, error)
+          && tuningIds.empty() && whole.contentFingerprint() == imported);
+    if (all.tracks.size() == 2)
+    {
+        const auto saved = output.getChildFile("midi-modes.hjpx");
+        ProjectModel reopened;
+        whole.setTrackUtauMode(all.tracks[0].id, UtauMode::classic);
+        const bool loaded = whole.save(saved, error) && reopened.load(saved, error);
+        const auto restored = reopened.snapshot();
+        check("manual_classic_and_default_mou_survive_reopen", loaded && restored.tracks.size() == 2
+              && restored.tracks[0].trackType == TrackType::utau && restored.tracks[0].utauMode == UtauMode::classic
+              && mouScore(restored.tracks[1], file));
+    }
     for (std::size_t index = 0; index < choices.size(); ++index)
     {
         ProjectModel single;
@@ -134,7 +150,7 @@ inline bool runNativeMidiMaterialSmoke(const juce::File& output)
         const auto id = single.addMidiTrack(file, choices[index].index, error);
         const auto data = single.snapshot();
         bool same = id.isNotEmpty() && data.tracks.size() == 1 && index < all.tracks.size()
-            && nativeScore(data.tracks[0], file);
+            && mouScore(data.tracks[0], file);
         if (same)
         {
             const auto& a = data.tracks[0].clips[0];
@@ -173,7 +189,7 @@ inline bool runNativeMidiMaterialSmoke(const juce::File& output)
     check("lyric_free_both_paths_show_dash_not_filename_or_text",
           bareLoaded && bareId.isNotEmpty() && bareChoices.size() == 1
           && bw.tracks.size() == 1 && bs.tracks.size() == 1
-          && nativeScore(bw.tracks[0], bareFile) && nativeScore(bs.tracks[0], bareFile)
+          && mouScore(bw.tracks[0], bareFile) && mouScore(bs.tracks[0], bareFile)
           && bw.tracks[0].clips[0].notes.size() == 1 && bs.tracks[0].clips[0].notes.size() == 1
           && bw.tracks[0].clips[0].notes[0].label == "-" && bs.tracks[0].clips[0].notes[0].label == "-");
     ProjectData occupied;

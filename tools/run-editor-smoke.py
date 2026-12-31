@@ -24,10 +24,24 @@ MAINTENANCE = {name: ('out',) for name in (
     'hamood','translation-file','track-views','ai-tool-contract','mcp-transport-guard',
     'material-owner','ds-scope','clip-length','project-safety','save-point')}
 EXTENDED = {
+    "native-virtual-handover-window": ("out",),
+    "native-note-transition-menu": ("out",),
+    "note-menu-split": (),
+    "view-menu": (),
+    "gui198-layout": ("out",),
+    "track-area-menu": (),
+    "gap-menu": ("gap_fixture",),
+    "integrated-ui": ("out",),
+    "unified-draw-action": ("out",),
+    "draw-overlap": (),
+    "draw-drag": (),
+    "draw-unit": (),
+    "single-entry-ui": ("out",),
     "analysis-delivery": ("out",),
     "native-edge-profile-gui": ("out",),
     "wrench-sync": ("out",),
     "splice-pitch": ("out",),
+    "splice-editing": ("out",),
     "joined-vibrato": ("out",),
     "native-virtual-connection-ui": ("out",),
     "native-force-connection-ui": ("out",),
@@ -60,6 +74,7 @@ EXTENDED = {
     "native-note-separation": ("out",),
     "native-time-handles": ("out",),
     "native-gap-stretch": ("out",),
+    "native-unpitched-regions": ("out",),
     "native-auto-material": ("out",),
     "manual-material-join": ("out",),
     "material-collection": ("out",),
@@ -167,6 +182,7 @@ def run_case(name, exe, runtime, output, timeout):
     # Some dev diagnostics require an absent destination. Keep preferences
     # and logs in its parent, never pre-create the requested output folder.
     values = {"out": target / 'result', "engine": engine, "nsf": nsf, "K2": "K2"}
+    values['gap_fixture'] = '--fixture'
     if name == 'utau-resampler-settings':
         values['placeholder'] = target / 'settings-only.exe'
     if name == 'native-separation-ui':

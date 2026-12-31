@@ -86,6 +86,68 @@ inline bool MainComponent::diagnosticTrackEditingInterfacesUi(const juce::File& 
     const auto file=output.getChildFile("piano-off.hjpx");
     check("piano_setting_cold_reopen",project.save(file,error)&&loaded.load(file,error)&&!loaded.snapshot().tracks[2].utauPianoPreview);
     check("piano_setting_one_undo",project.undo()&&project.snapshot().tracks[2].utauPianoPreview&&project.redo()&&!project.snapshot().tracks[2].utauPianoPreview);
+    const auto quickItem=[&](const TrackData& lane){
+        juce::PopupMenu popup;addEditorTypeMenu(popup,lane);
+        int result=0;
+        for(juce::PopupMenu::MenuItemIterator it(popup,false);it.next();){
+            const auto& row=it.getItem();
+            if(row.itemID!=switchToUtau&&row.itemID!=switchToDiffSinger)continue;
+            if(result!=0||row.text.isEmpty())return -1;
+            if(row.isEnabled)result=row.itemID;
+        }
+        return result;
+    };
+    auto locked=created.tracks[1];locked.referenceOnly=true;
+    check("quick_item_only_for_editable_singers",quickItem(created.tracks[0])==0&&quickItem(locked)==0
+        &&quickItem(created.tracks[1])==switchToDiffSinger&&quickItem(created.tracks[2])==switchToUtau);
+    auto score=created;
+    const auto oto=output.getChildFile("oto-bank"),ds=output.getChildFile("ds-bank");
+    oto.createDirectory();ds.createDirectory();ds.getChildFile("dsconfig.yaml").replaceWithText("acoustic: fixture.onnx\n");
+    auto& lane=score.tracks[1];lane.utauMode=UtauMode::jie;lane.voicebankDirectory=oto;lane.clips.clear();
+    ClipData phrase;phrase.id="exchange-clip";phrase.startSeconds=.25;phrase.durationSeconds=2;
+    NoteData word;word.id="exchange-note";word.label="ni";word.midiNote=61;word.startSeconds=.5;word.durationSeconds=.75;
+    word.utauFlags="HF2";word.utauConsonantVelocity=175;word.utauFlagCurveEnabled=false;
+    word.pitchControlPoints={{-.04,59},{.32,63},{.75,61}};word.diffSingerPitchReference=word.pitchControlPoints;
+    word.diffSingerPitchOffset={{0,.25f},{.75,-.25f}};phrase.notes.push_back(word);lane.clips.push_back(phrase);
+    const auto intact=[&](const TrackData& t){
+        if(t.id!=utauId||t.clips.size()!=1||t.clips[0].notes.size()!=1)return false;
+        const auto& c=t.clips[0];const auto& n=c.notes[0];
+        const auto samePoints=[](const auto& a,const auto& b){
+            return a.size()==b.size()&&std::equal(a.begin(),a.end(),b.begin(),[](const auto& p,const auto& q){
+                return std::abs(p.timeSeconds-q.timeSeconds)<1.e-7&&p.targetMidi==q.targetMidi;});};
+        return c.id==phrase.id&&c.startSeconds==.25&&n.id==word.id&&n.label==word.label&&n.midiNote==61
+            &&n.startSeconds==.5&&n.durationSeconds==.75&&!n.utauFlagCurveEnabled&&n.utauFlags=="HF2"&&n.utauConsonantVelocity==175
+            &&samePoints(n.pitchControlPoints,word.pitchControlPoints)&&samePoints(n.diffSingerPitchReference,word.diffSingerPitchReference)
+            &&samePoints(n.diffSingerPitchOffset,word.diffSingerPitchOffset);
+    };
+    project.resetDocument(score);project.dispatchPendingMessages();choose(hachiId);
+    selectTrackEditor(dsId,switchToUtau);
+    check("first_ds_to_utau_defaults_mou",effectiveTrackType(project.snapshot().tracks[2])==TrackType::utau
+        &&project.snapshot().tracks[2].utauMode==UtauMode::mou);
+    const auto beforeSwitch=project.revisionNumber();
+    selectTrackEditor(utauId,switchToDiffSinger);
+    const auto exchanged=project.snapshot().tracks[1];
+    check("quick_target_preserves_score_and_other_track",selectedTrackId==hachiId&&project.revisionNumber()==beforeSwitch+1
+        &&trackIsDiffSinger(exchanged)&&exchanged.voicebankDirectory==juce::File{}&&intact(exchanged));
+    selectTrackEditor(utauId,switchToDiffSinger);
+    check("stale_quick_action_ignored",project.revisionNumber()==beforeSwitch+1);
+    check("quick_one_undo_redo",project.undo()&&intact(project.snapshot().tracks[1])&&project.snapshot().tracks[1].voicebankDirectory==oto
+        &&project.redo()&&trackIsDiffSinger(project.snapshot().tracks[1]));
+    project.setTrackVoicebankDirectory(utauId,ds);
+    ProjectModel cold;const auto exchangeFile=output.getChildFile("exchange.hjpx");
+    const bool reopened=project.save(exchangeFile,error)&&cold.load(exchangeFile,error)&&cold.snapshot().tracks.size()==3;
+    check("quick_cold_reopen_score",reopened&&intact(cold.snapshot().tracks[1])&&cold.snapshot().tracks[1].voicebankDirectory==ds
+        &&cold.snapshot().tracks[1].scorePitchSource==ScorePitchSource::utau);
+    if(reopened){
+        project.resetDocument(cold.snapshot());project.dispatchPendingMessages();choose(utauId);
+        selectTrackEditor(utauId,switchToUtau);
+        const auto returned=project.snapshot().tracks[1];
+        check("quick_restores_jie_and_bank",effectiveTrackType(returned)==TrackType::utau&&returned.utauMode==UtauMode::jie
+            &&returned.voicebankDirectory==oto&&intact(returned)&&pitchAlgorithm.getSelectedId()==8);
+        selectTrackEditor(utauId,switchToDiffSinger);
+        check("quick_restores_ds_and_bank",trackIsDiffSinger(project.snapshot().tracks[1])&&project.snapshot().tracks[1].voicebankDirectory==ds
+            &&intact(project.snapshot().tracks[1])&&diffSingerPitchButton.isVisible());
+    }
     const auto written=output.getChildFile("track-editing-interfaces-ui.txt").replaceWithText(log);return ok&&written;
 }
 }

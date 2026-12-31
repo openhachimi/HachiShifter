@@ -2,6 +2,11 @@
 #include "../MainComponent.h"
 #include "../NativeTrimSource.h"
 #include "../SpliceEditor.h"
+#include "../NativeMaterialContinuity.h"
+#include "../backend/AnalysisService.h"
+#include "../backend/FcpeAnalyzer.h"
+#include "../SettingsComponent.h"
+#include "../ModelessWindows.h"
 #include <iostream>
 namespace hachi
 {
@@ -28,6 +33,85 @@ inline bool MainComponent::diagnosticSplicePitch(const juce::File& output,const 
         ClipData c;c.id=id;c.sourceFile=f;c.startSeconds=at;c.durationSeconds=c.sourceDurationSeconds=length;c.sourceTimeMap={{0,0},{length,length}};
         NoteData n;n.id=juce::String(id)+"-note";n.label=id;n.durationSeconds=length;n.midiNote=n.sourceMidiCenter=60;c.notes={n};return c;};
     // Facts: E4 for .1-.5 s, G4 for .5-.9 s, silence outside.
+    {
+        auto c=block(tone,"beat",1.,1.);auto& n=c.notes.front();n.utauPreutteranceOverrideEnabled=true;n.utauPreutteranceSeconds=n.consonantSeconds=.16;
+        n.utauConsonantVelocity=100;n.midiNote=71;n.contour={{0,0,0,true},{.5,75,50,true},{1,0,0,true}};
+        TrackData lane;lane.id="beat-track";lane.pitchAlgorithm=PitchAlgorithm::mld5;lane.clips={c};ProjectData doc;doc.tracks={lane};ProjectModel m;m.resetDocument(doc);
+        const auto pinned=[&]{auto now=m.snapshot().tracks.front().clips.front();auto span=nativeNoteVisualSpan(now.notes.front(),now);std::cout<<"P="<<span.p<<" start="<<span.from<<std::endl;return std::abs(span.p-1.16)<1.e-7&&std::abs(span.to-2.)<1.e-7;};
+        check("speed_keeps_P",m.setNotesUtauConsonantVelocity({n.id},200,&error)&&pinned()&&std::abs(m.snapshot().tracks.front().clips.front().startSeconds-1.08)<1.e-7);
+        check("speed_undo",m.undo()&&pinned());
+        SampleRegionSetting row;row.materialRegionId="beat-row";row.materialAudioId="take";row.name="a";row.regionEndSeconds=1.;row.simplifiedConsonant=true;row.alignmentSeconds=row.fixedDurationSeconds=.24;
+        ProjectModel::WrenchPlacement binding;binding.notes[row.materialRegionId]=n.id;
+        check("wrench_keeps_P",m.applyWrenchRegions(c.id,m.documentIdentity(),m.revisionNumber(),tone,juce::SHA256(tone).toHexString(),{row},false,error,true,&binding)&&pinned());
+        m.resetDocument(doc);I18n lang;PianoRollComponent roll(m,lang);roll.setSize(1800,5000);
+        roll.setFocusedTrack(lane.id);roll.setFocusedClip(c.id);roll.setPixelsPerSecond(400);roll.setRowHeight(32);
+        roll.setTool(PianoRollComponent::Tool::note);roll.setSelectedNoteIds({n.id});roll.setPaintDiagnosticEnabled(true);roll.diagnosticRefresh();
+        const auto down=roll.diagnosticHitBounds(0).getCentre();
+        const auto mouse=[&](float dx){return juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(),down.translated(dx,0),juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier|juce::ModifierKeys::altModifier),0,0,0,0,0,&roll,&roll,juce::Time::getCurrentTime(),down,juce::Time::getCurrentTime(),1,dx!=0);};
+        const auto paint=[&]{auto image=roll.createComponentSnapshot({0,int(down.y)-80,1600,180});return image.isValid()&&roll.diagnosticPaint().dragPreview;};
+        roll.mouseDown(mouse(0));roll.mouseDrag(mouse(60));
+        const auto settle=[&]{return wait([&]{return !roll.diagnosticTimingPending();},5000)&&paint();};
+        bool stable=settle();
+        for(float x:{90.f,130.f,170.f,210.f}){
+            roll.mouseDrag(mouse(x));stable&=paint()&&settle();
+            const auto& positions=roll.diagnosticPaint().dragNoteClocks;
+            stable&=!positions.empty()&&positions.front().second[0]>1.1;
+        }
+        roll.mouseUp(mouse(210));check("drag_keeps_previous_projection_until_ready",stable);
+        // Optional interactive QA. Use an isolated native window and dispatch
+        // component events only; never send global input to the user's editor.
+        if(juce::SystemStats::getEnvironmentVariable("HACHI_QA_NATIVE_DRAG",{})=="1")
+        {
+            m.resetDocument(doc);m.dispatchPendingMessages();roll.diagnosticRefresh();
+            roll.setSelectedNoteIds({n.id});const auto before=m.contentFingerprint();
+            juce::Viewport view;view.setViewedComponent(&roll,false);view.setSize(1060,320);
+            ModelessWindows windows;juce::DialogWindow::LaunchOptions options;
+            options.dialogTitle="HachiShifter QA";options.useNativeTitleBar=true;
+            options.content.setNonOwned(&view);auto* window=windows.show(options,"drag");
+            view.setViewPosition(290,int(down.y)-150);pump();
+            check("native_peer_and_visible_note",roll.getPeer()&&roll.isShowing()&&view.getViewArea().contains(down.roundToInt()));
+            const auto actualPaint=[&]{
+                const auto last=roll.diagnosticPaint().count;roll.repaint();
+                return wait([&]{return roll.diagnosticPaint().count>last;},3000);
+            };
+            roll.mouseDown(mouse(0));roll.mouseDrag(mouse(60));
+            bool continuous=wait([&]{return !roll.diagnosticTimingPending();},5000)&&actualPaint();
+            int verified=0;float lastX=60;
+            for(int i=0;i<128&&continuous;++i){
+                // Keep this drag entirely away from the origin, with several
+                // changes of direction and multiple superseded events per paint.
+                for(int j=0;j<3;++j){lastX=80.f+float(std::abs((3*i+j)%160-80))*3.f;roll.mouseDrag(mouse(lastX));}
+                continuous=actualPaint();const auto& frame=roll.diagnosticPaint();
+                continuous=continuous&&frame.dragPreview&&frame.dragNoteClocks.size()==1&&frame.dragNoteClocks.front().first==n.id
+                    &&frame.dragNoteClocks.front().second[0]>=1.1499&&frame.dragNoteClocks.front().second[0]<=1.8001;
+                if(continuous)++verified;
+            }
+            std::cout<<"native_drag_verified="<<verified<<std::endl;
+            check("native_drag_no_origin_frame",continuous&&verified==128&&before==m.contentFingerprint());
+            roll.mouseUp(mouse(lastX));m.dispatchPendingMessages();
+            const auto committed=m.snapshot().tracks.front().clips.front();
+            check("native_drag_release_latest",std::abs(committed.startSeconds+committed.notes.front().startSeconds-1.-lastX/400.)<1.e-6);
+            check("native_drag_undo_once",m.undo()&&m.contentFingerprint()==before&&!m.canUndo());
+            const auto original=window->getScreenBounds();window->setTopLeftPosition(-15000,-15000);pump();
+            const auto& displays=juce::Desktop::getInstance().getDisplays();
+            const auto reachable=[&]{const auto bounds=window->getScreenBounds();
+                const auto title=bounds.withHeight(12).translated(0,-12);
+                for(const auto& screen:displays.displays)if(screen.userArea.getIntersection(title).getWidth()>=100)return true;
+                return false;};
+            check("native_offscreen_fixture",!reachable());
+            check("native_reopen_reveals_title",windows.showExisting("drag")&&wait(reachable,2000));
+            const auto visible=window->getScreenBounds();
+            check("native_reachable_not_recentred",windows.showExisting("drag")&&window->getScreenBounds()==visible&&!original.isEmpty());
+            window->setMinimised(true);const bool minimised=wait([&]{return window->isMinimised();},2000);
+            check("native_restore_minimised",minimised&&windows.showExisting("drag")&&wait([&]{return !window->isMinimised()&&reachable();},3000));
+            windows.clear();view.setViewedComponent(nullptr,false);
+        }
+        const auto cfg=backend::AnalysisService::configFromProperties(preferences.get());
+        if(backend::AnalysisService::status(cfg).fcpeModelPath.getFileName()=="astraf0.onnx"){
+            auto frames=backend::FcpeAnalyzer::analyse(tone,backend::AnalysisService::status(cfg).fcpeModelPath,{},error);
+            check("astra_tone",cfg.useAstra&&frames.size()==101&&frames[50].voiced&&std::abs(frames[50].midi-64.f)<.25f);
+        }
+    }
     std::vector<NoteData> facts;
     for(const auto [from,midi]:{std::pair{.1,64.f},{.5,67.f}}){NoteData n;n.startSeconds=from;n.durationSeconds=.4;n.midiNote=n.sourceMidiCenter=midi;
         for(double t=0;t<=.4;t+=.005){PitchPoint p;p.timeSeconds=t;p.voiced=true;p.relativeCents=p.withoutVibratoCents=float(10*std::sin(t*40));n.contour.push_back(p);}facts.push_back(n);}
@@ -52,6 +136,38 @@ inline bool MainComponent::diagnosticSplicePitch(const juce::File& output,const 
         auto old=view;for(auto& c:old.tracks[0].clips)if(c.id=="tuned"){auto& n=c.notes[0];n.sourceMidiCenter=60;n.contour.resize(2);n.contour[0].relativeCents=400;n.contour[1].timeSeconds=1.;}
         ProjectModel stale,fresh;stale.resetDocument(old);const auto file=output.getChildFile("old.hjpx");
         check("old_project_repaired",stale.save(file,error)&&fresh.load(file,error)&&[&]{const auto again=fresh.snapshot();for(const auto& c:again.tracks[0].clips)if(c.id=="tuned")return c.notes[0].midiNote==70.f&&std::abs(c.notes[0].sourceMidiCenter-(view.tracks[0].clips.back().notes[0].sourceMidiCenter))<.01f&&c.notes[0].contour.size()>100;return false;}());
+    }
+    // Stretched while the analysis was still running, then resized afterwards.
+    for(const double stretch:{.025,-.05,.3})
+    {
+        ProjectModel m;ProjectData data;TrackData lane;lane.id="lane";lane.pitchAlgorithm=PitchAlgorithm::mld5;data.tracks={lane};m.resetDocument(data);
+        const auto sha=juce::SHA256(tone).toHexString();
+        const bool ready=m.insertSpliceClips("lane",{block(tone,"early",0,1)},error)&&m.editSpliceNote("lane","early-note",0.,1.+stretch,1.,0.,0.,m.revisionNumber(),error)&&m.setNativeTrimSourceAnalysis(tone,facts,sha,m.documentIdentity());
+        const auto measured=m.snapshot().tracks[0].clips[0].notes[0];
+        const bool back=m.resizeNativeNoteEdge("early-note",-stretch,false);const auto n=m.snapshot().tracks[0].clips[0].notes[0];
+        std::cout<<"stretch "<<stretch<<" ready="<<ready<<" centre="<<measured.sourceMidiCenter<<" back="<<back<<" length="<<n.durationSeconds<<" "<<error<<std::endl;
+        check("resize_after_late_analysis",ready&&back&&std::abs(n.durationSeconds-1.)<1.e-6);
+        check("stretch_after_late_analysis",m.editSpliceNote("lane","early-note",0.,1.2,1.,0.,0.,m.revisionNumber(),error)&&std::abs(m.snapshot().tracks[0].clips[0].notes[0].durationSeconds-1.2)<1.e-6);
+    }
+    // A measured sample beside one which is not measured (yet): still editable.
+    for(const double gap:{-.001,0.,.2})for(const bool leftMeasured:{false,true})
+    {
+        const auto twin=output.getChildFile("twin.wav");if(!twin.existsAsFile())tone.copyFileTo(twin);
+        ProjectModel m;ProjectData data;TrackData lane;lane.id="lane";lane.pitchAlgorithm=PitchAlgorithm::mld5;
+        auto one=block(tone,"one",.5,1.),two=block(twin,"two",1.5+gap,1.);for(auto* c:{&one,&two}){c->spliceImported=true;c->audioDurationSeconds=1.;}
+        lane.clips={one,two};data.tracks={lane};m.resetDocument(data);
+        const auto file=leftMeasured?tone:twin;const juce::String id=leftMeasured?"one-note":"two-note";
+        bool fine=m.editSpliceNote("lane",id,leftMeasured?.5:1.5+gap,leftMeasured?.9:1.1,1.,0.,0.,m.revisionNumber(),error);
+        fine&=m.setNativeTrimSourceAnalysis(file,facts,juce::SHA256(file).toHexString(),m.documentIdentity());
+        const bool shorter=m.resizeNativeNoteEdge(id,-.05,false),longer=m.resizeNativeNoteEdge(id,.02,false);
+        std::cout<<"mixed gap="<<gap<<" left="<<leftMeasured<<" ready="<<fine<<" shorter="<<shorter<<" longer="<<longer<<" "<<error<<std::endl;
+        check("resize_beside_unmeasured",fine&&shorter&&longer);
+        if(leftMeasured&&gap>=0.) // growing stops at the neighbour
+        {
+            (void)m.resizeNativeNoteEdge(id,1.,false);const auto now=m.snapshot();double end=0.,next=0.;
+            for(const auto& c:now.tracks[0].clips)(c.notes[0].id==id?end:next)=c.startSeconds+(c.notes[0].id==id?c.notes[0].durationSeconds:0.);
+            std::cout<<"obstacle end="<<end<<" next="<<next<<std::endl;check("neighbour_still_limits",end<=next+1.e-6&&end>next-.02);
+        }
     }
     // The offer to register recordings is not a running task.
     {
@@ -93,6 +209,64 @@ inline bool MainComponent::diagnosticSplicePitch(const juce::File& output,const 
         const auto ready=[&]{const auto now=project.snapshot();for(const auto& t:now.tracks)for(const auto& c:t.clips)if(hasSplicePlaceholder(c))return false;return pendingNativeAnalyses==0;};
         if(!ready())scheduleNativeTrimSourceAnalysis(project.snapshot());
         check("song_all_measured",wait(ready,120000));
+        const auto prior=project.contentFingerprint();showSettings(2);pump();
+        auto* window=settingsWindows.findVisible<SettingsComponent>();
+        std::function<juce::ComboBox*(juce::Component*)> findPicker=[&](auto* c)->juce::ComboBox*{
+            if(c->getComponentID()=="settings-f0")return dynamic_cast<juce::ComboBox*>(c);
+            for(auto* child:c->getChildren())if(auto* found=findPicker(child))return found;
+            return nullptr;};
+        auto* picker=window?findPicker(window):nullptr;
+        check("settings_one_astra_default",picker&&picker->getNumItems()==2&&picker->getText()=="AstraF0");
+        if(picker){
+            auto choose=[&](int id,int answer){picker->setSelectedId(id,juce::sendNotificationSync);pump();
+                auto* dialog=juce::Component::getCurrentlyModalComponent();if(!dialog||dialog->getComponentID()!="reanalyse-f0")return false;
+                dialog->exitModalState(answer);pump();return true;};
+            check("decline_keeps_project",choose(2,0)&&!backend::AnalysisService::configFromProperties(preferences.get()).useAstra&&prior==project.contentFingerprint());
+            check("accept_remeasures",choose(1,1)&&wait([&]{return lastNativeAnalysisBackend=="AstraF0"&&!pendingNativeAnalyses;},90000));
+            ProjectModel cold;const auto file=output.getChildFile("switch.hjpx");
+            check("switch_reopens",project.save(file,error)&&cold.load(file,error)&&cold.snapshot().tracks.size()==project.snapshot().tracks.size());
+            check("switch_one_undo",project.undo()&&project.contentFingerprint()==prior);pump();
+        }
+        settingsWindows.clear();
+        {
+            const auto seed=project.snapshot();int changed=0,refused=0;double drift=0;
+            ProjectModel trial;trial.resetDocument(seed);
+            for(const auto& lane:seed.tracks)if(trackShowsAllNativeRegions(lane)&&!lane.accompaniment&&!lane.referenceOnly)
+                for(const auto& clip:lane.clips)if(clip.parts.empty())for(const auto& note:clip.notes){
+                    const auto old=nativeNoteVisualSpan(note,clip);
+                    if(note.nativeUnpitched||old.p-old.from<.005||old.to-old.p<.005)continue;
+                    if(!trial.setNotesUtauConsonantVelocity({note.id},note.utauConsonantVelocity==150?125:150,&error)){++refused;std::cout<<"pin refused: "<<note.id<<" "<<error<<std::endl;continue;}
+                    ++changed;
+                    for(const auto after=trial.readSnapshot();const auto& t:after->tracks)if(t.id==lane.id)for(const auto& c:t.clips)if(c.id==clip.id)for(const auto& n:c.notes)if(n.id==note.id)
+                        drift=std::max(drift,std::abs(old.p-nativeNoteVisualSpan(n,c).p));
+                    trial.undo();
+                }
+            std::cout<<"real P edits="<<changed<<" refused="<<refused<<" drift="<<drift<<std::endl;check("project_P_locked",changed>0&&drift<1.e-6);
+        }
+        auto updated=project.snapshot();const auto original=updated;
+        for(bool astra:{true,false}){
+            auto cfg=backend::AnalysisService::configFromProperties(preferences.get());cfg.useAstra=astra;cfg.preserveTarget=true;
+            backend::AnalysisStatus used;const bool done=backend::AnalysisService::reanalyseProjectSourcePitch(updated,cfg,error,{},&used);
+            double worst=0,projected=0;int count=0,changed=0,samples=0;
+            for(size_t ti=0;ti<original.tracks.size();++ti){const auto& t=original.tracks[ti];if(!trackShowsAllNativeRegions(t)||t.referenceOnly||t.accompaniment||t.scoreReferenceOnly)continue;
+                const auto lineA=AudioEngine::projectTrackNotePitch(t,original.nativeConnections);
+                const auto lineB=AudioEngine::projectTrackNotePitch(updated.tracks[ti],updated.nativeConnections);
+                for(const auto& a:lineA)if(a.continuousLocalCents){
+                    auto it=std::find_if(lineB.begin(),lineB.end(),[&](auto& b){return b.noteId==a.noteId;});
+                    if(it==lineB.end()||!it->continuousLocalCents){projected=999;continue;}
+                    for(double x=0;x<a.durationSeconds;x+=.002){++samples;projected=std::max(projected,double(std::abs(a.continuousLocalCents(x)-it->continuousLocalCents(x)))/100.);}
+                }
+                for(size_t ci=0;ci<t.clips.size();++ci)for(size_t ni=0;ni<t.clips[ci].notes.size();++ni){
+                    const auto& x=t.clips[ci].notes[ni];const auto& y=updated.tracks[ti].clips[ci].notes[ni];if(x.nativeUnpitched)continue;
+                    ++count;changed+=x.sourceMidiCenter!=y.sourceMidiCenter;auto a=ownPitchPoints(x),b=ownPitchPoints(y);
+                    if(x.midiNote!=y.midiNote||x.startSeconds!=y.startSeconds||x.durationSeconds!=y.durationSeconds)worst=999;
+                    for(double u=0;u<x.durationSeconds;u+=.002)worst=std::max(worst,double(std::abs(evaluatePitchCurve(a,u)-evaluatePitchCurve(b,u))));
+                }}
+            std::cout<<"detector="<<used.activeBackend<<" notes="<<count<<" changed="<<changed<<" maxMidi="<<worst<<" error="<<error<<std::endl;
+            check("switch_keeps_tuning",done&&count&&changed&&worst<.001&&used.activeBackend==(astra?"AstraF0":"FCPE"));
+            std::cout<<"projected samples="<<samples<<" maxMidi="<<projected<<std::endl;
+            check("switch_keeps_projected_pitch",samples>0&&projected<.001);
+        }
         for(const auto now=project.snapshot();const auto& t:now.tracks)for(const auto& c:t.clips)if(c.spliceImported)for(const auto& n:c.notes)
         {int voiced=0;for(const auto& p:n.contour)voiced+=p.voiced;std::cout<<"song "<<n.label<<" midi="<<n.midiNote<<" centre="<<n.sourceMidiCenter<<" points="<<n.contour.size()<<" voiced="<<voiced<<std::endl;}
     }

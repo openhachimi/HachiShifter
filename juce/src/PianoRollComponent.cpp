@@ -1126,7 +1126,7 @@ void PianoRollComponent::setTool(Tool nextTool)
     if(tool!=nextTool&&nextTool==Tool::points)expandedVirtualGroup.clear();
     if (nextTool != Tool::points) { setDiffSingerPitchRestoreMode(false); setDiffSingerPitchOffsetMode(false); }
     tool = nextTool;
-    setMouseCursor(tool == Tool::draw || tool == Tool::line || tool == Tool::points
+    setMouseCursor(tool == Tool::draw || tool == Tool::drawNote || tool == Tool::line || tool == Tool::points
                        || tool == Tool::amplitude || tool == Tool::flagCurve || tool == Tool::noteSeparation || tool == Tool::noteSeparationType
                        ? juce::MouseCursor::CrosshairCursor
                        : juce::MouseCursor::NormalCursor);
@@ -3864,7 +3864,9 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
     tuningFragmentMenuIds.clear();
     if (!utauTrack && !dsTrack && !sourceEditMode)
     {
-        menu.addItem(captureTuningFragmentMenuItem, strings.text("fragment.capture"), bool(onCaptureTuningFragment));
+        if(const auto syllable=nativeFragmentNeighbour(noteId);syllable.isNotEmpty())
+        menu.addItem(joinNativeFragmentItem,strings.text("note.joinFragment"));
+    menu.addItem(captureTuningFragmentMenuItem, strings.text("fragment.capture"), bool(onCaptureTuningFragment));
         const auto listed = listTuningFragments ? listTuningFragments() : std::vector<std::pair<juce::String,juce::String>>{};
         if (!listed.empty())
         {
@@ -4162,6 +4164,14 @@ void PianoRollComponent::applyNoteMenuChoice(
     const std::vector<juce::String>& mergeIds, double contextSeconds)
 {
     if (result == 0) { closeNativeOverlapSelector(); return; }
+    if(result==joinNativeFragmentItem)
+    {
+        const auto syllable=nativeFragmentNeighbour(noteId);if(syllable.isEmpty())return;
+        const auto kept=model.joinNativeNotes(noteId,syllable);
+        if(kept.isNotEmpty()){refreshFromModel();setSelectedNoteIds({kept});repaint();}
+        else if(onEditRejected)onEditRejected(strings.text("registration.edgeBlocked"));
+        return;
+    }
     if(result==copyAudioNotesItem){if(onCopyAudioNotes)onCopyAudioNotes();return;}
     if(result==cutAudioNotesItem){if(onCutAudioNotes)onCutAudioNotes();return;}
     if(result==pasteAudioNotesItem){if(onPasteAudioNotes&&std::isfinite(contextSeconds))onPasteAudioNotes(contextSeconds);return;}
@@ -5494,7 +5504,7 @@ const AudioEngine::ProjectedNotePitch* PianoRollComponent::protocolPitchFor(cons
 {
     // Native FILE and DiffSinger adapters retain their own policies. Protocol
     // notes share the host's one pure OWN/nominal/explicit-graph planner.
-    if(!trackUsesVoicebankSynthesis(track)||trackIsDiffSinger(track))return nullptr;
+    if(!trackUsesUtauPitchPlan(track))return nullptr;
     auto& cache=pitchPlanPreview?protocolPreviewCache:protocolPitchCache;
     auto found=cache.find(track.id);
     if(found==cache.end())found=cache.emplace(track.id,AudioEngine::projectTrackNotePitch(pitchPreviewTrack(track),
@@ -6134,7 +6144,7 @@ const NativeNoiseRanges& PianoRollComponent::nativePitchAuthoredFor(
 std::optional<PianoRollComponent::TransitionBridge> PianoRollComponent::transitionBridge(
     const TrackData& track, const NoteData& note, double absoluteStart)
 {
-    if(trackUsesVoicebankSynthesis(track)&&!trackIsDiffSinger(track))return std::nullopt; // nominal seams are already in the shared host projector
+    if(trackUsesUtauPitchPlan(track))return std::nullopt; // nominal seams are already in the shared host projector
     const PositionedUtauNote positioned {
         note.id, absoluteStart, absoluteStart + note.durationSeconds,
         note.utauAutoPitchTransition
@@ -6190,6 +6200,15 @@ std::vector<double> PianoRollComponent::pitchLineBreaks(const TrackData& track,
                                                         double absoluteStart)
 {
     std::vector<double> breaks;
+    const auto includeOffsets=[&]
+    {
+        if (breaks.empty() || !trackUsesSingerPitchOffset(track)) return;
+        const auto from=breaks.front(),to=breaks.back();
+        const auto& offsets=offsetNoteId==note.id ? offsetStroke : note.diffSingerPitchOffset;
+        if (offsets.empty()) return;
+        for (const auto& p : offsets) if (p.timeSeconds>from && p.timeSeconds<to) breaks.push_back(p.timeSeconds);
+        std::sort(breaks.begin(),breaks.end());breaks.erase(std::unique(breaks.begin(),breaks.end()),breaks.end());
+    };
     if(const auto* projection=protocolPitchFor(track,note.id))
     {
         if(!projection->continuousLocalCents)return {};
@@ -6200,16 +6219,8 @@ std::vector<double> PianoRollComponent::pitchLineBreaks(const TrackData& track,
         if(to<=from)return {};
         breaks.push_back(from);
         for(const auto& point:projection->sampledLocalCents)if(point.timeSeconds>from&&point.timeSeconds<to)breaks.push_back(point.timeSeconds);
-        breaks.push_back(to);return breaks;
+        breaks.push_back(to);includeOffsets();return breaks;
     }
-    const auto includeOffsets=[&]
-    {
-        if (!trackIsDiffSinger(track) || breaks.empty()) return;
-        const auto from=breaks.front(),to=breaks.back();
-        const auto& offsets=offsetNoteId==note.id ? offsetStroke : note.diffSingerPitchOffset;
-        for (const auto& p : offsets) if (p.timeSeconds>from && p.timeSeconds<to) breaks.push_back(p.timeSeconds);
-        std::sort(breaks.begin(),breaks.end());breaks.erase(std::unique(breaks.begin(),breaks.end()),breaks.end());
-    };
     if (const auto* member = sharedLinesFor(track).memberFor(note.id))
     {
         // Its part of the line it shares: its own stretch and the turn after
@@ -6800,15 +6811,10 @@ double PianoRollComponent::drawUnitSecondsAt(double seconds) const
 
 bool PianoRollComponent::canDrawNotesOnFocusedTrack() const
 {
-    for (const auto& track : snapshot.tracks)
-        if (track.id == focusedTrack)
-            return track.compose && !track.accompaniment;
-    // No track selected: fall back to whoever owns the focused clip.
-    for (const auto& track : snapshot.tracks)
-        for (const auto& clip : track.clips)
-            if (clip.id == focusedClip)
-                return track.compose && !track.accompaniment;
-    return false;
+    const auto* track = currentPitchTrack();
+    if (tool == Tool::drawNote)
+        return track && track->id == focusedTrack && focusedTrack.isNotEmpty() && trackAllowsUtauNoteDrawing(*track);
+    return track && track->compose && !track->accompaniment;
 }
 
 juce::String PianoRollComponent::clipForDrawingAt(double seconds)
@@ -6822,6 +6828,7 @@ juce::String PianoRollComponent::clipForDrawingAt(double seconds)
         {
             if (!track.compose) continue;
             const auto mine = focusedTrack.isEmpty() || track.id == focusedTrack;
+            if (tool == Tool::drawNote && !mine) continue;
             for (const auto& clip : track.clips)
             {
                 const auto contains = seconds >= clip.startSeconds
@@ -6850,6 +6857,8 @@ juce::String PianoRollComponent::clipForDrawingAt(double seconds)
         return {};
     };
     if (const auto found = pick(snapshot); found.isNotEmpty()) return found;
+    // The UTAU tool previews an empty track without modifying the project.
+    if (tool == Tool::drawNote) return {};
 
     // Nothing to draw into.  A melodic track starts with no clips at all and
     // no other part of the interface makes one, so the first stroke on a new
@@ -6876,13 +6885,21 @@ void PianoRollComponent::beginDrawingNote(const juce::MouseEvent& event)
     const auto cellStart = snapDownToGrid(rawSeconds);
 
     const auto clipId = clipForDrawingAt(cellStart);
-    if (clipId.isEmpty()) return;
-    // From the model, so a clip made a moment ago is visible here.
-    const auto data = model.snapshot();
+    // Only the legacy pencil may have made a clip during mouseDown.
+    std::optional<ProjectData> fresh;
+    if (tool != Tool::drawNote) fresh.emplace(model.snapshot());
+    const auto& data = fresh ? *fresh : snapshot;
     const ClipData* destination = nullptr;
+    std::optional<ClipData> preview;
     for (const auto& track : data.tracks)
-        for (const auto& clip : track.clips)
-            if (clip.id == clipId) destination = &clip;
+    {
+        if (tool == Tool::drawNote && track.id != focusedTrack) continue;
+        if (clipId.isEmpty() && tool == Tool::drawNote && track.clips.empty())
+            destination = &preview.emplace();
+        else if (clipId.isNotEmpty())
+            for (const auto& clip : track.clips)
+                if (clip.id == clipId) destination = &clip;
+    }
     if (destination == nullptr) return;
     // A source-backed clip is not an infinitely growable composition region.
     // Clicking before/after its actual source window must not silently snap a
@@ -6930,7 +6947,9 @@ void PianoRollComponent::beginDrawingNote(const juce::MouseEvent& event)
     drawClipId = destination->id;
     drawStartSeconds = destination->startSeconds + localStart;
     drawAvailableSeconds = available;
-    drawMidi = juce::jlimit(0.0f, 127.0f, std::round(yToMidi(event.position.y)));
+    // MIDI rows start at midiToY(n). The lower half still belongs to row n.
+    const auto pitch = yToMidi(event.position.y);
+    drawMidi = juce::jlimit(0.0f, 127.0f, tool == Tool::drawNote ? std::ceil(pitch) : std::round(pitch));
     drawUnitSeconds = drawUnitSecondsAt(drawStartSeconds);
     drawLengthSeconds = drawnLengthFor(0.0, drawUnitSeconds, drawAvailableSeconds);
     dragMode = DragMode::drawNewNote;
@@ -7009,7 +7028,7 @@ void PianoRollComponent::rebuildLayout()
     for(const auto& edge:snapshot.nativeConnections){excluded.insert(edge.leftNoteId);excluded.insert(edge.rightNoteId);}
     for(const auto& lane:snapshot.tracks)automaticVocalFades.merge(vocal::automatic(lane,excluded));
     dsPitchOffsetNoteIds.clear();
-    for (const auto& track : snapshot.tracks) if (trackIsDiffSinger(track))
+    for (const auto& track : snapshot.tracks) if (trackUsesSingerPitchOffset(track))
         for (const auto& clip : track.clips) for (const auto& note : clip.notes) dsPitchOffsetNoteIds.insert(note.id);
     if (!offsetNoteId.isEmpty() && model.revisionNumber()!=offsetRevision) cancelDiffSingerPitchOffsetGesture();
     if (dsPitchOffsetMode && !diffSingerPitchOffsetAvailable()) setDiffSingerPitchOffsetMode(false);
@@ -9092,7 +9111,7 @@ void PianoRollComponent::selectClickedNote(juce::String clicked, juce::ModifierK
 {
     selectedNote = clicked;
     const auto id = selectedNote.toStdString();
-    if (mods.isCommandDown())
+    if (mods.isCommandDown() || juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::tabKey))
     {
         if (selectedNotes.contains(id)) selectedNotes.erase(id);
         else selectedNotes.insert(id);
@@ -10192,11 +10211,12 @@ void PianoRollComponent::startTimePreview()
     const bool diagnose=paintDiagnosticEnabled;
     // Only one solve may run. Intermediate mouse samples replace `wanted` on
     // the UI thread rather than forming a FIFO of obsolete physical clocks.
-    timingWorker.addJob([session,safe,edit=std::move(edit),source=&model,diagnose,seq=session->sequence.load(),retired=std::move(session->frame)]()mutable{
-        retired.reset();
+    // Keep the last complete projection on screen while solving the next one.
+    // Dropping it here alternated constrained positions with raw cursor deltas.
+    timingWorker.addJob([session,safe,edit=std::move(edit),source=&model,diagnose,seq=session->sequence.load()]()mutable{
         const auto superseded=[&]{
             if(session->cancelled.load())return true;
-            if(seq==session->sequence.load())return false;
+            if(seq==session->sequence.load()||edit.kind==TimingGesture::move)return false;
             juce::MessageManager::callAsync([safe,session]{
                 if(session->cancelled.load()||!safe||safe->timingSession!=session)return;
                 session->busy=false;safe->startTimePreview();
@@ -10269,8 +10289,11 @@ void PianoRollComponent::startTimePreview()
             session->busy=false;
             if(session->revision!=safe->model.revisionNumber()||session->document!=safe->model.documentIdentity())
             {safe->cancelTimePreview();safe->repaint();return;}
-            session->frame=std::move(result);
-            if(session->wanted!=session->frame->edit){safe->startTimePreview();return;}
+            const bool newer=session->wanted!=result->edit;
+            if(newer&&(!result->accepted||result->edit.kind!=TimingGesture::move)){safe->startTimePreview();return;}
+            auto retired=std::exchange(session->frame,std::move(result));
+            if(retired)safe->timingWorker.addJob([retired=std::move(retired)]{});
+            if(newer)safe->startTimePreview();
             safe->repaint();
         });
     });
@@ -10278,8 +10301,9 @@ void PianoRollComponent::startTimePreview()
 
 juce::AffineTransform PianoRollComponent::timeIntentTransform(const ClipData& clip,const NoteData& note) const
 {
-    if(!timingSession||!timingSession->wanted||!timingSession->busy||!timingSession->pendingNotes.contains(note.id))return {};
+    if(!timingSession||!timingSession->wanted||!previewReplacedClipIds.empty()||!timingSession->pendingNotes.contains(note.id))return {};
     const auto& edit=*timingSession->wanted;
+    if(!timingSession->busy&&edit.kind!=TimingGesture::move)return {};
     if(edit.kind==TimingGesture::move)return juce::AffineTransform::translation(float(edit.delta*pixelsPerSecond),-edit.pitch*rowHeight);
     if(note.durationSeconds<=1.e-9)return {};
     if(edit.kind==TimingGesture::scaleSelection){
@@ -10330,7 +10354,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     // timing solver, constraints, or source-clock expansion runs here.
     const auto session=timingSession;
     const auto frame=session&&session->wanted&&session->frame&&session->frame->accepted
-        &&session->frame->edit==*session->wanted&&session->revision==layoutRevision
+        &&(session->frame->edit==*session->wanted||(session->busy&&session->wanted->kind==TimingGesture::move))&&session->revision==layoutRevision
         &&session->revision==model.revisionNumber()&&session->document==model.documentIdentity()
         ?session->frame:nullptr;
     struct BorrowFrame
@@ -13516,8 +13540,9 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
             return;
         }
     }
-    if (!sourceEditMode && tool == Tool::draw && !event.mods.isPopupMenu()
-        && drawActionMode == DrawAction::notes)
+    if (!sourceEditMode && !event.mods.isPopupMenu()
+        && ((tool == Tool::drawNote && event.mods.isLeftButtonDown())
+            || (tool == Tool::draw && drawActionMode == DrawAction::notes)))
     {
         // Explicit note drawing is the same action for every composition engine.
         // Clicking an occupied cell still uses the existing free-start search.
@@ -13717,7 +13742,8 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
     // Pitch tools never create notes as a hidden empty-cell side effect.
     // Note creation has one explicit action in the existing draw-tool menu.
     if (!sourceEditMode && (tool == Tool::draw || tool == Tool::line)) return;
-    marqueeAddsToSelection = event.mods.isShiftDown() || event.mods.isCommandDown();
+    marqueeAddsToSelection = event.mods.isShiftDown() || event.mods.isCommandDown()
+        || juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::tabKey);
     if (!marqueeAddsToSelection)
     {
         selectedNote.clear();
@@ -13749,10 +13775,22 @@ std::optional<std::pair<juce::String,juce::String>> PianoRollComponent::nativeJo
         if(dx>distance||point.y<std::min(left.bounds.getY(),right.bounds.getY())-7
             ||point.y>std::max(left.bounds.getBottom(),right.bounds.getBottom())+7)continue;
         if(model.canJoinNativeNotes(left.id,right.id)
-            &&(!requireSafeSeparation||(noteSeparationEditable(left.id)&&noteSeparationEditable(right.id))))
+            &&(!requireSafeSeparation||(noteSeparationEditable(left.id)&&noteSeparationEditable(right.id))||model.nativeFragmentJoinable(left.id,right.id)))
         {distance=dx;result=std::pair{left.id,right.id};}
     }
     return result;
+}
+
+juce::String PianoRollComponent::nativeFragmentNeighbour(const juce::String& noteId) const
+{
+    // The piece this one can be folded with. A consonant opens the syllable
+    // after it, so that one comes first.
+    const auto* track=trackOf(noteId);if(!track||sourceEditMode)return {};
+    juce::String best;double distance=1.e9;double here=0.;
+    for(const auto& c:track->clips)for(const auto& n:c.notes)if(n.id==noteId)here=c.startSeconds+n.startSeconds;
+    for(const auto& c:track->clips)for(const auto& n:c.notes)if(n.id!=noteId&&model.nativeFragmentJoinable(noteId,n.id))
+        if(const auto offset=c.startSeconds+n.startSeconds-here,d=offset>0?offset:1.e6-offset;d<distance){distance=d;best=n.id;}
+    return best;
 }
 
 bool PianoRollComponent::noteSeparationEditable(const juce::String& id) const
@@ -13848,7 +13886,9 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& event)
         rebuildNoteHits();
         if(const auto seam=nativeJoinAt(event.position,true))
         {
-            const auto joined = model.removeNativeSeparations(seam->first, seam->second, selectedNoteIds());
+            auto joined = model.removeNativeSeparations(seam->first, seam->second, selectedNoteIds());
+            if (joined.empty() && model.nativeFragmentJoinable(seam->first, seam->second))
+                if (const auto kept = model.joinNativeNotes(seam->first, seam->second); kept.isNotEmpty()) joined = {kept};
             if (!joined.empty()) { refreshFromModel(); setSelectedNoteIds(joined); repaint(); }
             return;
         }
@@ -14937,8 +14977,8 @@ void PianoRollComponent::finishDrag()
         dragMode = DragMode::none;
         // The model searches for the free start again under its own lock: the
         // snapshot this preview was drawn from can be a note out of date.
-        const auto id = model.addNoteFrom(drawClipId, drawStartSeconds,
-                                          drawLengthSeconds, drawMidi);
+        const auto id = model.addNoteFrom(drawClipId, drawStartSeconds, drawLengthSeconds, drawMidi,
+                                          tool == Tool::drawNote ? focusedTrack : juce::String{});
         drawClipId.clear();
         drawLengthSeconds = 0.0;
         if (id.isNotEmpty())
@@ -15310,6 +15350,8 @@ bool PianoRollComponent::keyPressed(const juce::KeyPress& key)
         advanceInlineAliasEdit(!key.getModifiers().isShiftDown());
         return true;
     }
+    // Held Tab adds clicked notes to the selection, so it must stay here.
+    if (key.isKeyCode(juce::KeyPress::tabKey)) return true;
     if (key.getModifiers().isCommandDown() && key.getKeyCode() == 'A')
     {
         selectAllNotes();

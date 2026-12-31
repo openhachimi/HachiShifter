@@ -625,7 +625,7 @@ GameAnalyzer::Result GameAnalyzer::analyse(const juce::File& audioFile,
 #if defined(HACHI_HAS_ONNX_ANALYSIS) && HACHI_HAS_ONNX_ANALYSIS
     Result result;
     juce::String acousticError;
-    auto acoustic = NativeAnalyzer::analyse(audioFile, acousticError, [&](double value)
+    auto acoustic = options.pitchOnly?std::vector<NoteData>{}:NativeAnalyzer::analyse(audioFile, acousticError, [&](double value)
     {
         if (progress) progress(value * 0.20);
     });
@@ -644,6 +644,7 @@ GameAnalyzer::Result GameAnalyzer::analyse(const juce::File& audioFile,
         if (fcpe.empty()) result.warning = fcpeError;
         else result.fcpeUsed = true;
     }
+    if(options.pitchOnly&&fcpe.empty()){error=result.warning.isEmpty()?"F0 model unavailable":result.warning;return result;}
     auto decoded = decodeMono(audioFile, error);
     if (decoded.mono.empty()) return result;
     if(options.preserveFullSourcePitch)
@@ -654,6 +655,7 @@ GameAnalyzer::Result GameAnalyzer::analyse(const juce::File& audioFile,
         for(const auto& note:result.sourcePitchNotes)for(const auto& point:note.contour)
             if(point.voiced)++result.sourcePitchVoicedPoints;
     }
+    if(options.pitchOnly)return result;
     try
     {
         // Store only detector facts. Never reuse note IDs or authored state;

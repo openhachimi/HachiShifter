@@ -55,18 +55,21 @@ inline std::size_t appendNativeUnpitchedRegions(ClipData& clip)
 
 // Delete actual playback spans. Keep the source file intact and use the same
 // source clock/trim machinery as ordinary audio cuts, with no timeline ripple.
-inline std::vector<ClipData> removeNativeUnpitchedAudio(
+inline std::vector<ClipData> removeNativeNoteAudio(
     const ClipData& original, const std::vector<juce::String>& ids)
 {
     const auto selected = [&](const auto& id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); };
-    if (std::none_of(original.notes.begin(), original.notes.end(), [&](const auto& n) { return n.nativeUnpitched && selected(n.id); }))
+    // A pitched block owns PCM too. Score-aligned notes have separate lead-in
+    // ownership and are removed by the material-owner cleanup, not a score cut.
+    const auto cutAudio = [&](const NoteData& n) { return selected(n.id) && !n.nativeScoreMaterialAligned; };
+    if (std::none_of(original.notes.begin(), original.notes.end(), cutAudio))
         return {original};
     std::vector<ClipData> result;
     for (auto source : expandedClipParts(original))
     {
         std::vector<juce::Range<double>> cuts;
         for (const auto& note : source.notes)
-            if (note.nativeUnpitched && selected(note.id))
+            if (cutAudio(note))
                 cuts.emplace_back(std::max(0.0, note.startSeconds), std::min(source.durationSeconds, note.startSeconds + note.durationSeconds));
         // An overlapped, unselected note owns its audio and must survive.
         for (const auto& note : source.notes) if (!selected(note.id))
@@ -103,7 +106,7 @@ inline std::vector<ClipData> removeNativeUnpitchedAudio(
                     note.clipPartId.clear();
                     part.notes.push_back(std::move(note));
                 }
-            result.push_back(std::move(part));
+            if (!part.notes.empty()) result.push_back(std::move(part));
         };
         auto cursor = 0.0;
         for (const auto& cut : cuts)

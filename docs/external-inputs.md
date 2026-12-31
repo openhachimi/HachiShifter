@@ -6,6 +6,7 @@
 |---|---|---|
 |JUCE 8.0.8|`juce-framework/JUCE` 标签；界面、音频设备和 VST3 宿主|模块声明为 AGPLv3 或商业许可，核对适用路径；SDK 及嵌入组件另查相应文件。Windows 配置会修改 JUCE 辅助工具、插件兼容及绘图代码，必须使用独立源码副本，不共用用户安装。|
 |yaml-cpp 0.8.0|`jbeder/yaml-cpp` 发布归档；配置解析|保留 MIT 版权和许可声明。|
+|AstraF0 FP32|[原版推理定义](https://github.com/KdaiP/AstraF0/tree/f1b4d62dc9e71cae825133b83aad1dfa58d81478)；[固定版 ONNX 与模型许可](https://github.com/KakaruHayate/libastraf0/tree/a37947ab5b85b21d58a174355dad352944125396/models)|保留模型目录 MIT 全文（Copyright (c) 2026 AstraF0 contributors）。`tools/prepare-astraf0.ps1 -CheckOnly` 核对权重与声明的独立 SHA-256。这里不包含 libastraf0 的 MPL-2.0 库源码，不将模型许可套用于该库。|
 |Microsoft.ML.OnnxRuntime.DirectML 1.22.0|NuGet；ONNX 推理，含共享提供程序|核对 MIT 和第三方声明，不能代替模型权重、数据或声库的授权。|
 |Microsoft.AI.DirectML 1.15.4|NuGet；Windows 加速，版本与 ONNX 包依赖一致|核对微软 DirectML 软件条款、代码许可和第三方声明，不等同于 ONNX 的 MIT。|
 

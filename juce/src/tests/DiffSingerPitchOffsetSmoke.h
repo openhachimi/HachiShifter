@@ -110,6 +110,50 @@ inline bool MainComponent::diagnosticPitchOffset(const juce::File& folder)
     check("ordinary_UTAU_rejects_offset_edit",!ordinaryModel.setDiffSingerPitchOffset("n0",{{0,2}}));
     auto ordinaryWithout=ordinary;for(auto& c:ordinaryWithout.tracks[0].clips)for(auto& n:c.notes)n.diffSingerPitchOffset.clear();
     check("ordinary_UTAU_ignores_stored_offset",std::abs(actual(ordinary)[0].timelinePitchCents(.3)-actual(ordinaryWithout)[0].timelinePitchCents(.3))<1e-5);
+    const auto beforeExchange=model.snapshot();const auto dsLine=lineAt(.3);
+    model.setTrackEditingType("ds",TrackType::utau,{},{},true);refresh();
+    const auto converted=model.snapshot();const auto carried=actual(converted);
+    auto dry=converted;dry.tracks.front().clips.front().notes.front().diffSingerPitchOffset.clear();
+    const auto dryNotes=actual(dry);
+    check("switched_UTAU_line_keeps_offset",std::abs(lineAt(.3)-dsLine)<.001&&same(note().diffSingerPitchOffset,slope));
+    check("switched_UTAU_timeline_offset_once",!carried.empty()&&!dryNotes.empty()
+        &&std::abs(carried[0].timelinePitchCents(.3)-dryNotes[0].timelinePitchCents(.3)-100*diffSingerPitchOffsetAt(note(),.3))<.001);
+    auto noSource=converted;noSource.tracks.front().scorePitchSource=ScorePitchSource::automatic;
+    check("switched_offset_distinguishes_cache",AudioEngine::diagnosticUtauRenderKey(converted,"clip")!=AudioEngine::diagnosticUtauRenderKey(noSource,"clip"));
+    model.setTrackEditingType("ds",TrackType::diffSinger,{},{},true);refresh();
+    check("back_to_DS_no_accumulation",same(note().pitchControlPoints,find(beforeExchange,"n0").pitchControlPoints)&&std::abs(lineAt(.3)-dsLine)<.001);
+    // The outgoing point stops early. The other note has a delayed head.
+    // Compare both sides of the seam, including the space between handles.
+    for(const auto family:{TrackType::utau,TrackType::diffSinger}){
+        auto joined=data;auto& singer=joined.tracks.front();singer.trackType=family;
+        if(family==TrackType::utau)singer.voicebankDirectory=juce::File{};
+        auto& pair=singer.clips.front().notes;
+        pair[0].pitchControlPoints={{0,60},{.55,62},{.82,64}};
+        pair[1].pitchControlPoints={{.12,57},{.35,58},{1,60}};
+        pair[0].pitchSupportAuthored=pair[1].pitchSupportAuthored=true;
+        model.replace(joined);refresh();
+        const auto seam=[&]{
+            std::vector<double> samples;
+            const auto voices=actual(model.snapshot());
+            if(voices.size()!=2)return samples;
+            for(int i=-40;i<=40;++i){
+                const int index=i<0?0:1;
+                const double t=i*.005;
+                const auto line=roll.diagnosticPitchLineAt(index==0?"n0":"n1",1.5+t);
+                if(!line||!voices[index].timelinePitchCents)return std::vector<double>{};
+                samples.push_back(*line);samples.push_back(voices[index].timelinePitchCents(index==0?1.+t:t));
+            }
+            return samples;
+        };
+        const auto before=seam();
+        const auto other=family==TrackType::utau?TrackType::diffSinger:TrackType::utau;
+        model.setTrackEditingType("ds",other,{},{},true);refresh();
+        const auto after=seam();
+        const bool stable=before.size()==162&&after.size()==before.size()&&std::equal(before.begin(),before.end(),after.begin(),
+            [](double a,double b){return std::abs(a-b)<.001;});
+        check(family==TrackType::utau?"utau_to_ds_seam_preserved":"ds_to_utau_seam_preserved",stable);
+    }
+    model.replace(beforeExchange);refresh();
     project.replace(data);project.dispatchPendingMessages();diagnosticSelectTrack("ds");pianoRoll.setFocusedClip("clip");pianoRoll.diagnosticRefresh();
     const auto menu=pitchPointModeMenu();bool offered=false;for(juce::PopupMenu::MenuItemIterator it(menu,true);it.next();)if(it.getItem().itemID==4)offered=it.getItem().isEnabled;
     check("toolbar_context_menu_offers_offset",offered);selectPitchPointMode(4);check("toolbar_menu_enters_offset_mode",pianoRoll.diffSingerPitchOffsetMode());selectPitchPointMode(1);check("normal_menu_exits_offset_mode",!pianoRoll.diffSingerPitchOffsetMode());

@@ -467,7 +467,7 @@ target_include_directories(HachiShifterNext PRIVATE
 if(MSVC)
     # The combined diagnostic entry point contains both upstream and local
     # smoke fixtures. Reserve sufficient main-thread stack for its MSVC frame.
-    target_link_options(HachiShifterNext PRIVATE /STACK:8388608)
+    target_link_options(HachiShifterNext PRIVATE /STACK:16777216)
     # Avoid relying on the newer constexpr mutex ABI during startup when an
     # older compatible VC runtime (including Wine's implementation) is loaded.
     target_compile_definitions(HachiShifterNext PRIVATE _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
@@ -547,7 +547,7 @@ add_dependencies(HachiShifterNext HachiTranslations)
 
 # Keep locally prepared analysis weights beside the binary, so builds and
 # portable packages use the same default without absolute machine paths.
-foreach(analysis_pack game/medium fcpe)
+foreach(analysis_pack game/medium fcpe astraf0)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../models/${analysis_pack}")
         add_custom_command(TARGET HachiShifterNext POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory

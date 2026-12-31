@@ -44,7 +44,7 @@ public:
     void resetConsonant(const juce::String& noteId);
     // Deletes the selection and the time it took up, closing the gap.
     void deleteSelectedNotesRippling(const juce::String& noteId);
-    enum class Tool { note, draw, line, points, amplitude, flagCurve, connect, trim, modulation, drift, pitchCentre, formant, noteSeparation, noteSeparationType, timing, timeHandle, attackTiming };
+    enum class Tool { note, draw, line, points, amplitude, flagCurve, connect, trim, modulation, drift, pitchCentre, formant, noteSeparation, noteSeparationType, timing, timeHandle, attackTiming, drawNote };
     // An explicit view/tool choice, never inferred from a track's sound engine.
     enum class DrawAction { pitchCurve, notes };
     enum class PitchScope { focusedClip, currentTrack };
@@ -368,6 +368,7 @@ public:
                              const std::vector<juce::String>& mergeIds,
                              double contextSeconds = std::numeric_limits<double>::quiet_NaN());
     [[nodiscard]] std::vector<int> diagnosticNoteMenuIds(const juce::String& noteId) const;
+    void diagnosticJoinFragment(const juce::String& noteId) { applyNoteMenuChoice(noteId, joinNativeFragmentItem, 0., {}, 0.); }
     // Both of those include what is inside 高级.  This is the menu row by row
     // instead: an item's id, a submenu as its name with its ids in brackets,
     // a separator as "-".
@@ -1057,7 +1058,7 @@ public:
     static constexpr int alignNativePreutteranceMenuItem = 44003;
     static constexpr int separateNotesAsTrillsMenuItem = 44004;
     static constexpr int copyAudioNotesItem=47001,pasteAudioNotesItem=47002;
-    static constexpr int cutAudioNotesItem=47003;
+    static constexpr int cutAudioNotesItem=47003,joinNativeFragmentItem=47004;
     std::function<void()> onCopyAudioNotes,onCutAudioNotes;
     std::function<void(double)> onPasteAudioNotes;
     std::function<bool()> canPasteAudioNotes;
@@ -1207,6 +1208,7 @@ private:
     const NoteHit* prefixBadgeAt(juce::Point<float>) const;
     void drawPrefixBadges(juce::Graphics&) const;
     void selectClickedNote(juce::String,juce::ModifierKeys);
+    [[nodiscard]] juce::String nativeFragmentNeighbour(const juce::String& noteId) const;
     [[nodiscard]] bool noteSeparationEditable(const juce::String& id) const;
     [[nodiscard]] std::optional<double> noteSeparationAt(const NoteHit&, juce::Point<float>) const;
     [[nodiscard]] std::pair<const NoteHit*,const NoteHit*> nativeSeamAt(juce::Point<float>,float tolerance) const;

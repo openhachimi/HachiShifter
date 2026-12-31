@@ -444,7 +444,7 @@ public:
     static constexpr int accompanimentTrackMenuItem = 610;
     static constexpr int emptyTuningClipMenuItem = 611;
     static constexpr int duplicateTrackMenuItem=897;
-    static constexpr int editorTypeFirst=940,editorTypeLast=944;
+    static constexpr int editorTypeFirst=940,editorTypeLast=944, switchToUtau=945, switchToDiffSinger=946;
     bool canChangeEditor(const TrackData&) const;
     void addEditorTypeMenu(juce::PopupMenu&,const TrackData&);
     void selectTrackEditor(const juce::String&,int);
@@ -543,6 +543,7 @@ public:
     juce::var diagnosticMaterialPickerQueryEvidence() const;
     void diagnosticMaterialPickerExpireLookupForTest();
     bool diagnosticMaterialVariantHandoffUi(const juce::File& output);
+    bool diagnosticSpliceEditing(const juce::File& output,const juce::File& song);
     bool diagnosticSplicePitch(const juce::File& output,const juce::File& song,const juce::StringArray& recordings);
     bool diagnosticWrenchSync(const juce::File& output,const juce::File& song={});
     bool diagnosticProjectRegistrationUi(const juce::File& output);
@@ -948,7 +949,7 @@ private:
     std::shared_ptr<std::atomic_bool> registrationAuditionCancel;
     void finishRegistrationExit();
     // The wrench as a live view of one placement's notes (MainRegistrationView.inc).
-    bool showPlacementInRegistration(const std::vector<ClipData>& clips,juce::String& error);
+    bool showPlacementInRegistration(const std::vector<ClipData>& clips,juce::String& error,bool withUnpitched=true);
     void updateRegistrationParents(const std::vector<ClipData>& clips);
     // All clips holding pieces cut from the same take as `clipId`.
     std::vector<ClipData> registrationPieces(const ProjectData& data,const juce::String& clipId) const;
@@ -1030,6 +1031,7 @@ private:
     // and the Melodyne import use, then publish it as one undo step.  Overwrites
     // measured pitch data, so it always asks first.
     void reanalyseSelectedTrackSourcePitch();
+    void pitchDetectorChanged();
     void showAssetManager();
     void setAssetManagerVisible(bool visible);
     // Single lazy creation point for the docked material manager. Registration
@@ -1152,6 +1154,7 @@ private:
     juce::TextButton stopButton;
     juce::TextButton noteEditButton;
     juce::TextButton wrenchButton;
+    juce::TextButton drawNoteButton;
     ToolButton drawButton;
     juce::TextButton lineButton;
     ToolButton pointButton;

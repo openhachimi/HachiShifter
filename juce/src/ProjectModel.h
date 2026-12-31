@@ -755,6 +755,7 @@ inline UtauOutputEngine parseUtauOutputEngine(const juce::String& key)
 enum class SpliceKind { normal, transition, raw };
 inline const std::vector<SpliceKind> defaultSpliceLanes{SpliceKind::normal,SpliceKind::transition,SpliceKind::raw};
 enum class TrackType { hachi, utau, diffSinger };
+enum class ScorePitchSource : unsigned char { automatic, utau, diffSinger };
 [[nodiscard]] juce::String trackTypeName(TrackType);
 [[nodiscard]] std::optional<TrackType> parseTrackType(const juce::String&);
 
@@ -812,6 +813,10 @@ struct TrackData
     // have to be added to every one of them, and any missed site would
     // silently drop an affordance from the new mode.
     UtauMode utauMode = UtauMode::classic;
+    // Track-local state for switching score editors. The inactive singer never renders.
+    UtauMode previousUtauMode = UtauMode::mou;
+    juce::File alternateVoicebankDirectory;
+    ScorePitchSource scorePitchSource = ScorePitchSource::automatic;
     // Opt-in lyric phonemizer; old projects retain literal OTO aliases.
     bool chineseCvvc = false;
     bool cvvcCurveCrossfade = false;
@@ -1005,11 +1010,28 @@ struct SharedPitchLines
 {
     return !track.accompaniment && effectiveTrackType(track)==TrackType::diffSinger;
 }
+// The dedicated note tool belongs to editable classic, Jie and Mou tracks only.
+[[nodiscard]] inline bool trackAllowsUtauNoteDrawing(const TrackData& track)
+{
+    return track.compose && !track.accompaniment && !track.referenceOnly && !track.scoreReferenceOnly
+        && effectiveTrackType(track) == TrackType::utau;
+}
 // OTO timing and regional editing are shared by classic resamplers and native NSF.
 // FLAG DSP remains a separate capability. DiffSinger keeps its own renderer.
 [[nodiscard]] inline bool trackUsesVoicebankSynthesis(const TrackData& track)
 {
     return !track.accompaniment && effectiveTrackType(track)!=TrackType::hachi;
+}
+// A change of singer family must not reinterpret bends across note boundaries.
+[[nodiscard]] inline bool trackUsesUtauPitchPlan(const TrackData& track)
+{
+    return trackUsesVoicebankSynthesis(track) && (track.scorePitchSource==ScorePitchSource::utau
+        || (track.scorePitchSource==ScorePitchSource::automatic && !trackIsDiffSinger(track)));
+}
+[[nodiscard]] inline bool trackUsesSingerPitchOffset(const TrackData& track)
+{
+    return trackIsDiffSinger(track) || (track.scorePitchSource!=ScorePitchSource::automatic
+        && effectiveTrackType(track)==TrackType::utau);
 }
 // Native recordings are edited as one track-wide timeline. Voicebank and
 // source-file editors retain their selected-region scope.
@@ -1330,6 +1352,7 @@ public:
     [[nodiscard]] std::uint64_t documentIdentity() const;
     void replace(ProjectData replacement);
     bool replaceIfCurrent(ProjectData replacement, std::uint64_t document, std::uint64_t revision);
+    void clearSourceMeasurements(){const juce::ScopedLock guard(lock);trimAnalysisCache.clear();materialSourceAnalysisCache.clear();}
     // Opening/new documents never share undo history with the previous document.
     void resetDocument(ProjectData replacement = {});
     void clear();
@@ -1538,7 +1561,7 @@ public:
     void setUtauMode(UtauMode mode);
     void setTrackUtauMode(const juce::String& trackId, UtauMode mode);
     void setTrackEditingType(const juce::String& trackId,TrackType type,
-        std::optional<PitchAlgorithm> algorithm={},std::optional<UtauMode> mode={});
+        std::optional<PitchAlgorithm> algorithm={},std::optional<UtauMode> mode={},bool preserveScore=false);
     void setTrackChineseCvvc(const juce::String& trackId, bool enabled);
     void setTrackCvvcCurveCrossfade(const juce::String& trackId, bool curved);
     void setTrackOutputEngine(const juce::String& trackId, UtauOutputEngine engine,
@@ -1966,6 +1989,12 @@ public:
                         double start, double duration, double gain, double fadeIn, double fadeOut,
                         std::uint64_t expectedRevision, juce::String& error);
     bool removeSpliceClip(const juce::String& trackId, const juce::String& clipId, juce::String& error);
+    // Move the selected notes together, and/or put the clips they belong to on
+    // another splice lane. Works for linked and multi-note clips; one undo.
+    bool moveSpliceNotes(const juce::String& trackId, const std::vector<juce::String>& noteIds, double deltaSeconds,
+                         std::optional<int> lane, std::uint64_t expectedRevision, juce::String& error);
+    // Whether one of two neighbouring pieces is a consonant fragment of the other.
+    bool nativeFragmentJoinable(const juce::String& a, const juce::String& b) const;
     bool splitSpliceClip(const juce::String& trackId, const juce::String& clipId, double absoluteSeconds,
                          juce::String& error);
     // Explicitly enables note editing on a non-accompaniment track, in one undo step.
@@ -2015,9 +2044,12 @@ public:
     // Separate from addNote because the search has to happen under the lock:
     // a view works from a snapshot that refreshes on a message, so it can be a
     // note out of date and would pick a start that is no longer free.
+    // An explicit UTAU target never falls through to another track. An empty
+    // track receives its first clip and note in the same undo step.
     [[nodiscard]] juce::String addNoteFrom(const juce::String& preferredClipId,
                                            double absoluteFromSeconds,
-                                           double maximumDuration, float midiNote);
+                                           double maximumDuration, float midiNote,
+                                           const juce::String& utauTrackId = {});
     void removeNote(const juce::String& noteId);
     void removeNotes(const std::vector<juce::String>& noteIds);
     // Removes the notes and the stretch of time they occupied: whatever

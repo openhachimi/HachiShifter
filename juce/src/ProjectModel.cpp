@@ -11,6 +11,7 @@
 #include "NativeAudioTrim.h"
 #include "NativeTimeHandles.h"
 #include "NativeNoteJoin.h"
+#include "NativeFragmentJoin.h"
 #include "NativeAudioOverlap.h"
 #include "NativeAudioLink.h"
 #include "SpliceTiming.h"
@@ -180,11 +181,17 @@ TrackType effectiveTrackType(const TrackData& track)
 }
 namespace
 {
-void configureNewTrackType(TrackData& track,TrackType type)
+// Defaults for newly authored tracks. Project loading keeps its own legacy mode rules.
+void configureNewTrackType(TrackData& track, TrackType type, UtauMode utauMode = UtauMode::mou)
 {
     track.trackType=type;
     if(type==TrackType::hachi){track.pitchAlgorithm=defaultPitchAlgorithm();track.nativeNsfAudio=true;track.renderOrder=defaultRenderOrder();}
-    else{track.pitchAlgorithm=PitchAlgorithm::utau;track.nativeNsfAudio=false;track.utauMode=type==TrackType::diffSinger?UtauMode::mou:UtauMode::classic;}
+    else
+    {
+        track.pitchAlgorithm = PitchAlgorithm::utau;
+        track.nativeNsfAudio = false;
+        track.utauMode = type == TrackType::diffSinger ? UtauMode::mou : utauMode;
+    }
 }
 }
 PitchAlgorithm defaultPitchAlgorithm(const juce::File& modelDirectory)
@@ -4273,7 +4280,7 @@ bool ProjectModel::addMidiFile(const juce::File& file, juce::String& error)
         juce::MidiMessageSequence matched(*sequence);
         matched.updateMatchedPairs();
         const auto labels = midiNoteLabels(matched);
-        TrackData track;configureNewTrackType(track,TrackType::hachi);
+        TrackData track; configureNewTrackType(track, TrackType::utau);
         track.id = makeId("track");
         track.name = file.getFileNameWithoutExtension()
             + (midi.getNumTracks() > 1 ? " " + juce::String(trackIndex + 1) : juce::String());
@@ -4562,7 +4569,7 @@ juce::String ProjectModel::addMidiTrack(const juce::File& file, int trackIndex,
         return {};
     }
 
-    TrackData track;configureNewTrackType(track,TrackType::hachi);
+    TrackData track; configureNewTrackType(track, TrackType::utau);
     track.id = makeId("track");
     track.name = part->name.isNotEmpty() ? part->name
         : file.getFileNameWithoutExtension()
@@ -4579,7 +4586,6 @@ juce::String ProjectModel::addMidiTrack(const juce::File& file, int trackIndex,
     {
         const juce::ScopedLock guard(lock);
         pushUndoLocked();
-        // A new native MIDI track keeps NSF + splice-before-synthesis defaults.
         // Adopt the song tempo only when no existing score can disagree.
         if (project.tracks.empty() && !song->inSeconds)
         {
@@ -4777,7 +4783,8 @@ bool ProjectModel::addUstFile(const juce::File& file, juce::String& error,
     for(std::size_t partIndex=0;partIndex<parts.size();++partIndex)
     {
     const auto& part=parts[partIndex];
-    TrackData track;configureNewTrackType(track,destinationType);
+    // UST/USTX carry their own OTO timing. Keep the existing classic UTAU import choice.
+    TrackData track; configureNewTrackType(track, destinationType, UtauMode::classic);
     track.id = makeId("track");
     track.name = part.name.isNotEmpty() ? part.name
                                            : file.getFileNameWithoutExtension();
@@ -5675,23 +5682,42 @@ void ProjectModel::setTrackOutputEngine(const juce::String& trackId, UtauOutputE
 }
 
 void ProjectModel::setTrackEditingType(const juce::String& id,TrackType type,
-    std::optional<PitchAlgorithm> algorithm,std::optional<UtauMode> mode)
+    std::optional<PitchAlgorithm> algorithm,std::optional<UtauMode> mode,bool preserveScore)
 {
     if(type!=TrackType::hachi&&type!=TrackType::utau&&type!=TrackType::diffSinger)return;
     const bool native=type==TrackType::hachi;
     if(algorithm&&((*algorithm==PitchAlgorithm::utau)==native))return;
     const juce::ScopedLock guard(lock);
     for(auto& track:project.tracks)if(track.id==id&&track.compose&&!track.accompaniment&&!track.referenceOnly&&!track.scoreReferenceOnly){
-        const bool switching=effectiveTrackType(track)!=type;
+        const auto current=effectiveTrackType(track);
+        const bool switching=current!=type;
+        if(preserveScore){
+            if(current==TrackType::diffSinger&&type==TrackType::utau)
+                mode=mode.value_or(track.previousUtauMode);
+            else if(current!=TrackType::utau||type!=TrackType::diffSinger)return;
+        }
         const auto pitch=algorithm.value_or(switching?(native?defaultPitchAlgorithm():PitchAlgorithm::utau):track.pitchAlgorithm);
         const auto targetMode=type==TrackType::diffSinger?UtauMode::mou:native?track.utauMode:mode.value_or(switching?UtauMode::classic:track.utauMode);
         if(!switching&&track.pitchAlgorithm==pitch&&track.utauMode==targetMode)return;
         pushUndoLocked();
         if(switching){
+            if(preserveScore){
+                // The two editors share the same clips. Never rebuild notes, bake
+                // pitch offsets into their anchors or reset per-note FLAG switches.
+                if(current==TrackType::utau)track.previousUtauMode=track.utauMode;
+                std::swap(track.voicebankDirectory,track.alternateVoicebankDirectory);
+                if(track.scorePitchSource==ScorePitchSource::automatic
+                    &&std::any_of(track.clips.begin(),track.clips.end(),[](const auto& c){return !c.notes.empty();}))
+                    track.scorePitchSource=current==TrackType::utau?ScorePitchSource::utau:ScorePitchSource::diffSinger;
+            }else{
+                track.alternateVoicebankDirectory=juce::File{};
+                track.previousUtauMode=UtauMode::mou;
+                track.scorePitchSource=ScorePitchSource::automatic;
+                if(native||(track.voicebankDirectory!=juce::File{}&&track.voicebankDirectory.getChildFile("dsconfig.yaml").existsAsFile()!=(type==TrackType::diffSinger)))
+                    track.voicebankDirectory=juce::File{};
+                if(type==TrackType::diffSinger)for(auto& c:track.clips)for(auto& n:c.notes)n.utauFlagCurveEnabled=true;
+            }
             configureNewTrackType(track,type);
-            if(native||(track.voicebankDirectory!=juce::File{}&&track.voicebankDirectory.getChildFile("dsconfig.yaml").existsAsFile()!=(type==TrackType::diffSinger)))
-                track.voicebankDirectory=juce::File{};
-            if(type==TrackType::diffSinger)for(auto& c:track.clips)for(auto& n:c.notes)n.utauFlagCurveEnabled=true;
         }
         track.pitchAlgorithm=pitch;track.utauMode=targetMode;initialiseMld5RenderPolicy(track);
         sendChangeMessage();return;
@@ -7130,12 +7156,24 @@ bool ProjectModel::resizeNativeNoteEdge(const juce::String& id, double delta, bo
                     pushUndoLocked();installTimingClip(clip,std::move(next));sendChangeMessage();return true;
                 }
                 auto& memo=context.forOwner(track,clip);
-                if(auto plan=planNativeNoteMove(clip,{id},delta,0,
-                    left?NativeNoteTimeEdit::leftEdge:NativeNoteTimeEdit::rightEdge,nativeSelectionHasConnectedSeams(track,project.nativeVirtualGroups,{id}),&authoringLines,&memo))
+                const auto edge=left?NativeNoteTimeEdit::leftEdge:NativeNoteTimeEdit::rightEdge;
+                const bool seams=nativeSelectionHasConnectedSeams(track,project.nativeVirtualGroups,{id});
+                bool ownLines=false;
+                const auto planFor=[&](double amount)->std::optional<NativeNoteMovePlan>
                 {
-                    const auto safe=constrainedNativeNoteDelta(track,{id},plan->delta,
-                        left?NativeNoteTimeEdit::leftEdge:NativeNoteTimeEdit::rightEdge,&project.nativeVirtualGroups,&memo,&authoringLines,&clip,plan->delta==delta?&*plan:nullptr);
-                    if(safe!=delta)plan=planNativeNoteMove(clip,{id},safe,0,left?NativeNoteTimeEdit::leftEdge:NativeNoteTimeEdit::rightEdge,nativeSelectionHasConnectedSeams(track,project.nativeVirtualGroups,{id}),&authoringLines,&memo);
+                    if(!ownLines)if(auto plan=planNativeNoteMove(clip,{id},amount,0,edge,seams,&authoringLines,&memo))return plan;
+                    // One unmeasured or edited sample turns the pitch line across
+                    // the track into a shared curve, which cannot be warped for a
+                    // single clip. A clip with no tie to another one still has a
+                    // complete line of its own.
+                    if(!clip.spliceImported||!clip.parts.empty()||seams||clip.nativePitchGroupId.isNotEmpty()
+                        ||clip.glideConnectedToNext||clip.glideConnectedFromPrevious)return {};
+                    ownLines=true;return planNativeNoteMove(clip,{id},amount,0,edge,false,nullptr,nullptr);
+                };
+                if(auto plan=planFor(delta))
+                {
+                    const auto safe=constrainedNativeNoteDelta(track,{id},plan->delta,edge,&project.nativeVirtualGroups,&memo,&authoringLines,&clip,ownLines||plan->delta==delta?&*plan:nullptr);
+                    if(safe!=delta)plan=planFor(safe);
                     if(!plan||std::abs(plan->delta)<1.e-9)return false;
                     pushUndoLocked();installTimingClip(clip,std::move(plan->clip));if(nativeAudioOverlapCount(track)>0)track.allowNativeAudioOverlap=true;changed=true;
                     break;
@@ -8574,9 +8612,15 @@ juce::String ProjectModel::splitNote(const juce::String& noteId, double localSec
 bool ProjectModel::canJoinNativeNotes(const juce::String& a,const juce::String& b) const
 {
     const juce::ScopedLock guard(lock);
+    if(nativeFragmentJoin(project,a,b))return true;
     for(const auto& track:project.tracks)for(const auto& clip:track.clips)
         if(planNativeNoteJoin(track,clip,a,b))return true;
     return false;
+}
+
+bool ProjectModel::nativeFragmentJoinable(const juce::String& a,const juce::String& b) const
+{
+    const juce::ScopedLock guard(lock);return nativeFragmentJoin(project,a,b).has_value();
 }
 
 juce::String ProjectModel::joinNativeNotes(const juce::String& a,const juce::String& b)
@@ -8584,6 +8628,12 @@ juce::String ProjectModel::joinNativeNotes(const juce::String& a,const juce::Str
     juce::String kept,removed;
     {
         const juce::ScopedLock guard(lock);
+        if(const auto fragment=nativeFragmentJoin(project,a,b))
+        {
+            auto draft=project;juce::String issue;
+            if(!applyNativeFragmentJoin(draft,*fragment,issue))return {};
+            pushUndoLocked();project=std::move(draft);sendChangeMessage();return fragment->keep;
+        }
         for(auto& track:project.tracks)for(auto& clip:track.clips)
             if(kept.isEmpty())if(auto joined=planNativeNoteJoin(track,clip,a,b))
             {
@@ -8636,7 +8686,7 @@ std::vector<juce::String> ProjectModel::removeNativeSeparations(
                     }
                 if (!next) continue; // A selected note without a boundary does not participate.
                 if (!trackShowsAllNativeRegions(track) || track.referenceOnly
-                    || protectedNote(left) || protectedNote(*next)) return {};
+                    || (!nativeFragmentJoin(project,left.id,next->id)&&(protectedNote(left) || protectedNote(*next)))) return {};
                 if (left.id == leftId)
                 {
                     if (foundAnchor || next->id != rightId) return {};
@@ -8651,12 +8701,17 @@ std::vector<juce::String> ProjectModel::removeNativeSeparations(
         ProjectModel draft;
         draft.project = project;
         draft.suppressNestedUndo = true;
+        std::map<juce::String,juce::String> replaced; // a consonant fragment gives way to its syllable
         for (const auto& seam : seams)
         {
-            const auto survivor = draft.joinNativeNotes(seam.left, seam.right);
-            if (survivor != seam.left) return {};
-            std::erase(kept, seam.right);
-            kept.push_back(survivor);
+            auto right = seam.right;
+            if (const auto found = replaced.find(right); found != replaced.end()) right = found->second;
+            const bool fragment = nativeFragmentJoin(draft.project, seam.left, right).has_value();
+            const auto survivor = draft.joinNativeNotes(seam.left, right);
+            if (survivor.isEmpty() || (!fragment && survivor != seam.left)) return {};
+            std::erase(kept, survivor == seam.left ? right : seam.left);
+            if (survivor != seam.left) replaced[seam.left] = survivor;
+            if (std::find(kept.begin(), kept.end(), survivor) == kept.end()) kept.push_back(survivor);
         }
         pushUndoLocked();
         project = std::move(draft.project);
@@ -9528,6 +9583,73 @@ void ProjectModel::setNotesUtauFlags(const std::vector<juce::String>& noteIds,
     if (changed) sendChangeMessage();
 }
 
+// P lives on the source recording, but its project time is the beat. Move
+// the attack edge, borrowing only from the preceding vowel, never its P.
+// Operates on a staged clip so impossible maps can be rejected atomically.
+static bool pinNativeBeat(ClipData& parent,NoteData& target,double beat,juce::String& error)
+{
+    const auto fail=[&]{error=juce::String::fromUTF8("先行点前后没有足够空间，未改变节奏。");return false;};
+    auto* owner=&parent;
+    if(!parent.parts.empty()){
+        owner=nullptr;for(auto& child:parent.parts)if(child.id==target.clipPartId)owner=&child;
+        if(!owner)return fail();
+    }
+    const double offset=owner==&parent?0.:owner->startSeconds;
+    const auto start=target.startSeconds-offset,end=start+target.durationSeconds;
+    const auto clock=nativeClipClock(*owner);if(clock.size()<2)return fail();
+    const double p=nativeNotePreutteranceTarget(target,parent)-offset;
+    const auto fixed=beat-parent.startSeconds-offset,shift=fixed-p;
+    if(std::abs(shift)<1.e-9)return true;
+    if(fixed>end-1.e-6||parent.startSeconds+offset+start+shift< -1.e-8)return fail();
+    double anchor=owner->audioStartSeconds;
+    for(const auto& n:parent.notes)if(&n!=&target&&n.clipPartId==target.clipPartId){
+        const auto a=n.startSeconds-offset,b=a+n.durationSeconds;
+        if(a>=end-1.e-8)continue;
+        if(b>start+1.e-8)return fail();
+        anchor=std::max(anchor,b<start-1.e-7?b:std::max(a+n.consonantSeconds,nativeNotePreutteranceTarget(n,parent)-offset));
+    }
+    const bool first=std::abs(start-owner->audioStartSeconds)<1.e-7;
+    if(!first&&start+shift<=anchor+1.e-6)return fail();
+    const auto warp=[&](double t){
+        if(t>=end)return t;
+        if(t>=p)return fixed+(t-p)*(end-fixed)/(end-p);
+        if(first||t>=start)return t+shift;
+        if(t<=anchor)return t;
+        return anchor+(t-anchor)*(start+shift-anchor)/(start-anchor);
+    };
+    const auto origin=first?shift:0.;
+    if(parent.startSeconds+offset+origin< -1.e-8||(owner!=&parent&&offset+origin< -1.e-8))return fail();
+    std::vector<double> cuts{start,p,end};if(!first)cuts.insert(cuts.begin(),anchor);
+    auto map=clock;
+    for(double t:cuts)if(t>clock.front().targetSeconds&&t<clock.back().targetSeconds&&std::none_of(map.begin(),map.end(),[&](auto& k){return std::abs(k.targetSeconds-t)<1.e-9;}))map.push_back({t,nativeSourceTimeAt(clock,t)});
+    std::sort(map.begin(),map.end(),[](auto& a,auto& b){return a.targetSeconds<b.targetSeconds;});
+    for(auto& k:map)k.targetSeconds=warp(k.targetSeconds)-origin;
+    for(size_t i=1;i<map.size();++i)if(!(map[i].targetSeconds>map[i-1].targetSeconds))return fail();
+    for(auto& n:parent.notes)if(n.clipPartId==target.clipPartId){
+        const auto a=n.startSeconds-offset,b=a+n.durationSeconds;
+        if(a<end-1.e-8&&(first||b>anchor+1.e-8)){
+            const auto local=[&](double t){return warp(a+t)-warp(a);};
+            std::vector<double> corners;for(auto t:cuts)corners.push_back(t-a);
+            std::vector<PitchPoint> contour;
+            if(!warpNativeSourceContourExact(n,corners,local,contour)||!warpNativeAmplitudeEnvelopeExact(n.amplitudeEnvelope,corners,local))return fail();
+            n.contour=std::move(contour);
+            for(auto* curve:{&n.pitchControlPoints,&n.nativeAuthorPitchBaseline,&n.diffSingerPitchReference,&n.diffSingerPitchOffset}){
+                std::vector<PitchCurveEditPoint> out;if(!warpNativePitchCurveExact(*curve,corners,local,out))return fail();*curve=std::move(out);
+            }
+            for(auto& curve:n.utauFlagCurves)for(auto& k:curve.points)k.timeSeconds=local(k.timeSeconds);
+            for(auto& k:n.sibilantMarkers)k=local(k);
+            n.consonantSeconds=local(n.consonantSeconds);n.durationSeconds=warp(b)-warp(a);
+        }
+        n.startSeconds=offset+warp(a)-(owner==&parent?origin:0.);
+    }
+    for(auto& k:owner->nativeTrimClock)k.targetSeconds=warp(k.targetSeconds)-origin;
+    owner->sourceTimeMap=std::move(map);
+    owner->startSeconds+=origin;owner->durationSeconds-=origin;
+    if(owner->audioDurationSeconds>=0)owner->audioDurationSeconds-=origin;
+    shiftClipGainEnvelopes(*owner,-origin);
+    return std::abs(parent.startSeconds+nativeNotePreutteranceTarget(target,parent)-beat)<1.e-6||fail();
+}
+
 bool ProjectModel::setNotesUtauConsonantVelocity(
     const std::vector<juce::String>& noteIds, int velocity, juce::String* error)
 {
@@ -9664,6 +9786,11 @@ bool ProjectModel::setNotesUtauConsonantVelocity(
                                     if(previous.id!=note.id&&std::abs(previousClip.startSeconds+previous.startSeconds+previous.durationSeconds
                                         -clip.startSeconds-note.startSeconds)<1.e-8)
                                     {if(previousDuration>0)return reject("Automatic consonant timing has ambiguous preceding score notes: "+note.id);previousDuration=previous.durationSeconds;}
+                            const auto beat=clip.startSeconds+nativeNotePreutteranceTarget(note,clip);
+                            // A velocity-derived C duration in an unannotated
+                            // take isn't a source P. Never promote it to one.
+                            const bool pin=!score&&!envelopeOnly&&(note.utauPreutteranceOverrideEnabled||!note.nativeSegments.empty())
+                                &&beat>clip.startSeconds+note.startSeconds+1.e-7;
                             const auto targetScale=nativeConsonantTargetScale(sourceC,previousDuration,0,newVelocity,
                                 velocity!=inheritedUtauConsonantVelocity||track.utauConsonantVelocity!=100||!score);
                             // Existing automatic short-C timing is measured by
@@ -9727,9 +9854,10 @@ bool ProjectModel::setNotesUtauConsonantVelocity(
                             note.attackSpeed=static_cast<float>(sourceC/(newBoundary-newBegin));
                             if(!envelopeOnly){
                                 note.consonantSeconds=std::max(0.0,newBoundary-note.startSeconds);
-                                if(!score&&!note.utauPreutteranceOverrideEnabled)note.utauPreutteranceSeconds=note.consonantSeconds;
+                                if(!score&&!pin&&!note.utauPreutteranceOverrideEnabled&&note.nativeSegments.empty())note.utauPreutteranceSeconds=0.;
                                 else if(score&&note.utauPreutteranceOverrideEnabled)note.utauPreutteranceSeconds=note.startSeconds-newBegin;
                             }
+                            if(pin){juce::String issue;if(!pinNativeBeat(clip,note,beat,issue))return reject(issue);}
                         }
                     }
                     note.utauConsonantVelocity=velocity;note.importedConsonantVelocity.reset();note.importedConsonantVelocityAmbiguous=false;
@@ -12032,22 +12160,43 @@ double ProjectModel::firstFreeStartFrom(double startSeconds,
 
 juce::String ProjectModel::addNoteFrom(const juce::String& preferredClipId,
                                        double absoluteFromSeconds,
-                                       double maximumDuration, float midiNote)
+                                       double maximumDuration, float midiNote,
+                                       const juce::String& utauTrackId)
 {
     juce::String created;
     {
         const juce::ScopedLock guard(lock);
         ClipData* destination = nullptr;
+        TrackData* emptyTrack = nullptr;
+        std::optional<ClipData> firstClip;
         for (auto& track : project.tracks)
-            if (track.compose)
-                for (auto& clip : track.clips)
+        {
+            if (!track.compose) continue;
+            if (utauTrackId.isNotEmpty())
+            {
+                if (track.id != utauTrackId) continue;
+                if (!trackAllowsUtauNoteDrawing(track)) return {};
+                if (preferredClipId.isEmpty() && track.clips.empty())
                 {
-                    if (clip.id == preferredClipId) destination = &clip;
-                    if (destination == nullptr
-                        && absoluteFromSeconds >= clip.startSeconds
-                        && absoluteFromSeconds <= clip.startSeconds + clip.durationSeconds)
-                        destination = &clip;
+                    // addNoteLocked takes the undo snapshot before we attach this clip.
+                    emptyTrack = &track;
+                    destination = &firstClip.emplace();
+                    destination->id = makeId("clip");
+                    destination->sourceDurationSeconds = destination->durationSeconds =
+                        std::max(0.05, project.secondsForQuarterPosition(
+                            4.0 * project.numerator / std::max(1, project.denominator)));
+                    break;
                 }
+            }
+            for (auto& clip : track.clips)
+            {
+                if (clip.id == preferredClipId) destination = &clip;
+                if (utauTrackId.isEmpty() && destination == nullptr
+                    && absoluteFromSeconds >= clip.startSeconds
+                    && absoluteFromSeconds <= clip.startSeconds + clip.durationSeconds)
+                    destination = &clip;
+            }
+        }
         if (destination != nullptr)
         {
             std::vector<NoteSpan> occupied;
@@ -12061,7 +12210,10 @@ juce::String ProjectModel::addNoteFrom(const juce::String& preferredClipId,
                                                               maximumDuration),
                                                 occupied);
             if (planned.create)
+            {
                 created = addNoteLocked(*destination, planned, midiNote);
+                if (emptyTrack) emptyTrack->clips.push_back(std::move(*firstClip));
+            }
         }
     }
     if (created.isNotEmpty()) sendChangeMessage();
@@ -12196,17 +12348,31 @@ void ProjectModel::removeNotes(const std::vector<juce::String>& noteIds)
                 for(auto& clip:track.clips)rememberNativeTrimSources(clip);
             struct Positioned { NoteData* note; double start; };
             std::vector<Positioned> ordered;
+            // A block in another overlapping recording can sort between two
+            // linked notes. Explicit seam identities take priority over order.
+            std::set<juce::String> pairedLeft,pairedRight;
+            std::map<juce::String,NoteData*> byId;
             for (auto& clip : track.clips)
                 for (auto& note : clip.notes)
+                {
+                    if(trackShowsAllNativeRegions(track))byId.emplace(note.id,&note);
                     ordered.push_back({ &note, clip.startSeconds + note.startSeconds });
+                }
+            for(const auto& [id,n]:byId)if(n->originallySoftNextNoteId.isNotEmpty())
+                if(auto it=byId.find(n->originallySoftNextNoteId);it!=byId.end()&&it->second->originallySoftPreviousNoteId==id)
+                {
+                    pairedLeft.insert(id);pairedRight.insert(it->first);
+                    if(removed.contains(id))it->second->connectedToPrevious=false;
+                    if(removed.contains(it->first))n->connectedToNext=false;
+                }
             std::stable_sort(ordered.begin(), ordered.end(),
                 [](const auto& left, const auto& right) { return left.start < right.start; });
             for (std::size_t index = 0; index < ordered.size(); ++index)
                 if (includes(ordered[index].note->id))
                 {
-                    if (index > 0 && !includes(ordered[index - 1].note->id))
+                    if (index > 0 && !includes(ordered[index - 1].note->id) && !pairedLeft.contains(ordered[index - 1].note->id))
                         ordered[index - 1].note->connectedToNext = false;
-                    if (index + 1 < ordered.size() && !includes(ordered[index + 1].note->id))
+                    if (index + 1 < ordered.size() && !includes(ordered[index + 1].note->id) && !pairedRight.contains(ordered[index + 1].note->id))
                         ordered[index + 1].note->connectedToPrevious = false;
                 }
             if (trackShowsAllNativeRegions(track))
@@ -12214,7 +12380,8 @@ void ProjectModel::removeNotes(const std::vector<juce::String>& noteIds)
                 std::vector<ClipData> retained;
                 for (const auto& original : track.clips)
                 {
-                    auto parts = removeNativeUnpitchedAudio(original, noteIds);
+                    auto parts = clipIsRecording(original) ? removeNativeNoteAudio(original, noteIds)
+                                                           : std::vector<ClipData>{original};
                     for (std::size_t i = 0; i < parts.size(); ++i)
                     {
                         parts[i].id = i == 0 ? original.id : makeId("clip");
@@ -14119,7 +14286,9 @@ bool ProjectModel::applyWrenchRegions(const juce::String& clipId,std::uint64_t d
         {
             if(n.materialLocalOverride||n.nativeScoreMaterialAligned||(n.materialAudioId.isNotEmpty()&&n.materialAudioId!=rows.front().materialAudioId))
                 return reject("This placement contains another registration or a local override");
-            if(n.nativeUnpitched||n.pronunciationKind!=PronunciationKind::normal)notes.push_back(n);
+            // An unpitched piece shown as a row is handled with the rows.
+            const bool shown=placement&&std::any_of(placement->notes.begin(),placement->notes.end(),[&](const auto& known){return known.second==n.id;});
+            if((n.nativeUnpitched||n.pronunciationKind!=PronunciationKind::normal)&&!shown)notes.push_back(n);
         }
         for(const auto* row:ordered)
         {
@@ -14208,6 +14377,7 @@ bool ProjectModel::applyWrenchRegions(const juce::String& clipId,std::uint64_t d
                 n.materialAudioId.clear();n.materialRegionId.clear();n.materialConnectedNextRegionId.clear();
                 n.materialBoundAlias.clear();n.materialSourceStartSeconds=n.materialSourceEndSeconds=-1.;
                 n.nativeProvenance="project-wrench";
+                if(owner&&owner->nativeUnpitched){n.label=owner->label;n.nativeRole=owner->nativeRole;n.nativeProvenance=owner->nativeProvenance;n.utauPreutteranceOverrideEnabled=owner->utauPreutteranceOverrideEnabled;}
             }
             notes.push_back(std::move(n));
         }
@@ -14232,6 +14402,16 @@ bool ProjectModel::applyWrenchRegions(const juce::String& clipId,std::uint64_t d
             if(n.connectedToPrevious&&n.originallySoftPreviousNoteId.isNotEmpty()&&!meets(n.originallySoftPreviousNoteId,false))n.connectedToPrevious=false;
         }
         next.notes=std::move(notes);
+        for(auto& n:next.notes)if(!n.nativeUnpitched&&n.utauPreutteranceOverrideEnabled){
+            const auto old=std::find_if(clip.notes.begin(),clip.notes.end(),[&](const auto& other){return n.id==other.id;});
+            if(old==clip.notes.end()||old->nativeUnpitched||old->nativeScoreMaterialAligned)continue;
+            const auto oldP=nativeNotePreutteranceTarget(*old,clip);
+            if(oldP<=old->startSeconds+1.e-7&&!old->utauPreutteranceOverrideEnabled)continue;
+            if(std::abs(old->startSeconds-n.startSeconds)>1.e-7&&oldP<=old->startSeconds+1.e-7)continue;
+            const auto anchor=oldP;
+            if(anchor>=old->startSeconds+old->durationSeconds-1.e-7)continue;
+            if(!pinNativeBeat(next,n,clip.startSeconds+anchor,error))return false;
+        }
         if(!preview){pushUndoLocked();clip=std::move(next);sendChangeMessage();}
         return true;
     }
@@ -15087,6 +15267,18 @@ juce::ValueTree ProjectModel::toValueTree(const juce::File& projectFile, bool in
         trackTree.setProperty("ustSourceBom",track.ustSourceBom,nullptr);
         trackTree.setProperty("ustBaseline",track.ustBaseline,nullptr);
         trackTree.setProperty("utauMode", utauModeKey(track.utauMode), nullptr);
+        if(trackIsDiffSinger(track)&&track.previousUtauMode!=UtauMode::mou)
+            trackTree.setProperty("previousUtauMode",utauModeKey(track.previousUtauMode),nullptr);
+        if(track.scorePitchSource!=ScorePitchSource::automatic)
+            trackTree.setProperty("scorePitchSource",track.scorePitchSource==ScorePitchSource::utau?"utau":"diffsinger",nullptr);
+        if(track.alternateVoicebankDirectory!=juce::File{}){
+            trackTree.setProperty("alternateVoicebankDirectory",track.alternateVoicebankDirectory.getFullPathName(),nullptr);
+            if(projectFile!=juce::File{}){
+                const auto relative=track.alternateVoicebankDirectory.getRelativePathFrom(projectFile.getParentDirectory());
+                if(relative.isNotEmpty()&&!juce::File::isAbsolutePath(relative))
+                    trackTree.setProperty("alternateVoicebankDirectoryRelative",relative,nullptr);
+            }
+        }
         trackTree.setProperty("utauPhonemizer", track.chineseCvvc ? "zh-cvvc" : "manual", nullptr);
         trackTree.setProperty("cvvcCrossfade",track.cvvcCurveCrossfade?"curve":"linear",nullptr);
         trackTree.setProperty("outputEngine", utauOutputEngineKey(track.outputEngine), nullptr);
@@ -15783,6 +15975,17 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
         track.chineseCvvc = trackTree.getProperty("utauPhonemizer", "manual").toString() == "zh-cvvc";
         track.cvvcCurveCrossfade = trackTree.getProperty("cvvcCrossfade", "linear").toString()=="curve";
         // A project written before 谋 carries only the flag.
+        track.previousUtauMode=parseUtauMode(trackTree.getProperty("previousUtauMode","mou").toString());
+        const auto pitchSource=trackTree.getProperty("scorePitchSource").toString();
+        if(pitchSource=="utau")track.scorePitchSource=ScorePitchSource::utau;
+        if(pitchSource=="diffsinger")track.scorePitchSource=ScorePitchSource::diffSinger;
+        const auto alternate=trackTree.getProperty("alternateVoicebankDirectory").toString();
+        if(juce::File::isAbsolutePath(alternate))track.alternateVoicebankDirectory=juce::File(alternate);
+        if(!track.alternateVoicebankDirectory.isDirectory()){
+            const auto relative=trackTree.getProperty("alternateVoicebankDirectoryRelative").toString();
+            if(relative.isNotEmpty()&&projectDirectory.getChildFile(relative).isDirectory())
+                track.alternateVoicebankDirectory=projectDirectory.getChildFile(relative);
+        }
         track.utauMode = trackTree.hasProperty("utauMode")
             ? parseUtauMode(trackTree.getProperty("utauMode", "").toString())
             : (static_cast<bool>(trackTree.getProperty("utauFourRegion", false))
@@ -16427,6 +16630,7 @@ ProjectData ProjectModel::fromValueTree(const juce::ValueTree& root,
             (void)adoptSplicePitch(clip);
             track.clips.push_back(std::move(clip));
         }
+        (void)repairJoinedTrackPitch(track);
         if(root.hasProperty("wcsFlagDialect")&&!root.hasProperty("explicitJoinedVibrato")){
             // 0.31 inferred groups from a shared reference clock. Only adopt
             // complete spans: a trimmed dev fragment is not an authored group.

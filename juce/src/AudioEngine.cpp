@@ -2107,6 +2107,8 @@ std::string renderKey(const ClipData& clip, const TrackData& track,
     stream.writeBool(track.nsfHnsepEnabled);
     stream.writeBool(track.nativeNsfAudio);
     stream.writeInt(static_cast<int>(track.utauMode));
+    if(track.scorePitchSource!=ScorePitchSource::automatic)
+        stream.writeString(track.scorePitchSource==ScorePitchSource::utau?"score-utau-v1":"score-ds-v1");
     stream.writeBool(track.chineseCvvc);
     stream.writeBool(track.cvvcCurveCrossfade);
     if(track.chineseCvvc)stream.writeString("cvvc-single-edge-envelope-v2");
@@ -2239,7 +2241,7 @@ std::vector<AudioEngine::ProjectedNotePitch> projectTrackPitchImpl(const TrackDa
     // selected, and the point that bends a selected note's tail may belong to
     // a note that was not.
     const auto sharedLines = ownHostPitch ? SharedPitchLines{} : sharedPitchLines(track);
-    const bool utau=ownHostPitch&&trackUsesVoicebankSynthesis(track)&&!trackIsDiffSinger(track);
+    const bool utau=ownHostPitch&&trackUsesUtauPitchPlan(track);
     const UtauPitchPlan pitchPlan(track,utau);
     const auto& timeline=pitchPlan.timeline;
     if(utau)for(const auto& e:timeline){
@@ -2618,7 +2620,7 @@ std::vector<AudioEngine::ProjectedNotePitch> projectTrackPitchImpl(const TrackDa
     // The resampler, roll and phonemizer all read this projection. Put the
     // negative part of a UST bend on every preceding body it actually covers,
     // before applying explicit connection edits. Do not mutate imported points.
-    if (ownHostPitch && trackUsesVoicebankSynthesis(track) && !trackIsDiffSinger(track))
+    if (utau)
     {
         const auto pitched = [](const NoteData& n)
         { return !n.nativeUnpitched && n.label.trim().isNotEmpty() && !backend::isRestLyric(n.label); };
@@ -2790,6 +2792,16 @@ VoicebankPitchPlan prepareVoicebankPitch(const TrackData& track,const ProjectDat
     auto projections=ownHostPitch.has_value()||nominalHostBridge.has_value()
         ?projectTrackPitchImpl(track,project.nativeConnections,ownHostPitch.value_or(true),nominalHostBridge.value_or(true))
         :AudioEngine::projectTrackNotePitch(track,project.nativeConnections);
+    // A carried offset must reach the shared UTAU timeline before it binds
+    // neighbouring notes. The stored base curve remains independently editable.
+    if(trackUsesSingerPitchOffset(track)&&request.requestedFamily==backend::RequestedVoicebankFamily::utau){
+        std::unordered_map<std::string,const NoteData*> shifted;
+        for(const auto& c:track.clips)for(const auto& n:c.notes)
+            if(!n.diffSingerPitchOffset.empty())shifted.emplace(n.id.toStdString(),&n);
+        if(!shifted.empty())for(auto& p:projections)
+            if(const auto it=shifted.find(p.noteId.toStdString());it!=shifted.end())
+                applyDiffSingerPitchOffset(p,it->second->diffSingerPitchOffset);
+    }
     // Project the full track before selection. CVVC builds its own phoneme
     // timeline after expansion, and DS adds its own per-note offset below.
     if(request.requestedFamily==backend::RequestedVoicebankFamily::utau&&!request.chineseCvvc){

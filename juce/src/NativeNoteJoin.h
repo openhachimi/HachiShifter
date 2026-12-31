@@ -4,6 +4,46 @@
 
 namespace hachi
 {
+// Keep only [from, to] of a note's curve, in note time.
+inline bool cropNativeNotePitch(NoteData& note,double from,double to)
+{
+    std::vector<PitchCurveEditPoint> kept;
+    if(!sliceNativePitchCurve(note.pitchControlPoints,from,to,kept)||kept.empty())
+    {
+        kept={{0.,evaluatePitchCurve(note.pitchControlPoints,from),PitchCurveShape::linear}};
+        for(auto p:note.pitchControlPoints)if(p.timeSeconds>from+1.e-6&&p.timeSeconds<to-1.e-6){p.timeSeconds-=from;kept.push_back(p);}
+        kept.push_back({to-from,evaluatePitchCurve(note.pitchControlPoints,to),PitchCurveShape::linear});
+    }
+    for(auto& p:kept)p.timeSeconds+=from;
+    note.pitchControlPoints=std::move(kept);return true;
+}
+
+// Joining two pieces used to store the pitch line of the whole track in the
+// joined note, which then fought with every other note's own pitch. A curve
+// the user drew past the note carries pitchSupportAuthored and is left alone.
+inline bool repairJoinedTrackPitch(TrackData& track)
+{
+    if(!trackShowsAllNativeRegions(track))return false;
+    bool changed=false;
+    for(auto& clip:track.clips)for(auto& note:clip.notes)
+    {
+        const auto& points=note.pitchControlPoints;
+        if(note.pitchSupportAuthored||points.size()<34||note.durationSeconds<=0)continue;
+        const auto outside=std::count_if(points.begin(),points.end(),[&](const auto& p){return p.timeSeconds< -1.e-6||p.timeSeconds>note.durationSeconds+1.e-6;});
+        if(outside<32)continue;
+        const auto start=clip.startSeconds+note.startSeconds,end=start+note.durationSeconds;
+        const auto first=start+points.front().timeSeconds,last=start+points.back().timeSeconds;
+        bool foreign=false;
+        for(const auto& c:track.clips)for(const auto& n:c.notes)if(n.id!=note.id)
+        {
+            const auto a=c.startSeconds+n.startSeconds,b=a+n.durationSeconds;
+            foreign|=(b<=start+1.e-4&&a>=first-1.e-4)||(a>=end-1.e-4&&b<=last+1.e-4);
+        }
+        if(foreign)changed|=cropNativeNotePitch(note,0.,note.durationSeconds);
+    }
+    return changed;
+}
+
 // Joining a seam is different from the lyric-less, flat UTAU note merge.
 // The recording, its warp and its acoustic contour remain authoritative.
 inline std::optional<ClipData> planNativeNoteJoin(const TrackData& track,const ClipData& original,
@@ -68,7 +108,19 @@ inline std::optional<ClipData> planNativeNoteJoin(const TrackData& track,const C
         merged.contour.push_back(p);
     }
     if(!vibrato)
+    {
         for(const auto& piece:a->line->pieces)for(auto p:piece.points){p.timeSeconds-=origin;merged.pitchControlPoints.push_back(p);}
+        // The line runs through every note in reach on this track. The joined
+        // note takes the stretch of its two pieces, nothing of the others.
+        double from=0.,to=merged.durationSeconds;
+        for(const auto* n:{&*first,&*second})if(!n->pitchControlPoints.empty())
+        {
+            const auto shift=n->startSeconds-first->startSeconds;
+            from=std::min(from,shift+n->pitchControlPoints.front().timeSeconds);to=std::max(to,shift+n->pitchControlPoints.back().timeSeconds);
+        }
+        if(!merged.pitchControlPoints.empty()&&(merged.pitchControlPoints.front().timeSeconds<from-1.e-6||merged.pitchControlPoints.back().timeSeconds>to+1.e-6))
+            cropNativeNotePitch(merged,from,to);
+    }
     merged.vibratoEnabled=false;merged.vibratoReferenceDurationSeconds=merged.vibratoTimeOffsetSeconds=0;
     merged.nativeSegments=first->nativeSegments;
     const auto sourceShift=sourceRight-(first->nativeSourceStartSeconds>=0?first->nativeSourceStartSeconds:

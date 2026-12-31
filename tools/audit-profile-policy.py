@@ -32,6 +32,17 @@ def check(policy):
         if not any(p.casefold()==prefix or p.casefold().startswith(prefix+'/') for p in full):
             raise ValueError('Optional component has no full requirement: ' + entry)
     cmake=(ROOT/policy['version_source']).read_text('utf8')
+    # Keep the default F0 model, its notice, the selectable fallback and
+    # every file required by AnalysisService::isGameDirectory together.
+    packs={'astraf0':('astraf0.onnx','LICENSE'),'fcpe':('fcpe.onnx',),
+           'game/medium':('config.json','bd2dur.onnx','encoder.onnx','segmenter.onnx','estimator.onnx')}
+    deployed=re.search(r'foreach\(analysis_pack\s+([^)]*)\)',cmake)
+    for pack,names in packs.items():
+        if not deployed or pack not in deployed[1].split() or 'models/'+pack.split('/')[0] not in policy['preserve_model_roots']:
+            raise ValueError('Unclassified or undeployed analysis pack: '+pack)
+        for name in names:
+            if f'models/{pack}/{name}' not in shared:
+                raise ValueError('Missing shared analysis input: '+pack+'/'+name)
     # DiffSinger inference is native; only its pronunciation data is deployed.
     data='engines/diffsinger/pronunciation-data'
     ds={f'{data}/{name}' for name in ('checkpoint20.npz','cmudict.dict','pypinyin/pinyin_dict.json','pypinyin/phrases_dict.json')}
@@ -62,4 +73,10 @@ if __name__=='__main__':
         try:check({**policy,key:policy[key]+[entry]})
         except ValueError:continue
         raise AssertionError('Invalid policy accepted: '+key)
-    print('4 negative policy checks passed')
+    for key,entry in [('required_in_both','models/astraf0/LICENSE'),('required_in_both','models/astraf0/astraf0.onnx'),
+                      ('preserve_model_roots','models/astraf0'),('required_in_both','models/game/medium/bd2dur.onnx'),
+                      ('required_in_both','models/game/medium/config.json')]:
+        try:check({**policy,key:[p for p in policy[key] if p!=entry]})
+        except ValueError:continue
+        raise AssertionError('Missing resource accepted: '+entry)
+    print('9 negative policy checks passed')
