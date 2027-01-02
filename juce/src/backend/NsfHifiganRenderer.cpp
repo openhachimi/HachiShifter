@@ -1270,7 +1270,8 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
     bool normalizeVolume, const NsfHifiganEdgeGuard& edgeGuard,
     const std::function<bool()>& cancelled, bool protectNativeNoise, bool smoothPitchTransitions,
     bool incrementalNativeRender, const std::vector<float>& sourceMidi,
-    const NsfHifiganSourceAssembly* sourceAssembly, bool enableHnsep, double referencePitchHz)
+    const NsfHifiganSourceAssembly* sourceAssembly, bool enableHnsep, double referencePitchHz,
+    const std::vector<float>& repairedSourceMidi)
 {
     NsfHifiganRenderResult result;
 #if defined(HACHI_HAS_ONNX_ANALYSIS) && HACHI_HAS_ONNX_ANALYSIS
@@ -1373,9 +1374,14 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
             return left.sourceSeconds + (right->sourceSeconds-left.sourceSeconds)*phase;
         };
         const auto partGain = nativeSourceAssemblyGainAt;
+        const auto repairedAt=[&](double t) {
+            const auto i=std::size_t(std::llround(t*1000./std::max(.1,framePeriodMs)));
+            return i<repairedSourceMidi.size() && repairedSourceMidi[i]>0.f;
+        };
         const auto partSourceVoiced = [&](const PreparedPart& item,double seconds)
         {
             if(item.part->sourceMidiAt&&item.part->sourceMidiAt(seconds)<=0.f)return false;
+            if(item.part->repairedSourceAt && item.part->repairedSourceAt(seconds)>0.f)return true;
             return !protectNativeNoise||item.voicing.at(partSourceAt(*item.part,seconds))<.999f;
         };
         const auto partDry = [&](const PreparedPart& item, double seconds)
@@ -1384,6 +1390,7 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
             // side effect of a measured UV frame. F0 voicing remains separate.
             if(!restoreRawUnvoiced)return 0.f;
             if(item.part->sourceMidiAt&&item.part->sourceMidiAt(seconds)<=0.f)return 1.f;
+            if(item.part->repairedSourceAt && item.part->repairedSourceAt(seconds)>0.f)return 0.f;
             return item.voicing.at(partSourceAt(*item.part, seconds));
         };
         if (assembling)
@@ -1446,7 +1453,7 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
             const auto requested = wcsF0;
             conditionNsfPitchTransitions(wcsF0, smoothPitchTransitions);
             for (std::size_t i = 0; i < targetFrames; ++i)
-                if (requested[i] <= 0 || (protectNativeNoise && voicing.at(sourceAt(i * hopSeconds)) >= .999f))
+                if (requested[i] <= 0 || (protectNativeNoise && !repairedAt(i * hopSeconds) && voicing.at(sourceAt(i * hopSeconds)) >= .999f))
                     wcsF0[i] = 0;
             const auto sourceReference = buildMelWithHop(modelInput, *config, config->hop);
             WcsFeatureConfig featureConfig { config->sampleRate, config->hop, config->fftSize,
@@ -1565,7 +1572,7 @@ NsfHifiganRenderResult NsfHifiganRenderer::render(
             }
         else if (protectNativeNoise)
             for (std::size_t frame=0;frame<f0.size();++frame)
-                if (requestedF0[frame] <= 0 || voicing.at(sourceAt(frame*hopSeconds)) >= .999f)
+                if (requestedF0[frame] <= 0 || (!repairedAt(frame*hopSeconds) && voicing.at(sourceAt(frame*hopSeconds)) >= .999f))
                 {
                     f0[frame]=0; // Never invent a periodic source for sh/s/f/h.
                     ++result.protectedUnvoicedFrames;

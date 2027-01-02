@@ -44,6 +44,20 @@ inline bool runNativeLinkedEnvelopeSmoke(const juce::File& folder)
     roll.mouseDoubleClick(event(seam,seam)); refresh();
     check("linked_envelope_point_on_cut_retained_once", nativeSharedEnvelopes(model.snapshot().tracks[0]).at("whole").points->size() == 3);
     const auto fingerprint = model.contentFingerprint();
+    // Select two different cuts on a single linked envelope with the arrow.
+    roll.setTool(PianoRollComponent::Tool::note, true);
+    const juce::Point<float> otherSeam(static_cast<float>(roll.diagnosticEdgeX(2.2)),y);
+    roll.mouseDoubleClick(event(otherSeam,otherSeam)); refresh();
+    check("linked_envelope_pointer_insert",nativeSharedEnvelopes(model.snapshot().tracks[0]).at("whole").points->size()==4);
+    const auto twoCuts = model.contentFingerprint();
+    const auto left = seam.translated(-20,-20), right = otherSeam.translated(20,20);
+    roll.mouseDown(event(left,left)); roll.mouseDrag(event(right,left)); roll.mouseUp(event(right,left));
+    roll.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)); refresh();
+    const auto afterBox = nativeSharedEnvelopes(model.snapshot().tracks[0]);
+    check("linked_envelope_box_delete_once",afterBox.size()==3 && afterBox.at("whole").points->size()==2);
+    check("linked_envelope_box_undo_once",model.undo() && model.contentFingerprint()==twoCuts); refresh();
+    check("linked_envelope_pointer_restore",model.undo() && model.contentFingerprint()==fingerprint); refresh();
+    roll.setTool(PianoRollComponent::Tool::amplitude);
     const juce::Point<float> lowered(seam.x,roll.diagnosticAmplitudeLaneY(-6.0206f));
     roll.mouseDown(event(seam,seam)); roll.mouseDrag(event(lowered,seam));
     const auto previewA=roll.diagnosticDisplayEnvelope("whole"), previewB=roll.diagnosticDisplayEnvelope(second);
@@ -114,6 +128,9 @@ inline bool runNativeLinkedEnvelopeSmoke(const juce::File& folder)
     const auto legacyCurve=nativeSharedEnvelopes(legacy.tracks[0]);
     check("linked_envelope_legacy_internal_edges_removed",legacyCurve.at("whole").points->size()==2);
     auto utau=split.tracks[0];utau.pitchAlgorithm=PitchAlgorithm::utau;
+    // Snapshots retain an explicit track type even when the algorithm changes.
+    check("linked_envelope_algorithm_does_not_retype_native",nativeSharedEnvelopes(utau).size()==3);
+    utau.trackType=TrackType::utau;
     check("linked_envelope_utau_unaffected",nativeSharedEnvelopes(utau).empty());
     auto overlap=split.tracks[0];overlap.clips[0].notes[1].startSeconds=.4;overlap.clips[0].notes[2].startSeconds=.8;
     check("linked_envelope_overlapping_voices_independent",nativeSharedEnvelopes(overlap).empty());

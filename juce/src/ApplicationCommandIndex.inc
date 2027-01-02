@@ -535,6 +535,7 @@
 {"--smoke-render-order", 0, false},
 {"--smoke-rest-lyric", 2, false},
 {"--smoke-rest-playback", 3, false},
+{"--smoke-resume-analysis", 2, true},
 {"--smoke-ripple-delete", 1, false},
 {"--smoke-roll-cull", 1, false},
 {"--smoke-roll-drag", 1, false},

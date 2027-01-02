@@ -15,6 +15,7 @@ public:
         InferenceBackend inference = InferenceBackend::automatic;
         int deviceIndex = -1;
         bool preserveFullSourcePitch = false; // explicit native-source facts only
+        bool pitchOnly = false; // do not segment or re-detect note boundaries
     };
 
     struct Result

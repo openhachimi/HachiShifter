@@ -43,6 +43,15 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& event)
     // Existing hit testing remains authoritative. It also handles controls,
     // empty space and non-point tools, which clear the previous selection.
     {const juce::ScopedValueSetter<bool> hitTesting(groupPointHitTest,previous.size()>1);mouseDownSingle(event);}
+    if (amplitudeMarqueeRevision)
+    {
+        if (marqueeAddsToSelection)
+        {
+            std::erase_if(previous, [](const auto& p) { return p.kind != PointSelection::amplitude; });
+            selectedPoints = std::move(previous);
+        }
+        return;
+    }
     if(!selectedPoint||selectedPoint->index<0||dsPitchRestoreMode)return;
     auto current=*selectedPoint;
     if(current.kind==PointSelection::amplitude)
@@ -71,6 +80,68 @@ void PianoRollComponent::mouseDown(const juce::MouseEvent& event)
         if(!curves.empty())pointGroupGesture=PointGroupGesture{std::move(curves),event.position,model.revisionNumber(),false};
     }
     else selectedPoints.clear();
+    repaint();
+}
+
+void PianoRollComponent::finishAmplitudeMarquee(juce::Rectangle<float> box)
+{
+    dragMode = DragMode::none;
+    const auto revision = *amplitudeMarqueeRevision;
+    amplitudeMarqueeRevision.reset();
+    if (revision != model.revisionNumber())
+    {
+        clearPointSelection();
+        repaint();
+        return;
+    }
+
+    // Linked notes draw one envelope. Retain the same owner on additive selections
+    // so the batch editor never receives two writes to the same curve.
+    if (box.getWidth() > 3.f || box.getHeight() > 3.f)
+    {
+        std::set<const void*> seen;
+        std::map<const void*, juce::String> owners;
+        std::set<std::pair<juce::String, int>> included;
+        for (const auto& p : selectedPoints)
+        {
+            included.emplace(p.noteId, p.index);
+            if (const auto* member = nativeEnvelopeMember(p.noteId)) owners.emplace(member->points.get(), p.noteId);
+        }
+        box = box.expanded(.5f);
+        for (const auto& hit : noteHits)
+        {
+            const auto* note = findNote(hit.id);
+            if (!note || !nativeNoteTimingEnabled(hit.id) || usesCvvcEnvelope(hit.id)) continue;
+            auto owner = hit.id;
+            if (const auto* member = nativeEnvelopeMember(hit.id))
+            {
+                const auto* key = member->points.get();
+                if (!seen.insert(key).second) continue;
+                if (const auto it = owners.find(key); it != owners.end()) owner = it->second;
+            }
+            const auto start = hit.startSeconds + hit.clipStartSeconds;
+            const auto envelope = amplitudeEnvelopeFor(*note, start);
+            if (envelope.size() < 2) continue;
+            for (int i = 0; i < static_cast<int>(envelope.size()); ++i)
+            {
+                const auto& point = envelope[static_cast<std::size_t>(i)];
+                if (box.contains(timeToX(start + point.timeSeconds), amplitudeLaneY(point.gainDb))
+                    && included.emplace(owner, i).second)
+                    selectedPoints.push_back({owner, i, revision, PointSelection::amplitude});
+            }
+        }
+    }
+    // A missed box must not let Delete fall through to a previously selected note.
+    selectedPoint = PointSelection { {}, -1, revision, PointSelection::amplitude };
+    if (!selectedPoints.empty())
+    {
+        selectedPoint = selectedPoints.back();
+        selectedNotes.clear();
+        for (const auto& p : selectedPoints) selectedNotes.insert(p.noteId.toStdString());
+        selectedNote = selectedPoint->noteId;
+        if (selectedPoints.size() == 1) selectedPoints.clear();
+        if (onNoteSelected) onNoteSelected(selectedNote);
+    }
     repaint();
 }
 
@@ -191,7 +262,7 @@ void PianoRollComponent::movePointGroup(const juce::MouseEvent& event)
         }
     }
     const auto pixels=event.position-gesture.down;
-    const bool amplitude=tool==Tool::amplitude;
+    const bool amplitude=amplitudeLaneVisible();
     const double dy=tool==Tool::points?-pixels.y/rowHeight:amplitude
         ?-pixels.y/std::max(1.f,amplitudeLanePlotBounds().getHeight())*amplitudeLaneMaxPercent/100.0
         :flagValueFromLaneY(event.position.y)-flagValueFromLaneY(gesture.down.y);

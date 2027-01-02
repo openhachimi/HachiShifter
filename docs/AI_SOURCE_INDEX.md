@@ -1,5 +1,11 @@
 ## 0.31 → dev 276 集成导航（优先）
 
+## UTAU 音源入口与原始音高
+
+- MainComponent.cpp 管理音源标题和选库。TrackEditingInterfacesUiSmoke.h 与 ModelessOtoSmoke.h 覆盖交互。
+- NativeF0Editor.h、NativeF0Analysis.h 和 NativeF0Curve.h 处理源基频编辑、检测和时间映射。
+- [FlatPitchHost.h](../juce/src/FlatPitchHost.h)负责「借刀杀人」与编辑器的连接。[构建和安装](../tools/flatpitch-plugin/README.md)
+
 <a id="recording-audio"></a>
 ## 原生录音剪辑
 

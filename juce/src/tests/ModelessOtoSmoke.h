@@ -25,11 +25,20 @@ inline bool MainComponent::diagnosticModelessOto(const juce::File& folder)
     project.resetDocument(data);project.dispatchPendingMessages();stopTimer();focusClip("clip");pianoRoll.setSelectedNoteIds({"note"});selectedNoteId="note";
     pianoRoll.setReadsVoicebankInBackground(false);pianoRoll.setTool(PianoRollComponent::Tool::note);pianoRoll.diagnosticRefresh();
     audio.prepareToPlay(512,44100);audio.selectEveryUtauNote(data);syncAudio(data);
-    showVoicebankSettings();auto* list=voicebankWindows.findVisible<VoicebankSettingsComponent>();
+    refreshProjectControls();
+    check("bank_name_opens_current_bank",utauVoicebankHeading.getButtonText()=="UTAU | "+bank.getFileName()
+        && !trackEditingHeading.isVisible() && trackEditingHeading.getBounds().isEmpty()
+        && utauVoicebankHeading.isShowing()==utauVoicebankButton.isShowing()
+        && utauVoicebankHeading.isVisible() && utauVoicebankHeading.isEnabled()
+        && !utauVoicebankHeading.getBounds().isEmpty() && utauVoicebankHeading.onClick);
+    if(!ok)return false;
+    utauVoicebankHeading.onClick();auto* list=voicebankWindows.findVisible<VoicebankSettingsComponent>();
     check("bank_window_is_modeless",list&&!list->isCurrentlyModal());if(!list)return false;
     auto* panel=dynamic_cast<VoicebankSettingsComponent*>(list->getContentComponent());
     check("main_transport_and_roll_are_not_blocked",!isCurrentlyBlockedByAnotherModalComponent()&&!playButton.isCurrentlyBlockedByAnotherModalComponent()&&!pianoRoll.isCurrentlyBlockedByAnotherModalComponent());
-    const auto listCount=voicebankWindows.size();showVoicebankSettings();check("reopen_reuses_bank_window",voicebankWindows.size()==listCount&&list==voicebankWindows.findVisible<VoicebankSettingsComponent>());
+    check("bank_name_resolves_selected_sample",panel && panel->diagnosticSelectedEntry()
+        && panel->diagnosticSelectedEntry()->audioFile==bank.getChildFile("a.wav"));
+    const auto listCount=voicebankWindows.size();utauVoicebankHeading.onClick();check("reopen_reuses_bank_window",voicebankWindows.size()==listCount&&list==voicebankWindows.findVisible<VoicebankSettingsComponent>());
     panel->diagnosticOpenEditor();auto* wave=panel->diagnosticEditorWindow();auto* editor=wave?dynamic_cast<OtoWaveformEditorComponent*>(wave->getContentComponent()):nullptr;
     check("oto_window_is_modeless",wave&&!wave->isCurrentlyModal());if(!editor)return false;
     juce::Component::SafePointer<OtoWaveformEditorComponent> editorLife(editor);
@@ -56,9 +65,34 @@ inline bool MainComponent::diagnosticModelessOto(const juce::File& folder)
     const auto revision=project.revisionNumber();refreshAfterVoicebankChange();project.dispatchPendingMessages();stopTimer();
     check("saved_oto_refreshes_project_render_without_dirtying_project",waitRender()&&project.revisionNumber()==revision);
     // Direct region and per-note entrypoints must not reintroduce blocking.
-    showRegionEditorForNote("note");auto* direct=voicebankWindows.findVisible<OtoWaveformEditorComponent>();
+    // UTAU resolves the exact sample on a worker and opens the source window on
+    // the message thread. Keep it distinct from the subsequent per-note window.
+    showRegionEditorForNote("note");
+    const auto sourceWindow=[&]{return noteOtoWindows.findVisible<OtoWaveformEditorComponent>();};
+    const auto deadline=juce::Time::getMillisecondCounterHiRes()+5000;
+    while(!sourceWindow() && juce::Time::getMillisecondCounterHiRes()<deadline)
+    {
+#if JUCE_WINDOWS
+        MSG msg{};
+        for(int i=0; i<64 && PeekMessageW(&msg,nullptr,0,0,PM_REMOVE); ++i)
+        {
+            if(msg.message==WM_QUIT){PostQuitMessage(static_cast<int>(msg.wParam));return false;}
+            TranslateMessage(&msg);DispatchMessageW(&msg);
+        }
+        juce::Thread::sleep(5);
+#elif JUCE_MODAL_LOOPS_PERMITTED
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
+#else
+        break;
+#endif
+    }
+    auto* direct=sourceWindow();
+    auto* sourceEditor=direct?dynamic_cast<OtoWaveformEditorComponent*>(direct->getContentComponent()):nullptr;
     check("direct_bank_oto_is_modeless",direct&&!direct->isCurrentlyModal()&&!pianoRoll.isCurrentlyBlockedByAnotherModalComponent());
-    if(direct){direct->closeButtonPressed();voicebankWindows.removeClosed();}
+    check("direct_bank_oto_uses_saved_sample",sourceEditor && sourceEditor->originalEntry().audioFile==bank.getChildFile("a.wav")
+        && std::abs(sourceEditor->originalEntry().offsetMs-10)<.001);
+    if(direct){direct->closeButtonPressed();noteOtoWindows.removeClosed();}
+    check("direct_bank_oto_closed_before_per_note",!sourceWindow());
     showNoteOtoEditorForNote("note");auto* single=noteOtoWindows.findVisible<OtoWaveformEditorComponent>();
     check("single_note_oto_is_modeless",single&&!single->isCurrentlyModal()&&!pianoRoll.isCurrentlyBlockedByAnotherModalComponent());
     juce::Component::SafePointer<juce::DialogWindow> singleLife(single);liveMcpDocumentChanged();

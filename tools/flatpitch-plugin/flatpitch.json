@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "protocol": "hachi-flatpitch-v1",
+  "executable": "FlatPitch.Hachi.exe",
+  "voices": [
+    {
+      "code": "F01",
+      "name": "岸晓",
+      "language": "mandarin",
+      "sha256": "e6f9737a9993d2f981338fd4572b0a187ba62cee609c753947dfc0fd373c070e"
+    },
+    {
+      "code": "F02",
+      "name": "彩澄梨理世",
+      "language": "japanese",
+      "sha256": "fc41a66adc474f73768c27fe0cd0280982208a0666d606f13a34c1a91e9e3a27"
+    },
+    {
+      "code": "F03",
+      "name": "Felicia",
+      "language": "english",
+      "sha256": "c9f4d9adfb11f170e39c41db4b58010fa073e8b0e6b53c7d39ddb3ecf8b1a1b2"
+    },
+    {
+      "code": "F04",
+      "name": "牧心",
+      "language": "mandarin",
+      "sha256": "0c11aa5baccff349f5018602630b72698f9f257b50e97b67c6ea56312744b820"
+    },
+    {
+      "code": "F05",
+      "name": "AVER",
+      "language": "japanese",
+      "sha256": "240637f2ed0768d2fb8eab2920c1c15370d06af73ad4817b2986c032d7f3f238"
+    },
+    {
+      "code": "F06",
+      "name": "花响琴",
+      "language": "japanese",
+      "sha256": "94bf75c92db8cdaf2cea4f552cf413a66b71e7f801fbaf920c7d0acda3c83626"
+    },
+    {
+      "code": "F07",
+      "name": "翎婉",
+      "language": "cantonese",
+      "sha256": "37baaae2d7c2d98449271a60bbc6dd3a030c2a7b7e71ea5583bba285e4ca7c78"
+    },
+    {
+      "code": "F08",
+      "name": "ANRI Arcane",
+      "language": "english",
+      "sha256": "dbce9ea3d22666b28d3f010e147856be1301730e55d551e0cecc5d0cf2a107dd"
+    },
+    {
+      "code": "F09",
+      "name": "海伊",
+      "language": "mandarin",
+      "sha256": "ffa383a0fcbdf2e24355dfa7db56a334bd42842c361a6362c5f8b271c953afae"
+    },
+    {
+      "code": "F10",
+      "name": "NOA Hex",
+      "language": "english",
+      "sha256": "b79ef98aee191d2eac5f173a3d18e13952ff9365b6bb62e15cd879c84f1d9535"
+    }
+  ]
+}

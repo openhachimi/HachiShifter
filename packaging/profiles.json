@@ -43,7 +43,11 @@
     "engines/diffsinger/pronunciation-data/LICENSE-cmudict.txt",
     "engines/diffsinger/pronunciation-data/LICENSE-g2p-en.txt",
     "engines/diffsinger/pronunciation-data/LICENSE-pypinyin.txt",
+    "models/astraf0/astraf0.onnx",
+    "models/astraf0/LICENSE",
     "models/fcpe/fcpe.onnx",
+    "models/game/medium/config.json",
+    "models/game/medium/bd2dur.onnx",
     "models/game/medium/encoder.onnx",
     "models/game/medium/estimator.onnx",
     "models/game/medium/segmenter.onnx",
@@ -122,6 +126,7 @@
     "K0-native-validation.json"
   ],
   "preserve_model_roots": [
+    "models/astraf0",
     "models/fcpe",
     "models/game",
     "models/nsf_hifigan",

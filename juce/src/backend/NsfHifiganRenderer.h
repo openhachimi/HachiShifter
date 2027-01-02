@@ -73,6 +73,7 @@ struct NsfHifiganSourcePart
     double supportFrom = 0.0, supportTo = 0.0;
     std::vector<NsfHifiganTimeMapPoint> timeMap;
     std::function<float(double)> gainAt;
+    std::function<float(double)> repairedSourceAt;
     std::function<float(double)> sourceMidiAt;
     // Per-source authored formant control, sampled on the shared target clock.
     std::function<float(double)> formantAt;
@@ -126,7 +127,8 @@ public:
         const std::vector<float>& sourceMidi = {},
         const NsfHifiganSourceAssembly* sourceAssembly = nullptr,
         // HNSEP inference is independent of clear-UV protection/chunk reuse.
-        bool enableHnsep = false, double referencePitchHz = 440.0);
+        bool enableHnsep = false, double referencePitchHz = 440.0,
+        const std::vector<float>& repairedSourceMidi = {});
 };
 
 // UTAU voicebank synthesis on the one NSF-HiFiGAN renderer (no separate

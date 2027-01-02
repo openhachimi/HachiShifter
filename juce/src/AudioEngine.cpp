@@ -187,7 +187,16 @@ std::optional<std::pair<float, float>> contourAt(const NoteData& note, double lo
                                                  const std::vector<float>* batch)
 {
     if (note.nativeUnpitched) return std::nullopt;
-    if (note.contour.empty()) return std::pair { 0.0f, 0.0f };
+    // Only the first coordinate changes. Manual targets, musical centre,
+    // vibrato, drift and modulation still come from the original note.
+    float repaired=0;
+    if (note.sourceF0)
+    {
+        const auto midi=note.sourceF0->at(localSeconds/std::max(1.e-9,note.durationSeconds));
+        if (midi<=0.f) return std::nullopt;
+        repaired=100.f*(midi-(note.sourceMidiCenter>=0.f?note.sourceMidiCenter:note.midiNote));
+    }
+    if (note.contour.empty()) return std::pair { repaired, 0.0f };
     const auto right = std::lower_bound(note.contour.begin(), note.contour.end(), localSeconds,
         [](const PitchPoint& point, double time) { return point.timeSeconds < time; });
     const auto rightIndex = right == note.contour.end()
@@ -196,7 +205,7 @@ std::optional<std::pair<float, float>> contourAt(const NoteData& note, double lo
         ? rightIndex - 1 : rightIndex;
     const auto& left = note.contour[leftIndex];
     const auto& next = note.contour[rightIndex];
-    if (!left.voiced || !next.voiced) return std::nullopt;
+    if (!note.sourceF0 && (!left.voiced || !next.voiced)) return std::nullopt;
     const auto amount = next.timeSeconds > left.timeSeconds
         ? static_cast<float>(juce::jlimit(0.0, 1.0,
             (localSeconds - left.timeSeconds) / (next.timeSeconds - left.timeSeconds))) : 0.0f;
@@ -204,7 +213,7 @@ std::optional<std::pair<float, float>> contourAt(const NoteData& note, double lo
         + (next.relativeCents - left.relativeCents) * amount;
     const auto leftTarget = contourTarget(note, leftIndex, batch);
     const auto rightTarget = contourTarget(note, rightIndex, batch);
-    return std::pair { source, leftTarget + (rightTarget - leftTarget) * amount };
+    return std::pair { note.sourceF0 ? repaired : source, leftTarget + (rightTarget - leftTarget) * amount };
 }
 
 float amplitudeGainAt(const std::vector<AmplitudeEnvelopePoint>& envelope,
@@ -608,11 +617,11 @@ backend::Mld5FileRenderRequest makeRenderRequest(const ClipData& clip, const Tra
             // at a hard musical interval and mistakes it for an F0 outlier.
             // Zero remains disabled; positive values identify the owning note.
             request.robustPitchCurve[static_cast<std::size_t>(frame)] =
-                note.robustPitchCurve ? static_cast<float>(noteIndex + 1) : 0.0f;
+                note.robustPitchCurve && !note.sourceF0 ? static_cast<float>(noteIndex + 1) : 0.0f;
             const auto* batch = contourBatches.forNote(note);
             const auto cents = contourAt(note, clampedLocal, batch);
             const auto sourceCenter = note.sourceMidiCenter >= 0.0f ? note.sourceMidiCenter : note.midiNote;
-            if((track.pitchAlgorithm==PitchAlgorithm::mld5 || track.pitchAlgorithm==PitchAlgorithm::psola)&&!note.nativeUnpitched&&note.sourceMidiCenter>=0&&nativeSourcePitchIsKnown(note)
+            if((track.pitchAlgorithm==PitchAlgorithm::mld5 || track.pitchAlgorithm==PitchAlgorithm::psola)&&!note.sourceF0&&!note.nativeUnpitched&&note.sourceMidiCenter>=0&&nativeSourcePitchIsKnown(note)
                 &&note.nativeRole!=NativeSegmentRole::silence&&note.nativeRole!=NativeSegmentRole::noise&&note.nativeRole!=NativeSegmentRole::breath)
             {
                 // Legacy imports conflated missing sparse-property coverage with
@@ -630,6 +639,11 @@ backend::Mld5FileRenderRequest makeRenderRequest(const ClipData& clip, const Tra
             }
             if (!cents) break; // Preserve the analysed unvoiced mask for all existing backends.
             request.sourceMidi[static_cast<std::size_t>(frame)] = sourceCenter + cents->first / 100.0f;
+            if (note.sourceF0)
+            {
+                if (request.repairedSourceMidi.empty()) request.repairedSourceMidi.resize(request.sourceMidi.size());
+                request.repairedSourceMidi[std::size_t(frame)]=request.sourceMidi[std::size_t(frame)];
+            }
             // Vibrato is a target-pitch edit, not a display-only decoration.
             // Keep it in the common request so NSF-HiFiGAN and every model-free
             // native backend hear exactly what the piano roll draws.
@@ -749,6 +763,7 @@ backend::Mld5FileRenderRequest makeRenderRequest(const ClipData& clip, const Tra
                 for (int frame = 0; frame < frameCount; ++frame)
                 {
                     auto slot = static_cast<std::size_t>(frame);
+                    if (!request.repairedSourceMidi.empty() && request.repairedSourceMidi[slot]>0) continue;
                     const auto absoluteForUv = request.sourceOffsetSeconds
                         + mapped(std::min(clip.durationSeconds, frame * framePeriodSeconds));
                     const auto uvIndex = static_cast<std::ptrdiff_t>(std::lower_bound(
@@ -880,7 +895,7 @@ backend::Mld5FileRenderRequest makeRenderRequest(const ClipData& clip, const Tra
             const auto& next = clip.notes[order[position]];
             // Measured F0 already contains the recording's own transition.
             // An analysis boundary must never introduce a target-pitch edit.
-            if (nativePitchIsUnedited(previous) && nativePitchIsUnedited(next)) continue;
+            if (nativeTargetIsUnedited(previous) && nativeTargetIsUnedited(next)) continue;
             // Explicit source-pitch restoration excludes artificial boundary bends.
             if (!previous.utauAutoPitchTransition || !next.utauAutoPitchTransition) continue;
             const auto previousEnd = previous.startSeconds + previous.durationSeconds;
@@ -1120,7 +1135,7 @@ backend::Mld5FileRenderRequest AudioEngine::mergedRequestFor(
             request.tension[static_cast<std::size_t>(frame)] = note.tension;
             request.breath[static_cast<std::size_t>(frame)] = note.breath;
             request.robustPitchCurve[static_cast<std::size_t>(frame)] =
-                note.robustPitchCurve ? static_cast<float>(index + 1) : 0.0f;
+                note.robustPitchCurve && !note.sourceF0 ? static_cast<float>(index + 1) : 0.0f;
             const auto* batch = contourBatches.forNote(note);
             const auto cents = contourAt(note, clampedLocal, batch);
             // Noise protection uses a true UV mask; the unprotected legacy
@@ -1128,7 +1143,7 @@ backend::Mld5FileRenderRequest AudioEngine::mergedRequestFor(
             // Explicit native unpitched/muted regions must remain zero in both.
             if (!cents)
             {
-                if (useLegacyUvCarrier && !note.nativeUnpitched)
+                if (useLegacyUvCarrier && !note.nativeUnpitched && !note.sourceF0)
                 {
                     if (lastSourceMidi > 0.0f)
                     {
@@ -1145,6 +1160,11 @@ backend::Mld5FileRenderRequest AudioEngine::mergedRequestFor(
             lastTargetMidi = note.midiNote
                 + (cents->second + vibratoCentsAt(note, clampedLocal)) / 100.0f;
             request.sourceMidi[static_cast<std::size_t>(frame)] = lastSourceMidi;
+            if (note.sourceF0)
+            {
+                if (request.repairedSourceMidi.empty()) request.repairedSourceMidi.resize(request.sourceMidi.size());
+                request.repairedSourceMidi[std::size_t(frame)]=request.sourceMidi[std::size_t(frame)];
+            }
             request.targetMidi[static_cast<std::size_t>(frame)] = lastTargetMidi;
             break;
         }
@@ -1299,6 +1319,12 @@ void writeNoteRenderFields(juce::MemoryOutputStream& stream, const NoteData& not
     stream.writeDouble(startOriginSeconds==0?note.startSeconds:note.startSeconds+startOriginSeconds);
     stream.writeDouble(note.durationSeconds);
     stream.writeFloat(note.midiNote);
+    if (const auto& repair=note.sourceF0)
+    {
+        stream.writeString("native-source-f0-v1");
+        stream.writeInt(int(repair->mode)); stream.writeInt(int(repair->points.size()));
+        for (const auto& k:repair->points) {stream.writeDouble(k.x); stream.writeFloat(k.midi);}
+    }
     stream.writeFloat(note.sourceMidiCenter);
     stream.writeBool(note.sourcePitchMeasured);
     stream.writeString(note.diffSingerTiming);
@@ -2015,6 +2041,11 @@ static void writeResolvedControls(juce::MemoryOutputStream& out,const backend::M
     for(const auto* v:{&r.sourceMidi,&r.targetMidi,&r.noteGain,&r.formantSemitones,&r.tension,&r.breath,
                        &r.robustPitchCurve,&r.mld5SourceMidiHint,&r.mld5TargetMidiIntent}){
         out.writeInt64(juce::int64(v->size()));if(!v->empty())out.write(v->data(),v->size()*sizeof(float));
+    }
+    if (!r.repairedSourceMidi.empty())
+    {
+        out.writeString("source-f0-mask-v1");
+        out.write(r.repairedSourceMidi.data(),r.repairedSourceMidi.size()*sizeof(float));
     }
     out.writeDouble(r.sourceOffsetSeconds);out.writeDouble(r.sourceDurationSeconds);out.writeDouble(r.targetDurationSeconds);
     out.writeBool(r.preserveUneditedSource);out.writeBool(r.mld5UseNativeGrid);out.writeBool(r.mld5SpliceBeforePitch);
@@ -7270,6 +7301,12 @@ bool AudioEngine::rebuildLoadedClips(const ProjectData& submitted, bool diffSing
                     const auto i=std::size_t(pos),j=std::min(i+1,formant->size()-1);
                     return (*formant)[i]+float(pos-i)*((*formant)[j]-(*formant)[i]);
                 };
+                if (!memberRequest.repairedSourceMidi.empty())
+                    part.repairedSourceAt=[lane=std::move(memberRequest.repairedSourceMidi),from,origin](double seconds)
+                    {
+                        const auto pos=std::llround((from+seconds-origin)/.005);
+                        return pos>=0 && std::size_t(pos)<lane.size()?lane[std::size_t(pos)]:0.f;
+                    };
                 part.sourceMidiAt=[sourceMidi,from,origin](double seconds)
                 {
                     if(sourceMidi->empty())return 0.f;

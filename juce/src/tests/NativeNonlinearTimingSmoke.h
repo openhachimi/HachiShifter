@@ -32,6 +32,42 @@ inline bool runNativeNonlinearTimingSmoke(const juce::File& output)
     const bool stepWarp=warpNativePitchCurveExact(stepped,{0,.2,.4,1},map,warped);
     int stepCount=0;for(const auto& p:warped)if(p.timeSeconds==map(.4))++stepCount;
     check("directional_jump_has_no_synthetic_ramp",stepWarp&&stepCount==2&&evaluatePitchCurve(warped,map(.4))==68&&maximumError(stepped,warped)<.0005);
+    // A bridge starts before the last control of the first piece and ends
+    // before the next piece takes over. Both slices and the hold are audible.
+    {
+        ClipData group;group.startSeconds=20.;
+        NoteData voice;voice.id="shared";voice.durationSeconds=1.;
+        voice.pitchControlPoints=natural;group.notes={voice};
+        auto line=std::make_shared<SharedPitchLine>();
+        line->pieces={
+            {-std::numeric_limits<double>::infinity(),{{20.,60},{20.2,61},{20.5,64}}},
+            {20.4,{{20.4,63},{20.401,65,PitchCurveShape::linear}}},
+            {20.42,{{20.42,65},{20.7,67},{21.,62}}}};
+        SharedPitchLines lines;auto& member=lines.byNote[voice.id];
+        member.line=line;member.renderSharedCurve=true;
+        std::map<juce::String,std::vector<PitchCurveEditPoint>> quick,scan;
+        const bool ready=prepareNativeSharedNaturalWarp(group,lines,quick)
+            &&prepareNativeSharedNaturalWarpLinear(group,lines,scan)
+            &&quick.count(voice.id)&&nativeSharedWarpDigest(quick)==nativeSharedWarpDigest(scan);
+        check("shared_bridge_scan_and_index_agree",ready);
+        const auto& local=quick[voice.id];
+        // 20.2 - 20 and the local corner .2 differ by less than a picosecond.
+        const bool composed=ready&&warpNativePitchCurveExact(local,corners,map,warped);
+        double worst=0;
+        if(composed)for(int i=0;i<=10000;++i)
+        {
+            const auto t=i/10000.;
+            worst=std::max(worst,double(std::abs(line->midiAt(20.+t)-evaluatePitchCurve(warped,map(t)))));
+        }
+        check("shared_bridge_no_rewind_or_phantom_corner",composed&&worst<.0005);
+        group.notes[0].startSeconds=.405;group.notes[0].durationSeconds=.01;
+        group.notes[0].pitchControlPoints={{0,65},{.01,65}};
+        quick.clear();scan.clear();
+        check("shared_hold_after_last_handle",prepareNativeSharedNaturalWarp(group,lines,quick)
+            &&prepareNativeSharedNaturalWarpLinear(group,lines,scan)&&quick.count(voice.id)
+            &&nativeSharedWarpDigest(quick)==nativeSharedWarpDigest(scan)
+            &&evaluatePitchCurve(quick.at(voice.id),.005)==65);
+    }
     auto untouched=bezier;
     check("undisclosed_nonlinear_clock_corner_rejected",!warpNativePitchCurveExact(bezier,{},map,untouched)&&untouched.size()==bezier.size());
 
@@ -45,6 +81,41 @@ inline bool runNativeNonlinearTimingSmoke(const juce::File& output)
     note.utauConsonantVelocity=100;note.midiNote=60;note.sourceMidiCenter=57; // generated PCM is exactly220Hz/A3
     note.nativeIndependentPitch=true;note.sourcePitchMeasured=true;
     note.pitchControlPoints=bezier;note.contour={{0,0,0,true},{1,0,0,true}};clip.notes={note};track.clips={clip};ProjectData data;data.tracks={track};
+    {
+        auto joined=data;
+        auto& pair=joined.tracks.front().clips.front();
+        pair.startSeconds=20.;
+        auto first=note,second=note;
+        first.id="first";second.id="second";first.connectedToNext=second.connectedToPrevious=true;
+        first.durationSeconds=second.startSeconds=second.durationSeconds=.5;
+        first.consonantSeconds=second.consonantSeconds=0.;
+        first.pitchControlPoints={{.016304347826086956,60},{.5085,60}};
+        second.midiNote=64;second.pitchControlPoints={{0,64},{.49,64}};
+        pair.notes={first,second};
+        const auto originalLines=sharedPitchLines(joined.tracks.front());
+        const auto* before=originalLines.memberFor(first.id);
+        ProjectModel stretch;stretch.resetDocument(joined);
+        bool connected=before&&before->line&&before->joinsNext;
+        double worst=0;
+        for(const auto delta:{-.1,.2,-.1})
+        {
+            if(!connected||!stretch.resizeNativeNoteEdge(second.id,delta,true)){connected=false;break;}
+            const auto state=stretch.snapshot();
+            const auto& changedClip=state.tracks.front().clips.front();
+            const auto clock=nativeClipClock(changedClip);
+            const auto mappedLines=sharedPitchLines(state.tracks.front());
+            const auto* after=mappedLines.memberFor(first.id);
+            if(!after||!after->line||!after->joinsNext){connected=false;break;}
+            for(int i=-100;i<=100;++i)
+            {
+                const auto t=.5+i*.00001;
+                const auto mapped=changedClip.startSeconds+nativeTargetTimeAt(clock,t);
+                worst=std::max(worst,double(std::abs(before->line->midiAt(20.+t)-after->line->midiAt(mapped))));
+            }
+        }
+        check("asymmetric_resize_preserves_both_halves_of_shared_bridge",connected&&worst<.0005);
+        log+="shared_bridge_max_error_MIDI="+juce::String(worst,9)+"\n";
+    }
     ProjectModel model;model.resetDocument(data);const auto original=model.contentFingerprint();
     model.setNotesUtauConsonantVelocity({note.id},200);const auto changed=model.snapshot();const auto& edited=changed.tracks[0].clips[0].notes[0];
     check("actual_Model_velocity_keeps_nonlinear_pitch",std::abs(edited.consonantSeconds-.1)<1.e-9&&maximumError(bezier,edited.pitchControlPoints)<.0005);

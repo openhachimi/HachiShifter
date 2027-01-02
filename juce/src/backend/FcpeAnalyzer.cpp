@@ -117,10 +117,35 @@ float melToHz(float mel)
                               : spacing * mel;
 }
 
-std::vector<float> melFilterbank()
+// AstraF0's reference frontend uses torchaudio's default Hann-windowed
+// sinc resampling. Cache the phase kernels for the duration of one file.
+std::vector<float> astraResample(const std::vector<float>& input,int rate)
+{
+    if(rate==sampleRate)return input;
+    if(rate<=0||input.empty())return {};
+    const double cutoff=.99*std::min(rate,sampleRate)/rate;
+    const int width=int(std::ceil(6./cutoff));
+    std::vector<float> output((input.size()*sampleRate+rate-1)/rate);
+    std::vector<std::vector<float>> phases(sampleRate);
+    for(size_t i=0;i<output.size();++i){
+        const auto centre=std::int64_t(i*rate/sampleRate);
+        const auto phase=i*rate%sampleRate;
+        auto& weights=phases[phase];
+        if(weights.empty())for(int k=-width;k<=width;++k){
+            const auto x=juce::MathConstants<double>::pi*(k-double(phase)/sampleRate)*cutoff;
+            const auto w=std::cos(x/12.);
+            weights.push_back(std::abs(x)>=6.*juce::MathConstants<double>::pi?0.f:float(cutoff*w*w*(x==0.?1.:std::sin(x)/x)));
+        }
+        double value=0.;for(int k=-width;k<=width;++k)if(centre+k>=0&&size_t(centre+k)<input.size())value+=weights[size_t(k+width)]*input[size_t(centre+k)];
+        output[i]=float(value);
+    }
+    return output;
+}
+
+std::vector<float> melFilterbank(bool astra)
 {
     constexpr auto frequencies = fftSize / 2 + 1;
-    const auto melMinimum = hzToMel(0.0f);
+    const auto melMinimum = hzToMel(astra?20.f:0.f);
     const auto melMaximum = hzToMel(sampleRate * 0.5f);
     std::vector<float> hzPoints(static_cast<std::size_t>(melBands + 2));
     for (int index = 0; index < melBands + 2; ++index)
@@ -149,10 +174,10 @@ std::vector<float> melFilterbank()
 }
 
 std::pair<std::vector<float>, std::size_t> buildMel(const std::vector<float>& waveform,
-                                                     NativeAnalyzer::Progress progress)
+                                                     NativeAnalyzer::Progress progress,bool astra)
 {
-    const auto leftPad = static_cast<std::size_t>((windowSize - hop) / 2);
-    const auto rightPad = static_cast<std::size_t>((windowSize - hop + 1) / 2);
+    const auto leftPad = static_cast<std::size_t>(astra?windowSize/2:(windowSize - hop) / 2);
+    const auto rightPad = static_cast<std::size_t>(astra?windowSize/2:(windowSize - hop + 1) / 2);
     std::vector<float> padded(leftPad + waveform.size() + rightPad);
     for (std::size_t index = 0; index < padded.size(); ++index)
     {
@@ -164,11 +189,11 @@ std::pair<std::vector<float>, std::size_t> buildMel(const std::vector<float>& wa
         return { std::vector<float>(melBands, std::log(1.0e-9f)), 1 };
     const auto frames = 1 + (padded.size() - windowSize) / hop;
     constexpr auto frequencies = fftSize / 2 + 1;
-    const auto weights = melFilterbank();
+    const auto weights = melFilterbank(astra);
     std::vector<float> window(windowSize);
     for (int index = 0; index < windowSize; ++index)
         window[static_cast<std::size_t>(index)] = 0.5f - 0.5f * std::cos(
-            juce::MathConstants<float>::twoPi * index / static_cast<float>(windowSize - 1));
+            juce::MathConstants<float>::twoPi * index / static_cast<float>(astra?windowSize:windowSize - 1));
     juce::dsp::FFT fft(10);
     std::vector<std::complex<float>> input(fftSize), spectrum(fftSize);
     std::vector<float> magnitude(frequencies);
@@ -182,8 +207,7 @@ std::pair<std::vector<float>, std::size_t> buildMel(const std::vector<float>& wa
             };
         fft.perform(input.data(), spectrum.data(), false);
         for (int bin = 0; bin < frequencies; ++bin)
-            magnitude[static_cast<std::size_t>(bin)] = std::abs(
-                spectrum[static_cast<std::size_t>(bin)]);
+            magnitude[static_cast<std::size_t>(bin)] = astra?std::sqrt(std::norm(spectrum[size_t(bin)])+1.e-6f):std::abs(spectrum[size_t(bin)]);
         for (int band = 0; band < melBands; ++band)
         {
             auto sum = 0.0f;
@@ -192,7 +216,7 @@ std::pair<std::vector<float>, std::size_t> buildMel(const std::vector<float>& wa
                 sum += weights[weightOffset + static_cast<std::size_t>(bin)]
                     * magnitude[static_cast<std::size_t>(bin)];
             mel[frame * melBands + static_cast<std::size_t>(band)]
-                = std::log(std::max(1.0e-9f, sum));
+                = std::log(std::max(astra?1.e-5f:1.0e-9f, sum));
         }
         if (progress && frame % 32 == 0)
             progress(0.65 * static_cast<double>(frame) / std::max<std::size_t>(1, frames));
@@ -273,8 +297,9 @@ std::vector<FcpeFrame> run(const juce::File& modelFile,
     // Bound inference memory on long source files.  Context is evaluated on
     // both sides and discarded, so frames at a chunk boundary see the same
     // temporal neighbourhood as frames in a short, single-pass analysis.
-    constexpr std::size_t coreFrames = 30'000; // five minutes
-    constexpr std::size_t contextFrames = 128; // 1.28 seconds
+    const bool astra=modelFile.getFileName().equalsIgnoreCase("astraf0.onnx");
+    const std::size_t coreFrames = astra?1600:30'000;
+    const std::size_t contextFrames = astra?296:128;
     for (std::size_t coreStart = 0; coreStart < frames; coreStart += coreFrames)
     {
         const auto coreEnd = std::min(frames, coreStart + coreFrames);
@@ -288,7 +313,7 @@ std::vector<FcpeFrame> run(const juce::File& modelFile,
             1, static_cast<int64_t>(inputFrames), melBands
         };
         auto input = Ort::Value::CreateTensor<float>(memory, chunk.data(), chunk.size(),
-                                                      shape.data(), shape.size());
+                                                      shape.data()+int(astra), shape.size()-size_t(astra));
         auto output = shared.session->Run(Ort::RunOptions{ nullptr }, inputNames, &input, 1,
                                            outputNames, 1);
         if (output.empty())
@@ -298,13 +323,13 @@ std::vector<FcpeFrame> run(const juce::File& modelFile,
         }
         const auto info = output[0].GetTensorTypeAndShapeInfo();
         const auto dimensions = info.GetShape();
-        if (dimensions.size() != 3 || dimensions[1] <= 0 || dimensions[2] <= 0)
+        if (dimensions.size() != (astra?2u:3u) || dimensions[1-int(astra)] != int64_t(inputFrames) || dimensions.back() <= 0 || (astra&&dimensions.back()!=360))
         {
-            error = "FCPE output is not [batch,time,bins]";
+            error = astra?"AstraF0 output must be [time,360]":"FCPE output is not [batch,time,bins]";
             return {};
         }
-        const auto outputFrames = static_cast<std::size_t>(dimensions[1]);
-        const auto bins = static_cast<std::size_t>(dimensions[2]);
+        const auto outputFrames = static_cast<std::size_t>(dimensions[1-int(astra)]);
+        const auto bins = static_cast<std::size_t>(dimensions.back());
         const auto* values = output[0].GetTensorData<float>();
         const auto keepOffset = coreStart - inputStart;
         const auto keepCount = std::min(coreEnd - coreStart,
@@ -315,14 +340,15 @@ std::vector<FcpeFrame> run(const juce::File& modelFile,
             const auto* row = values + (keepOffset + kept) * bins;
             const auto best = static_cast<std::size_t>(std::distance(
                 row, std::max_element(row, row + bins)));
-            const auto confidence = row[best];
+            const auto probability=[&](float x){return astra?1.f/(1.f+std::exp(-x)):x;};
+            const auto confidence = probability(row[best]);
             FcpeFrame point;
             // The reflected STFT window is centred half a hop after the
             // nominal frame origin: 80 / 16 kHz = 5 ms.
             point.timeSeconds = (static_cast<double>(globalFrame * hop)
-                + windowSize * 0.5 - (windowSize - hop) * 0.5) / sampleRate;
+                + (astra?0.:hop*.5)) / sampleRate;
             point.confidence = confidence;
-            point.voiced = std::isfinite(confidence) && confidence > 0.05f;
+            point.voiced = std::isfinite(confidence) && confidence > (astra?.06f:.05f);
             if (point.voiced)
             {
                 const auto first = best > 4 ? best - 4 : 0;
@@ -333,8 +359,8 @@ std::vector<FcpeFrame> run(const juce::File& modelFile,
                 {
                     const auto cent = centMinimum + (centMaximum - centMinimum)
                         * static_cast<double>(bin) / std::max<std::size_t>(1, bins - 1);
-                    weighted += cent * row[bin];
-                    weight += row[bin];
+                    weighted += cent * probability(row[bin]);
+                    weight += probability(row[bin]);
                 }
                 if (weight > 1.0e-9)
                 {
@@ -367,7 +393,8 @@ std::vector<FcpeFrame> FcpeAnalyzer::analyse(const juce::File& audioFile,
     {
         auto audio = decodeMono(audioFile, error);
         if (audio.mono.empty()) return {};
-        auto waveform = resample(audio.mono, audio.rate);
+        const bool astra=modelFile.getFileName().equalsIgnoreCase("astraf0.onnx");
+        auto waveform = astra?astraResample(audio.mono,audio.rate):resample(audio.mono, audio.rate);
         if (waveform.empty())
         {
             error = "FCPE resampling produced no audio";
@@ -375,9 +402,9 @@ std::vector<FcpeFrame> FcpeAnalyzer::analyse(const juce::File& audioFile,
         }
         if(!modelFile.existsAsFile()||modelFile.getSize()<=0){error="FCPE model not found";return {};}
         const auto digest=juce::SHA256(modelFile).toHexString();
-        acache::Key key("fcpe-f0-v1");key.add(waveform);key.text(digest.toStdString());key.add(execution.requested);
+        acache::Key key(astra?"astra-f0-fp32-v1":"fcpe-f0-v1");key.add(waveform);key.text(digest.toStdString());key.add(execution.requested);
         key.add(resolvedInferenceBackend(execution.requested));key.add(execution.deviceIndex);key.add(execution.intraOpThreads);
-        const auto expected=std::max<size_t>(1,waveform.size()/hop);
+        const auto expected=std::max<size_t>(1,waveform.size()/hop+size_t(astra));
         const auto load=[&](std::vector<FcpeFrame>& output){
             acache::Reader r(key);std::vector<char> provider;
             if(!r.get(provider,128)||r.remaining()!=expected*(sizeof(double)+2*sizeof(float)+1))return false;
@@ -390,14 +417,16 @@ std::vector<FcpeFrame> FcpeAnalyzer::analyse(const juce::File& audioFile,
             if(activeInference)*activeInference=juce::String::fromUTF8(provider.data(),int(provider.size()));return true;};
         std::vector<FcpeFrame> existing;
         if(load(existing)){error.clear();if(progress)progress(1.);return existing;}
-        auto [mel, frames] = buildMel(waveform, progress);juce::String provider;
+        if(astra&&waveform.size()<=512)waveform.resize(513);
+        auto [mel, frames] = buildMel(waveform, progress,astra);juce::String provider;
+        if(astra)frames=expected;
         auto result = run(modelFile, std::move(mel), frames,
                           execution, error, progress, &provider,digest);
         if(activeInference)*activeInference=provider;
-        const auto voicing = SourceVoicing::analyse(waveform, sampleRate);
+        if(!astra){const auto voicing = SourceVoicing::analyse(waveform, sampleRate);
         for (auto& frame : result)
             if (voicing.at(frame.timeSeconds) >= .999f)
-            { frame.voiced = false; frame.midi = 0; }
+            { frame.voiced = false; frame.midi = 0; }}
         if (result.empty() && error.isEmpty()) error = "FCPE produced no F0 frames";
         if(key.enabled()&&result.size()==expected&&error.isEmpty()){
             acache::Writer w;const auto text=provider.toStdString();w.put(std::vector<char>(text.begin(),text.end()));

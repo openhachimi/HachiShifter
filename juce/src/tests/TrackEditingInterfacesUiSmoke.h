@@ -21,17 +21,49 @@ inline bool MainComponent::diagnosticTrackEditingInterfacesUi(const juce::File& 
     const auto stable=project.contentFingerprint();const auto stableRevision=project.revisionNumber();
     const auto choose=[&](const juce::String& id){if(trackList.onTrackSelected)trackList.onTrackSelected(id);project.dispatchPendingMessages();refreshProjectControls();resized();};
     choose(hachiId);
+    toolBanks[3].invoke(0);
+    toolBanks[0].invoke(0);
+    check("native_pointer_keeps_amplitude_lane", pianoRoll.currentTool()==PianoRollComponent::Tool::note
+        && pianoRoll.amplitudeLaneVisible() && envelopeLane==EnvelopeLane::amplitude
+        && toolBanks[0].getToggleState() && toolBanks[3].getToggleState());
+    toolBanks[3].invoke(0);
+    check("native_amplitude_button_closes_lane", !pianoRoll.amplitudeLaneVisible() && envelopeLane==EnvelopeLane::none);
     // dev 276 exposes these actions in F2/F4/F5/F6 banks, not duplicate loose buttons.
     const auto bankAction=[&](int index,const char* icon){const auto& bank=toolBanks[index];
         return bank.isVisible()&&!bank.getBounds().isEmpty()&&std::any_of(bank.choices.begin(),bank.choices.end(),
             [&](const auto& choice){return choice.icon==icon&&bool(choice.apply);});};
     check("hachi_interface_has_native_source_and_expression_groups",trackEditingHeading.getText().contains("HachiShifter")&&bankAction(4,"icon.trim")&&bankAction(5,"icon.connect")
         &&pitchAlgorithm.isVisible()&&bankAction(1,"icon.pitch")&&bankAction(1,"icon.drift")&&bankAction(3,"icon.breath")&&driftSlider.isVisible()&&!noteFlagsEditor.isVisible()&&!diffSingerTimingButton.isVisible());
+    const auto inMore = [&](juce::Component& button)
+    { return std::find(overflowComponents.begin(),overflowComponents.end(),&button)!=overflowComponents.end(); };
+    const auto chooserInline = [&](const juce::String& name = {}) {
+        return utauVoicebankButton.isVisible() && utauVoicebankButton.isEnabled() && utauVoicebankButton.onClick
+            && utauVoicebankButton.getComponentID()=="utau-choose-voicebank"
+            && utauVoicebankButton.getButtonText()==strings.text("utau.chooseVoicebank")
+            && utauVoicebankHeading.getButtonText()==(name.isEmpty() ? juce::String{} : "UTAU | "+name)
+            && (name.isEmpty() ? trackEditingHeading.isVisible() && !utauVoicebankHeading.isVisible() && utauVoicebankHeading.getBounds().isEmpty()
+                && !inMore(utauVoicebankHeading) && utauVoicebankHeading.getTooltip().isEmpty()
+                : !trackEditingHeading.isVisible() && trackEditingHeading.getBounds().isEmpty()
+                && utauVoicebankHeading.isVisible() && utauVoicebankHeading.isEnabled() && utauVoicebankHeading.onClick
+                && utauVoicebankHeading.getComponentID()=="utau-edit-voicebank"
+                && utauVoicebankHeading.getWidth()>0 && utauVoicebankHeading.getRight()+3==utauVoicebankButton.getX()
+                && utauVoicebankHeading.getY()==utauVoicebankButton.getY())
+            && volumeParamButton.getWidth()>0 && utauVoicebankButton.getWidth()>0
+            && volumeParamButton.getX()==utauVoicebankButton.getRight()+3
+            && utauVoicebankButton.getY()==volumeParamButton.getY()
+            && !spliceButton.isVisible() && spliceButton.getBounds().isEmpty() && !inMore(spliceButton);
+    };
+    check("native_connection_without_chooser",spliceButton.isVisible() && !utauVoicebankButton.isVisible()
+        && utauVoicebankButton.getBounds().isEmpty() && !inMore(utauVoicebankButton));
     choose(utauId);
+    check("empty_utau_voicebank_next_to_loudness",chooserInline());
     check("utau_interface_has_oto_velocity_flags_not_native_source_tools",trackEditingHeading.getText().contains("UTAU")&&wrenchButton.isVisible()&&noteAliasEditor.isVisible()
         &&noteConsonantVelocityEditor.isVisible()&&noteFlagsEditor.isVisible()&&flagCurveButton.isVisible()&&!trimButton.isVisible()&&!connectButton.isVisible()
         &&!pitchParamButton.isVisible()&&!diffSingerTimingButton.isVisible());
     choose(dsId);
+    check("ds_has_no_stale_voicebank_or_connection",!utauVoicebankButton.isVisible()
+        && utauVoicebankButton.getBounds().isEmpty() && !inMore(utauVoicebankButton)
+        && !spliceButton.isVisible() && !inMore(spliceButton));
     check("unconfigured_DS_still_has_actual_DS_editing_interface",trackEditingHeading.getText().contains("DiffSinger")&&diffSingerModelButton.isVisible()&&diffSingerTimingButton.isVisible()
         &&diffSingerPronunciationButton.isVisible()&&diffSingerPitchButton.isVisible()&&diffSingerParametersButton.isVisible()&&diffSingerSettingsButton.isVisible()
         &&diffSingerContextLabel.isVisible()&&noteAliasEditor.isVisible()&&!noteFlagsEditor.isVisible()&&!noteConsonantVelocityEditor.isVisible()
@@ -51,6 +83,41 @@ inline bool MainComponent::diagnosticTrackEditingInterfacesUi(const juce::File& 
         :moreActionsButton.isVisible()&&!moreActionsButton.getBounds().isEmpty()&&std::find(overflowComponents.begin(),overflowComponents.end(),&component)!=overflowComponents.end();};
     setSize(980,1000);resized();
     check("DS_real_controls_have_nonempty_responsive_bounds",onScreen(diffSingerTimingButton)&&onScreen(diffSingerPronunciationButton)&&onScreen(diffSingerPitchButton)&&onScreen(diffSingerParametersButton)&&onScreen(diffSingerContextLabel));
+    choose(utauId);
+    check("utau_voicebank_compact_layout",chooserInline());
+    setSize(640,800);resized();
+    check("utau_voicebank_remains_reachable",chooserInline() ||
+        (utauVoicebankButton.isVisible() && utauVoicebankButton.isEnabled() && inMore(utauVoicebankButton)
+        && inMore(volumeParamButton) && moreActionsButton.isVisible() && !inMore(spliceButton)));
+    setSize(980,1000);
+    const auto longBank = output.getChildFile("Test voicebank with an unusually long folder name for the toolbar");
+    check("utau_bind_test_bank",longBank.createDirectory().wasOk() && selectVoicebank(utauId,longBank));
+    project.dispatchPendingMessages();
+    check("utau_name_updates_on_binding",chooserInline(longBank.getFileName()) && utauVoicebankHeading.getWidth()<=300
+        && utauVoicebankHeading.getTooltip().contains(longBank.getFullPathName())
+        && utauVoicebankButton.getTooltip().contains(longBank.getFullPathName()));
+    setSize(640,800);
+    const auto more = diagnosticOverflowItems();
+    const auto bankIndex = more.indexOf("UTAU | "+longBank.getFileName());
+    check("utau_name_precedes_loudness_in_more",chooserInline(longBank.getFileName()) ||
+        (bankIndex>=0 && more[bankIndex+1]==strings.text("utau.chooseVoicebank")
+            && more[bankIndex+2]==volumeParamButton.getButtonText()));
+    setSize(1280,800);
+    check("utau_bank_second_row",editBarRows==2 && chooserInline(longBank.getFileName())
+        && noteFlagsEditor.getY()==tuneViewButton.getY()+36 && !inMore(flagCurveButton)
+        && noteFlagsEditor.getBottom()<=pianoViewport.getY());
+    check("utau_bank_screenshot",screenshot(utauId,"utau-bank-wrap.png"));
+    setSize(2400,900);
+    check("utau_bank_single_row_when_wide",editBarRows==1 && !moreActionsButton.isVisible() && chooserInline(longBank.getFileName()));
+    setSize(980,1000);choose(dsId);
+    check("utau_bank_gone_on_switch",trackEditingHeading.isVisible() && !utauVoicebankHeading.isVisible() && utauVoicebankHeading.getBounds().isEmpty()
+        && !inMore(utauVoicebankHeading) && utauVoicebankHeading.getButtonText().isEmpty());
+    choose(utauId);
+    check("utau_bank_name_on_return",chooserInline(longBank.getFileName()));
+    const bool undone=project.undo();project.dispatchPendingMessages();
+    check("utau_undo_restores_chooser",undone && chooserInline()
+        && !utauVoicebankButton.getTooltip().contains(longBank.getFullPathName()));
+    choose(dsId);
     const auto saved=output.getChildFile("three-track-interfaces.hachi");ProjectModel loaded;
     check("per_track_type_roundtrip",project.save(saved,error)&&loaded.load(saved,error)&&loaded.snapshot().tracks.size()==3
         &&effectiveTrackType(loaded.snapshot().tracks[0])==TrackType::hachi&&effectiveTrackType(loaded.snapshot().tracks[1])==TrackType::utau&&effectiveTrackType(loaded.snapshot().tracks[2])==TrackType::diffSinger);
@@ -124,6 +191,11 @@ inline bool MainComponent::diagnosticTrackEditingInterfacesUi(const juce::File& 
     selectTrackEditor(dsId,switchToUtau);
     check("first_ds_to_utau_defaults_mou",effectiveTrackType(project.snapshot().tracks[2])==TrackType::utau
         &&project.snapshot().tracks[2].utauMode==UtauMode::mou);
+    choose(utauId);
+    check("utau_project_shows_bound_name",chooserInline(oto.getFileName()));
+    choose(dsId);
+    check("utau_other_empty_track_has_no_stale_name",chooserInline());
+    choose(hachiId);
     const auto beforeSwitch=project.revisionNumber();
     selectTrackEditor(utauId,switchToDiffSinger);
     const auto exchanged=project.snapshot().tracks[1];
@@ -147,6 +219,41 @@ inline bool MainComponent::diagnosticTrackEditingInterfacesUi(const juce::File& 
         selectTrackEditor(utauId,switchToDiffSinger);
         check("quick_restores_ds_and_bank",trackIsDiffSinger(project.snapshot().tracks[1])&&project.snapshot().tracks[1].voicebankDirectory==ds
             &&intact(project.snapshot().tracks[1])&&diffSingerPitchButton.isVisible());
+    }
+    auto wrapped=created;
+    const auto demoBank=output.getChildFile(juce::String::fromUTF8("测试音源"));
+    check("utau_demo_bank_ready",demoBank.createDirectory().wasOk());
+    wrapped.tracks[1].voicebankDirectory=demoBank;
+    wrapped.tracks[1].name="Different track name";
+    setSize(1280,800);
+    project.resetDocument(wrapped);project.dispatchPendingMessages();choose(utauId);
+    check("utau_clickable_title_replaces_track_name",chooserInline(demoBank.getFileName())
+        && utauVoicebankHeading.getMouseCursor()==juce::MouseCursor::PointingHandCursor
+        && !trackEditingHeading.isVisible() && screenshot(utauId,"utau-bank-title.png"));
+    wrapped.tracks[1].voicebankDirectory=longBank;
+    for (auto mode:{UtauMode::classic,UtauMode::jie,UtauMode::mou})
+    {
+        wrapped.tracks[1].utauMode=mode;
+        project.resetDocument(wrapped);project.dispatchPendingMessages();choose(utauId);
+        bool fits=true;
+        for (int width:{640,819,980,1280,1600,2400})
+        {
+            setSize(width,800);resized();
+            std::vector<juce::Rectangle<int>> boxes{trackSettingsButton.getBounds()};
+            if(moreActionsButton.isVisible()) boxes.push_back(moreActionsButton.getBounds());
+            for(auto* item:placedEditBarComponents)
+            {
+                if(!item->isVisible()) continue;
+                const auto bounds=item->getBounds();
+                fits &= !bounds.isEmpty() && bounds.getRight()<=pianoViewport.getRight() && bounds.getBottom()<=pianoViewport.getY()
+                    && std::none_of(boxes.begin(),boxes.end(),[&](auto b){return b.intersects(bounds);});
+                boxes.push_back(bounds);
+            }
+            fits &= editBarRows<=2 && onScreen(noteConsonantVelocitySlider)
+                && (chooserInline(longBank.getFileName()) || (moreActionsButton.isVisible()
+                    && inMore(utauVoicebankHeading) && inMore(utauVoicebankButton) && inMore(volumeParamButton)));
+        }
+        check(("utau_bank_layout_"+utauModeKey(mode)).toRawUTF8(),fits);
     }
     const auto written=output.getChildFile("track-editing-interfaces-ui.txt").replaceWithText(log);return ok&&written;
 }

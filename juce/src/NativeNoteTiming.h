@@ -949,6 +949,7 @@ inline std::optional<NativeNoteMovePlan> planNativeNoteMoveImpl(
                 localCorners.push_back(edge->time-note.startSeconds);
             if(localCorners.empty())localCorners={0.0};
             if(localCorners.back()<note.durationSeconds-1.e-9)localCorners.push_back(note.durationSeconds);
+            if(!NativeF0Curve::warp(note.sourceF0,note.durationSeconds,localCorners,local))return {};
             // Even an identity warp may insert boundary knots. Cache its
             // exact result, never the unprocessed source. Check overhanging
             // controls as well as the note body and all interpolation cuts.

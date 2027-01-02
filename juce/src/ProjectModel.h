@@ -9,6 +9,7 @@
 #include "backend/CvvcEnvelope.h"
 #include "backend/CvvcTiming.h"
 #include "PronunciationTiming.h"
+#include "NativeF0Curve.h"
 #include "PitchGrid.h"
 #include "ProjectMaterialRegistrationTypes.h"
 #include "NativeAutomaticMaterialQuality.h"
@@ -392,6 +393,10 @@ struct ScoreBaseline
     PronunciationKind kind = PronunciationKind::normal;
 };
 
+// The detector measured the base contour. NativeF0Curve is an independent
+// optional correction, so resetting that curve must retain the detector.
+enum class NativePitchDetector : unsigned char { unknown, astraF0, fcpe };
+
 struct NoteData
 {
     juce::String id;
@@ -595,6 +600,9 @@ struct NoteData
     // Melodyne's Robust Pitch Curve is stored by the detector/source.  Hachi
     // exposes the same behaviour per note so difficult notes can opt in
     // without changing the rest of the source analysis.
+    // Separate immutable correction. Never overwrite the measured or musical contour.
+    std::shared_ptr<const NativeF0Curve> sourceF0;
+    NativePitchDetector pitchDetector = NativePitchDetector::unknown;
     bool robustPitchCurve = false;
     bool connectedToPrevious = false;
     bool connectedToNext = false;
@@ -712,6 +720,15 @@ struct ClipData
     std::shared_ptr<const std::vector<NativeSourcePitchPoint>> nativeSourcePitch;
     bool nativeSourcePitchComplete = false;
     bool nativeSourcePitchPending = false;
+    // The full-file F0 cache can be complete while a newly split raw take
+    // still needs editable notes. Only an explicit raw import starts this job.
+    bool nativeSegmentationPending = false;
+    [[nodiscard]] bool needsNativeSegmentation() const
+    {
+        return nativeSegmentationPending && notes.empty() && parts.empty() && !spliceImported
+            && !materialSourceAnalysisPending && materialSourceFingerprint.isEmpty()
+            && sourceFile != juce::File{} && sourceDurationSeconds > 0.0 && audioLength() >= 0.005;
+    }
     // Optional original MPD analysis facts. Retention does not authorize
     // playback, media relinking, or replacing an authored pitch curve.
     std::shared_ptr<const Mld5OriginalAnalysis> mld5OriginalAnalysis;
@@ -1366,6 +1383,7 @@ public:
     [[nodiscard]] std::uint64_t documentIdentity() const;
     void replace(ProjectData replacement);
     bool replaceIfCurrent(ProjectData replacement, std::uint64_t document, std::uint64_t revision);
+    void clearSourceMeasurements(){const juce::ScopedLock guard(lock);trimAnalysisCache.clear();materialSourceAnalysisCache.clear();}
     // Opening/new documents never share undo history with the previous document.
     void resetDocument(ProjectData replacement = {});
     void clear();
@@ -1606,6 +1624,7 @@ public:
         bool reanchorConnectionEndpoints = false;
         bool authorPitchSupport = false; // command intent, never inferred from coordinates
         bool userAuthored = false; // editor gesture: exempts the note from the expression budget
+        bool replaceNativeTarget = false; // complete confirmed target, including its own pitch expression
     };
     struct PointCurvePlanPreview
     {
@@ -1918,6 +1937,8 @@ public:
     void setNoteUtauTimingOverrides(const juce::String& noteId, bool enabled,
                                     double preutteranceSeconds,
                                     double overlapSeconds);
+    bool setNativeSourceF0(const juce::String& noteId, NativeF0Curve curve);
+    bool applyNativePitchMeasurements(std::vector<NoteData> measurements, std::uint64_t document, std::uint64_t expectedRevision);
     void setNoteRobustPitchCurve(const juce::String& noteId, bool enabled);
     bool rememberDiffSingerParameters(const std::map<juce::String, std::vector<FlagCurve>>& curves);
     bool applyDiffSingerParameters(std::uint64_t expectedRevision,

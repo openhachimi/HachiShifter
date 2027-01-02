@@ -65,7 +65,7 @@ inline backend::AnalysisResult analyse(const juce::File& root, const juce::File&
     }
     auto full=config;full.preserveFullSourcePitch=true;
     result = backend::AnalysisService::analyse(audio, full, error, progress);
-    if(result.status.activeBackend=="GAME+FCPE"&&!result.sourcePitchNotes.empty()&&error.isEmpty()){
+    if((result.status.activeBackend=="GAME+FCPE"||result.status.activeBackend=="GAME+AstraF0")&&!result.sourcePitchNotes.empty()&&error.isEmpty()){
         result.sourcePitch=nativeSourcePitchReference(result.sourcePitchNotes,[](double t){return t;});
         result.gameCompleted=!result.notes.empty();
     }

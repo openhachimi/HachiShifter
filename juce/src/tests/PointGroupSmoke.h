@@ -59,6 +59,62 @@ inline bool runPointGroupSmoke(const juce::File& folder)
             else if(amp)for(const auto& p:note.amplitudeEnvelope)result.emplace_back(p.timeSeconds,backend::envelopeGainFromDb(p.gainDb));
             else for(const auto& p:mode==9?diffSingerParameterHandles(note,key):flagCurvePointsFor(note,key))result.emplace_back(p.timeSeconds,p.value);return result;};
         const auto del=[&]{return roll.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey));};
+        if (native && amp)
+        {
+            const auto drag = [&](juce::Point<float> p, juce::Point<float> q, bool ctrl = false) {
+                roll.mouseDown(event(p,p,ctrl));
+                roll.mouseDrag(event(q,p,ctrl));
+                roll.mouseUp(event(q,p,ctrl));
+            };
+            for (bool pointer : {false, true})
+            {
+                data.tracks[0].pitchAlgorithm = pointer ? PitchAlgorithm::speech : PitchAlgorithm::world;
+                reset();
+                if (pointer) roll.keyPressed(juce::KeyPress(juce::KeyPress::F1Key));
+                const auto label = prefix + (pointer ? "speech_pointer_" : "amplitude_");
+                const auto initial = model.contentFingerprint();
+                const auto first = at("a",1), second = at("a",2), extra = at("b",2);
+                const auto low = first + juce::Point<float>(-20,18);
+                const auto high = second + juce::Point<float>(20,-18);
+                check(label+"lane_visible", roll.amplitudeLaneVisible()
+                    && (roll.currentTool() == PianoRollComponent::Tool::note) == pointer);
+                drag(high, low);
+                check(label+"reverse_box", roll.selectedPoints.size()==2 && model.contentFingerprint()==initial);
+                drag(extra.translated(-20,-18), extra.translated(20,18), true);
+                check(label+"add_across_curves", roll.selectedPoints.size()==3 && model.contentFingerprint()==initial);
+                const auto oldA = stored(0), oldB = stored(1);
+                drag(second, second.translated(0,-12));
+                refresh();
+                const auto newA = stored(0), newB = stored(1);
+                const double change = newA[1].second - oldA[1].second;
+                std::cout << label << "gain_changes=" << change << "," << newA[2].second - oldA[2].second
+                    << "," << newB[2].second - oldB[2].second << " unselected_time_deltas="
+                    << newA[3].first-oldA[3].first << "," << newB[1].first-oldB[1].first << std::endl;
+                check(label+"drag_selection", change > 0 && near(change, newA[2].second - oldA[2].second)
+                    && near(change, newB[2].second - oldB[2].second));
+                // Shared envelopes round-trip through absolute seconds (e.g. 3.4 - 3).
+                check(label+"unselected_time_and_gain", std::abs(newA[3].first-oldA[3].first)<1.e-12
+                    && std::abs(newB[1].first-oldB[1].first)<1.e-12
+                    && newA[3].second==oldA[3].second && newB[1].second==oldB[1].second);
+                check(label+"undo",model.undo() && model.contentFingerprint()==initial);
+                refresh();
+                drag(low, high);
+                del();refresh();
+                check(label+"delete_only_boxed_points", stored(0).size()==3 && stored(1).size()==5);
+                check(label+"undo_delete",model.undo() && model.contentFingerprint()==initial);
+                refresh();
+                drag(high, high.translated(20,-15));
+                del();
+                check(label+"empty_box_protects_notes",model.contentFingerprint()==initial);
+                roll.mouseDown(event(low,low));
+                roll.mouseDrag(event(high,low));
+                roll.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+                roll.mouseUp(event(high,low));
+                check(label+"cancel",!roll.amplitudeMarqueeRevision && roll.selectedPoints.empty()
+                    && model.contentFingerprint()==initial);
+            }
+            data.tracks[0].pitchAlgorithm = PitchAlgorithm::world;
+        }
         reset();const auto original=model.contentFingerprint();select();
         check(prefix+"ctrl_select_across_notes_and_phonemes",roll.selectedPoints.size()==3&&model.contentFingerprint()==original);
         click(at("a",2),true);check(prefix+"ctrl_toggle",roll.selectedPoints.size()==2);click(at("a",2),true);

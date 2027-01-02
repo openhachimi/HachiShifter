@@ -122,4 +122,69 @@ inline std::optional<std::vector<ClipData>> nativeNoteSlices(
     }
     return result;
 }
+// Delete actual playback spans. Keep the source file intact and use the same
+// source clock/trim machinery as ordinary audio cuts, with no timeline ripple.
+inline std::vector<ClipData> removeNativeNoteAudio(
+    const ClipData& original, const std::set<juce::String>& ids)
+{
+    const auto selected = [&](const auto& id) { return ids.contains(id); };
+    // A pitched block owns PCM too. Score-aligned notes have separate lead-in
+    // ownership and are removed by the material-owner cleanup, not a score cut.
+    const auto cutAudio = [&](const NoteData& n) { return selected(n.id) && !n.nativeScoreMaterialAligned; };
+    if (std::none_of(original.notes.begin(), original.notes.end(), cutAudio))
+        return {original};
+    std::vector<ClipData> result;
+    for (auto source : expandedClipParts(original))
+    {
+        std::vector<juce::Range<double>> cuts;
+        for (const auto& note : source.notes)
+            if (cutAudio(note))
+                cuts.emplace_back(std::max(0.0, note.startSeconds), std::min(source.durationSeconds, note.startSeconds + note.durationSeconds));
+        // An overlapped, unselected note owns its audio and must survive.
+        for (const auto& note : source.notes) if (!selected(note.id))
+        {
+            std::vector<juce::Range<double>> remaining;
+            const juce::Range<double> protectedRange(note.startSeconds, note.startSeconds + note.durationSeconds);
+            for (const auto& cut : cuts)
+            {
+                if (!cut.intersects(protectedRange)) { remaining.push_back(cut); continue; }
+                if (cut.getStart() < protectedRange.getStart()) remaining.emplace_back(cut.getStart(), protectedRange.getStart());
+                if (cut.getEnd() > protectedRange.getEnd()) remaining.emplace_back(protectedRange.getEnd(), cut.getEnd());
+            }
+            cuts = std::move(remaining);
+        }
+        std::stable_sort(cuts.begin(), cuts.end(), [](auto a, auto b) { return a.getStart() < b.getStart(); });
+        if (cuts.empty()) { result.push_back(std::move(source)); continue; }
+        rememberNativeTrimSource(source);
+        const auto absoluteStart = source.startSeconds;
+        source.startSeconds = 0;
+        source.sourceTimeMap = nativeClipClock(source);
+        const auto emit = [&](double begin, double end)
+        {
+            if (end - begin < 1.e-7) return;
+            auto parts = slicedClipParts({source}, begin, end, false, true);
+            if (parts.empty()) return;
+            auto part = std::move(parts.front());
+            part.startSeconds = absoluteStart + begin;
+            for (auto note : source.notes)
+                if (!selected(note.id) && note.startSeconds >= begin - 1.e-7
+                    && note.startSeconds + note.durationSeconds <= end + 1.e-7)
+                {
+                    bindNativeNoteSource(note, source, &source.sourceTimeMap);
+                    note.startSeconds -= begin;
+                    note.clipPartId.clear();
+                    part.notes.push_back(std::move(note));
+                }
+            if (!part.notes.empty()) result.push_back(std::move(part));
+        };
+        auto cursor = 0.0;
+        for (const auto& cut : cuts)
+        {
+            emit(cursor, cut.getStart());
+            cursor = std::max(cursor, cut.getEnd());
+        }
+        emit(cursor, source.durationSeconds);
+    }
+    return result;
+}
 }

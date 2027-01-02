@@ -6,6 +6,7 @@
 #include "NativeOverlapConnection.h"
 #include "NativeAudioDisconnect.h"
 #include "SourceWaveformPreview.h"
+#include "NativeF0Editor.h"
 #include "NativePitchVoicingDisplay.h"
 #include "NativeNoteTiming.h"
 #include "DiffSingerParameterCurves.h"
@@ -562,6 +563,7 @@ void PianoRollComponent::setFocusedClip(const juce::String& clipId)
 void PianoRollComponent::setFocusedTrack(const juce::String& trackId)
 {
     const bool changed=focusedTrack!=trackId;
+    if (changed) nativeEnvelopeWithPointer = false;
     if(changed&&onTrackFocusChanging)onTrackFocusChanging();
     if (focusedTrack != trackId)
     {
@@ -1115,11 +1117,14 @@ bool PianoRollComponent::separationToolsAvailable() const
     return track && trackShowsAllNativeRegions(*track);
 }
 
-void PianoRollComponent::setTool(Tool nextTool)
+void PianoRollComponent::setTool(Tool nextTool, bool keepNativeEnvelope)
 {
     if (const auto* track = currentPitchTrack(); track && trackIsSpeech(*track) && !allowsSpeechTool(nextTool))
         nextTool = Tool::note;
-    if (tool != nextTool)
+    const auto* activeTrack = currentPitchTrack();
+    const bool pinLane = keepNativeEnvelope && nextTool == Tool::note && amplitudeLaneVisible()
+        && !sourceEditMode && !registration && activeTrack && trackShowsAllNativeRegions(*activeTrack);
+    if (tool != nextTool || pinLane != nativeEnvelopeWithPointer)
     {
         cancelToolGesture();
         closeNativeOverlapSelector();
@@ -1128,6 +1133,7 @@ void PianoRollComponent::setTool(Tool nextTool)
     // covering the actual curve handles when entering the point editor.
     if(tool!=nextTool&&nextTool==Tool::points)expandedVirtualGroup.clear();
     if (nextTool != Tool::points) { setDiffSingerPitchRestoreMode(false); setDiffSingerPitchOffsetMode(false); }
+    nativeEnvelopeWithPointer = pinLane;
     tool = nextTool;
     setMouseCursor(tool == Tool::draw || tool == Tool::drawNote || tool == Tool::line || tool == Tool::points
                        || tool == Tool::amplitude || tool == Tool::flagCurve || tool == Tool::noteSeparation || tool == Tool::noteSeparationType
@@ -1248,7 +1254,7 @@ void PianoRollComponent::applyEditorShortcut(ShortcutAction action)
 {
     switch (action)
     {
-        case ShortcutAction::mainTool: setTool(Tool::note); break;
+        case ShortcutAction::mainTool: setTool(Tool::note, true); break;
         case ShortcutAction::pitchToolCycle:
             setTool(tool == Tool::pitchCentre ? Tool::modulation
                     : tool == Tool::modulation ? Tool::drift : Tool::pitchCentre);
@@ -3511,6 +3517,119 @@ void PianoRollComponent::flattenPitchLine(const juce::String& noteId, bool snapN
     repaint();
 }
 
+void PianoRollComponent::editNativeSourceF0(const juce::String& id,NativeF0Mode mode,NativePitchDetector detector)
+{
+    if (!nativeNoteTimingEnabled(id)) return;
+    const auto* n=findNote(id);
+    const auto* track=trackOf(id);
+    if (!n || !track || trackUsesVoicebankSynthesis(*track)) return;
+    const auto doc=model.documentIdentity();
+    const bool switching=detector!=NativePitchDetector::unknown;
+    const auto ids=switching && selectedNotes.contains(id.toStdString())
+        ? chosenNoteIds(id) : std::vector<juce::String>{id};
+    // A later operation on any member supersedes this batch. Disjoint
+    // operations may still finish independently, even after selection changes.
+    std::erase_if(sourceF0Jobs,[](const auto& item){return item.second.expired();});
+    const auto ticket=std::make_shared<std::uint64_t>(model.revisionNumber());
+    for (const auto& key:ids) sourceF0Jobs[key.toStdString()]=ticket;
+    juce::Component::SafePointer<PianoRollComponent> safe(this);
+    const auto current=[safe,ids,doc,ticket]{
+        if (!safe || safe->model.documentIdentity()!=doc) return false;
+        for (const auto& key:ids)
+        {
+            const auto it=safe->sourceF0Jobs.find(key.toStdString());
+            if (it==safe->sourceF0Jobs.end() || it->second.lock()!=ticket) return false;
+        }
+        return true;
+    };
+    const auto commit=[safe,id,ids,doc,ticket,current,switching](nativeF0::Result result,
+        std::vector<NoteData> changes={},size_t unvoiced=0)
+    {
+        if (!current()) return;
+        for (const auto& key:ids) safe->sourceF0Jobs.erase(key.toStdString());
+        if (safe->model.revisionNumber()!=*ticket)
+            result.error=juce::String::fromUTF8("工程已更改，请重新选择源 F0。");
+        if (result.error.isEmpty() && !(switching && changes.empty()))
+        {
+            if (switching ? safe->model.applyNativePitchMeasurements(std::move(changes),doc,*ticket)
+                          : safe->model.setNativeSourceF0(id,std::move(result.curve)))
+            {
+                // Only this source-only update is safe to accept concurrently.
+                for (auto& pending:safe->sourceF0Jobs)
+                    if (auto other=pending.second.lock();other && *other==*ticket)
+                        *other=safe->model.revisionNumber();
+                safe->refreshFromModel(); safe->repaint();
+            }
+            else result.error=juce::String::fromUTF8("无法设置所选音节的源 F0。");
+        }
+        if (result.error.isEmpty() && unvoiced)
+            result.error=juce::String(unvoiced)+juce::String::fromUTF8(" 个音节未检测到有效基频，已保留这些音节的原始音高。");
+        if (result.error.isNotEmpty() && safe->onEditRejected) safe->onEditRejected(result.error);
+    };
+    if (switching)
+    {
+        auto config=nativeAnalysisConfig?nativeAnalysisConfig():backend::AnalysisService::configFromEnvironment();
+        config.useAstra=detector==NativePitchDetector::astraF0;
+        thumbnailWorker.addJob([config,data=model.readSnapshot(),trackId=track->id,ids,commit]()
+        {
+            juce::String error;
+            std::vector<NoteData> changes;
+            size_t unvoiced=0;
+            bool success=false;
+            try
+            {
+                success=backend::AnalysisService::reanalyseSelectedSourcePitch(*data,trackId,ids,config,changes,unvoiced,error);
+            }
+            catch (...) {}
+            if (!success && error.isEmpty()) error=juce::String::fromUTF8("音节分析失败，已保留当前源 F0。");
+            juce::MessageManager::callAsync([commit,changes=std::move(changes),error,unvoiced]() mutable
+            {commit({{},error},std::move(changes),unvoiced);});
+        });
+        return;
+    }
+    if (mode==NativeF0Mode::original) {commit({});return;}
+    const auto apply=[safe,id,commit,current,ticket](NativeF0Curve guide,bool analyse)
+    {
+        if(!current()) return;
+        if(!analyse || safe->model.revisionNumber()!=*ticket){commit({std::move(guide),{}});return;}
+        const auto* t=safe->trackOf(id);
+        if (!t) return;
+        for (const auto& parent:t->clips)
+        {
+            if (std::none_of(parent.notes.begin(),parent.notes.end(),[&](const auto& note){return note.id==id;})) continue;
+            for (auto& part:expandedClipParts(parent))
+            {
+                auto audio=nativeAudioPreviewClip(std::move(part));
+                const auto it=std::find_if(audio.notes.begin(),audio.notes.end(),[&](const auto& note){return note.id==id;});
+                if (it==audio.notes.end()) continue;
+                const auto selected=*it;
+                safe->thumbnailWorker.addJob([audio=std::move(audio),selected,guide=std::move(guide),commit]{
+                    nativeF0::Result result;
+                    try { result=nativeF0::analyse(audio,selected,guide.mode,guide); }
+                    catch (...) {result.error=juce::String::fromUTF8("音节分析失败，已保留当前源 F0。");}
+                    juce::MessageManager::callAsync([commit,result=std::move(result)]() mutable {commit(std::move(result));});
+                });
+                return;
+            }
+        }
+        commit({{},juce::String::fromUTF8("该音节没有可分析的原始录音。")});
+    };
+    if(mode==NativeF0Mode::weak || mode==NativeF0Mode::gaps)
+    {
+        NativeF0Curve choice; choice.mode=mode; apply(std::move(choice),true);
+        return;
+    }
+    juce::DialogWindow::LaunchOptions options;
+    options.dialogTitle=nativeF0::caption(mode).trimCharactersAtEnd(juce::String::fromUTF8("…"))+"   "+n->label;
+    options.dialogBackgroundColour=juce::Colour(0xff29292c);
+    options.content.setOwned(new nativeF0::Editor(*n,mode,apply));
+    options.escapeKeyTriggersCloseButton=true;
+    options.useNativeTitleBar=true;
+    options.resizable=false;
+    options.componentToCentreAround=getTopLevelComponent();
+    options.launchAsync();
+}
+
 void PianoRollComponent::restoreOriginalPitch(const juce::String& noteId)
 {
     if (!nativeNoteTimingEnabled(noteId)) return;
@@ -3564,6 +3683,14 @@ void PianoRollComponent::showTransposeDialog(const juce::String& noteId)
 
 void PianoRollComponent::clearPointSelection()
 {
+    if (amplitudeMarqueeRevision)
+    {
+        amplitudeMarqueeRevision.reset();
+        dragMode = DragMode::none;
+        marqueeScrollStep = 0;
+        stopTimer();
+        repaint();
+    }
     if(graphPointDragging){graphPointDragging=false;graphDragValid=false;clearPitchPlanPreview();}
     if(pointGroupGesture){pointGroupGesture.reset();cancelPointDrag();}
     selectedPoints.clear();
@@ -3653,6 +3780,7 @@ bool PianoRollComponent::deletePitchAnchor(const juce::String& noteId, int index
 
 void PianoRollComponent::deleteSelectedNotes()
 {
+    if (amplitudeMarqueeRevision) return;
     if(!selectedPoints.empty()){editSelectedPoints(false);return;}
     if (selectedPoint)
     {
@@ -3890,6 +4018,10 @@ PianoRollComponent::NoteMenu PianoRollComponent::buildNoteMenu(
     bool physicalOwner = false;
     for (const auto& track : snapshot.tracks) for (const auto& clip : track.clips)
         if (physicalOverlapSource(clip) && std::any_of(clip.notes.begin(),clip.notes.end(),[&](const auto& n){return n.id==noteId;})) physicalOwner=true;
+    if (!utauTrack && !dsTrack && nativeNoteTimingEnabled(noteId))
+    {
+        menu.addSubMenu(I18n::uiText("修正原始音高"),nativeF0::menu(*note,!nativeAnalysisConfig||nativeAnalysisConfig().useAstra));
+    }
     if(nativeNoteTimingEnabled(noteId))menu.addItem(31,strings.text("Loudness envelope"),onOpenNativeEnvelope!=nullptr);
     {
         bool bound=false;for(const auto& track:snapshot.tracks)for(const auto& clip:track.clips)for(const auto& n:clip.notes)
@@ -4170,6 +4302,17 @@ void PianoRollComponent::applyNoteMenuChoice(
     const std::vector<juce::String>& mergeIds, double contextSeconds)
 {
     if (result == 0) { closeNativeOverlapSelector(); return; }
+    if (result==nativeF0::astraItem || result==nativeF0::fcpeItem)
+    {
+        editNativeSourceF0(noteId,NativeF0Mode::original,
+            result==nativeF0::astraItem?NativePitchDetector::astraF0:NativePitchDetector::fcpe);
+        return;
+    }
+    if (result>=nativeF0::firstItem && result<=nativeF0::firstItem+int(NativeF0Mode::forced))
+    {
+        editNativeSourceF0(noteId,static_cast<NativeF0Mode>(result-nativeF0::firstItem));
+        return;
+    }
     if(result==joinNativeFragmentItem)
     {
         const auto syllable=model.nativeFragmentNeighbour(noteId);if(syllable.isEmpty())return;
@@ -8967,7 +9110,7 @@ std::vector<PianoRollComponent::PrefixBadge> PianoRollComponent::prefixBadges() 
     const auto view = viewport ? viewport->getViewArea().toFloat() : getLocalBounds().toFloat();
     const auto left = view.getX() + 59.f;
     const auto right = view.getRight() - 1.f;
-    const auto bottom = tool == Tool::flagCurve || tool == Tool::amplitude
+    const auto bottom = tool == Tool::flagCurve || amplitudeLaneVisible()
         ? amplitudeLaneBounds().getY() : view.getBottom()-bottomControlHeight;
     if (viewport && (right - left < width || bottom - view.getY() < height + gap)) return badges;
 
@@ -9019,7 +9162,7 @@ std::vector<PianoRollComponent::PrefixBadge> PianoRollComponent::prefixBadges() 
 const PianoRollComponent::NoteHit* PianoRollComponent::prefixBadgeAt(juce::Point<float> pos) const
 {
     if (prefixHitIndices.empty() || sourceEditMode) return nullptr;
-    if ((tool == Tool::amplitude || tool == Tool::flagCurve) && amplitudeLaneBounds().contains(pos))
+    if ((amplitudeLaneVisible() || tool == Tool::flagCurve) && amplitudeLaneBounds().contains(pos))
         return nullptr;
     const auto badges = prefixBadges();
     for (auto it = badges.rbegin(); it != badges.rend(); ++it)
@@ -10161,11 +10304,12 @@ void PianoRollComponent::startTimePreview()
     const bool diagnose=paintDiagnosticEnabled;
     // Only one solve may run. Intermediate mouse samples replace `wanted` on
     // the UI thread rather than forming a FIFO of obsolete physical clocks.
-    timingWorker.addJob([session,safe,edit=std::move(edit),source=&model,diagnose,seq=session->sequence.load(),retired=std::move(session->frame)]()mutable{
-        retired.reset();
+    // Keep the last complete projection on screen while solving the next one.
+    // Dropping it here alternated constrained positions with raw cursor deltas.
+    timingWorker.addJob([session,safe,edit=std::move(edit),source=&model,diagnose,seq=session->sequence.load()]()mutable{
         const auto superseded=[&]{
             if(session->cancelled.load())return true;
-            if(seq==session->sequence.load())return false;
+            if(seq==session->sequence.load()||edit.kind==TimingGesture::move)return false;
             juce::MessageManager::callAsync([safe,session]{
                 if(session->cancelled.load()||!safe||safe->timingSession!=session)return;
                 session->busy=false;safe->startTimePreview();
@@ -10238,8 +10382,11 @@ void PianoRollComponent::startTimePreview()
             session->busy=false;
             if(session->revision!=safe->model.revisionNumber()||session->document!=safe->model.documentIdentity())
             {safe->cancelTimePreview();safe->repaint();return;}
-            session->frame=std::move(result);
-            if(session->wanted!=session->frame->edit){safe->startTimePreview();return;}
+            const bool newer=session->wanted!=result->edit;
+            if(newer&&(!result->accepted||result->edit.kind!=TimingGesture::move)){safe->startTimePreview();return;}
+            auto retired=std::exchange(session->frame,std::move(result));
+            if(retired)safe->timingWorker.addJob([retired=std::move(retired)]{});
+            if(newer)safe->startTimePreview();
             safe->repaint();
         });
     });
@@ -10247,8 +10394,9 @@ void PianoRollComponent::startTimePreview()
 
 juce::AffineTransform PianoRollComponent::timeIntentTransform(const ClipData& clip,const NoteData& note) const
 {
-    if(!timingSession||!timingSession->wanted||!timingSession->busy||!timingSession->pendingNotes.contains(note.id))return {};
+    if(!timingSession||!timingSession->wanted||!previewReplacedClipIds.empty()||!timingSession->pendingNotes.contains(note.id))return {};
     const auto& edit=*timingSession->wanted;
+    if(!timingSession->busy&&edit.kind!=TimingGesture::move)return {};
     if(edit.kind==TimingGesture::move)
         return juce::AffineTransform::translation(float(std::clamp(edit.delta,timingSession->moveMin,timingSession->moveMax)*pixelsPerSecond),-edit.pitch*rowHeight);
     if(note.durationSeconds<=1.e-9)return {};
@@ -10300,7 +10448,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     // timing solver, constraints, or source-clock expansion runs here.
     const auto session=timingSession;
     const auto frame=session&&session->wanted&&session->frame&&session->frame->accepted
-        &&session->frame->edit==*session->wanted&&session->revision==layoutRevision
+        &&(session->frame->edit==*session->wanted||(session->busy&&session->wanted->kind==TimingGesture::move))&&session->revision==layoutRevision
         &&session->revision==model.revisionNumber()&&session->document==model.documentIdentity()
         ?session->frame:nullptr;
     struct BorrowFrame
@@ -11485,7 +11633,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 for (std::size_t i=0;i<note.contour.size();++i)
                 {
                     const auto& point=note.contour[i];
-                    if (!point.voiced)
+                    if (!point.voiced && !note.sourceF0)
                     {
                         open = false;
                         originalOpen = false;
@@ -11511,7 +11659,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     }
                     const auto py = midiToY(pitch) + rowHeight * 0.5f;
                     const auto originalY = midiToY(originalPitch) + rowHeight * 0.5f;
-                    if(showOriginalPitchLine){if (!originalOpen) originalContour.startNewSubPath(px, originalY);
+                    if(showOriginalPitchLine && !note.sourceF0){if (!originalOpen) originalContour.startNewSubPath(px, originalY);
                         else originalContour.lineTo(px, originalY);
                         originalOpen = true;}
                     if (point.timeSeconds < leadInLocal - 1.0e-9) continue;
@@ -11555,12 +11703,24 @@ void PianoRollComponent::paint(juce::Graphics& g)
                     && (!note.pitchControlPoints.empty()
                         || (draggedNote == note.id && dragMode == DragMode::pointPitch)));
                 if (!dataIsUtau && showOriginalPitchLine && !sourceEditMode
-                    && !(nativeSharedMember&&nativeSharedMember->virtualSinglePitch)
+                    && (note.sourceF0 || !(nativeSharedMember&&nativeSharedMember->virtualSinglePitch))
                     && tool != Tool::amplitude)
                 {
                     juce::Graphics::ScopedSaveState pitchClip(g);
                     if (maskNativePitch)
                         reduceNativePitchClip(g, notePitchVisibility, pixelsPerSecond, timeToX(0));
+                    if (note.sourceF0)
+                    {
+                        bool drawing=false;
+                        for (const auto k:note.sourceF0->points)
+                        {
+                            if (!k.midi){drawing=false;continue;}
+                            const auto ax=x+float(k.x*note.durationSeconds*sourceScale)*pixelsPerSecond;
+                            const auto ay=midiToY(k.midi)+rowHeight*.5f;
+                            if (drawing) originalContour.lineTo(ax,ay); else originalContour.startNewSubPath(ax,ay);
+                            drawing=true;
+                        }
+                    }
                     g.setColour(originalColour.withAlpha(0.86f));
                     juce::Path dashed;
                     juce::PathStrokeType(1.35f, juce::PathStrokeType::curved)
@@ -11948,7 +12108,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
     drawCvvcPhonemeTabs(g);
     drawPrefixBadges(g);
     if (!sourceEditMode && tool == Tool::flagCurve) drawFlagLane(g);
-    if (!sourceEditMode && tool == Tool::amplitude)
+    if (!sourceEditMode && amplitudeLaneVisible())
     {
         const auto lane = amplitudeLaneBounds();
         const auto plot = amplitudeLanePlotBounds();
@@ -12104,7 +12264,7 @@ void PianoRollComponent::paint(juce::Graphics& g)
                 g.setColour(colour);
                 g.drawEllipse(point.x - radius, point.y - radius,
                               radius * 2.0f, radius * 2.0f, active ? 2.4f : 1.8f);
-                if (active)
+                if (active && (utau || selectedPoints.size() < 2 || (selectedPoint && selectedPoint->index == int(index) && isMaster)))
                 {
                     const auto percent = amplitudePercentFromDb(envelope[index].gainDb);
                     const auto value = percent <= 0.05f
@@ -12263,7 +12423,8 @@ void PianoRollComponent::paint(juce::Graphics& g)
 
     if (dragMode == DragMode::marquee)
     {
-        const auto selection = juce::Rectangle<float>(marqueeStart, marqueeCurrent);
+        auto selection = juce::Rectangle<float>(marqueeStart, marqueeCurrent);
+        if (amplitudeMarqueeRevision) selection = selection.getIntersection(amplitudeLaneBounds());
         g.setColour(Palette::accent.withAlpha(0.12f));
         g.fillRect(selection);
         g.setColour(Palette::accentLight.withAlpha(0.92f));
@@ -12478,6 +12639,12 @@ void PianoRollComponent::mouseMove(const juce::MouseEvent& event)
     if(timingSubtool()){setMouseCursor(tool==Tool::timeHandle?juce::MouseCursor::LeftRightResizeCursor:juce::MouseCursor::UpDownResizeCursor);
         setTooltip(strings.text(tool==Tool::timeHandle?"timing.help":"timing.attackHelp"));return;}
     if (registration) { registrationMouseMove(event); return; }
+    if (nativeAmplitudeLaneAt(event.position))
+    {
+        setMouseCursor(juce::MouseCursor::CrosshairCursor);
+        setTooltip({});
+        return;
+    }
     if(const auto* hit=prefixBadgeAt(event.position)){
         const auto* note=findNote(hit->id);
         setTooltip((note&&note->label.isNotEmpty()?note->label+" · ":juce::String{})+strings.text("note.prefixBadgeHint"));
@@ -12662,9 +12829,200 @@ PianoRollComponent::nativeSeamAt(juce::Point<float> point,float tolerance) const
     return best;
 }
 
+bool PianoRollComponent::nativeAmplitudeLaneAt(juce::Point<float> pos) const
+{
+    if (sourceEditMode || registration || !amplitudeLaneVisible() || !amplitudeLaneBounds().contains(pos)) return false;
+    const auto* track = currentPitchTrack();
+    return track && trackShowsAllNativeRegions(*track);
+}
+
+void PianoRollComponent::amplitudeLaneMouseDown(const juce::MouseEvent& event)
+{
+    if (amplitudeZoomButtonBounds(true).contains(event.position)
+        || amplitudeZoomButtonBounds(false).contains(event.position))
+    {
+        constexpr std::array<float, 5> zoomLevels { 100.0f, 150.0f, 200.0f,
+                                                    300.0f, 400.0f };
+        auto level = 0;
+        auto distance = std::numeric_limits<float>::max();
+        for (int index = 0; index < static_cast<int>(zoomLevels.size()); ++index)
+            if (const auto next = std::abs(amplitudeLaneMaxPercent
+                                           - zoomLevels[static_cast<std::size_t>(index)]);
+                next < distance)
+            {
+                distance = next;
+                level = index;
+            }
+        level += amplitudeZoomButtonBounds(true).contains(event.position) ? -1 : 1;
+        amplitudeLaneMaxPercent = zoomLevels[static_cast<std::size_t>(
+            juce::jlimit(0, static_cast<int>(zoomLevels.size()) - 1, level))];
+        repaint();
+        return;
+    }
+
+    const NoteData* note = nullptr;
+    const NoteHit* hit = nullptr;
+    std::vector<AmplitudeEnvelopePoint> envelope;
+    auto closestPoint = -1;
+    auto closestDistance = 11.0f;
+    for (const auto& candidateHit : noteHits)
+    {
+        bool utau = false;
+        const auto* candidateNote = findNote(candidateHit.id, &utau);
+        if (candidateNote == nullptr || (!utau && !nativeNoteTimingEnabled(candidateHit.id))) continue;
+        const auto candidateStart = candidateHit.startSeconds
+            + candidateHit.clipStartSeconds;
+        const auto candidateEnvelope = amplitudeEnvelopeFor(
+            *candidateNote, candidateStart);
+        for (std::size_t index = 0; index < candidateEnvelope.size(); ++index)
+        {
+            const auto point = juce::Point<float>(
+                timeToX(candidateStart + candidateEnvelope[index].timeSeconds),
+                amplitudeLaneY(candidateEnvelope[index].gainDb));
+            const auto pointDistance = point.getDistanceFrom(event.position);
+            if (pointDistance <= closestDistance)
+            {
+                closestDistance = pointDistance;
+                closestPoint = static_cast<int>(index);
+                note = candidateNote;
+                hit = &candidateHit;
+                envelope = candidateEnvelope;
+            }
+        }
+    }
+    if (closestPoint < 0 || note == nullptr || hit == nullptr)
+    {
+        if (nativeAmplitudeLaneAt(event.position) && event.mods.isLeftButtonDown()
+            && !event.mods.isPopupMenu() && amplitudeLanePlotBounds().expanded(7.f).contains(event.position))
+        {
+            marqueeStart = marqueeCurrent = event.position;
+            marqueeShowsContextMenu = false;
+            marqueeAddsToSelection = event.mods.isShiftDown() || event.mods.isCommandDown() || event.mods.isCtrlDown();
+            amplitudeMarqueeRevision = model.revisionNumber();
+            dragMode = DragMode::marquee;
+            repaint();
+        }
+        return;
+    }
+    const auto absoluteStart = hit->startSeconds + hit->clipStartSeconds;
+    const auto wasSelected = selectedNotes.contains(note->id.toStdString())
+        || (selectedNotes.empty() && selectedNote == note->id);
+    if (!wasSelected)
+    {
+        selectedNotes.clear();
+        selectedNotes.insert(note->id.toStdString());
+    }
+    selectedNote = note->id;
+    if (onNoteSelected) onNoteSelected(selectedNote);
+    // Right-click removes an interior automation point.  The two
+    // endpoints are retained so the envelope remains well-defined.
+    if (event.mods.isPopupMenu())
+    {
+        deleteEnvelopePoint({note->id,closestPoint,model.revisionNumber(),PointSelection::amplitude});
+        repaint();
+        return;
+    }
+
+    draggedNote = note->id;
+    draggedAmplitudePoint = closestPoint;
+    selectedPoint = PointSelection {note->id,closestPoint,model.revisionNumber(),PointSelection::amplitude};
+    envelopePointHasMoved = false;
+    amplitudeStroke = std::move(envelope);
+    amplitudeEditAbsoluteStart = absoluteStart;
+    amplitudeEditMidi = note->midiNote;
+    amplitudeDragUsesLane = true;
+    amplitudePointMinimumTime = amplitudeStroke.front().timeSeconds;
+    amplitudePointMaximumTime = amplitudeStroke.back().timeSeconds;
+    if (closestPoint > 0)
+        amplitudePointMinimumTime = amplitudeStroke[
+            static_cast<std::size_t>(closestPoint - 1)].timeSeconds + 0.005;
+    if (closestPoint + 1 < static_cast<int>(amplitudeStroke.size()))
+        amplitudePointMaximumTime = amplitudeStroke[
+            static_cast<std::size_t>(closestPoint + 1)].timeSeconds - 0.005;
+    if (closestPoint == 0)
+    {
+        amplitudePointMinimumTime = nativeEnvelopeMember(note->id) ? amplitudeStroke.front().timeSeconds
+            : std::min(0.0, amplitudeStroke.front().timeSeconds);
+        if (const auto span = utauSoundSpans.find(note->id.toStdString());
+            span != utauSoundSpans.end())
+            amplitudePointMinimumTime = std::min(0.0,
+                span->second.first - absoluteStart);
+    }
+    if (closestPoint + 1 == static_cast<int>(amplitudeStroke.size()))
+        amplitudePointMaximumTime = nativeEnvelopeMember(note->id) ? amplitudeStroke.back().timeSeconds : note->durationSeconds;
+    dragMode = DragMode::amplitudePoint;
+    repaint();
+}
+
+void PianoRollComponent::amplitudeLaneDoubleClick(const juce::MouseEvent& event)
+{
+    if (dragMode == DragMode::marquee) dragMode = DragMode::none;
+    if (!amplitudeLaneBounds().contains(event.position)) return;
+    const NoteData* note = nullptr;
+    const NoteHit* hit = nullptr;
+    std::vector<AmplitudeEnvelopePoint> envelope;
+    auto local = 0.0;
+    auto closestLine = 14.0f;
+    for (const auto& candidateHit : noteHits)
+    {
+        bool utau = false;
+        const auto* candidateNote = findNote(candidateHit.id, &utau);
+        if (candidateNote == nullptr || (!utau && !nativeNoteTimingEnabled(candidateHit.id))) continue;
+        const auto candidateStart = candidateHit.startSeconds
+            + candidateHit.clipStartSeconds;
+        auto candidateEnvelope = amplitudeEnvelopeFor(*candidateNote, candidateStart);
+        const auto candidateLocal = static_cast<double>(event.position.x
+            - timeToX(candidateStart)) / pixelsPerSecond;
+        if (candidateEnvelope.empty()
+            || candidateLocal < candidateEnvelope.front().timeSeconds
+            || candidateLocal > candidateEnvelope.back().timeSeconds)
+            continue;
+        const auto distance = std::abs(event.position.y
+            - amplitudeLaneY(amplitudeDbAt(candidateEnvelope, candidateLocal)));
+        if (distance <= closestLine)
+        {
+            closestLine = distance;
+            note = candidateNote;
+            hit = &candidateHit;
+            local = candidateLocal;
+            envelope = std::move(candidateEnvelope);
+        }
+    }
+    if (note == nullptr || hit == nullptr) return;
+    for (const auto& point : envelope)
+        if (std::abs(point.timeSeconds - local) * pixelsPerSecond < 9.0f)
+            return;
+    envelope = envelopeWithPointAt(std::move(envelope), local);
+    const auto wasSelected = selectedNotes.contains(note->id.toStdString())
+        || (selectedNotes.empty() && selectedNote == note->id);
+    if (!wasSelected)
+    {
+        selectedNotes.clear();
+        selectedNotes.insert(note->id.toStdString());
+    }
+    selectedNote = note->id;
+    if (onNoteSelected) onNoteSelected(selectedNote);
+    commitAmplitudeEnvelopeToSelection(note->id, envelope);
+    repaint();
+}
+
 void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
 {
     cancelTimePreview();
+    // The floating lane owns this part of the roll, including any note grips underneath it.
+    if (nativeAmplitudeLaneAt(event.position))
+    {
+        clearPointSelection();
+        cancelPointDrag();
+        if (isShowing()) grabKeyboardFocus();
+        rebuildNoteHits();
+        playheadBeforeGesture = playheadSeconds;
+        if (onEditPosition && !event.mods.isPopupMenu() && !amplitudeZoomButtonBounds(true).contains(event.position)
+            && !amplitudeZoomButtonBounds(false).contains(event.position))
+            onEditPosition(std::max(0.0, static_cast<double>(event.position.x - 58.0f) / pixelsPerSecond));
+        amplitudeLaneMouseDown(event);
+        return;
+    }
     if(tool==Tool::noteSeparation || tool==Tool::noteSeparationType)
     {
         cancelMaterialReclick();dragMode=DragMode::none;draggedNote.clear();pitchStroke.clear();separationDrag.reset();
@@ -12813,114 +13171,10 @@ void PianoRollComponent::mouseDownSingle(const juce::MouseEvent& event)
     if (!sourceEditMode && (tool!=Tool::amplitude || !amplitudeLaneBounds().contains(event.position))
         && (tool!=Tool::flagCurve || !flagLaneBounds().contains(event.position)))
     { cvvcSelectedNote.clear(); cvvcSelectedPart = 0; }
-    if (!sourceEditMode && tool == Tool::amplitude)
+    if (!sourceEditMode && tool == Tool::amplitude && amplitudeLaneBounds().contains(event.position))
     {
-        const auto lane = amplitudeLaneBounds();
-        if (lane.contains(event.position))
-        {
-            if (amplitudeZoomButtonBounds(true).contains(event.position)
-                || amplitudeZoomButtonBounds(false).contains(event.position))
-            {
-                constexpr std::array<float, 5> zoomLevels { 100.0f, 150.0f, 200.0f,
-                                                            300.0f, 400.0f };
-                auto level = 0;
-                auto distance = std::numeric_limits<float>::max();
-                for (int index = 0; index < static_cast<int>(zoomLevels.size()); ++index)
-                    if (const auto next = std::abs(amplitudeLaneMaxPercent
-                                                   - zoomLevels[static_cast<std::size_t>(index)]);
-                        next < distance)
-                    {
-                        distance = next;
-                        level = index;
-                    }
-                level += amplitudeZoomButtonBounds(true).contains(event.position) ? -1 : 1;
-                amplitudeLaneMaxPercent = zoomLevels[static_cast<std::size_t>(
-                    juce::jlimit(0, static_cast<int>(zoomLevels.size()) - 1, level))];
-                repaint();
-                return;
-            }
-
-            const NoteData* note = nullptr;
-            const NoteHit* hit = nullptr;
-            std::vector<AmplitudeEnvelopePoint> envelope;
-            auto closestPoint = -1;
-            auto closestDistance = 11.0f;
-            for (const auto& candidateHit : noteHits)
-            {
-                bool utau = false;
-                const auto* candidateNote = findNote(candidateHit.id, &utau);
-                if (candidateNote == nullptr || (!utau && !nativeNoteTimingEnabled(candidateHit.id))) continue;
-                const auto candidateStart = candidateHit.startSeconds
-                    + candidateHit.clipStartSeconds;
-                const auto candidateEnvelope = amplitudeEnvelopeFor(
-                    *candidateNote, candidateStart);
-                for (std::size_t index = 0; index < candidateEnvelope.size(); ++index)
-                {
-                    const auto point = juce::Point<float>(
-                        timeToX(candidateStart + candidateEnvelope[index].timeSeconds),
-                        amplitudeLaneY(candidateEnvelope[index].gainDb));
-                    const auto pointDistance = point.getDistanceFrom(event.position);
-                    if (pointDistance <= closestDistance)
-                    {
-                        closestDistance = pointDistance;
-                        closestPoint = static_cast<int>(index);
-                        note = candidateNote;
-                        hit = &candidateHit;
-                        envelope = candidateEnvelope;
-                    }
-                }
-            }
-            if (closestPoint < 0 || note == nullptr || hit == nullptr) return;
-            const auto absoluteStart = hit->startSeconds + hit->clipStartSeconds;
-            const auto wasSelected = selectedNotes.contains(note->id.toStdString())
-                || (selectedNotes.empty() && selectedNote == note->id);
-            if (!wasSelected)
-            {
-                selectedNotes.clear();
-                selectedNotes.insert(note->id.toStdString());
-            }
-            selectedNote = note->id;
-            if (onNoteSelected) onNoteSelected(selectedNote);
-            // Right-click removes an interior automation point.  The two
-            // endpoints are retained so the envelope remains well-defined.
-            if (event.mods.isPopupMenu())
-            {
-                deleteEnvelopePoint({note->id,closestPoint,model.revisionNumber(),PointSelection::amplitude});
-                repaint();
-                return;
-            }
-
-            draggedNote = note->id;
-            draggedAmplitudePoint = closestPoint;
-            selectedPoint = PointSelection {note->id,closestPoint,model.revisionNumber(),PointSelection::amplitude};
-            envelopePointHasMoved = false;
-            amplitudeStroke = std::move(envelope);
-            amplitudeEditAbsoluteStart = absoluteStart;
-            amplitudeEditMidi = note->midiNote;
-            amplitudeDragUsesLane = true;
-            amplitudePointMinimumTime = amplitudeStroke.front().timeSeconds;
-            amplitudePointMaximumTime = amplitudeStroke.back().timeSeconds;
-            if (closestPoint > 0)
-                amplitudePointMinimumTime = amplitudeStroke[
-                    static_cast<std::size_t>(closestPoint - 1)].timeSeconds + 0.005;
-            if (closestPoint + 1 < static_cast<int>(amplitudeStroke.size()))
-                amplitudePointMaximumTime = amplitudeStroke[
-                    static_cast<std::size_t>(closestPoint + 1)].timeSeconds - 0.005;
-            if (closestPoint == 0)
-            {
-                amplitudePointMinimumTime = nativeEnvelopeMember(note->id) ? amplitudeStroke.front().timeSeconds
-                    : std::min(0.0, amplitudeStroke.front().timeSeconds);
-                if (const auto span = utauSoundSpans.find(note->id.toStdString());
-                    span != utauSoundSpans.end())
-                    amplitudePointMinimumTime = std::min(0.0,
-                        span->second.first - absoluteStart);
-            }
-            if (closestPoint + 1 == static_cast<int>(amplitudeStroke.size()))
-                amplitudePointMaximumTime = nativeEnvelopeMember(note->id) ? amplitudeStroke.back().timeSeconds : note->durationSeconds;
-            dragMode = DragMode::amplitudePoint;
-            repaint();
-            return;
-        }
+        amplitudeLaneMouseDown(event);
+        return;
     }
     if (!sourceEditMode && tool == Tool::flagCurve)
     {
@@ -13788,6 +14042,12 @@ std::optional<double> PianoRollComponent::mainToolSeparationAt(const NoteHit& hi
 
 void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& event)
 {
+    if (nativeAmplitudeLaneAt(event.position))
+    {
+        clearPointSelection();
+        amplitudeLaneDoubleClick(event);
+        return;
+    }
     if(timingSubtool()){timeMouseDown(event,true);return;}
     if(event.mods.isLeftButtonDown()&&!event.mods.isPopupMenu())if(const auto* hit=prefixBadgeAt(event.position)){
         const auto prefix=*hit;cancelPointDrag();selectClickedNote(prefix.id,{});
@@ -14009,54 +14269,7 @@ void PianoRollComponent::mouseDoubleClick(const juce::MouseEvent& event)
     }
     if (tool == Tool::amplitude)
     {
-        if (dragMode == DragMode::marquee) dragMode = DragMode::none;
-        if (!amplitudeLaneBounds().contains(event.position)) return;
-        const NoteData* note = nullptr;
-        const NoteHit* hit = nullptr;
-        std::vector<AmplitudeEnvelopePoint> envelope;
-        auto local = 0.0;
-        auto closestLine = 14.0f;
-        for (const auto& candidateHit : noteHits)
-        {
-            bool utau = false;
-            const auto* candidateNote = findNote(candidateHit.id, &utau);
-            if (candidateNote == nullptr || (!utau && !nativeNoteTimingEnabled(candidateHit.id))) continue;
-            const auto candidateStart = candidateHit.startSeconds
-                + candidateHit.clipStartSeconds;
-            auto candidateEnvelope = amplitudeEnvelopeFor(*candidateNote, candidateStart);
-            const auto candidateLocal = static_cast<double>(event.position.x
-                - timeToX(candidateStart)) / pixelsPerSecond;
-            if (candidateEnvelope.empty()
-                || candidateLocal < candidateEnvelope.front().timeSeconds
-                || candidateLocal > candidateEnvelope.back().timeSeconds)
-                continue;
-            const auto distance = std::abs(event.position.y
-                - amplitudeLaneY(amplitudeDbAt(candidateEnvelope, candidateLocal)));
-            if (distance <= closestLine)
-            {
-                closestLine = distance;
-                note = candidateNote;
-                hit = &candidateHit;
-                local = candidateLocal;
-                envelope = std::move(candidateEnvelope);
-            }
-        }
-        if (note == nullptr || hit == nullptr) return;
-        for (const auto& point : envelope)
-            if (std::abs(point.timeSeconds - local) * pixelsPerSecond < 9.0f)
-                return;
-        envelope = envelopeWithPointAt(std::move(envelope), local);
-        const auto wasSelected = selectedNotes.contains(note->id.toStdString())
-            || (selectedNotes.empty() && selectedNote == note->id);
-        if (!wasSelected)
-        {
-            selectedNotes.clear();
-            selectedNotes.insert(note->id.toStdString());
-        }
-        selectedNote = note->id;
-        if (onNoteSelected) onNoteSelected(selectedNote);
-        commitAmplitudeEnvelopeToSelection(note->id, envelope);
-        repaint();
+        amplitudeLaneDoubleClick(event);
         return;
     }
     if (tool == Tool::points)
@@ -14644,6 +14857,18 @@ void PianoRollComponent::mouseDrag(const juce::MouseEvent& event)
                 else if (const auto lane = snapshot.pitchGrid.nearestLane(raw, low, high)) previewMidi = float(*lane);
             }
         }
+        else if (dragMode == DragMode::moveNativeNote)
+        {
+            // Measure from the grab point, not the absolute row under the
+            // pointer. A horizontal move must preserve fractional MIDI, too.
+            finePitchDrag = finePitchDrag || event.mods.isAltDown();
+            const auto dy = event.position.y - dragStartY;
+            const auto raw = dragStartMidi - dy / rowHeight;
+            const auto target = finePitchDrag ? raw
+                : std::abs(dy) < dragThresholdPixels ? dragStartMidi : std::round(raw);
+            previewMidi = dragStartMidi + juce::jlimit(minimumDragPitchDelta, maximumDragPitchDelta,
+                                                        target - dragStartMidi);
+        }
         else
         {
             finePitchDrag = finePitchDrag || event.mods.isAltDown();
@@ -14951,6 +15176,11 @@ void PianoRollComponent::finishDrag()
         // putting the playhead down, and keeps its new place.
         if (onEditPosition != nullptr && selection.getWidth() > 3.0f)
             onEditPosition(playheadBeforeGesture);
+        if (amplitudeMarqueeRevision)
+        {
+            finishAmplitudeMarquee(selection);
+            return;
+        }
         if (!marqueeAddsToSelection) selectedNotes.clear();
         // By the block that is drawn, not by the sounding stretch.  A note's
         // lead-in lies over the note before it, so a band drawn wholly inside
@@ -15207,7 +15437,7 @@ bool PianoRollComponent::keyPressed(const juce::KeyPress& key)
                     return true;
                 }
             }
-            if(key.getKeyCode()==juce::KeyPress::F1Key){setTool(Tool::note);return true;}
+            if(key.getKeyCode()==juce::KeyPress::F1Key){setTool(Tool::note, true);return true;}
             if (key.isKeyCode(juce::KeyPress::F3Key) && !key.getModifiers().isShiftDown() && !sourceEditMode)
             {
                 const auto track = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),

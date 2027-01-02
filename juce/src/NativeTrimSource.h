@@ -117,7 +117,7 @@ constexpr float splicePlaceholderMidi=60.f;
 inline bool splicePlaceholderNote(const NoteData& n)
 {
     return !n.nativeUnpitched&&n.pronunciationKind==PronunciationKind::normal&&n.materialRegionId.isEmpty()
-        &&!n.nativeScoreMaterialAligned&&(!n.sourcePitchMeasured||n.sourceMidiCenter==splicePlaceholderMidi);
+        &&!n.nativeScoreMaterialAligned&&(!n.sourcePitchMeasured||(n.pitchDetector==NativePitchDetector::unknown&&n.sourceMidiCenter==splicePlaceholderMidi));
 }
 inline bool hasSplicePlaceholder(const ClipData& c)
 {
@@ -129,7 +129,7 @@ inline bool splicePitchMissing(const ClipData& c)
 
 // Give the block its measured pitch. The block stays one note; a pitch the
 // user already chose stays the target, only what it is shifted FROM changes.
-inline bool adoptSplicePitch(ClipData& c)
+inline bool adoptSplicePitch(ClipData& c,NativePitchDetector detector=NativePitchDetector::unknown)
 {
     if(!hasSplicePlaceholder(c)||splicePitchMissing(c))return false;
     const auto clock=nativeClipClock(c);if(clock.size()<2)return false;
@@ -169,7 +169,7 @@ inline bool adoptSplicePitch(ClipData& c)
             if(old.empty())break;
             const auto& near=right==old.end()?old.back():*right;q.hasManualTarget=near.hasManualTarget;q.manualTargetCents=near.manualTargetCents;
         }
-        n.sourceMidiCenter=centre;n.sourcePitchMeasured=true;changed=true;
+        n.sourceMidiCenter=centre;n.sourcePitchMeasured=true;n.pitchDetector=detector;changed=true;
     }
     return changed;
 }
@@ -178,7 +178,7 @@ inline void extendNativeTrimContour(NoteData& note,const NoteData& before,ClipDa
 {
     const auto clock=nativeClipClock(clip);
     const auto centre=before.sourceMidiCenter>=0?before.sourceMidiCenter:before.midiNote;
-    const auto unedited=nativePitchIsUnedited(before);
+    const auto unedited=nativeTargetIsUnedited(before);
     std::vector<PitchPoint> points;
     const auto add=[&](double t)
     {
@@ -214,6 +214,7 @@ inline void writeNativeTrimReference(juce::ValueTree& tree,const ClipData& clip)
         reference.setProperty("complete",clip.nativeSourcePitchComplete,nullptr);tree.addChild(reference,-1,nullptr);
     }
     if(clip.nativeSourcePitchPending)tree.setProperty("nativeSourcePitchPending",true,nullptr);
+    if(clip.needsNativeSegmentation())tree.setProperty("nativeSegmentationPending",true,nullptr);
     for(const auto& p:clip.nativeTrimClock)
     {juce::ValueTree point("NativeTrimClockPoint");point.setProperty("target",p.targetSeconds,nullptr);point.setProperty("source",p.sourceSeconds,nullptr);
      if(p.userHandle){point.setProperty("timeHandle",true,nullptr);point.setProperty("handleRest",p.handleRest,nullptr);}tree.addChild(point,-1,nullptr);}
@@ -222,6 +223,7 @@ inline void writeNativeTrimReference(juce::ValueTree& tree,const ClipData& clip)
 inline void readNativeTrimReference(const juce::ValueTree& tree,ClipData& clip)
 {
     clip.nativeSourcePitchPending=static_cast<bool>(tree.getProperty("nativeSourcePitchPending",false));
+    clip.nativeSegmentationPending=static_cast<bool>(tree.getProperty("nativeSegmentationPending",false));
     for(const auto child:tree)
     {
         if(child.hasType("NativeTrimClockPoint"))

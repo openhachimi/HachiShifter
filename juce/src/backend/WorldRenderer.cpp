@@ -82,6 +82,34 @@ double sourceTimeAt(const std::vector<WorldTimeMapPoint>& map,
                       0.0, sourceDuration);
 }
 
+// Project only edited frames onto the recording clock. Harvest and its
+// cache stay immutable. The envelope cache already includes the resulting F0.
+template<class Point, class Read>
+void restoreSourceF0(const std::vector<Point>& map, const std::vector<double>& times,
+                     std::vector<double>& f0, double scale, const Read& read)
+{
+    for (std::size_t i=0; i<times.size(); ++i)
+    {
+        const auto s=times[i];
+        double t=s*scale;
+        if (map.size()>=2)
+        {
+            if (s<map.front().sourceSeconds || s>map.back().sourceSeconds) continue;
+            const auto right=std::upper_bound(map.begin(),map.end(),s,
+                [](double x,const auto& p){return x<p.sourceSeconds;});
+            if (right==map.end()) t=map.back().targetSeconds;
+            else
+            {
+                const auto& a=*(right-1);
+                const double u=(s-a.sourceSeconds)/std::max(1.e-9,right->sourceSeconds-a.sourceSeconds);
+                t=a.targetSeconds+(right->targetSeconds-a.targetSeconds)*u;
+            }
+        }
+        const float midi=read(t);
+        if (midi>0.f) f0[i]=std::clamp(440.*std::exp2((midi-69.)/12.),40.,1600.);
+    }
+}
+
 double matrixAt(const std::vector<std::vector<double>>& matrix,
                 double framePosition, double binPosition, bool logarithmic)
 {
@@ -159,6 +187,10 @@ juce::AudioBuffer<float> WorldRenderer::renderAssembly(
             mono[static_cast<size_t>(s)] = v / part.source->getNumChannels();
         }
         sourceHarvest(mono,item.fs,ho,item.times,item.f0);
+        if (part.repairedSourceAt)
+            restoreSourceF0(part.timeMap,item.times,item.f0,1.,[&](double t){
+                return t>=part.supportFrom && t<part.supportTo ? part.repairedSourceAt(t) : 0.f;
+            });
         CheapTrickOption co; InitializeCheapTrickOption(item.fs, &co);
         co.f0_floor = ho.f0_floor; co.fft_size = GetFFTSizeForCheapTrick(item.fs, &co);
         item.fft = co.fft_size;
@@ -250,7 +282,7 @@ juce::AudioBuffer<float> WorldRenderer::render(
     const std::vector<float>& targetMidi,
     const std::vector<float>& formantSemitones,
     const std::vector<WorldTimeMapPoint>& timeMap,
-    juce::AudioBuffer<float>* noiseOutput, double referencePitchHz)
+    juce::AudioBuffer<float>* noiseOutput, double referencePitchHz, const std::vector<float>& repairedSourceMidi)
 {
     if (noiseOutput != nullptr) noiseOutput->setSize(0, 0);
     const auto sourceSamples = source.getNumSamples();
@@ -292,6 +324,12 @@ juce::AudioBuffer<float> WorldRenderer::render(
     std::vector<double> temporalPositions(static_cast<std::size_t>(sourceFrames), 0.0);
     std::vector<double> analysedF0(static_cast<std::size_t>(sourceFrames), 0.0);
     sourceHarvest(analysisMono,fs,harvestOption,temporalPositions,analysedF0);
+
+    if (!repairedSourceMidi.empty())
+        restoreSourceF0(timeMap,temporalPositions,analysedF0,targetDuration/sourceDuration,[&](double t){
+            const auto i=std::size_t(std::llround(t*1000./period));
+            return i<repairedSourceMidi.size()?repairedSourceMidi[i]:0.f;
+        });
 
     CheapTrickOption cheapTrickOption;
     InitializeCheapTrickOption(fs, &cheapTrickOption);

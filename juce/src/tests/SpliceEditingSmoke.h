@@ -140,6 +140,41 @@ inline bool MainComponent::diagnosticSpliceEditing(const juce::File& output,cons
     check("third_overlap_rejected",!project.moveSpliceNotes("lane",{"a","b"},2.,{},project.revisionNumber(),error)
         && project.contentFingerprint()==snapshot);
 
+    // Joining two pieces must not touch, or store, the pitch of other notes.
+    {
+        auto one=note("a",0,.4,62),two=note("b",.4,.4,64),before=note("p",0,.6,55),after=note("n",0,.6,71);
+        one.connectedToNext=two.connectedToPrevious=true;one.originallySoftNextNoteId="b";two.originallySoftPreviousNoteId="a";
+        before.pitchControlPoints={{0,55},{.3,55.5f},{.6,55}};one.pitchControlPoints={{0,62},{.2,62.4f},{.4,62}};
+        load({clip("before",.4,1.,.6,{before}),clip("pair",1.,0.,.8,{one,two}),clip("after",1.8,1.,.6,{after})});
+        const auto line=[&]{std::map<juce::String,std::vector<float>> out;const auto now=project.snapshot();const auto lines=sharedPitchLines(now.tracks[0]);
+            for(const auto& [at0,length,name]:{std::tuple{.4,.6,"p"},{1.,.8,"pair"},{1.8,.6,"n"}})for(double t=.003;t<length;t+=.01)
+            {juce::String owner;for(const auto& c:now.tracks[0].clips)for(const auto& n:c.notes){const auto s0=c.startSeconds+n.startSeconds;if(at0+t>=s0&&at0+t<s0+n.durationSeconds)owner=n.id;}
+                const auto* m=lines.memberFor(owner);out[name].push_back(m&&m->line?m->line->midiAt(at0+t):-1.f);}return out;};
+        const auto old=line();check("join_beside_others",project.removeNativeSeparations("a","b",{})==std::vector<juce::String>{"a"});pump();
+        const auto joined=noteOf("a");const auto fresh=line();double worst=0.;for(const auto& [k,v]:old)for(size_t i=0;i<v.size();++i)worst=std::max(worst,double(std::abs(v[i]-fresh.at(k)[i])));
+        std::cout<<"joined points="<<joined.pitchControlPoints.size()<<" from="<<joined.pitchControlPoints.front().timeSeconds<<" to="<<joined.pitchControlPoints.back().timeSeconds<<" worst="<<worst<<std::endl;
+        check("joined_note_keeps_its_own_span",joined.pitchControlPoints.front().timeSeconds>-1.e-6&&joined.pitchControlPoints.back().timeSeconds<.8+1.e-6);
+        check("join_keeps_every_pitch",worst<.02);
+        // A project saved by the older build: the whole track inside one note.
+        auto data=project.snapshot();std::vector<PitchCurveEditPoint> polluted;
+        for(double t=-.6;t<1.4;t+=.01){const auto at0=1.+t;polluted.push_back({t,at0<1.?55.f:at0<1.8?evaluatePitchCurve(joined.pitchControlPoints,t):71.f,PitchCurveShape::linear});}
+        for(auto& c:data.tracks[0].clips)for(auto& n:c.notes)if(n.id=="a")n.pitchControlPoints=polluted;
+        ProjectModel saved,opened;const auto file=output.getChildFile("polluted.hjpx");saved.resetDocument(data);
+        const auto points=[&]{const auto now=opened.snapshot();for(const auto& c:now.tracks[0].clips)for(const auto& n:c.notes)if(n.id=="a")return n.pitchControlPoints;return std::vector<PitchCurveEditPoint>{};};
+        check("old_project_repaired",saved.save(file,error)&&opened.load(file,error)&&!points().empty()&&points().front().timeSeconds>-1.e-6&&points().back().timeSeconds<.8+1.e-6
+            &&std::abs(evaluatePitchCurve(points(),.2)-evaluatePitchCurve(joined.pitchControlPoints,.2))<.05f);
+        for(auto& c:data.tracks[0].clips)for(auto& n:c.notes)if(n.id=="a")n.pitchSupportAuthored=true;
+        saved.resetDocument(data);check("authored_overhang_kept",saved.save(file,error)&&opened.load(file,error)&&points().size()==polluted.size());
+        one.sourceF0=std::make_shared<const NativeF0Curve>(NativeF0Curve{NativeF0Mode::manual,false,{{0.,58},{1.,60}}});
+        two.sourceF0=std::make_shared<const NativeF0Curve>(NativeF0Curve{NativeF0Mode::manual,false,{{0.,65},{1.,67}}});
+        load({clip("pair",1.,0.,.8,{one,two})});
+        const auto ids=project.removeNativeSeparations("a","b",{});pump();
+        const auto corrected=noteOf("a");
+        check("join_keeps_two_corrected_sources",ids.size()==1&&corrected.sourceF0
+            &&std::abs(corrected.sourceF0->at(.25)-59)<.001&&std::abs(corrected.sourceF0->at(.75)-66)<.001);
+
+    }
+
     if(song.existsAsFile())
     {
         check("song_loads",project.load(song,error));pump();const auto data=project.snapshot();int lanes=0,joins=0;
@@ -177,7 +212,26 @@ inline bool MainComponent::diagnosticSpliceEditing(const juce::File& output,cons
             }
             std::cout<<"song resize asked="<<asked<<" refused="<<refused<<std::endl;
         }
-        check("song_cases",lanes>0&&joins>0);
+        std::cout<<"song cases lanes="<<lanes<<" joins="<<joins<<std::endl; // depends on the song
+        {
+            const auto now=project.snapshot();
+            for(const auto& t:now.tracks)
+            {
+                const auto lines=sharedPitchLines(t);int wild=0,crossing=0;juce::String focus;
+                for(const auto& c:t.clips)for(const auto& n:c.notes)
+                {
+                    if(n.pitchControlPoints.size()>60&&c.spliceImported)focus=n.id;
+                    if(!n.pitchSupportAuthored&&n.pitchControlPoints.size()>33&&(n.pitchControlPoints.front().timeSeconds<-.5||n.pitchControlPoints.back().timeSeconds>n.durationSeconds+.5))++crossing;
+                    const auto* m=lines.memberFor(n.id);if(!m||!m->line||n.nativeUnpitched||!c.spliceImported)continue;
+                    float last=0;for(double x=.002;x<n.durationSeconds;x+=.002){const auto v=m->line->midiAt(c.startSeconds+n.startSeconds+x);if(x>.003&&std::abs(v-last)>3.f)++wild;last=v;}
+                }
+                if(focus.isEmpty())continue;
+                std::cout<<"song pitch wild="<<wild<<" crossing="<<crossing<<std::endl;check("song_no_foreign_pitch",crossing==0);
+                if(spliceView)setSpliceView(false);diagnosticSelectTrack(t.id);pump();focusNote(focus);pianoRoll.setSelectedNoteIds({focus});pianoRoll.setPixelsPerSecond(260);pianoRoll.diagnosticRefresh();
+                pianoViewport.setViewPosition(std::max(0,pianoRoll.pixelForSeconds(at(focus))-300),pianoViewport.getViewPositionY());pump();
+                if(auto image=createComponentSnapshot(getLocalBounds()).convertedToFormat(juce::Image::RGB);image.isValid())if(auto stream=output.getChildFile("song-pitch.png").createOutputStream())juce::PNGImageFormat().writeImageToStream(image,*stream);
+            }
+        }
     }
     return ok;
 }

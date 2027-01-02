@@ -58,6 +58,27 @@ inline juce::String nativeSharedWarpDigestText(const std::map<juce::String,std::
     return juce::String::formatted("%016llx",static_cast<unsigned long long>(nativeSharedWarpDigest(slices)))
         +" entries="+juce::String(static_cast<int>(slices.size()));
 }
+namespace nativeSharedWarpDetail
+{
+// Converting project seconds to note-local seconds can put a clock corner
+// a few ULPs either side of its control. Move just the cut, never the controls
+// (equal-X controls can be the two different sides of a pitch step).
+inline double alignedCut(const std::vector<PitchCurveEditPoint>& points,double time)
+{
+    const auto right=std::lower_bound(points.begin(),points.end(),time,
+        [](const auto& point,double t){return point.timeSeconds<t;});
+    auto distance=1.e-10,cut=time;
+    if(right!=points.end()&&right->timeSeconds-time<=distance)
+    {
+        distance=right->timeSeconds-time;
+        cut=right->timeSeconds;
+    }
+    if(right!=points.begin()&&time-std::prev(right)->timeSeconds<distance)
+        cut=std::prev(right)->timeSeconds;
+    return cut;
+}
+}
+
 // Exact composition of an authored pitch curve with a monotone piecewise-affine
 // TIME warp. Moving only its anchors is wrong when a clock breakpoint lies inside
 // a Bezier/natural segment: the old normalized handles then describe another
@@ -81,7 +102,11 @@ inline bool warpNativePitchCurveExact(const std::vector<PitchCurveEditPoint>& or
     }
     std::vector<double> cuts{first,last};
     for(const auto time:oldTimeCorners)
-    {if(!std::isfinite(time))return false;if(time>first&&time<last)cuts.push_back(time);}
+    {
+        if(!std::isfinite(time))return false;
+        const auto cut=nativeSharedWarpDetail::alignedCut(original,time);
+        if(cut>first&&cut<last)cuts.push_back(cut);
+    }
     std::sort(cuts.begin(),cuts.end());cuts.erase(std::unique(cuts.begin(),cuts.end()),cuts.end());
     std::vector<PitchCurveEditPoint> result;
     double previous=-std::numeric_limits<double>::infinity();
@@ -102,11 +127,12 @@ inline bool warpNativePitchCurveExact(const std::vector<PitchCurveEditPoint>& or
         std::vector<PitchCurveEditPoint> piece;
         if(!sliceNativePitchCurve(original,from,to,piece))return false;
         const auto scale=(mappedTo-mappedFrom)/(to-from);
+        const bool hasPreviousSlice=!result.empty();
         for(auto point:piece)
         {
             // The previous slice already owns every directed equal-X point at
             // this shared boundary. Do not insert its left/right step twice.
-            if(i>1&&point.timeSeconds==piece.front().timeSeconds)continue;
+            if(hasPreviousSlice&&point.timeSeconds==piece.front().timeSeconds)continue;
             const auto local=point.timeSeconds;
             // Cubic root subdivision can round its endpoint by one ULP. The
             // clock corner itself is authoritative; retain every equal-X side
@@ -177,14 +203,40 @@ inline bool nativePitchCurveHasNaturalSegments(const std::vector<PitchCurveEditP
         [](const auto& point){return point.shape==PitchCurveShape::natural;});
 }
 
-// ---------------------------------------------------------------------------
-// The linear scan, kept verbatim: HACHI_PLAN_NATURAL_INDEX=0 runs exactly this.
-//
-// Every note of the clip asks every piece of its shared line, and re-scans each
-// of those pieces from end to end three times: once for the piece's extent,
-// once for whether it holds a natural segment, and once inside the exact
-// slicer. None of that depends on the note, and the line is immutable for the
-// whole gesture, so on a long shared line it is pure repetition.
+namespace nativeSharedWarpDetail
+{
+inline bool sliceNativePitchCurveWindow(const std::vector<PitchCurveEditPoint>& points,
+    double from,double to,std::vector<PitchCurveEditPoint>& result);
+
+// Match SharedPitchLine::midiAt: the NEXT piece start ends this piece, even
+// if its last handle overhangs the seam, or is followed by a constant hold.
+// The cubic slicer returns times relative to each cut, not to the note.
+inline bool appendActiveSlice(const SharedPitchLine& line,std::size_t i,double start,
+    double from,double to,std::vector<PitchCurveEditPoint>& output,bool windowed)
+{
+    const auto& piece=line.pieces[i];
+    const auto a=i==0?from:std::max(from,piece.from);
+    const auto b=i+1==line.pieces.size()?to:std::min(to,line.pieces[i+1].from);
+    if(b<=a+1.e-12)return true;
+    const auto lo=alignedCut(piece.points,a),hi=alignedCut(piece.points,b);
+    std::vector<PitchCurveEditPoint> sliced;
+    const auto slice=windowed?sliceNativePitchCurveWindow:sliceNativePitchCurve;
+    if(!slice(piece.points,lo,hi,sliced))return false;
+    const auto first=sliced.front().timeSeconds,last=sliced.back().timeSeconds;
+    for(auto& point:sliced)
+    {
+        const auto local=point.timeSeconds;
+        point.timeSeconds=local==first?a-start
+            :local==last?b-start:(lo-start)+local;
+        if(&point==&sliced.front()&&!output.empty()&&output.back().timeSeconds==point.timeSeconds
+            &&output.back().targetMidi==point.targetMidi)continue;
+        output.push_back(point);
+    }
+    return true;
+}
+}
+
+// HACHI_PLAN_NATURAL_INDEX=0 scans every piece with the same ownership rules.
 inline bool prepareNativeSharedNaturalWarpLinear(const ClipData& original,const SharedPitchLines& lines,
     std::map<juce::String,std::vector<PitchCurveEditPoint>>& output,bool validateOnly=false)
 {
@@ -209,17 +261,9 @@ inline bool prepareNativeSharedNaturalWarpLinear(const ClipData& original,const 
         const auto from=start+std::min(0.0,own.empty()?0.0:own.front().timeSeconds);
         const auto to=start+std::max(note.durationSeconds,own.empty()?note.durationSeconds:own.back().timeSeconds);
         std::vector<PitchCurveEditPoint> points;
-        for(const auto& piece:member->line->pieces)
-        {
-            const auto pieceEnd=piece.from+[&]{double last=0.;for(const auto& p:piece.points)last=std::max(last,p.timeSeconds-piece.from);return last;}();
-            const auto a=std::max(from,piece.from),b=std::min(to,pieceEnd);
-            if(b<=a)continue;
-            std::vector<PitchCurveEditPoint> sliced;
-            if(!sliceNativePitchCurve(piece.points,a,b,sliced))return false;
-            points.insert(points.end(),sliced.begin(),sliced.end());
-        }
+        for(std::size_t i=0;i<member->line->pieces.size();++i)
+            if(!nativeSharedWarpDetail::appendActiveSlice(*member->line,i,start,from,to,points,false))return false;
         if(points.empty())return false;
-        for(auto& point:points)point.timeSeconds+=from-start;
         output.emplace(note.id,std::move(points));
     }
     if(nativeSharedWarpTraceEnabled())nativeSharedWarpTrace("natural-warp mode=linear notes="+juce::String(static_cast<int>(original.notes.size()))
@@ -229,37 +273,17 @@ inline bool prepareNativeSharedNaturalWarpLinear(const ClipData& original,const 
 }
 
 // ---------------------------------------------------------------------------
-// Per-line piece index, built once per immutable line.
-//
-// It stores what the linear scan recomputed for every note: the exact piece
-// extent (the old expression, including its NaN for the -infinity first piece,
-// which the old std::min(to, NaN) read as "no upper bound"), the natural-segment
-// flag, whether the exact slicer could reject the piece's points, and the
-// running maximum of the extents. A line is held alive by the cache together
-// with its index, so a recycled address can never be mistaken for a line whose
-// content is already indexed.
+// Per-line piece index, built once per immutable line. The first piece
+// also owns the leading hold, irrespective of its first control time.
 namespace nativeSharedWarpDetail
 {
 struct LineIndex
 {
-    std::vector<double> froms;            // Piece::from, the line's own order.
-    std::vector<double> ends;             // The linear scan's pieceEnd, verbatim.
-    std::vector<double> prefixMaxEnd;     // max over [0..i], NaN read as +infinity.
-    std::vector<unsigned char> natural;   // piece holds a natural segment
-    std::vector<unsigned char> sliceable; // the exact slicer cannot reject its points
+    std::vector<double> froms;
+    std::vector<unsigned char> sliceable;
     std::size_t points=0;
     bool anyNatural=false;
-    // Ascending piece starts and bounded extents; anything else keeps the old
-    // linear scan for that line instead of guessing.
     bool indexable=false;
-    [[nodiscard]] bool leadingUnbounded() const
-    {
-        return !froms.empty()&&froms.front()==-std::numeric_limits<double>::infinity()
-            &&!std::isfinite(ends.front());
-    }
-    // A superset of the pieces whose [from, end] reaches into [from, to], in the
-    // line's own order. It can only over-report: the caller repeats the exact
-    // std::max/std::min/`b<=a` test, so selection semantics stay the scan's.
     void candidates(double from,double to,std::size_t pieceCount,std::vector<std::size_t>& out) const
     {
         out.clear();
@@ -269,15 +293,11 @@ struct LineIndex
             for(std::size_t i=0;i<pieceCount;++i)out[i]=i;
             return;
         }
-        const auto end=static_cast<std::size_t>(std::upper_bound(froms.begin(),froms.end(),to)-froms.begin());
-        auto begin=end;
-        while(begin>0&&prefixMaxEnd[begin-1]>from)--begin;
-        // An unbounded first piece is deliberately kept out of the running
-        // maximum (it would poison every later piece); it is added by name.
-        const auto leading=leadingUnbounded();
-        if(leading&&begin==0)begin=1;
-        out.reserve(end-begin+1);
-        if(leading&&end>0)out.push_back(0);
+        if(froms.empty()||to<=from)return;
+        const auto next=std::upper_bound(froms.begin()+1,froms.end(),from);
+        const auto begin=static_cast<std::size_t>(next-froms.begin()-1);
+        const auto end=static_cast<std::size_t>(std::lower_bound(next,froms.end(),to)-froms.begin());
+        out.reserve(end-begin);
         for(std::size_t i=begin;i<end;++i)out.push_back(i);
     }
 };
@@ -297,35 +317,18 @@ inline void buildLineIndex(const SharedPitchLine& line,LineIndex& index)
 {
     index=LineIndex{};
     const auto count=line.pieces.size();
-    index.froms.reserve(count);index.ends.reserve(count);index.prefixMaxEnd.reserve(count);
-    index.natural.reserve(count);index.sliceable.reserve(count);
-    auto ascending=true,bounded=true;
-    auto prefixMax=-std::numeric_limits<double>::infinity();
-    for(std::size_t i=0;i<count;++i)
+    index.froms.reserve(count);index.sliceable.reserve(count);
+    index.indexable=true;
+    for(const auto& piece:line.pieces)
     {
-        const auto& piece=line.pieces[i];
-        const auto pieceEnd=piece.from+[&]{double last=0.;for(const auto& p:piece.points)last=std::max(last,p.timeSeconds-piece.from);return last;}();
+        if(!std::isfinite(piece.from)&&!(index.froms.empty()&&piece.from==-std::numeric_limits<double>::infinity()))
+            index.indexable=false;
+        if(!index.froms.empty()&&piece.from<index.froms.back())index.indexable=false;
         index.froms.push_back(piece.from);
-        index.ends.push_back(pieceEnd);
-        if(i>0)prefixMax=std::max(prefixMax,std::isfinite(pieceEnd)?pieceEnd:std::numeric_limits<double>::infinity());
-        index.prefixMaxEnd.push_back(i>0?prefixMax
-            :(std::isfinite(pieceEnd)?pieceEnd:-std::numeric_limits<double>::infinity()));
-        const auto natural=nativePitchCurveHasNaturalSegments(piece.points);
-        index.natural.push_back(natural?1:0);index.anyNatural=index.anyNatural||natural;
+        index.anyNatural=index.anyNatural||nativePitchCurveHasNaturalSegments(piece.points);
         index.sliceable.push_back(pointsAreSliceable(piece.points)?1:0);
         index.points+=piece.points.size();
-        if(i==0)
-        {
-            if(!(piece.from==-std::numeric_limits<double>::infinity()||std::isfinite(piece.from)))ascending=false;
-            if(!(std::isfinite(pieceEnd)||std::isnan(pieceEnd)))bounded=false;
-        }
-        else
-        {
-            if(!(index.froms[i-1]<=piece.from))ascending=false;
-            if(!std::isfinite(piece.from)||!std::isfinite(pieceEnd))bounded=false;
-        }
     }
-    index.indexable=ascending&&bounded;
 }
 
 // At most four lines are kept, and never more than ~16 MB of their points: a
@@ -504,19 +507,13 @@ inline bool prepareNativeSharedNaturalWarp(const ClipData& original,const Shared
         std::vector<PitchCurveEditPoint> points;
         for(const auto pieceIndex:candidates)
         {
-            const auto& piece=member->line->pieces[pieceIndex];
-            const auto a=std::max(from,piece.from),b=std::min(to,index.ends[pieceIndex]);
-            if(b<=a)continue;
             if(!index.sliceable[pieceIndex])return false;
-            std::vector<PitchCurveEditPoint> sliced;
             const auto sliceBegin=trace?juce::Time::getMillisecondCounterHiRes():0.;
-            if(!nativeSharedWarpDetail::sliceNativePitchCurveWindow(piece.points,a,b,sliced))return false;
+            if(!nativeSharedWarpDetail::appendActiveSlice(*member->line,pieceIndex,start,from,to,points,true))return false;
             if(trace){sliceMs+=juce::Time::getMillisecondCounterHiRes()-sliceBegin;++slices;}
-            points.insert(points.end(),sliced.begin(),sliced.end());
         }
         if(trace)loopMs+=juce::Time::getMillisecondCounterHiRes()-loopBegin;
         if(points.empty())return false;
-        for(auto& point:points)point.timeSeconds+=from-start;
         output.emplace(note.id,std::move(points));
     }
     if(trace)nativeSharedWarpTrace("natural-warp mode=index notes="+juce::String(static_cast<int>(notes))

@@ -957,7 +957,7 @@ public:
             else
                 rendered = WorldRenderer::render(source, targetSamples, sourceRate,
                     request.framePeriodMs, request.sourceMidi, request.targetMidi,
-                    request.formantSemitones, worldTimeMap, noiseOutput, request.referencePitchHz);
+                    request.formantSemitones, worldTimeMap, noiseOutput, request.referencePitchHz, request.repairedSourceMidi);
             // A malformed or exceptionally constrained source still remains
             // playable through the established model-free route.
             if (rendered.getNumSamples() != targetSamples)
@@ -1127,7 +1127,7 @@ public:
                 targetSamples, request.framePeriodMs, request.targetMidi,
                 request.formantSemitones, neuralTimeMap, request.hifiganModelDirectory,
                 request.inference, stretchOrder, request.normalizeVolume, edgeGuard,
-                [this] { return shouldExit(); }, request.nsfNoiseProtection, request.nsfSmoothPitchTransitions, request.nsfIncrementalRender, request.sourceMidi, request.sourceAssembly.get(), request.nsfHnsepEnabled, request.referencePitchHz);
+                [this] { return shouldExit(); }, request.nsfNoiseProtection, request.nsfSmoothPitchTransitions, request.nsfIncrementalRender, request.sourceMidi, request.sourceAssembly.get(), request.nsfHnsepEnabled, request.referencePitchHz, request.repairedSourceMidi);
             if (shouldExit()) return jobHasFinished;
             if (neural.usedModel && neural.buffer.getNumSamples() == targetSamples)
             {

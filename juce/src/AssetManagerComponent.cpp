@@ -488,6 +488,10 @@ juce::PopupMenu AssetManagerComponent::folderActionsMenu() const
         const auto icon=TtsPluginLocation::portableManifest(editorFolder()).getSiblingFile("wuzhongshengyou.png");
         menu.addItem(ttsAction,strings.text("tts.menu"),getTtsMaterialFolder&&browserSession.isNotEmpty(),false,juce::ImageCache::getFromFile(icon));
     }
+    const auto pitchFolder=editorFolder().getChildFile("plugins/flatpitch");
+    if (onRequestFlatPitch && pitchFolder.getChildFile("flatpitch.json").existsAsFile())
+        menu.addItem(flatPitchAction,strings.text("flatPitch.menu"),true,false,
+                     juce::ImageCache::getFromFile(pitchFolder.getChildFile("flatpitch.png")));
     menu.addItem(2, strings.text("asset.newFolder"));
     menu.addSeparator();
     menu.addItem(3, strings.text("asset.addAudio"), selected);
@@ -507,6 +511,7 @@ void AssetManagerComponent::showFolderActions()
             if (safe == nullptr||owner!=safe->browserSession) return;
             if (result == communityDatasetImportAction) safe->requestCommunityDatasetImport({});
             else if(result==ttsAction)safe->openTtsGenerator();
+            else if(result==flatPitchAction){ const auto open=safe->onRequestFlatPitch; if(open)open(); }
             else if(result==23)safe->restoreHiddenMaterials();
             else if (result == 1) safe->importAudioFolderDialog();
             else if (result == 2) safe->createFolderDialog();

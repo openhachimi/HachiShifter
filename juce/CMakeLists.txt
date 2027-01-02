@@ -380,6 +380,7 @@ target_sources(HachiShifterNext PRIVATE
     src/SampleSettings.h
     src/AssetManagerComponent.cpp
     src/AssetManagerComponent.h
+    src/FlatPitchHost.h
     src/backend/Mld5Renderer.cpp
     src/backend/Mld5Renderer.h
     src/backend/Mld3Renderer.cpp
@@ -549,7 +550,7 @@ add_dependencies(HachiShifterNext HachiTranslations)
 
 # Keep locally prepared analysis weights beside the binary, so builds and
 # portable packages use the same default without absolute machine paths.
-foreach(analysis_pack game/medium fcpe)
+foreach(analysis_pack game/medium fcpe astraf0)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../models/${analysis_pack}")
         add_custom_command(TARGET HachiShifterNext POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_directory

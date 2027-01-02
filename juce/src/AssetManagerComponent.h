@@ -35,6 +35,7 @@ public:
     std::function<bool(const juce::String&,const juce::String&)> onBrowserStateChanged;
     bool registerProjectFolder(const juce::File&,const juce::String& session);
     std::function<juce::File(const juce::String&)> getTtsMaterialFolder;
+    std::function<void()> onRequestFlatPitch;
     juce::File importGeneratedAudio(const juce::File&,const juce::String&,juce::String&);
     // Production registration shares the folder action's authority/cache writer.
     // False may mean preference persistence failed AFTER in-memory registration;
@@ -255,6 +256,7 @@ private:
     static constexpr int communityDatasetImportAction = 20;
     static constexpr int japaneseAutoAnnotationAction = 21;
     static constexpr int ttsAction=22;
+    static constexpr int flatPitchAction=2401;
     TtsGeneratorPlugin ttsGenerator;
     void openTtsGenerator();
     void launchTtsGenerator(const juce::File&);

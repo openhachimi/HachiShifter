@@ -4,8 +4,11 @@
 #include <cmath>
 namespace hachi
 {
-inline bool nativePitchIsUnedited(const NoteData& note)
+inline bool nativeTargetIsUnedited(const NoteData& note)
 {
+    if (note.sourceF0 && note.sourceF0->wasUnpitched)
+        return !note.pitchUserAuthored && note.pitchControlPoints.empty() && !note.vibratoEnabled
+            && std::none_of(note.contour.begin(), note.contour.end(), [](const auto& p){return p.hasManualTarget;});
     if (note.nativeUnpitched) return true;
     if (!note.sourcePitchMeasured || note.sourceMidiCenter < 0.0f || note.vibratoEnabled
         || std::abs(note.midiNote - note.sourceMidiCenter) > 1.0e-4f) return false;
@@ -19,8 +22,11 @@ inline bool nativePitchIsUnedited(const NoteData& note)
     return std::all_of(note.contour.begin(), note.contour.end(), [&](const auto& point)
     { return !point.voiced || std::abs(renderedPitchCents(note, point) - point.relativeCents) < .01f; });
 }
+inline bool nativePitchIsUnedited(const NoteData& note)
+{ return !note.sourceF0 && nativeTargetIsUnedited(note); }
 inline bool nativeSourcePitchIsKnown(const NoteData& note)
 {
+    if (note.sourceF0) return true;
     if (note.nativeUnpitched) return true;
     return (note.sourcePitchMeasured && note.sourceMidiCenter >= 0.0f) || (!note.contour.empty()
         && std::none_of(note.contour.begin(), note.contour.end(), [](const auto& p){return p.voiced;}));
@@ -31,6 +37,7 @@ inline bool nativeSourcePitchIsKnown(const NoteData& note)
 // for measured F0 and may not take this shortcut.
 inline bool nativePendingPitchIsNeutral(const NoteData& note)
 {
+    if (note.sourceF0) return false;
     return !note.sourcePitchMeasured && note.sourceMidiCenter < 0.f
         && note.nativeSourceStartSeconds >= 0.0
         && note.nativeSourceEndSeconds > note.nativeSourceStartSeconds

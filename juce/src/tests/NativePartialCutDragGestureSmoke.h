@@ -112,6 +112,32 @@ inline bool runNativePartialCutDragGestureSmoke(const juce::File& output)
             clocks&=clock[i].targetSeconds>clock[i-1].targetSeconds&&clock[i].sourceSeconds>clock[i-1].sourceSeconds;
     }
     check("real_gesture_path_keeps_valid_source_clocks",clocks);
+    // Grab below the centre of the 26 px row. Absolute pointer Y would
+    // round a one-row ascent back to the original note.
+    const auto arrowDrag=[&](const char* name,float initial,float dx,float dy,float expected)
+    {
+        auto seed=data;
+        seed.tracks[0].clips[1].notes[0].midiNote=initial;
+        model.resetDocument(seed);model.dispatchPendingMessages();roll.diagnosticRefresh();
+        roll.setTool(PianoRollComponent::Tool::note);roll.setSelectedNoteIds({});
+        const auto centre=hitOf("right");
+        if(!centre){check(name,false);return;}
+        const auto down=centre->translated(0.f,6.f),up=down.translated(dx,dy);
+        const auto before=model.contentFingerprint();
+        roll.mouseDown(event(down,down));roll.mouseDrag(event(up,down));
+        const bool previewOnly=model.contentFingerprint()==before;
+        roll.mouseUp(event(up,down));model.dispatchPendingMessages();roll.diagnosticRefresh();
+        const auto after=hitOf("right");
+        const bool movedAsExpected=after&&(dx<6.f?std::abs(after->x-centre->x)<.01f:after->x>centre->x+1.f);
+        double targetGap=1,sourceGap=1;
+        check(name,previewOnly&&movedAsExpected&&std::abs(midiOf("right")-expected)<1.e-4f
+            &&midiOf("left")==62.f&&seam(targetGap,sourceGap)&&std::abs(targetGap)<1.e-6&&std::abs(sourceGap)<1.e-6
+            &&model.undo()&&model.contentFingerprint()==before);
+    };
+    arrowDrag("lower_half_up_one_row",67.f,0.f,-26.f,68.f);
+    arrowDrag("lower_half_up_one_row_ignores_x_jitter",67.f,5.f,-26.f,68.f);
+    arrowDrag("horizontal_preserves_fractional_pitch",67.25f,60.f,0.f,67.25f);
+    arrowDrag("horizontal_ignores_y_jitter",67.25f,60.f,5.f,67.25f);
     output.getChildFile("verification.txt").replaceWithText(log);return ok;
 }
 }

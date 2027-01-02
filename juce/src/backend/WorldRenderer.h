@@ -34,6 +34,7 @@ public:
         const std::vector<float>& targetMidi,
         const std::vector<float>& formantSemitones,
         const std::vector<WorldTimeMapPoint>& timeMap,
-        juce::AudioBuffer<float>* noiseOutput = nullptr, double referencePitchHz = 440.0);
+        juce::AudioBuffer<float>* noiseOutput = nullptr, double referencePitchHz = 440.0,
+        const std::vector<float>& repairedSourceMidi = {});
 };
 }

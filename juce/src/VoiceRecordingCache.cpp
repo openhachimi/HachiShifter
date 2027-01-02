@@ -69,7 +69,7 @@ bool referenceValid(const std::vector<NativeSourcePitchPoint>& reference)
 
 bool writePayload(juce::MemoryOutputStream& out, const backend::AnalysisResult& result)
 {
-    const bool completed = result.status.activeBackend == "GAME+FCPE"
+    const bool completed = result.status.activeBackend == "GAME+FCPE" || result.status.activeBackend == "GAME+AstraF0"
         || (result.gameCompleted && result.status.activeBackend == "native-hq+FCPE");
     if (!completed || !result.sourcePitch || result.notes.size() > maxNotes || !referenceValid(*result.sourcePitch))
         return false;
@@ -156,7 +156,7 @@ bool readPayload(juce::MemoryInputStream& in, backend::AnalysisResult& result)
     result.status.message = metadata["message"].toString();
     result.warning = metadata["warning"].toString();
     result.status.activeBackend = metadata["backend"].toString();
-    if (result.status.activeBackend != "GAME+FCPE" && result.status.activeBackend != "native-hq+FCPE") return false;
+    if (result.status.activeBackend != "GAME+FCPE" && result.status.activeBackend != "GAME+AstraF0" && result.status.activeBackend != "native-hq+FCPE") return false;
     result.gameCompleted = true;
     result.status.gameModelReady = result.status.fcpeModelReady = result.status.onnxRuntimeReady = true;
 

@@ -230,6 +230,7 @@
 #include "tests/HifisamplerEnvelopeSmoke.h"
 #include "tests/NativeSourcePitchSmoke.h"
 #include "tests/NativeImportPerformanceSmoke.h"
+#include "tests/NativeF0RepairSmoke.h"
 #include "tests/NativeSourcePitchRestoreSmoke.h"
 #include "tests/NativeNoteMoveSmoke.h"
 #include "tests/NativeNoteCopyPasteSmoke.h"
@@ -551,6 +552,12 @@ public:
         if(arguments.size()==2&&arguments[0]=="--smoke-tts-transfer"){
             setApplicationReturnValue(runTtsTransferSmoke(juce::File(arguments[1].unquoted()))?0:4);
             juce::MessageManager::callAsync([this]{quit();});return;
+        }
+        if(arguments.size()==3&&arguments[0]=="--smoke-resume-analysis"){
+            auto component=std::make_shared<MainComponent>();
+            component->diagnosticResumeAnalysis(juce::File(arguments[1].unquoted()),juce::File(arguments[2].unquoted()),[this,component](bool ok){
+                setApplicationReturnValue(ok?0:4);juce::MessageManager::callAsync([this,component]{quit();});
+            });return;
         }
         if(arguments.size()==2&&arguments[0]=="--smoke-analysis-delivery"){
             auto component=std::make_shared<MainComponent>();
@@ -2023,7 +2030,9 @@ public:
         }
         if (arguments.size() >= 2 && arguments[0] == "--smoke-native-source-pitch-restore")
         {
-            const auto ok=runNativeSourcePitchRestoreSmoke(juce::File(arguments[1].unquoted()));
+            const auto folder=juce::File(arguments[1].unquoted());
+            const auto restoreOk=runNativeSourcePitchRestoreSmoke(folder);
+            const auto ok=runNativeF0RepairSmoke(folder) && restoreOk;
             setApplicationReturnValue(ok ? 0 : 4);
             juce::MessageManager::callAsync([this] { quit(); }); return;
         }
@@ -7764,20 +7773,37 @@ public:
             const auto noteId = project.snapshot().tracks.front()
                 .clips.front().notes.front().id;
 
+            // UST can now be imported as a native score. Exercise explicit
+            // track types instead of relying on the importer's default.
+            auto typed=project.snapshot();
+            typed.tracks.front().trackType=TrackType::utau;
+            typed.tracks.front().pitchAlgorithm=PitchAlgorithm::utau;
+            project.resetDocument(typed);
             PianoRollComponent roll(project, strings);
             roll.setBounds(0, 0, 1400, 700);
             roll.setPixelsPerSecond(200.0f);
             roll.setFocusedTrack(trackId);
             const auto shownOnUtau = roll.diagnosticNoteMenuIds(noteId);
             const auto layoutOnUtau = roll.diagnosticNoteMenuLayout(noteId);
-            project.setTrackPitchAlgorithm(trackId, PitchAlgorithm::mld5);
+            typed.tracks.front().trackType=TrackType::hachi;
+            typed.tracks.front().pitchAlgorithm=PitchAlgorithm::mld5;
+            project.resetDocument(typed);
             roll.diagnosticRefresh();
             const auto shownOnPlain = roll.diagnosticNoteMenuIds(noteId);
             const auto layoutOnPlain = roll.diagnosticNoteMenuLayout(noteId);
 
             // 6 and 7 are the two faces of one item, so only one is ever built.
-            const auto builtUtauMatches = shownOnUtau.size() == utau.size() - 1;
-            const auto builtPlainMatches = shownOnPlain.size() == plain.size() - 1;
+            // Match each legacy command exactly once. The pitch-grid submenu
+            // and new clipboard commands are separate from this ID domain.
+            const auto matches=[&](const auto& shown,const auto& expected){
+                for(int id:handled){
+                    const bool present=has(expected,id)&&id!=7;
+                    if(std::count(shown.begin(),shown.end(),id)!=int(present))return false;
+                }
+                return true;
+            };
+            const auto builtUtauMatches = matches(shownOnUtau,utau);
+            const auto builtPlainMatches = matches(shownOnPlain,plain)&&has(shownOnPlain,2900)&&has(shownOnPlain,2901)&&has(shownOnPlain,2902);
             const auto builtPlainHasTheFlatten = has(shownOnPlain, 18)
                 && !has(shownOnUtau, 18);
             auto builtPlainIsGeneral = builtPlainMatches;
@@ -7792,7 +7818,7 @@ public:
             // 高级: STP, 单独OTO编辑, 恢复为音源OTO and flag 拆分 one level down,
             // in that order, opening right after 区域编辑器 -- and none of the
             // four left on the menu itself.
-            const auto advancedRow = juce::String::fromUTF8("高级[19,21,22,9]");
+            const auto advancedRow = I18n::uiText("高级")+"[19,21,22,9]";
             const auto advancedAt = std::find(layoutOnUtau.begin(), layoutOnUtau.end(),
                                               advancedRow);
             const auto advancedHoldsTheFour = advancedAt != layoutOnUtau.end();
@@ -7807,7 +7833,7 @@ public:
             // Off UTAU none of them is offered, so there is no 高级 at all.
             const auto plainHasNoAdvanced = std::none_of(layoutOnPlain.begin(),
                 layoutOnPlain.end(), [](const juce::String& row)
-                { return row.startsWith(juce::String::fromUTF8("高级")); });
+                { return row.startsWith(I18n::uiText("高级")+"["); });
 
             const auto ok = utauKeepsEverything && plainIsGeneral && timingGone
                 && regionEditorGone && vibratoShared && flagsGone
@@ -9063,10 +9089,9 @@ public:
             // rounded to the NEAREST grid line, so two clicks either side of
             // one line both landed on it, stacking two notes exactly.
             //
-            // This is the non-UTAU tool, which still makes its note on the
-            // click.  The UTAU one draws by press, drag and release, and has
-            // its own check; the track is moved off UTAU below so that this
-            // one keeps testing the branch it was written for.
+            // Exact insertion must refuse an occupied start. The unified
+            // pencil instead advances to the first free instant on release.
+            // Exercise both contracts, including a stale view on repeat.
             //
             // Driven through the component's own mouseDown, so the snapping,
             // the rule, and the wiring between them are all in the picture.
@@ -9112,6 +9137,9 @@ public:
             roll.setTool(PianoRollComponent::Tool::draw);
             roll.setDrawAction(PianoRollComponent::DrawAction::notes);
 
+            // Match the click duration to the sixteenth grid, not the much
+            // shorter default 1/64 duration used by the drag-unit test.
+            roll.setDrawLengthDivision(16);
             // A click, as the roll receives one: 58 pixels of keyboard, then
             // time, and the middle of the pitch row.
             const auto clickAt = [&roll](double seconds, float midi)
@@ -9164,8 +9192,9 @@ public:
 
             // 1. Over the first note, a fifth above it: an empty row, so the
             //    click reaches the note-making branch rather than the note.
+            const auto refusedOverExisting = project.addNote(clipId,.5,.125,67.f).isEmpty()&&notesNow().size()==2;
             clickAt(0.5, 67.0f);
-            const auto refusedOverExisting = notesNow().size() == 2;
+            const auto advanced=notesNow().size()==3&&std::abs(notePitched(notesNow(),67.f).startSeconds-1.)<1.e-8;
 
             // 2 and 3.  Two clicks in the silence.  Each must make a note
             //    that CONTAINS the moment clicked -- the property the old snap
@@ -9174,9 +9203,9 @@ public:
             //    somewhere the pointer had never been, and two clicks either
             //    side of a line landed on the same place.
             clickAt(1.4, 64.0f);
-            const auto firstMadeOne = notesNow().size() == 3;
+            const auto firstMadeOne = notesNow().size() == 4;
             clickAt(1.6, 69.0f);
-            const auto madeTwo = notesNow().size() == 4;
+            const auto madeTwo = notesNow().size() == 5;
             const auto first = notePitched(notesNow(), 64.0f);
             const auto second = notePitched(notesNow(), 69.0f);
             const auto landedUnderThePointer = covers(first, 1.4) && covers(second, 1.6);
@@ -9188,8 +9217,9 @@ public:
             // 4. The very same spot again, with no message loop in between --
             //    so the view's snapshot is a note out of date.  The first
             //    version of this fix asked the view and made an overlap here.
+            const auto sameCellRefused = project.addNote(clipId,first.startSeconds,.125,71.f).isEmpty()&&notesNow().size()==5;
             clickAt(1.4, 71.0f);
-            const auto sameCellRefused = notesNow().size() == 4;
+            const auto repeatAdvanced=notesNow().size()==6&&std::abs(notePitched(notesNow(),71.f).startSeconds-second.startSeconds-second.durationSeconds)<1.e-8;
 
             const auto after = notesNow();
             const auto noOverlaps = overlapsIn(after) == 0;
@@ -9212,13 +9242,14 @@ public:
             const auto sliver = ProjectModel::plannedNoteFor(0.0, 0.5, 4.0, tight);
             const auto sliverRefused = !sliver.create;
 
-            const auto ok = fixtureReaches && refusedOverExisting
+            const auto ok = fixtureReaches && refusedOverExisting && advanced && repeatAdvanced
                 && firstMadeOne && madeTwo
                 && landedUnderThePointer && hitTheRightRows && sameCellRefused
                 && noOverlaps && stopsAtTheNext && startTakenRefused
                 && abuttingAllowed && pastEndRefused && sliverRefused;
             std::cout << "fixture_reaches=" << (fixtureReaches ? 1 : 0)
                       << "|refused_over_existing=" << (refusedOverExisting ? 1 : 0)
+                      << "|pencil_first_free=" << advanced << "|repeat_first_free=" << repeatAdvanced
                       << "|first_click_makes_one=" << (firstMadeOne ? 1 : 0)
                       << "|two_clicks_two_notes=" << (madeTwo ? 1 : 0)
                       << "|landed_under_the_pointer=" << (landedUnderThePointer ? 1 : 0)
@@ -18957,16 +18988,29 @@ public:
             I18n strings;
             ProjectModel project;
             juce::String loadError;
-            if (!project.load(juce::File(arguments[1].unquoted()), loadError))
+            if(arguments[1]=="--fixture"){
+                ProjectData doc;TrackData lane;lane.id="gap-track";lane.trackType=TrackType::utau;
+                lane.pitchAlgorithm=PitchAlgorithm::utau;lane.compose=true;
+                ClipData c;c.id="gap-clip";c.durationSeconds=c.sourceDurationSeconds=4.;
+                for(int i=0;i<8;++i){NoteData n;n.id="gap-"+juce::String(i);n.label="a";n.midiNote=60;n.startSeconds=.5*i;n.durationSeconds=.5;c.notes.push_back(n);}
+                lane.clips={c};doc.tracks={lane};project.resetDocument(doc);
+            }
+            else if (!project.load(juce::File(arguments[1].unquoted()), loadError))
             {
                 std::cout << "loaded=0|error=" << loadError << std::endl;
                 setApplicationReturnValue(3);
                 juce::MessageManager::callAsync([this] { quit(); });
                 return;
             }
+            const auto seed=project.readSnapshot();
+            if(seed->tracks.empty()||seed->tracks.front().clips.empty()||seed->tracks.front().clips.front().notes.size()<7){
+                std::cout<<"gap-menu requires seven notes in the first clip"<<std::endl;
+                setApplicationReturnValue(3);juce::MessageManager::callAsync([this]{quit();});return;
+            }
             const auto trackId = project.snapshot().tracks.front().id;
             project.setTrackPitchAlgorithm(trackId, PitchAlgorithm::utau);
             PianoRollComponent roll(project, strings);
+            roll.setFocusedTrack(trackId);roll.setFocusedClip(seed->tracks.front().clips.front().id);
             roll.setBounds(0, 0, 1600, 900);
             roll.resized();
 
@@ -18991,6 +19035,7 @@ public:
             const auto beforeId = notesOf()[before].id;
             const auto nextId = notesOf()[before + 1].id;
             const auto laterId = notesOf()[before + 3].id;
+            const auto originalStart=startOf(beforeId);
             project.resizeNote(beforeId, notesOf()[before].startSeconds, 0.2);
             roll.diagnosticRefresh();
             const auto gapFrom = notesOf()[before].startSeconds + 0.2;
@@ -19020,8 +19065,7 @@ public:
                                                   - (laterWas - gap)) < 1.0e-9;
             const auto trackShrank = std::abs(clipLength()
                                               - (lengthWas - gap)) < 1.0e-9;
-            const auto beforeStayed = std::abs(startOf(beforeId)
-                - notesOf()[before].startSeconds) < 1.0e-9;
+            const auto beforeStayed = std::abs(startOf(beforeId)-originalStart) < 1.0e-9;
 
             // And opening a note into a silence.  The two are touching now,
             // so one has to be reopened -- shorter than before, or shortening

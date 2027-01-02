@@ -97,6 +97,8 @@ inline bool runNativeSourcePitchRestoreSmoke(const juce::File& folder)
     // sampling.  Point times minus region offsets can straddle those boundaries
     // by floating-point rounding, so analytic point labels are not a grid oracle.
     auto sourceBaseline=edited;
+    // The project graph is authoritative even when per-note edge flags are clear.
+    sourceBaseline.nativeConnections.clear();
     for(auto& n:sourceBaseline.tracks[0].clips[0].notes)
     {
         n.midiNote=n.sourceMidiCenter;n.modulation=n.drift=1;
@@ -107,7 +109,10 @@ inline bool runNativeSourcePitchRestoreSmoke(const juce::File& folder)
     const auto sourceTargets=AudioEngine::diagnosticNativeTargetMidi(sourceBaseline,0,0);
     bool rendererMatches=target.size()==sourceTargets.size();
     for(std::size_t frame=0;rendererMatches&&frame<target.size()&&frame*.005<1.2;++frame)
+    {
         rendererMatches=near(target[frame],sourceTargets[frame]);
+        if(!rendererMatches) std::cout<<"first_source_mismatch_frame="<<frame<<" restored="<<target[frame]<<" expected="<<sourceTargets[frame]<<std::endl;
+    }
     check("actual_renderer_uses_original_pitch_at_every_stretched_frame",rendererMatches);
     check("render_and_waveform_cache_invalidated",beforeHash!=AudioEngine::nativeClipWaveformHash(result,restored.tracks[0]));
     const auto revision=model.revisionNumber();roll.applyNoteMenuChoice("n0",28,0,{});
@@ -137,7 +142,7 @@ inline bool runNativeSourcePitchRestoreSmoke(const juce::File& folder)
     roll.mouseUp(event(roll,unknownAt,unknownAt,juce::ModifierKeys::leftButtonModifier));
     check("unknown_source_pitch_is_disabled",!has(roll.diagnosticEnabledNoteMenuIds("n0"),28));
     check("unknown_source_pitch_not_fabricated",!model.restoreNativeSourcePitch({"n0"}));
-    auto utau=edited;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;model.replace(utau);
+    auto utau=edited;utau.tracks[0].trackType=TrackType::utau;utau.tracks[0].pitchAlgorithm=PitchAlgorithm::utau;model.replace(utau);
     model.dispatchPendingMessages();roll.diagnosticRefresh();const auto beforeUtau=model.revisionNumber();
     check("utau_menu_excludes_native_restore",!has(roll.diagnosticNoteMenuIds("n0"),28));
     roll.applyNoteMenuChoice("n0",28,0,{});

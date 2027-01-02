@@ -12,12 +12,13 @@ HachiShifter 是一款多轨歌声编辑器。你可以对录音逐音调音、�
 
 | 我想做什么 | 从哪里开始 |
 | --- | --- |
-| 给录音调音 | 将音频拖入原生轨道。GAME 划分音符，FCPE 提供连续音高。用钢琴卷帘调整音高、时长、颤音和响度。详见 [录音分析](docs/game-analysis.md)。 |
+| 给录音调音 | 将音频拖入原生轨道。GAME 划分音符，默认使用 AstraF0 提取音高，也可选 FCPE。框选多个音节后，右键其中一个，在「修正原始音高」中批量切换检测算法。用钢琴卷帘调整音高、时长、颤音和响度。详见 [录音分析](docs/game-analysis.md)。 |
 | 剪辑对白 | 在原生轨的「轨道设置 → 变调算法」选择**念白**。框选整句可左右移动，拖动边缘可调整语速。念白锁定音高，切回调音模式后可以继续编辑原来的音高线。 |
 | 拼接或重排录音 | 在调音或拼接视图选择音符，复制、剪切或粘贴对应的音频。用 F6 调整软硬分界，用扳手编辑切出的片段。 |
 | 导入 MIDI 或新建 UTAU 轨道 | 整份导入、拖入文件和单轨导入都默认使用**谋•UTAU**。每条有音符的 MIDI 轨直接成为一条可编辑轨。新建 UTAU 轨道也默认使用谋•UTAU，之后可手动切换。 |
 | UTAU 与 DiffSinger 互换 | 右键左侧轨道头，选「切换为 DiffSinger 轨道」或「切换为 UTAU 轨道」。保留音符、歌词和音高曲线。首次切到 UTAU 默认使用谋•UTAU。两边分别选择音源，切回时恢复上次的音源和模式。 |
-| 使用 UTAU 音源 | 选择 UTAU、界•UTAU 或谋•UTAU，再设置音源和[输出引擎](docs/utau-output-engine.md)。可编辑 [中文 CVVC](docs/chinese-cvvc.md)、辅音速度和[逐音符线性 FLAG](docs/utau-linear-flags.md)。 |
+| 使用 UTAU 音源 | 三个 UTAU 模式都能通过「音源选择」更换音源。点击紫色音源名可打开当前音源库设置。工具栏空间不足时会自动换行。详见[输出引擎](docs/utau-output-engine.md)。可编辑 [中文 CVVC](docs/chinese-cvvc.md)、辅音速度和[逐音符线性 FLAG](docs/utau-linear-flags.md)。 |
+| 生成音高线 | 所有用户都可选装[借刀杀人](tools/flatpitch-plugin/README.md)。在原生调音轨或 UTAU 轨框选音符，从「素材管理器 → 素材文件夹 ▾ → 借刀杀人」打开插件，试听后再写入。未框选时默认读取整轨。 |
 | 使用 DiffSinger | 新建或切换到 DiffSinger 轨道，选择含 `dsconfig.yaml` 的音源目录，输入歌词，生成音高和参数曲线。详见 [DiffSinger 音源与调音](docs/diffsinger.md)。 |
 | 让 AI 协助编辑 | 通过[实时 MCP](docs/mcp-live.md)连接当前编辑器窗口，读取选区、调整音符或混音。也可以用[独立 MCP](docs/mcp.md)处理工程文件。 |
 
@@ -75,13 +76,16 @@ $app = Join-Path $PWD 'build-windows/HachiShifterNext_artefacts/Release'
 
 | 功能 | 文件或操作 |
 | --- | --- |
-| GAME 分音与 FCPE 音高 | 默认查找 `models/game/medium/` 和 `models/fcpe/fcpe.onnx`。也可在「设置 → 算法」指定路径。 |
+| AstraF0 默认音高检测 | 配置前运行 `.\tools\prepare-astraf0.ps1` 准备模型和许可。可用 `-CheckOnly` 离线核对。 |
+| GAME 分音与 FCPE 备选音高 | 默认查找 `models/game/medium/` 和 `models/fcpe/fcpe.onnx`。也可在「设置 → 算法」指定路径。 |
 | NSF-HiFiGAN | 按[声码器安装说明](docs/nsf-hifigan-model.md)准备 `models/nsf_hifigan/`。 |
 | UTAU | 在编辑器中选择音源。可使用内置 HiFisampler，或配置 WCSNDM 等外置重采样器。 |
 | DiffSinger | 构建时复制 `engines/diffsinger/pronunciation-data/`。另需兼容的 ONNX 音源和对应声码器。 |
 | 可选功能 | HAMOOD 的部分分析工具需要额外的 Python 依赖。「无中生有」为独立插件，见[插件说明](docs/tts-generator-plugin.md)。 |
 
 ## 验证
+
+**2027-01-02 · 音源与音高编辑**　Windows x64 主程序通过全部 103 项严格回归。另检查了三种 UTAU 工具栏布局、音源窗口、150% 界面缩放，以及「借刀杀人」插件的十个预测器和图标资源。详见[验证范围](docs/MIGRATION-031.md#public-plugin-39)。
 
 **2026-12-28 · 录音剪辑与 MP3 对齐**　Windows x64 完整版和轻量版均通过启动、GAME 与 FCPE 自检、原生录音范围和压缩源取样测试。另有三组历史测试仍未通过，涉及原始音高还原、辅音显示和波形预览。详见[复测方法与已知问题](docs/MIGRATION-031.md#recording-alignment)。
 

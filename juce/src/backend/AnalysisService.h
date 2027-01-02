@@ -14,6 +14,8 @@ struct AnalysisConfig
     InferenceBackend inference = InferenceBackend::automatic;
     int deviceIndex = -1;
     bool preserveFullSourcePitch = false; // never enabled by ordinary import defaults
+    bool useAstra = false; // UI defaults to Astra; explicit legacy API configs keep FCPE
+    bool preserveTarget = false;
 };
 
 struct AnalysisStatus
@@ -61,6 +63,11 @@ public:
     // Contours use the same source clock as native synthesis and waveform view.
     static std::size_t applySourcePitch(ClipData& clip,
                                        const std::vector<NoteData>& sourceNotes);
+    // Measure each file once. Only return changed syllables, never mutate the
+    // shared recording or the editor snapshot.
+    static bool reanalyseSelectedSourcePitch(const ProjectData& project, const juce::String& trackId,
+                                              const std::vector<juce::String>& ids, const AnalysisConfig& config,
+                                              std::vector<NoteData>& changes, size_t& unvoiced, juce::String& error);
     static bool reanalyseProjectSourcePitch(ProjectData& project,
                                             const AnalysisConfig& config,
                                             juce::String& error,

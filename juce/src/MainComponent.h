@@ -72,6 +72,31 @@ private:
     }
 };
 
+// The bound UTAU heading occupies the track title's slot. Keep button
+// semantics for keyboard users and for forwarding from the overflow menu.
+class VoicebankHeading final : public juce::TextButton
+{
+public:
+    VoicebankHeading() { setMouseCursor(juce::MouseCursor::PointingHandCursor); }
+
+    int preferredWidth() const
+    {
+        return juce::roundToInt(titleFont().getStringWidthFloat(getButtonText()))+10;
+    }
+
+    void paintButton(juce::Graphics& g, bool highlighted, bool down) override
+    {
+        auto font=titleFont();
+        font.setUnderline(isEnabled() && (highlighted || down || hasKeyboardFocus(false)));
+        g.setFont(font);
+        g.setColour(Palette::accentLight.withMultipliedAlpha(isEnabled() ? (down ? 0.75f : 1.0f) : 0.5f));
+        g.drawText(getButtonText(),getLocalBounds().reduced(5,0),juce::Justification::centredLeft,true);
+    }
+
+private:
+    static juce::Font titleFont() { return juce::Font(14.0f,juce::Font::bold); }
+};
+
 // A button that opens a menu, and says so with the same chevron the mode
 // switcher shows.  The text is drawn clear of the arrow's column rather than
 // centred over the whole button, so a longer name cannot run into it.
@@ -606,6 +631,7 @@ public:
     bool diagnosticClipLength(const juce::File&);
     bool diagnosticMaterialOwner(const juce::File&);
     void diagnosticAnalysisDelivery(const juce::File&,std::function<void(bool)>);
+    void diagnosticResumeAnalysis(const juce::File&,const juce::File&,std::function<void(bool)>,int poll=0);
     bool diagnosticDsScope();
     bool diagnosticDiffSingerHistoryPlayback(const juce::File&,const juce::File&);
     bool diagnosticUtauSelectionScope(const juce::File&);
@@ -987,7 +1013,7 @@ private:
     std::shared_ptr<RegisteredAnalysisBatch> makeRegisteredAnalysisBatch() const;
     void scheduleAnalysis(const juce::File& file, const juce::String& clipId,
         std::optional<ProjectModel::MaterialSourceBindingTicket> sourceTicket = std::nullopt, bool explicitRetry = false,
-        std::shared_ptr<RegisteredAnalysisBatch> registeredBatch = {});
+        std::shared_ptr<RegisteredAnalysisBatch> registeredBatch = {}, bool resumeSegmentation = false);
     bool originalSourceAnalysisPending(const juce::String& parentClipId, const juce::File& source) const;
     void scheduleNativeTrimSourceAnalysis(const ProjectData& data);
     void importMidi();
@@ -1031,6 +1057,7 @@ private:
     // and the Melodyne import use, then publish it as one undo step.  Overwrites
     // measured pitch data, so it always asks first.
     void reanalyseSelectedTrackSourcePitch();
+    void pitchDetectorChanged();
     void showAssetManager();
     void setAssetManagerVisible(bool visible);
     // Single lazy creation point for the docked material manager. Registration
@@ -1223,7 +1250,8 @@ private:
                 sampleAlignmentLabel, sampleFixedLabel;
     juce::TextButton sampleSaveButton, otoImportButton, otoExportButton;
     juce::Label noteAliasLabel, noteConsonantVelocityLabel, noteFlagsLabel;
-    juce::TextButton spliceButton;
+    VoicebankHeading utauVoicebankHeading;
+    juce::TextButton spliceButton, utauVoicebankButton;
     ToolButton autoCrossfadeButton;
     bool autoCrossfadeCurve = false;
     juce::TextEditor noteAliasEditor, noteConsonantVelocityEditor, noteFlagsEditor;

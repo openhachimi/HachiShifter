@@ -7,6 +7,7 @@
 #include "FbfqLabels.h"
 #include "TtsMaterialMove.h"
 #include "TtsMaterialExport.h"
+#include "FlatPitchHost.h"
 #include "SpliceEditor.h"
 #include "WcsTonePanel.h"
 #include "backend/WcsNeural.h"
@@ -564,7 +565,7 @@ MainComponent::MainComponent()
                           &driftParamButton, &attackParamButton,
                           &breathParamButton, &tensionParamButton, &formantParamButton,
                           &volumeParamButton,
-                          &spliceButton, &flagCurveButton, &flagEnvelopeButton })
+                          &spliceButton, &utauVoicebankHeading, &utauVoicebankButton, &flagCurveButton, &flagEnvelopeButton })
         addAndMakeVisible(*button);
     addAndMakeVisible(phonemizerButton);
     addAndMakeVisible(pianoPreviewButton);
@@ -1355,6 +1356,7 @@ MainComponent::MainComponent()
     diffSingerSettingsButton.onClick=[this]{for(const auto& t:project.snapshot().tracks)if(t.id==selectedTrackId){showDiffSingerSettings(t);break;}};
     addAndMakeVisible(selectionSummaryLabel);
     selectionSummaryLabel.setJustificationType(juce::Justification::centredRight);
+    pianoRoll.nativeAnalysisConfig=[this]{return backend::AnalysisService::configFromProperties(preferences.get());};
     pianoRoll.onEditRejected=[this](const juce::String& message){showStatusText(I18n::message(message),8000);};
     pianoRoll.onCopyAudioNotes=[this]{copySelectedNotes(false);};
     pianoRoll.onCutAudioNotes=[this]{copySelectedNotes(true);};
@@ -1467,9 +1469,8 @@ MainComponent::MainComponent()
     noteEditButton.onClick = [this]
     {
         if(spliceView){spliceEditor->selectTool();return;}
-        closeEnvelopeLanes();
         setSourceEditMode(false);
-        pianoRoll.setTool(PianoRollComponent::Tool::note);
+        pianoRoll.setTool(PianoRollComponent::Tool::note, true);
         setToolButton(noteEditButton);
     };
     wrenchButton.onClick = [this] { if(spliceView)setSpliceView(false);toggleRegistrationView(); };
@@ -2082,6 +2083,16 @@ void MainComponent::refreshTexts()
             : utf8("请选择同轨前后重叠的两个音符，或选中 UTAU 接缝的后一个音符。"), juce::dontSendNotification);
     };
     autoCrossfadeButton.onClick = [this] { pianoRoll.onCrossfadeTimingResolved(pianoRoll.crossfadeSelectedNotes(autoCrossfadeCurve)); };
+    utauVoicebankHeading.setComponentID("utau-edit-voicebank");
+    utauVoicebankHeading.onClick = [this]
+    {
+        if (projectedTrackEditable && displayedTrackType==TrackType::utau && trackInterfaceOwner==selectedTrackId
+            && utauVoicebankHeading.isVisible() && utauVoicebankHeading.isEnabled())
+            showVoicebankSettings();
+    };
+    utauVoicebankButton.setComponentID("utau-choose-voicebank");
+    utauVoicebankButton.onClick = [this] { chooseUtauVoicebank(); };
+
     spliceButton.setButtonText(utf8("强制连接"));
     spliceButton.setComponentID("native.forceConnection");
     spliceButton.setTooltip(utf8("把选中的音符连接为一条可渲染的原生边界；"
@@ -2181,7 +2192,7 @@ void MainComponent::configureNativeTools()
     add(1,"mod","native.modulation.label","  F2 × 2",[activate]{activate(T::modulation);},tuning);
     add(1,"drift","param.drift","  F2 × 3",[activate]{activate(T::drift);},tuning);
     add(2,"formant","param.formant","  F3",[activate]{activate(T::formant);},tuning);
-    add(3,"amplitude","view.gainShape","  F4",[this]{setEnvelopeLane(EnvelopeLane::amplitude);});
+    add(3,"amplitude","view.gainShape","  F4",[this]{setEnvelopeLane(nextEnvelopeLane(envelopeLane, EnvelopeLane::amplitude));});
     const auto parameter=[this](int index,ParameterMode mode){
         closeEnvelopeLanes();pianoRoll.setTool(T::note);expressionSlot=index;parameterMode=mode;
         refreshSelectedNoteParameter();reflectNativeTools();
@@ -2227,7 +2238,8 @@ void MainComponent::reflectNativeTools()
         }
         b.setEnabled(!setting&&(spliceView?(i==0||i==5):projectedTrackEditable)&&
             std::any_of(b.choices.begin(),b.choices.end(),[](const auto& c){return !c.allowed||c.allowed();}));
-        b.setToggleState(i==active&&b.isEnabled(),juce::dontSendNotification);
+        const bool openLane = i == 3 && b.current == 0 && !spliceView && pianoRoll.amplitudeLaneVisible();
+        b.setToggleState((i==active || openLane) && b.isEnabled(),juce::dontSendNotification);
     }
 }
 
@@ -2535,13 +2547,25 @@ void MainComponent::refreshProjectControls(const ProjectData* reuseSnapshot)
         + strings.text(selected != data.tracks.end() && selected->chineseCvvc
             ? "phonemizer.zhCvvc" : "phonemizer.manualShort"));
     phonemizerButton.setTooltip(strings.text("phonemizer.toolbarHelp"));
-    const bool pianoAvailable=selected!=data.tracks.end()&&selected->id==selectedTrackId&&!selected->accompaniment
+    const bool utauControlsAvailable=selected!=data.tracks.end()&&selected->id==selectedTrackId&&!selected->accompaniment
         &&effectiveTrackType(*selected)==TrackType::utau&&!sourceEditActive&&!spliceView;
-    pianoPreviewButton.setVisible(pianoAvailable);
-    pianoPreviewButton.setEnabled(pianoAvailable&&canChangeEditor(*selected));
+    const bool canEditUtau = utauControlsAvailable && canChangeEditor(*selected);
+    const auto bankName = utauControlsAvailable ? selected->voicebankDirectory.getFileName() : juce::String{};
+    utauVoicebankHeading.setButtonText(bankName.isEmpty() ? juce::String{} : "UTAU | "+bankName);
+    utauVoicebankHeading.setEnabled(canEditUtau && bankName.isNotEmpty());
+    utauVoicebankHeading.setTooltip(bankName.isEmpty() ? juce::String{}
+        : strings.text(utf8("音源库设置 — ")) + selected->voicebankDirectory.getFullPathName());
+    utauVoicebankButton.setButtonText(strings.text("utau.chooseVoicebank"));
+    utauVoicebankButton.setEnabled(canEditUtau);
+    auto bankHint = strings.text("utau.chooseVoicebankHint");
+    if (utauControlsAvailable && selected->voicebankDirectory != juce::File{})
+        bankHint += "\n" + selected->voicebankDirectory.getFullPathName();
+    utauVoicebankButton.setTooltip(bankHint);
+    pianoPreviewButton.setVisible(utauControlsAvailable);
+    pianoPreviewButton.setEnabled(canEditUtau);
     pianoPreviewButton.setButtonText(strings.text("utau.pianoPreview"));
     pianoPreviewButton.setTooltip(strings.text("utau.pianoPreviewHelp"));
-    pianoPreviewButton.setToggleState(pianoAvailable&&selected->utauPianoPreview,juce::dontSendNotification);
+    pianoPreviewButton.setToggleState(utauControlsAvailable&&selected->utauPianoPreview,juce::dontSendNotification);
     const auto dsInterface=selected!=data.tracks.end()&&effectiveTrackType(*selected)==TrackType::diffSinger;
     pitchAlgorithm.setEnabled(!accompaniment&&!dsInterface);
     stretchAlgorithm.setEnabled(!accompaniment&&!dsInterface);
@@ -2983,7 +3007,8 @@ void MainComponent::chooseUtauVoicebank()
     const auto data = project.trackListSnapshot();
     const auto selected = std::find_if(data.tracks.begin(), data.tracks.end(),
         [this](const auto& track) { return track.id == selectedTrackId; });
-    if (selected == data.tracks.end()) return;
+    if (selected == data.tracks.end() || effectiveTrackType(*selected) != TrackType::utau
+        || !canChangeEditor(*selected)) return;
     auto initial = selected->voicebankDirectory.isDirectory()
         ? selected->voicebankDirectory : juce::File{};
     if (!initial.isDirectory() && preferences != nullptr)
@@ -4880,13 +4905,13 @@ bool MainComponent::diagnosticIntegratedLayout(const juce::File& directory)
             diagnosticSelectTrack(id);
             resized();
             const auto edge = assetManager->getX();
-            // GUI198 single row: a control is either inline (inside the editor
-            // area, never under the dock) or reachable through "More".
+            // Use both UTAU rows before hiding actions behind More.
             const auto overflowed=[&](juce::Component& c){return std::find(overflowComponents.begin(),overflowComponents.end(),&c)!=overflowComponents.end();};
             ok=ok && envelopePresetMenu.isVisible() && (overflowed(envelopePresetMenu)
                 || (envelopePresetMenu.getWidth()==110 && envelopePresetMenu.getRight()<=edge));
-            ok = ok && diagnosticHasEditorViewItems() && editBarRows == 1
-                && (overflowed(flagCurveButton) || (flagCurveButton.getRight() <= edge && flagCurveButton.getWidth() > 0));
+            ok = ok && diagnosticHasEditorViewItems() && editBarRows==2
+                && !overflowed(flagCurveButton) && flagCurveButton.getRight()<=edge && flagCurveButton.getWidth()>0
+                && flagCurveButton.getY()==tuneViewButton.getY()+36 && flagCurveButton.getBottom()<=pianoViewport.getY();
             auto file = directory.getChildFile("integrated-" + theme + "-" + juce::String(width) + ".png");
             file.deleteFile();
             if (auto stream = file.createOutputStream())
@@ -5092,7 +5117,7 @@ void MainComponent::syncToolButtonsToRoll()
     if(spliceView){syncSpliceToolbar();return;}
     if(!pianoRoll.registrationViewActive()){
         const auto t=pianoRoll.currentTool();
-        const auto active=t==PianoRollComponent::Tool::amplitude?EnvelopeLane::amplitude:
+        const auto active=pianoRoll.amplitudeLaneVisible()?EnvelopeLane::amplitude:
             t==PianoRollComponent::Tool::flagCurve?EnvelopeLane::flagCurve:EnvelopeLane::none;
         if(active==EnvelopeLane::none&&envelopeLane!=active)closeEnvelopeLanes();
         else if(active!=envelopeLane){envelopeLane=active;laneTabs.setActive(active);}
@@ -5100,8 +5125,6 @@ void MainComponent::syncToolButtonsToRoll()
     if(displayedTrackType==TrackType::hachi&&!pianoRoll.registrationViewActive()){
         using T=PianoRollComponent::Tool;auto t=pianoRoll.currentTool();
         const auto mode=t==T::note&&expressionSlot?parameterMode:t==T::formant?ParameterMode::formant:t==T::amplitude?ParameterMode::volume:ParameterMode::pitchSmooth;
-        if(t!=T::amplitude&&envelopeLane==EnvelopeLane::amplitude)closeEnvelopeLanes();
-        if(t==T::amplitude)envelopeLane=EnvelopeLane::amplitude;
         if(parameterMode!=mode){parameterMode=mode;refreshSelectedNoteParameter();}
     }
     reflectNativeTools();
@@ -5925,8 +5948,8 @@ void MainComponent::resized()
         trackSettingsButton.setToggleState(showTrack, juce::dontSendNotification);
     }
 
-    // ---- One-row edit bar. Note tools/lanes always stay; selection actions
-    // that do not fit move to "More"; text fields wrap only if unavoidable. ----
+    // Plan whole control groups before assigning the editor's vertical space.
+    // UTAU gets a second row before actions move to More.
     struct Item { juce::Component* component; int width; };
     // priority: lower is kept first when the single row is short. required
     // groups never leave the row; optional groups simply hide (no menu entry).
@@ -5955,12 +5978,17 @@ void MainComponent::resized()
     if (!showNoteTool) drawNoteButton.setBounds({});
     for(auto& bank:toolBanks)bank.setVisible(grouped);
     for(auto* c:std::initializer_list<juce::Component*>{&noteEditButton,&drawButton,&pointButton,&lineButton})c->setVisible(!grouped);
-    // spliceButton is only added to a group for non-DiffSinger tracks; leaving it
-    // visible there kept last track's bounds and produced a clickable ghost that
-    // really committed setNotesPortamento.
-    spliceButton.setVisible(!ds);
-    trackEditingHeading.setVisible(true);parameterTitle.setVisible(false);
-    trackEditingHeading.setVisible(!grouped);
+    // Clear obsolete hit targets when switching between native and singer tracks.
+    spliceButton.setVisible(hachi);
+    if (!hachi) spliceButton.setBounds({});
+    const bool showBankName = utau && utauVoicebankHeading.getButtonText().isNotEmpty();
+    utauVoicebankHeading.setVisible(showBankName);
+    if (!showBankName) utauVoicebankHeading.setBounds({});
+    utauVoicebankButton.setVisible(utau);
+    if (!utau) utauVoicebankButton.setBounds({});
+    parameterTitle.setVisible(false);
+    trackEditingHeading.setVisible(!grouped && !showBankName);
+    if (!trackEditingHeading.isVisible()) trackEditingHeading.setBounds({});
     wrenchButton.setVisible(!ds);trimButton.setVisible(hachi&&!grouped);connectButton.setVisible(hachi&&!grouped);
     separationButton.setVisible(hachi&&!grouped);separationTypeButton.setVisible(hachi&&!grouped);
     timeHandleButton.setVisible(false);
@@ -5982,8 +6010,11 @@ void MainComponent::resized()
  }
         tools.required = true; tools.priority = 0;
         groups.push_back(std::move(tools));
-        add(groups, {{&trackEditingHeading, 60}});groups.back().items.front().width=std::min(groups.back().items.front().width,220);
-        groups.back().optional=true;groups.back().priority=90;
+        if (!showBankName)
+        {
+            add(groups, {{&trackEditingHeading, 60}});groups.back().items.front().width=std::min(groups.back().items.front().width,220);
+            groups.back().optional=true;groups.back().priority=90;
+        }
     }
     for(auto* c:{static_cast<juce::Component*>(&smoothCaption),static_cast<juce::Component*>(&smoothSlider),
         static_cast<juce::Component*>(&driftCaption),static_cast<juce::Component*>(&driftSlider),
@@ -6032,7 +6063,17 @@ void MainComponent::resized()
     }
     else if (utau)
     {
-        add(groups, {{&volumeParamButton,78},{&flagEnvelopeButton,78}}, true); groups.back().priority = 10;
+        // The clickable purple title replaces the passive track label when a bank is bound.
+        if (showBankName)
+        {
+            add(groups, {{&utauVoicebankHeading,72},{&utauVoicebankButton,78},{&volumeParamButton,78}}, true);
+            auto& items=groups.back().items;
+            const int room=available-items[1].width-items[2].width-6;
+            items[0].width=std::min(utauVoicebankHeading.preferredWidth(),std::clamp(room,96,300));
+        }
+        else add(groups, {{&utauVoicebankButton,78},{&volumeParamButton,78}}, true);
+        groups.back().priority = 3;
+        add(groups, {{&flagEnvelopeButton,78}}, true); groups.back().priority = 10;
         add(groups, {{&noteAliasLabel,64},{&noteAliasEditor,100}}, true); groups.back().priority = 5;
         // Required, not menuable: the overflow menu has no Slider branch, so an
         // overflowed slider would silently vanish with zero bounds.
@@ -6052,7 +6093,7 @@ void MainComponent::resized()
         diffSingerContextLabel.setTooltip(diffSingerContextLabel.getText());
     }
     // Selection actions: fully reachable from "More" when space is short.
-    if (!ds) add(groups, {{&spliceButton,100}}, true);
+    if (hachi) add(groups, {{&spliceButton,100}}, true);
     autoCrossfadeButton.setVisible(!ds); if (!ds) add(groups, {{&autoCrossfadeButton,94}}, true);
     advancedEnvelopeButton.setVisible(!ds&&(utau||nativeAudioOverlapButton.isVisible()));
     advancedEnvelopeButton.setButtonText(utf8("高级包络"));advancedEnvelopeButton.setToggleState(false,juce::dontSendNotification);
@@ -6083,7 +6124,7 @@ void MainComponent::resized()
     // The summary button truncates (full text in its tooltip) before any tool
     // is pushed to a second row on narrow windows / with the dock open.
     const bool narrowNative=hachi&&available<915;
-    const auto rightWidth = std::min({ narrowNative?62:260, std::max(96, available / 5), juce::roundToInt(trackSettingsButton.getLookAndFeel().getTextButtonFont(trackSettingsButton, 30)
+    const auto rightWidth = std::min({ narrowNative?62:(utau && available<460?54:260), std::max(96, available / 5), juce::roundToInt(trackSettingsButton.getLookAndFeel().getTextButtonFont(trackSettingsButton, 30)
         .getStringWidthFloat(trackSettingsButton.getButtonText())) + 24 });
     const auto moreWidth = std::max(64, juce::roundToInt(moreActionsButton.getLookAndFeel().getTextButtonFont(moreActionsButton, 30)
         .getStringWidthFloat(moreActionsButton.getButtonText())) + 24);
@@ -6091,7 +6132,8 @@ void MainComponent::resized()
     std::vector<Placed> placed; overflowComponents.clear(); hiddenEditBarComponents.clear();
     int rows = 1;
     {
-        const auto left = 4, right = available + 4 - rightWidth - moreWidth - 12; int x = left, y = 3;
+        const int left=4, fullRight=available+left;
+        int right=fullRight-rightWidth-moreWidth-12, x=left, y=3;
         const auto widthOf = [](const Group& g){ int w=0; for(const auto& i:g.items) w+=i.width; return w+3*std::max(0,static_cast<int>(g.items.size())-1); };
         // GUI198: ONE row. Keep groups by priority (required first), then lay
         // the kept groups out in their natural order. Menuable groups that do
@@ -6101,7 +6143,7 @@ void MainComponent::resized()
             // Too narrow even for the required groups: compact them first
             // (caption labels hide, sliders narrow) instead of wrapping.
             int requiredWidth=0;for(const auto& g:groups)if(g.required)requiredWidth+=widthOf(g)+6;
-            if(requiredWidth>right-left)
+            if(utau ? available<600 : requiredWidth>right-left)
                 for(auto& g:groups)if(g.required)
                     for(auto it=g.items.begin();it!=g.items.end();)
                     {
@@ -6109,6 +6151,17 @@ void MainComponent::resized()
                         if(dynamic_cast<juce::Slider*>(it->component))it->width=std::min(it->width,72);
                         ++it;
                     }
+            if (utau && available<460)
+            {
+                // Both docks can leave as little as 320 px. Keep the tool icons
+                // on row one so the non-menuable velocity slider fits row two.
+                int buttons=0;
+                for (const auto& g:groups) if (g.required)
+                    for (const auto& item:g.items) if (dynamic_cast<juce::Button*>(item.component)) ++buttons;
+                const int compact=std::max(16,(right-left-3*buttons)/std::max(1,buttons));
+                for (auto& g:groups) if (g.required)
+                    for (auto& item:g.items) if (dynamic_cast<juce::Button*>(item.component)) item.width=std::min(item.width,compact);
+            }
             if(narrowNative)
             {
                 // Keep all nine tools, even with the track dock open. Only
@@ -6126,12 +6179,56 @@ void MainComponent::resized()
         std::vector<std::size_t> order(groups.size());for(std::size_t i=0;i<order.size();++i)order[i]=i;
         std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){
             if(groups[a].required!=groups[b].required)return groups[a].required;return groups[a].priority<groups[b].priority;});
-        std::vector<bool> keep(groups.size(),false);int used=0;
-        for(const auto index:order)
+        std::vector<bool> keep(groups.size(),false);
+        if (utau)
         {
-            const auto width=widthOf(groups[index])+6;
-            if(grouped&&groups[index].menuable&&groups[index].priority>=50)continue;
-            if(groups[index].required||used+width<=right-left){keep[index]=true;used+=width;}
+            // Measure in visual order, even when admitting groups by priority.
+            // Only the first row shares space with the track summary and More.
+            const auto rowsNeeded=[&](int firstRight)
+            {
+                int cursor=left, row=1;
+                for (std::size_t i=0;i<groups.size();++i) if (keep[i])
+                {
+                    const int w=widthOf(groups[i]);
+                    if (row==1 && cursor+w>firstRight) { row=2;cursor=left; }
+                    if (cursor+w>fullRight) return 3;
+                    cursor+=w+6;
+                }
+                return row;
+            };
+            const int withoutMore=fullRight-rightWidth-6;
+            for (std::size_t i=0;i<groups.size();++i) keep[i]=!groups[i].optional;
+            const int needed=rowsNeeded(withoutMore);
+            if (needed<=2)
+            {
+                right=withoutMore;
+                // Only an informational heading may be omitted to avoid wrapping.
+                for (const auto i:order) if (groups[i].optional)
+                {
+                    keep[i]=true;
+                    if (rowsNeeded(right)>needed) keep[i]=false;
+                }
+            }
+            else
+            {
+                std::fill(keep.begin(),keep.end(),false);
+                for (const auto i:order)
+                {
+                    keep[i]=true;
+                    if (!groups[i].required && rowsNeeded(right)>2) keep[i]=false;
+                }
+            }
+        }
+        else
+        {
+            int used=0;
+            for(const auto index:order)
+            {
+                const auto& group=groups[index];
+                const auto width=widthOf(group)+6;
+                if(grouped&&group.menuable&&group.priority>=50)continue;
+                if(group.required||used+width<=right-left){keep[index]=true;used+=width;}
+            }
         }
         for (std::size_t index=0;index<groups.size();++index)
         {
@@ -6143,7 +6240,11 @@ void MainComponent::resized()
                 continue;
             }
             const auto width = widthOf(group);
-            if (x > left && x + width > right) { x = left; y += 36; ++rows; }
+            if (x > left && x + width > right)
+            {
+                x=left; y+=36; ++rows;
+                if (utau) right=fullRight;
+            }
             for (const auto& item : group.items) { placed.push_back({ item.component, { x, y, item.width, 30 } }); x += item.width + 3; }
             x += 3;
         }
@@ -7792,7 +7893,9 @@ void MainComponent::showSettings(int page)
             safe->timeline.repaint();
             safe->pianoRoll.repaint();
         }));
-    static_cast<SettingsComponent*>(options.content.get())->selectPage(page);
+    auto* settings=static_cast<SettingsComponent*>(options.content.get());
+    settings->onPitchDetectorChanged=[safe]{if(safe&&!safe->closingUI)safe->pitchDetectorChanged();};
+    settings->selectPage(page);
     if(auto* window=settingsWindows.show(options,"settings"))
     {window->setLookAndFeel(&lookAndFeel);window->sendLookAndFeelChange();}
 }
@@ -7812,6 +7915,13 @@ void MainComponent::ensureAssetManager()
     // registration has to go through this single asset authority.
     {
         assetManager = std::make_unique<AssetManagerComponent>(strings, *preferences);
+        assetManager->onRequestFlatPitch=flatpitch::makeAction(project,[this] {
+            return flatpitch::Focus{selectedTrackId,pianoRoll.selectedNoteIds(),
+                closingUI || projectSavePending || unsavedCheckPending || diffSingerBusy};
+        },[this] {
+            if(!closingUI)juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                strings.text("flatPitch.menu"),strings.text("flatPitch.startError"));
+        });
         assetManager->getTtsMaterialFolder=[this](const juce::String& owner)->juce::File{
             if(closingUI||projectSavePending||unsavedCheckPending||owner==closedTtsSession
                 ||owner!=project.trackListSnapshot().materialBrowserSessionId)return {};
@@ -8587,6 +8697,47 @@ bool MainComponent::uiReanalyseSourcePitchEnabled()
     return enabled;
 }
 
+void MainComponent::pitchDetectorChanged()
+{
+    project.clearSourceMeasurements();nativeAnalysisFailures.clear();
+    const auto config=backend::AnalysisService::configFromProperties(preferences.get());
+    const auto doc=project.documentIdentity();
+    bool available=false;
+    for(const auto data=project.readSnapshot();const auto& track:data->tracks)
+        if(trackShowsAllNativeRegions(track)&&!track.referenceOnly&&!track.accompaniment&&!track.scoreReferenceOnly)
+            for(const auto& c:track.clips)if(!isRawSpliceClip(track,c)&&!c.notes.empty())
+                for(const auto* o:clipSourceRegions(c))available|=o->sourceFile.existsAsFile()&&!o->sourceFile.hasFileExtension("mid;midi;ust;ustx;mpd;hjpx");
+    if(!available)return;
+    const juce::Component::SafePointer<MainComponent> safe(this);
+    auto* prompt=new juce::AlertWindow(strings.text("settings.f0"),strings.text("settings.f0Ask").replace("{model}",config.useAstra?"AstraF0":"FCPE"),juce::MessageBoxIconType::QuestionIcon);
+    prompt->setComponentID("reanalyse-f0");
+    prompt->addButton(strings.text("track.reanalyseSourcePitch.confirm"),1,juce::KeyPress(juce::KeyPress::returnKey));
+    prompt->addButton(strings.text("settings.f0Later"),0,juce::KeyPress(juce::KeyPress::escapeKey));
+    prompt->enterModalState(true,
+        juce::ModalCallbackFunction::create([safe,doc,config](int answer)mutable{
+            if(!answer||!safe||safe->closingUI||doc!=safe->project.documentIdentity())return;
+            if(safe->pendingNativeAnalyses||safe->exportBlocksProjectEdits()||safe->communityDatasetImportBlocksProjectEdits()||safe->projectRegistrationBusy()||safe->importInProgress){safe->showError(safe->strings.text("track.reanalyseSourcePitch.busy"));return;}
+            const auto revision=safe->project.revisionNumber();auto data=safe->project.snapshot();
+            auto request=config;request.preserveTarget=true;
+            ++safe->pendingNativeAnalyses;safe->nativeAnalysisName=request.useAstra?"AstraF0":"FCPE";safe->nativeAnalysisProgress=0.;
+            safe->ownedAnnotationExecutor()([safe,doc,revision,request,data=std::move(data)]()mutable{
+                juce::String error;backend::AnalysisStatus status;bool ok=false;
+                try{const acache::Refresh fresh;ok=backend::AnalysisService::reanalyseProjectSourcePitch(data,request,error,[safe](double value){
+                    juce::MessageManager::callAsync([safe,value]{if(safe&&!safe->closingUI)safe->nativeAnalysisProgress=value;});},&status);}
+                catch(const std::exception& ex){error=juce::String::fromUTF8(ex.what());}
+                juce::MessageManager::callAsync([safe,doc,revision,request,ok,error,status,data=std::move(data)]()mutable{
+                    if(!safe||safe->closingUI)return;
+                    --safe->pendingNativeAnalyses;
+                    if(!ok){safe->showError(safe->strings.text("track.reanalyseSourcePitch.failed").replace("{error}",error));return;}
+                    if(request.useAstra!=backend::AnalysisService::configFromProperties(safe->preferences.get()).useAstra||!safe->project.replaceIfCurrent(std::move(data),doc,revision))
+                    {safe->holdStatusText(safe->strings.text("track.reanalyseSourcePitch.stale"),6000.);return;}
+                    safe->lastNativeAnalysisBackend=status.activeBackend;
+                    safe->holdStatusText(status.activeBackend+" · "+safe->strings.text("settings.f0Done"),5000.);
+                });
+            });
+        }),true);
+}
+
 void MainComponent::reanalyseSelectedTrackSourcePitch()
 {
     // One authority already owns the analysis channel: its worker, its status
@@ -8639,7 +8790,8 @@ void MainComponent::reanalyseSelectedTrackSourcePitch()
             auto only = *found;
             staged.tracks.clear();
             staged.tracks.push_back(std::move(only));
-            const auto config = backend::AnalysisService::configFromProperties(safe->preferences.get());
+            auto config = backend::AnalysisService::configFromProperties(safe->preferences.get());
+            config.preserveTarget=true;
             // Reuse the existing analysis channel: its counter drives the
             // status line and the edit guard, and the callback below clears it.
             ++safe->pendingNativeAnalyses;
@@ -10536,9 +10688,20 @@ void MainComponent::scheduleNativeTrimSourceAnalysis(const ProjectData& data)
     }
     std::map<juce::String,juce::File> files;
     for(const auto& track:data.tracks)if(trackShowsAllNativeRegions(track))
-        for(const auto& clip:track.clips)for(const auto* source:clipSourceRegions(clip))
-            if((source->nativeSourcePitchPending||splicePitchMissing(*source))&&!source->materialSourceAnalysisPending&&source->sourceFile.existsAsFile())
-                files[source->sourceFile.getFullPathName()]=source->sourceFile;
+        for(const auto& clip:track.clips)
+        {
+            // A split changes placement IDs, not the full-file detector job.
+            // Rediscover surviving placements on edits, undo/redo and reopen.
+            if(clip.needsNativeSegmentation() && clip.sourceFile.existsAsFile())
+            {
+                live.insert(nativeAnalysisEpisodeKey(clip.sourceFile,document));
+                scheduleAnalysis(clip.sourceFile,clip.id,std::nullopt,false,registeredBatch,true);
+                continue;
+            }
+            for(const auto* source:clipSourceRegions(clip))
+                if((source->nativeSourcePitchPending||splicePitchMissing(*source))&&!source->materialSourceAnalysisPending&&source->sourceFile.existsAsFile())
+                    files[source->sourceFile.getFullPathName()]=source->sourceFile;
+        }
     for(const auto& [path,file]:files)
     {
         live.insert(nativeAnalysisEpisodeKey(file,document));scheduleAnalysis(file,{},std::nullopt,false,registeredBatch);
@@ -10551,7 +10714,7 @@ void MainComponent::scheduleNativeTrimSourceAnalysis(const ProjectData& data)
 
 void MainComponent::scheduleAnalysis(const juce::File& file,const juce::String& clipId,
     std::optional<ProjectModel::MaterialSourceBindingTicket> ticket,bool explicitRetry,
-    std::shared_ptr<RegisteredAnalysisBatch> registeredBatch)
+    std::shared_ptr<RegisteredAnalysisBatch> registeredBatch,bool resumeSegmentation)
 {
     if(closingUI)return;
     const auto document=project.documentIdentity();
@@ -10559,7 +10722,15 @@ void MainComponent::scheduleAnalysis(const juce::File& file,const juce::String& 
     NativeAnalysisTask::Recipient recipient;recipient.clipId=clipId;recipient.ticket=ticket;
     // Exact tickets already identify the owner. Do not deep-copy the whole
     // project per ticket merely to capture a clip snapshot that is never used.
-    if(clipId.isNotEmpty()&&!ticket)
+    if(resumeSegmentation)
+    {
+        // The caller already inspected this snapshot. The model validates the
+        // live owner and maps the result with its current clock under the lock.
+        recipient.importedClip.id=clipId;
+        recipient.importedClip.sourceFile=file;
+        recipient.importedClip.nativeSegmentationPending=true;
+    }
+    else if(clipId.isNotEmpty()&&!ticket)
     {
         bool found=false;const auto data=project.snapshot();
         for(const auto& t:data.tracks)for(const auto& c:t.clips)if(c.id==clipId)
@@ -10571,7 +10742,10 @@ void MainComponent::scheduleAnalysis(const juce::File& file,const juce::String& 
     {
         if(existing->file!=file||existing->document!=document||existing->failureKey!=episode||existing->cancelled)continue;
         const juce::ScopedLock guard(existing->recipientLock);
-        if(!existing->accepting)continue;
+        // A raw job retains its notes until deliverCopiedAnalysis drains
+        // the last batch. A pitch-cache-only job has no segmentation to give.
+        if(!existing->accepting && !(resumeSegmentation && std::any_of(existing->recipients.begin(),existing->recipients.end(),
+            [](const auto& r){return r.importedClip.nativeSegmentationPending;})))continue;
         const bool duplicate=std::any_of(existing->recipients.begin(),existing->recipients.end(),[&](const auto& r)
         {return r.clipId==clipId&&bool(r.ticket)==bool(ticket)&&(!ticket||r.ticket->sourcePartId==ticket->sourcePartId);});
         if(!duplicate)existing->recipients.push_back(std::move(recipient));return;
@@ -10715,7 +10889,9 @@ void MainComponent::scheduleAnalysis(const juce::File& file,const juce::String& 
                 +"\nfull_file_voiced_points="+juce::String(static_cast<juce::int64>(result.sourcePitchVoicedPoints))+"\nsource_unchanged="+juce::String(unchanged?1:0)
                 +"\ncache_hit="+juce::String(cached?1:0)+"\nregistered_analysis_cache_hit="+juce::String(registeredCacheHit?1:0)
                 +"\nregistered_analysis_cache_error="+registeredCacheError+"\nowned_worker_ms="+juce::String(elapsed,3);
-            if(unchanged&&(detectedCount||!result.sourcePitchNotes.empty()||cached))
+            const bool needsSegments=std::any_of(task->recipients.begin(),task->recipients.end(),
+                [](const auto& r){return r.importedClip.nativeSegmentationPending;});
+            if(unchanged&&(detectedCount||(!needsSegments&&(!result.sourcePitchNotes.empty()||cached))))
                 safe->nativeAnalysisFailures.erase(task->failureKey);
             else
             {

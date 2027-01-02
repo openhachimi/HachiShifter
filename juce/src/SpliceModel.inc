@@ -150,6 +150,7 @@ static bool retimeOwner(ClipData& owner,NoteData& note,double localStart,double 
     const std::vector<double> cuts{from-localStart,to-localStart};
     auto points=[&](auto& curve){std::vector<PitchCurveEditPoint> out;if(!warpNativePitchCurveExact(curve,cuts,local,out))return false;curve=std::move(out);return true;};
     std::vector<PitchPoint> contour;
+    if(!NativeF0Curve::warp(note.sourceF0,note.durationSeconds,cuts,local))return reject(error,"Cannot warp source F0");
     if(!warpNativeSourceContourExact(note,cuts,local,contour)||!points(note.pitchControlPoints)||!points(note.nativeAuthorPitchBaseline)
         ||!points(note.diffSingerPitchReference)||!points(note.diffSingerPitchOffset)||!warpNativeAmplitudeEnvelopeExact(note.amplitudeEnvelope,cuts,local))
         return reject(error,"Cannot preserve the sample curve");

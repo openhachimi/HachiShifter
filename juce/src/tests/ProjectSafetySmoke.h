@@ -206,6 +206,8 @@ inline bool MainComponent::diagnosticTrackViews(const juce::File& folder)
         diagnosticSelectTrack(lane.id); resized();
         const auto test = [&](const char* name, bool result)
         { check(("draw_" + juce::String(int(mode)) + "_" + name).toRawUTF8(), result); };
+        test("voicebank_without_notes", utauVoicebankButton.isEnabled() && utauVoicebankButton.isVisible()
+            && utauVoicebankButton.onClick && !spliceButton.isVisible());
         test("between_wrench_and_arrow", drawNoteButton.isVisible() && drawNoteButton.isEnabled()
             && drawNoteButton.getWidth() > 0 && wrenchButton.getRight() <= drawNoteButton.getX()
             && drawNoteButton.getRight() <= noteEditButton.getX() && drawNoteButton.getY() == noteEditButton.getY());

@@ -66,8 +66,10 @@ bool ProjectModel::editTimeHandle(const juce::String& id,double from,double to,b
         if(moving)for(auto& p:clock){const double t=p.targetSeconds-origin;if(t>left&&t<right)p.targetSeconds=origin+warp(t);}
         for(size_t i=0;i<clock.size();++i){const auto& p=clock[i];
             if(!std::isfinite(p.targetSeconds)||!std::isfinite(p.sourceSeconds)||(i&&(p.targetSeconds-clock[i-1].targetSeconds<=eps||p.sourceSeconds-clock[i-1].sourceSeconds<=eps)))return invalid();}
+        auto repaired=note.sourceF0;
         std::vector<PitchPoint> contour;
         if(moving){
+            if(!NativeF0Curve::warp(repaired,note.durationSeconds,{left,from,right},warp))return invalid();
             if(!warpNativeSourceContourExact(note,{left,from,right},warp,contour))return invalid();
             rememberNativeTrimSource(physical);
         }
@@ -75,6 +77,7 @@ bool ProjectModel::editTimeHandle(const juce::String& id,double from,double to,b
         if(!physical.nativeTrimClock.empty())rememberNativeTrimSource(physical);
         pushUndoLocked();
         if(moving){
+            note.sourceF0=std::move(repaired);
             note.contour=std::move(contour);for(auto& m:note.sibilantMarkers)m=warp(m);
             const double duration=warp(attack.end)-warp(attack.begin);
             if(attack.valid()&&duration>eps&&std::abs(duration-(attack.end-attack.begin))>eps){

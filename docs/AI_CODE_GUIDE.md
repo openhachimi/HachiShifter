@@ -1,5 +1,49 @@
 # HachiShifter 代码功能总览与维护指南
 
+## 第 39 层 · 借刀杀人公开使用
+
+所有用户都可以通过素材管理器使用[借刀杀人](../tools/flatpitch-plugin/README.md)。可用 VSINSTALLDIR、Visual Studio Installer、PATH 或显式的 -Compiler 指定构建工具。程序、菜单和页眉共用 build-assets/jiedao.png。
+
+## 第 38 层 · 紫色音源标题
+
+MainComponent::refreshProjectControls 从当前轨道快照取得音源目录名。绑定后 VoicebankHeading 接替只读的 trackEditingHeading，沿用 showVoicebankSettings 和原选库逻辑。布局按组换行，窄窗「更多」复用相同动作。
+
+## 第 37 层 · UTAU 音源入口与双行工具栏
+
+MainComponent::refreshProjectControls 从当前轨道快照读取音源名。utauVoicebankNameButton 调用 showVoicebankSettings，utauVoicebankButton 调用 chooseUtauVoicebank。resized 在同一组中排列音源名、选择器和响度包络，按可用宽度安排一至两行。只有第一行需要给轨道设置和「更多」留空间。
+
+## 第 36 层 · 借刀杀人图标
+
+插件与图标生成工具嵌入同一张透明 PNG。Look.Logo 用于插件页眉与图标生成，图标文件沿用宿主已有路径。
+
+## 第 35 层 · 音高生成器更名为「借刀杀人」
+
+素材管理器的命令通过 flatPitch.menu 获取显示名。插件窗体与消息框共用 Program.DisplayName。显示名独立于插件协议和模型文件名。
+
+## 第 34 层 · 框选音节批量切换音高检测算法
+
+PianoRollComponent::editNativeSourceF0 在打开检测任务时固定音节 ID 和工程快照。重叠操作由较新的请求接管，不相交的任务可各自完成。AnalysisService::reanalyseSelectedSourcePitch 按源文件分组，用各物理片段的时间映射采样。ProjectModel::applyNativePitchMeasurements 在写入前核对整组结果，只更新测量数据，沿用一次撤销和一次变更通知。选区中未检出有效基频的音节保留原值并提示。
+
+## 第 33 层 · 逐音节选择原始音高检测器
+
+NativeF0Editor.h 负责菜单的两组勾选。PianoRollComponent::editNativeSourceF0 依据音节 ID 和物理片段时钟发起后台任务。AnalysisService::reanalyseNoteSourcePitch 与整轨重测共用检测器校验、录音分析、原始音高映射和目标保留。ProjectModel::applyNativePitchMeasurement 仅提交单音节的基准轮廓与测量信息。NoteData::pitchDetector 记录已测量的算法，sourceF0 仍是独立修正层。
+
+## 第 32 层 · 原生音高提取、合并范围与先行点锁拍
+
+SettingsComponent 的 algorithm.f0 选择 AstraF0 或 FCPE。MainComponent 在用户确认后提交重测请求，AnalysisService 校验模型并以 pitchOnly 读取源事实，更新前校验工程、版本及模型。不要清空 NativeF0Curve 或重写 FlatPitch 的目标音高。NativeNoteJoin 负责限制合并范围和保护用户越界线。ProjectModel 的 pinNativeBeat 与既有时长映射同步处理原始、目标音高和包络。删除先走本机保留区间裁切，拼接导入的显式删除再走源时钟切分。
+
+## 第 31 层 · FlatPitch 连音、休止、版本与原生目标音高
+
+FlatPitchHost.h 在捕获时按 UTAU 后端的休止判定过滤上下文与写入集。Pitch.cs 使用音符标识的稳定散列派生非默认版本。Engine.cs 只对相接的两个目标平滑谱面基准，避免强度变化撕开接点。原生确认写入复用 ProjectModel::setPointCurves，在同一事务置 userAuthored 和 replaceNativeTarget。后者仅限整音覆盖，停用已有颤音、稳健线与自动过渡并启用独立音高。保留原始 F0、显式声源和撤销数据。
+
+## 第 30 层 · FlatPitch 音高生成
+
+在 AssetManagerComponent 的 folderActionsMenu 中寻找 flatPitchAction。MainComponent 提供焦点轨、音符选区和编辑器忙状态，FlatPitchHost.h 只在消息线程调用 ProjectModel。后台模型和预览界面位于 tools/flatpitch-plugin。调试时核对 **轨道和范围 → 预览 → 已确认的批量编辑 → 撤销 → 保存重开**。[验证与回退](MIGRATION-031.md#flatpitch-30)
+
+## 原生音高修正
+
+右键入口在 PianoRollComponent::editNativeSourceF0。NativeF0Editor.h 管理选项、手绘与固定周期，NativeF0Analysis.h 在录音时间上做周期搜索。ProjectModel::setNativeSourceF0 只更新一个音节。NativeF0Curve.h 处理采样、切片和变速。AudioEngine 生成请求时分别取源 F0 与目标线。工程保存、撤销以及缓存必须覆盖源修正。详见[原生源音高核验](MIGRATION-031.md#source-f0-29)。
+
 ## 辅伴赋曲（FBFQ）显示名称
 
 [显示映射](../juce/src/FbfqLabels.h) 供变调选择、导入设置、轨道头、状态栏和素材提示共用。原引擎编号 1、2、3、4、5 依次为宫、商、角、徵、羽，和菜单选项 ID 独立。全称及五语字幕在 [翻译表](../resources/lang/translations.tsv)。工程保存、AI 入参和命令沿用内部标识。检查入口为 `--smoke-mld5-picker` 和 `--smoke-translation-file`。

@@ -164,8 +164,24 @@ NativeNoiseRanges nativeNoiseDisplayRanges(const ClipData& clip, const NoteData&
     return result;
 }
 
+static NativeNoiseRanges repairedDisplayRanges(const ClipData& clip,const NoteData& note,bool voiced)
+{
+    NativeNoiseRanges result;
+    const auto& points=note.sourceF0->points;
+    for(std::size_t i=1;i<points.size();++i)
+    {
+        if ((points[i-1].midi>0 && points[i].midi>0)!=voiced) continue;
+        const auto a=std::max(clip.audioStartSeconds,note.startSeconds+points[i-1].x*note.durationSeconds);
+        const auto b=std::min(clip.audioStartSeconds+clip.audioLength(),note.startSeconds+points[i].x*note.durationSeconds);
+        if(b>a)result.emplace_back(clip.startSeconds+a,clip.startSeconds+b);
+    }
+    mergeNativeNoiseRanges(result);
+    return result;
+}
+
 NativeNoiseRanges measuredUnvoicedDisplayRanges(const ClipData& clip, const NoteData& note)
 {
+    if (note.sourceF0) return repairedDisplayRanges(clip,note,false);
     NativeNoiseRanges result;
     if (!note.sourcePitchMeasured) return result;
     for (std::size_t i = 1; i < note.contour.size(); ++i)
@@ -182,6 +198,7 @@ NativeNoiseRanges measuredUnvoicedDisplayRanges(const ClipData& clip, const Note
 
 NativeNoiseRanges nativePitchDisplayRanges(const ClipData& clip, const NoteData& note)
 {
+    if (note.sourceF0) return repairedDisplayRanges(clip,note,true);
     NativeNoiseRanges result;
     if (note.nativeUnpitched || nativePendingPitchIsNeutral(note)) return result;
     // Match contour interpolation: both bounding samples must be voiced.

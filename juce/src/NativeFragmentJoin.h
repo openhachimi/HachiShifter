@@ -17,6 +17,7 @@ struct NativeFragmentJoin
 inline double nativeVoicedShare(const NoteData& n)
 {
     if(n.nativeUnpitched)return 0.;
+    if(n.sourceF0)return 1.; // A repaired syllable must not be absorbed as a short consonant.
     if(n.contour.size()<2)return 1.;
     double voiced=0.,total=0.;
     for(std::size_t i=1;i<n.contour.size();++i)
@@ -151,6 +152,17 @@ inline bool applyNativeFragmentJoin(ProjectData& data,const NativeFragmentJoin& 
         *keeper=std::move(plan->clip);
         auto& n=*noteIn(*keeper,join.keep);
         const auto name=[](const juce::String& s){return s.trim().isNotEmpty()&&s.trim()!="-";};
+        if(before.sourceF0)
+        {
+            auto correction=*before.sourceF0;
+            const auto add=join.before?n.durationSeconds-before.durationSeconds:0.;
+            for(auto& point:correction.points)
+                point.x=std::clamp((add+point.x*before.durationSeconds)/n.durationSeconds,0.,1.);
+            if(join.before)correction.points.insert(correction.points.begin(),{0.,0.f});
+            else correction.points.push_back({1.,0.f});
+            if(!correction.valid())return false;
+            n.sourceF0=std::make_shared<const NativeF0Curve>(std::move(correction));
+        }
         if(!name(n.label)&&name(gone.label))n.label=gone.label;
         if(join.before)
         {

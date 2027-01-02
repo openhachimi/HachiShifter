@@ -1,6 +1,52 @@
 #pragma once
 #include <iostream>
 namespace hachi {
+// Exercise the real scheduler and file codec against a pending import fixture.
+// Never edit the input or reuse a destination, even if the test fails.
+void MainComponent::diagnosticResumeAnalysis(const juce::File& input,const juce::File& folder,
+    std::function<void(bool)> done,int poll)
+{
+    juce::String error;
+    if(poll==0)
+    {
+        stopTimer();pianoRoll.setReadsVoicebankInBackground(false);
+        if(folder.exists()||folder.createDirectory().failed()||!project.load(input,error))
+        {std::cout<<error<<std::endl;done(false);return;}
+        scheduleNativeTrimSourceAnalysis(project.snapshot());
+        if(!pendingNativeAnalyses){done(false);return;}
+    }
+    if(pendingNativeAnalyses || !nativeAnalysisRetryScheduled.empty())
+    {
+        if(poll%100==0)std::cout<<"progress="<<nativeAnalysisProgress<<std::endl;
+        if(poll>9000){done(false);return;}
+        juce::Timer::callAfterDelay(100,[this,input,folder,done,poll]{diagnosticResumeAnalysis(input,folder,done,poll+1);});
+        return;
+    }
+    std::cout<<lastNativeAnalysisTrace<<std::endl;
+    const auto output=folder.getChildFile("analysed.hjpx");
+    ProjectModel original,reopened;
+    if(output.exists()||!project.save(output,error)||!reopened.load(output,error)||!original.load(input,error))
+    {std::cout<<error<<std::endl;done(false);return;}
+    const auto before=original.snapshot(),after=reopened.snapshot();
+    int restored=0;
+    for(const auto& t:before.tracks)for(const auto& c:t.clips)if(c.needsNativeSegmentation())
+    {
+        bool found=false;
+        for(const auto& track:after.tracks)if(track.id==t.id)for(const auto& clip:track.clips)if(clip.id==c.id)
+        {
+            found=!clip.notes.empty()&&!clip.nativeSegmentationPending&&clip.sourceFile==c.sourceFile
+                &&clip.startSeconds==c.startSeconds&&clip.sourceOffsetSeconds==c.sourceOffsetSeconds
+                &&clip.audioStartSeconds==c.audioStartSeconds&&clip.audioLength()==c.audioLength();
+            for(const auto& n:clip.notes)found&=n.startSeconds>=c.audioStartSeconds-1.e-6
+                &&n.startSeconds+n.durationSeconds<=c.audioStartSeconds+c.audioLength()+1.e-6;
+        }
+        if(!found){done(false);return;}
+        ++restored;
+    }
+    std::cout<<"restored_placements="<<restored<<std::endl;
+    done(restored>0);
+}
+
 void MainComponent::diagnosticAnalysisDelivery(const juce::File& folder,std::function<void(bool)> done)
 {
     stopTimer();pianoRoll.setReadsVoicebankInBackground(false);
@@ -11,8 +57,12 @@ void MainComponent::diagnosticAnalysisDelivery(const juce::File& folder,std::fun
         std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(stream.release(),8000,1,16,{},0));
         juce::AudioBuffer<float> pcm(1,8000);pcm.clear();if(!w||!w->writeFromAudioSampleBuffer(pcm,0,8000)){done(false);return;}
     }
-    ProjectData d;TrackData t;t.id="track";t.trackType=TrackType::hachi;t.pitchAlgorithm=PitchAlgorithm::mld5;t.compose=true;t.clips={c};d.tracks={t};project.resetDocument(d);
+    ProjectData d;TrackData t;t.id="track";t.trackType=TrackType::hachi;t.pitchAlgorithm=PitchAlgorithm::mld5;t.compose=true;t.clips={c};d.tracks={t};
+    auto destination=t;destination.id="material";destination.compose=false;destination.referenceOnly=true;destination.clips.clear();
+    auto backing=t;backing.id="backing";backing.accompaniment=true;backing.clips[0].id="accompaniment";
+    auto scenario=d;scenario.tracks.push_back(destination);scenario.tracks.push_back(backing);project.resetDocument(scenario);
     auto task=std::make_shared<NativeAnalysisTask>();task->key="delivery";task->document=project.documentIdentity();task->file=c.sourceFile;
+    task->failureKey=nativeAnalysisEpisodeKey(task->file,task->document);
     task->fingerprint=juce::SHA256(c.sourceFile).toHexString();task->accepting=false;task->recipients.push_back({c.id,c,{}});
     nativeAnalysisTasks[task->key]=task;++pendingNativeAnalyses;
     NoteData n;n.id="detector";n.durationSeconds=1;n.midiNote=n.sourceMidiCenter=60;n.sourcePitchMeasured=true;n.contour={{0,0,0,true},{1,0,0,true}};
@@ -20,10 +70,34 @@ void MainComponent::diagnosticAnalysisDelivery(const juce::File& folder,std::fun
     auto passed=std::make_shared<bool>(true);const auto check=[passed](const char* name,bool pass){*passed&=pass;std::cout<<name<<'='<<pass<<std::endl;};
     const auto duplicate=[&](double at){std::map<juce::String,juce::String> ids;const auto id=project.duplicateClip(c.id,at,t.id,&ids);linkCopiedAnalysis(ids);return id;};
     const auto first=duplicate(2.);
-    deliverCopiedAnalysis(task,0,facts,[this,task,check,passed,done,facts,c,d](bool delivered,bool applied){
+    const auto raw=project.addAudioFile(c.sourceFile,1.,8.,t.id,nullptr,UtauMode::classic,false);
+    task->accepting=true;
+    scheduleNativeTrimSourceAnalysis(project.snapshot());
+    task->accepting=false;
+    const auto right=project.splitClip(raw,8.25);
+    project.removeClip(raw);
+    project.moveClips({right},1.,1);
+    check("split_move_undo_redo",right.isNotEmpty()&&project.undo()&&project.redo());
+    ProjectModel restored;juce::String error;
+    const auto archive=folder.getChildFile("pending.hjpx");
+    const bool loaded=project.save(archive,error)&&restored.load(archive,error);
+    const auto saved=restored.snapshot();
+    check("split_pending_roundtrip",loaded&&saved.tracks.size()==3&&saved.tracks[1].compose
+        &&saved.tracks[1].clips.size()==1&&saved.tracks[1].clips[0].needsNativeSegmentation()
+        &&!saved.tracks[2].clips[0].needsNativeSegmentation());
+    scheduleNativeTrimSourceAnalysis(project.snapshot());
+    check("reuse_frozen_segmentation",nativeAnalysisTasks.size()==1&&originalSourceAnalysisPending(right,c.sourceFile));
+    deliverCopiedAnalysis(task,0,facts,[this,task,check,passed,done,facts,c,d,right](bool delivered,bool applied){
         const auto data=project.snapshot();std::set<juce::String> unique;
         for(const auto& clip:data.tracks[0].clips)if(!clip.notes.empty())unique.insert(clip.notes.front().id);
         check("two_batches_unique_notes",delivered&&applied&&unique.size()==4);
+        const auto& moved=data.tracks[1].clips;
+        check("split_retained_audio",moved.size()==1&&moved[0].id==right&&!moved[0].nativeSegmentationPending
+            &&moved[0].notes.size()==1&&moved[0].notes[0].sourcePitchMeasured
+            &&std::abs(moved[0].startSeconds-9.25)<1.e-6&&std::abs(moved[0].notes[0].durationSeconds-.75)<1.e-6
+            &&std::abs(moved[0].notes[0].nativeSourceStartSeconds-.25)<1.e-6
+            &&std::abs(moved[0].notes[0].nativeSourceEndSeconds-1.)<1.e-6);
+        check("backing_not_segmented",data.tracks[2].clips[0].notes.empty());
         check("retired_once",nativeAnalysisTasks.empty()&&pendingNativeAnalyses==0);
         const auto abandon=[&](const char* key,bool cancel){
             task->key=key;task->cancelled=cancel;nativeAnalysisTasks[key]=task;++pendingNativeAnalyses;
@@ -38,7 +112,7 @@ void MainComponent::diagnosticAnalysisDelivery(const juce::File& folder,std::fun
     });
     const auto second=duplicate(4.),third=duplicate(6.);
     check("copies_remain_pending_until_ack",pendingNativeAnalyses==1&&originalSourceAnalysisPending(first,c.sourceFile)
-        &&originalSourceAnalysisPending(second,c.sourceFile)&&originalSourceAnalysisPending(third,c.sourceFile)&&task->recipients.size()==4);
+        &&originalSourceAnalysisPending(second,c.sourceFile)&&originalSourceAnalysisPending(third,c.sourceFile)&&task->recipients.size()==6);
 }
 
 bool MainComponent::diagnosticMaterialOwner(const juce::File& folder)

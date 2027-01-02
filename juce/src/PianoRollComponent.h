@@ -15,6 +15,7 @@
 #include "NativePitchVoicingDisplay.h"
 #include "WaveformIdentityQueue.h"
 #include "backend/UtauRenderer.h"
+#include "backend/AnalysisService.h"
 #include "SampleSettings.h"
 #include "NoteDanceAnimation.h"
 #include "OtoRegionGuides.h"
@@ -834,7 +835,8 @@ public:
         const juce::String& sourceNoteId, const juce::String& targetNoteId) const;
     void setSampleRegions(const std::vector<SampleRegionSetting>& regions, int activeRegion);
     void setPlayheadSeconds(double seconds);
-    void setTool(Tool nextTool);
+    void setTool(Tool nextTool, bool keepNativeEnvelope = false);
+    [[nodiscard]] bool amplitudeLaneVisible() const { return tool == Tool::amplitude || nativeEnvelopeWithPointer; }
     [[nodiscard]] bool separationToolsAvailable() const;
     [[nodiscard]] Tool currentTool() const { return tool; }
     // Fires for every tool change, whichever path caused it.
@@ -1052,6 +1054,7 @@ public:
         return result;
     }
     std::function<void(const juce::String&)> onEditRejected;
+    std::function<backend::AnalysisConfig()> nativeAnalysisConfig;
     std::function<void(const juce::String&)> onNoteAliasCommitted;
     std::function<void(const juce::String&, const juce::String&)> onRequestMaterialSourceInput;
     std::function<void(const juce::String&,int)> onCycleMaterialSource;
@@ -1170,6 +1173,12 @@ private:
     void commitExpression(float amount, bool relative = false);
     float formantDragDelta = 0.f;
     void mouseDownSingle(const juce::MouseEvent&);
+    bool nativeEnvelopeWithPointer = false;
+    std::optional<std::uint64_t> amplitudeMarqueeRevision;
+    [[nodiscard]] bool nativeAmplitudeLaneAt(juce::Point<float>) const;
+    void amplitudeLaneMouseDown(const juce::MouseEvent&);
+    void amplitudeLaneDoubleClick(const juce::MouseEvent&);
+    void finishAmplitudeMarquee(juce::Rectangle<float>);
     std::vector<PointCurveDraft> pointCurveDrafts();
     void movePointGroup(const juce::MouseEvent&);
     void commitPointGroup(std::vector<PointCurveDraft>, std::uint64_t);
@@ -1649,6 +1658,8 @@ private:
     juce::CriticalSection thumbnailMutex;
     std::unordered_map<std::string,std::unique_ptr<juce::AudioThumbnail>> thumbnailReady;
     std::atomic_bool stopThumbnails{false};
+    void editNativeSourceF0(const juce::String&, NativeF0Mode, NativePitchDetector = NativePitchDetector::unknown);
+    std::unordered_map<std::string,std::weak_ptr<std::uint64_t>> sourceF0Jobs;
     juce::ThreadPool thumbnailWorker{1};
     void deliverThumbnails();
     std::unique_ptr<NativePitchVoicingCache> consonantVoicing;

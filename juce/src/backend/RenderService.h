@@ -84,6 +84,8 @@ struct Mld5FileRenderRequest
     // Zero disables Robust Pitch Curve.  A positive value selects it and also
     // identifies the owning note, preventing filtering across note boundaries.
     // External callers may use 1.0 for one continuous robust region.
+    // Positive entries explicitly opt in to overriding a backend's own voicing gate.
+    std::vector<float> repairedSourceMidi;
     std::vector<float> robustPitchCurve;
     std::vector<TimeMapPoint> timeMap;
     juce::File hifiganModelDirectory;

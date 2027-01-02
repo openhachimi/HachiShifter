@@ -281,7 +281,7 @@ struct UtauSampleTiming
 
 struct UtauTailFadeSpan {double startSeconds=0,endSeconds=0;};
 
-inline double consonantVelocityScale(int velocity)
+inline double consonantVelocityScale(double velocity)
 {
     return std::exp2(juce::jlimit(-1022.0, 1023.0, 1.0 - static_cast<double>(velocity) / 100.0));
 }
